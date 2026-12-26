@@ -5,7 +5,7 @@ browser, with `tools/try/page.mjs`. From `main` it publishes the image to `ghcr.
 
 | To do this | Run this |
 |---|---|
-| Run it here | `sh tools/dev.sh`, then http://localhost:5180 (`--no-page` leaves out Vite) |
+| Run it here | `sh tools/dev.sh`, then http://localhost:5180 (`--no-page` leaves out Vite). `.env` can set another port, see `.env.example` |
 | Check and test all | `sh tools/check.sh` |
 | A model without a key | `node tools/try/model.mjs`, then add `http://127.0.0.1:9444/v1` as a custom model |
 | Payments and mail, with stand-ins | `node tools/try/money.mjs` (takes `bin/`) |
