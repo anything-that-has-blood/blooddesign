@@ -446,14 +446,14 @@
 
 :root {
   --part: #8646b0;
-  --pick: #1b8a63;
-  --rule: #d23f57;
+  --pick: #d01734;
+  --rule: #1f6bd0;
 }
 
 :root[data-look="dark"] {
   --part: #c594e8;
-  --pick: #3cc191;
-  --rule: #ff7189;
+  --pick: #ff4a5e;
+  --rule: #7ab5ff;
 }
 
 .rim,
@@ -652,7 +652,7 @@
   translate: -50% 0;
   padding: 1px 6px;
   border-radius: 5px;
-  background: #14664b;
+  background: #b8122c;
   color: #fff;
   font-size: 11px;
   font-variant-numeric: tabular-nums;
@@ -661,7 +661,7 @@
 
 :root[data-look="dark"] .badge {
   background: var(--pick);
-  color: #06130d;
+  color: #140306;
 }
 
 .badge.up {
@@ -687,7 +687,7 @@
 }
 
 :root[data-look="dark"] .rule::after {
-  color: #06130d;
+  color: #140306;
 }
 
 .rule:not([data-text=""])::after {
@@ -860,7 +860,7 @@
   overflow: hidden;
   border: 1px solid var(--line-strong);
   border-radius: 5px;
-  background: repeating-conic-gradient(#c8cdca 0 25%, #fff 0 50%) 0 0 / 8px 8px;
+  background: repeating-conic-gradient(#cdcccb 0 25%, #fff 0 50%) 0 0 / 8px 8px;
   cursor: pointer;
 }
 
@@ -1137,7 +1137,7 @@
 .track.clear {
   background:
     linear-gradient(to right, transparent, var(--to)),
-    repeating-conic-gradient(#c8cdca 0 25%, #fff 0 50%) 0 0 / 8px 8px;
+    repeating-conic-gradient(#cdcccb 0 25%, #fff 0 50%) 0 0 / 8px 8px;
 }
 
 .pop > .hint {
@@ -1598,7 +1598,7 @@
   background: var(--raised);
   color: var(--ink);
   font-weight: 500;
-  box-shadow: 0 1px 2px rgb(15 25 20 / 14%);
+  box-shadow: 0 1px 2px rgb(24 18 16 / 14%);
 }
 
 .shelf {
@@ -1752,7 +1752,7 @@
 
 .look:focus-visible,
 .look[aria-pressed="true"] {
-  outline: 2px solid #1f8a66;
+  outline: 2px solid var(--mat);
   outline-offset: 2px;
 }
 
@@ -1988,8 +1988,8 @@
   z-index: 40;
   display: grid;
   grid-template-rows: 44px minmax(0, 1fr);
-  background: #0c0f0e;
-  color: #e9eeec;
+  background: #0f0e0d;
+  color: #eeedec;
 }
 
 .play-bar {
@@ -2005,7 +2005,7 @@
 }
 
 .play-bar button:hover {
-  background: #262c29;
+  background: #2c2b2a;
 }
 
 .play-bar button:disabled {
@@ -2107,7 +2107,7 @@
 .options header strong {
   padding: 1px 8px;
   border-radius: 5px;
-  background: #262c29;
+  background: #2c2b2a;
 }
 
 .options .title {
@@ -2121,9 +2121,9 @@
 }
 
 .options .btn {
-  border-color: #3b4541;
+  border-color: #444342;
   background: none;
-  color: #e9eeec;
+  color: #eeedec;
 }
 
 .options .btn.plain {
@@ -2132,7 +2132,7 @@
 
 .options .btn:hover,
 .options .btn.on {
-  background: #262c29;
+  background: #2c2b2a;
 }
 
 .voters {
@@ -2153,18 +2153,18 @@
 }
 
 .compare .choices {
-  background: #1a1f1d;
+  background: #1f1e1d;
 }
 
 .compare .choices button {
   width: auto;
   min-width: 34px;
   padding: 0 10px;
-  color: #aeb8b4;
+  color: #b7b6b5;
 }
 
 .compare .choices button[aria-pressed="true"] {
-  background: #33403b;
+  background: #3e3d3c;
   color: #fff;
 }
 

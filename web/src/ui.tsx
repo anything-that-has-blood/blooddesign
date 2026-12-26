@@ -135,11 +135,11 @@ export function Menus() {
   )
 }
 
-const hues = ['#1f7a5c', '#b4552d', '#3b6bb5', '#8a4fa3', '#a8801f', '#b03a5b', '#2c7f8c', '#5e6b2e']
+const hues = ['#b8122c', '#b4552d', '#3b6bb5', '#8a4fa3', '#a8801f', '#1f7a5c', '#2c7f8c', '#5e6b2e']
 export const colorOf = (text: string): string => {
   let sum = 0
   for (const c of text) sum = (sum * 31 + (c.codePointAt(0) ?? 0)) >>> 0
-  return hues[sum % hues.length] ?? '#1f7a5c'
+  return hues[sum % hues.length] ?? '#b8122c'
 }
 
 export function Face(props: { name: string; color?: string }) {

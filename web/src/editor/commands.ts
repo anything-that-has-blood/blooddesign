@@ -263,7 +263,7 @@ const addLive = (s: Studio, code: string, parent: string, before = '') =>
 
 const START = `<style>
   body { display: grid; place-content: center; height: 100vh; gap: 12px; text-align: center }
-  button { padding: 10px 20px; border: 0; border-radius: 8px; background: #17694d; color: #fff; font: inherit }
+  button { padding: 10px 20px; border: 0; border-radius: 8px; background: #b8122c; color: #fff; font: inherit }
 </style>
 <p>Pressed <b id="count">0</b> times</p>
 <button>Press</button>

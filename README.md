@@ -1,4 +1,4 @@
-# <img src="web/public/icon.svg" height="32" alt=""> blooddesign
+# <img src="web/public/icon.svg" height="28" alt=""> blooddesign
 
 [![Checks](https://github.com/anything-that-has-blood/blooddesign/actions/workflows/check.yml/badge.svg?branch=main)](https://github.com/anything-that-has-blood/blooddesign/actions/workflows/check.yml)
 [![Blood 0.0.23](https://img.shields.io/badge/Blood-0.0.23-b81937)](https://github.com/anomalyco/blood)

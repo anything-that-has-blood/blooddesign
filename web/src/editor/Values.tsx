@@ -8,7 +8,7 @@ import { Part, Text } from './fields'
 import type { Studio } from './studio'
 
 const kinds: { id: Token['kind']; text: string; first: string }[] = [
-  { id: 'color', text: 'Colours', first: '#14664b' },
+  { id: 'color', text: 'Colours', first: '#b8122c' },
   { id: 'size', text: 'Sizes', first: '16px' },
   { id: 'number', text: 'Numbers', first: '1' },
   { id: 'font', text: 'Fonts', first: 'Inter' },

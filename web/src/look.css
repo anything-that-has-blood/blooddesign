@@ -1,26 +1,26 @@
 /* The yard: a cutting mat for the accent, graphite for everything that should stay out of the way. */
 :root {
   color-scheme: light;
-  --ground: #f1f2f1;
+  --ground: #f3f2f1;
   --panel: #ffffff;
   --raised: #ffffff;
-  --field: #f0f2f1;
-  --field-over: #e6e9e7;
-  --line: #dfe3e1;
-  --line-strong: #c4cbc7;
-  --ink: #161a18;
-  --ink-2: #515b56;
-  --ink-3: #5e6863;
-  --edge: #7f8984;
-  --mat: #14664b;
+  --field: #f3f2f1;
+  --field-over: #e9e8e7;
+  --line: #e3e2e1;
+  --line-strong: #cac9c8;
+  --ink: #1a1918;
+  --ink-2: #5a5958;
+  --ink-3: #676665;
+  --edge: #888786;
+  --mat: #b8122c;
   --mat-ink: #ffffff;
-  --mat-soft: #dff0e8;
-  --mat-text: #0f5a41;
-  --stage: #e4e7e5;
-  --dot: #cdd3d0;
-  --red: #b3372b;
-  --red-soft: #fae7e4;
-  --shade: 0 1px 2px rgb(15 25 20 / 6%), 0 8px 28px rgb(15 25 20 / 14%);
+  --mat-soft: #fde7ea;
+  --mat-text: #9c0f25;
+  --stage: #e7e6e5;
+  --dot: #d3d2d1;
+  --danger: #934600;
+  --danger-soft: #fbeddc;
+  --shade: 0 1px 2px rgb(24 18 16 / 6%), 0 8px 28px rgb(24 18 16 / 14%);
   --r: 7px;
   --mono: "Geist Mono Variable", ui-monospace, monospace;
   font-family: "Geist Variable", system-ui, sans-serif;
@@ -33,25 +33,25 @@
 
 :root[data-look="dark"] {
   color-scheme: dark;
-  --ground: #141716;
-  --panel: #1c201e;
-  --raised: #242927;
-  --field: #272d2a;
-  --field-over: #303734;
-  --line: #2c3330;
-  --line-strong: #465049;
-  --ink: #edf1ef;
-  --ink-2: #aeb8b3;
-  --ink-3: #9ba6a1;
-  --edge: #77827d;
-  --mat: #37a67e;
-  --mat-ink: #06130d;
-  --mat-soft: #183a2d;
-  --mat-text: #79d3b1;
-  --stage: #101312;
-  --dot: #262c29;
-  --red: #f08a7d;
-  --red-soft: #3c211d;
+  --ground: #171615;
+  --panel: #201f1e;
+  --raised: #292827;
+  --field: #2d2c2b;
+  --field-over: #363534;
+  --line: #323130;
+  --line-strong: #4e4d4c;
+  --ink: #f1f0ef;
+  --ink-2: #b7b6b5;
+  --ink-3: #a4a3a2;
+  --edge: #807f7e;
+  --mat: #ff4a5e;
+  --mat-ink: #140306;
+  --mat-soft: #43161d;
+  --mat-text: #ff98a4;
+  --stage: #131211;
+  --dot: #2c2b2a;
+  --danger: #ffb066;
+  --danger-soft: #3d2814;
   --shade: 0 1px 2px rgb(0 0 0 / 40%), 0 10px 32px rgb(0 0 0 / 50%);
 }
 
@@ -144,7 +144,7 @@ textarea {
 }
 
 .btn.danger {
-  color: var(--red);
+  color: var(--danger);
 }
 
 .btn.small {
@@ -209,8 +209,8 @@ textarea::placeholder {
 .trouble {
   padding: 8px 10px;
   border-radius: var(--r);
-  background: var(--red-soft);
-  color: var(--red);
+  background: var(--danger-soft);
+  color: var(--danger);
 }
 
 .row {
@@ -270,7 +270,7 @@ textarea::placeholder {
 }
 
 .menu button.danger {
-  color: var(--red);
+  color: var(--danger);
 }
 
 .menu kbd {
@@ -303,7 +303,7 @@ dialog.sheet.wide {
 }
 
 dialog.sheet::backdrop {
-  background: rgb(10 14 12 / 45%);
+  background: rgb(14 11 10 / 45%);
 }
 
 dialog.sheet > .shut {

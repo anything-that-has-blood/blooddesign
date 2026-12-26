@@ -69,7 +69,7 @@ export function Shared(props: { link: string }) {
         <div class="bench bare">
           <header class="top">
             <div class="row">
-              <img src="/icon.svg" alt="" width="20" height="20" />
+              <img src="/icon.svg" alt="" width="28" height="28" />
               <strong>{s.opened.card.name}</strong>
             </div>
             <span />

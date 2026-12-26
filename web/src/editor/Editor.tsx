@@ -524,7 +524,7 @@ export function Bench(props: { s: Studio; join?: string }) {
             href={s.stays ? `/w/${s.opened.card.workspace}` : '/'}
             aria-label={s.stays ? 'All designs' : 'Start page'}
           >
-            <img src="/icon.svg" alt="" width="20" height="20" />
+            <img src="/icon.svg" alt="" width="28" height="28" />
           </a>
           <input
             class="file-name"

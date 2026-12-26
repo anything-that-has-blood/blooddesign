@@ -91,7 +91,7 @@ export function Desk(props: { workspace: string; tab: string }) {
     <div class="desk">
       <nav class="side" aria-label="Workspace">
         <button type="button" class="btn plain who" onClick={switchTo}>
-          <img src="/icon.svg" alt="" width="22" height="22" />
+          <img src="/icon.svg" alt="" width="28" height="28" />
           <span>{here()?.name}</span>
         </button>
         <For each={tabs}>
