@@ -1,11 +1,13 @@
 import { Portal } from '@solidjs/web'
 import { type IconNode, X } from 'lucide'
 import type { Element as Piece } from 'solid-js'
-import { createSignal, For, onSettled, Show } from 'solid-js'
+import { createSignal, For, onSettled, Show, untrack } from 'solid-js'
 
 export function Icon(props: { of: IconNode; size?: number }) {
+  // Read here: a condition in `of` makes a memo, and Solid does not allow that in a ref.
+  const parts = untrack(() => props.of)
   const draw = (svg: SVGSVGElement) => {
-    for (const [tag, attrs] of props.of) {
+    for (const [tag, attrs] of parts) {
       const el = document.createElementNS('http://www.w3.org/2000/svg', tag)
       for (const [k, v] of Object.entries(attrs)) if (v !== undefined) el.setAttribute(k, String(v))
       svg.append(el)
