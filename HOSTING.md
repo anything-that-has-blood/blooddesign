@@ -18,7 +18,7 @@ one of these to stay on a version.
 | Variable | What |
 |---|---|
 | `ORIGIN` | Where visitors reach it, without a slash at the end. All links are built from it |
-| `SIGNUP_ALLOW` | Who may make an account without an invitation: `*` for everyone, or addresses and `@domains` with commas between them. Empty: only people who were invited |
+| `SIGNUP_ALLOW` | Who may make an account without an invitation: `*` for everyone, or addresses and `@domains` with commas between them. Empty: only people who were invited. Without `*`, the page says that it is invite only |
 | `HOUSE_MODEL` | A model for everyone: `kind\|name\|address\|key\|model\|vision`. Without it, each workspace adds its own |
 | `LOCAL_MODELS=1` | Lets workspaces use models on private addresses, such as Ollama |
 | `CHAT_WORKERS` | How many agents work at once. 2 when it is not set |
@@ -60,7 +60,7 @@ The container begins as root only to give the volume to the user `app`. Then it 
 
 ## Sell plans
 
-This is optional and off until all four variables are set.
+This is optional and off until all four variables are set. Without `STRIPE_KEY` the page shows no plans.
 
 1. In Stripe, make two products with a monthly price, Pro and Team. Their ids are `STRIPE_PRICE_PRO` and `STRIPE_PRICE_TEAM`.
 2. Turn on the customer portal, and let people switch between the two prices and cancel there.

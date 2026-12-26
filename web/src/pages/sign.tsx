@@ -27,6 +27,8 @@ export function Sign(props: { way: Way; secret?: string }) {
   const [sent, setSent] = createSignal(false)
   const [offer, setOffer] = createSignal<{ name: string; email: string; role: string }>()
   const [known, setKnown] = createSignal(false)
+  const [listed, setListed] = createSignal(false)
+  const closed = () => props.way === 'signup' && me()?.open === false && !listed()
   const way = () => (props.way === 'join' ? (known() ? 'login' : 'signup') : props.way)
 
   onSettled(() => {
@@ -80,11 +82,15 @@ export function Sign(props: { way: Way; secret?: string }) {
         <img src="/icon.svg" alt="" width="28" height="28" /> {NAME}
       </a>
       <form class="stack" onSubmit={send}>
-        <h1>{offer() ? `Join ${offer()?.name}` : titles[props.way]}</h1>
-        <Show when={props.way === 'signup' && me()?.open === false}>
-          <p class="hint">
-            New accounts are not open to everyone here. Your address must be on the list, or you need an invitation.
+        <h1>{offer() ? `Join ${offer()?.name}` : closed() ? 'Invite only' : titles[props.way]}</h1>
+        <Show when={closed()}>
+          <p>
+            New accounts are by invitation only for now. Ask somebody with an account to invite you, and open the link
+            that you get.
           </p>
+          <a class="btn main large" href="/try">
+            Try it without an account
+          </a>
         </Show>
         <Show when={trouble()}>
           <p class="trouble" role="alert">
@@ -101,7 +107,7 @@ export function Sign(props: { way: Way; secret?: string }) {
         <Show
           when={props.way === 'join' && me()?.user}
           fallback={
-            <Show when={!sent()}>
+            <Show when={!sent() && !closed()}>
               <Show when={way() !== 'reset'}>
                 <label class="label">
                   Email
@@ -153,6 +159,12 @@ export function Sign(props: { way: Way; secret?: string }) {
           </Show>
           <Show when={props.way === 'signup' || props.way === 'forgot'}>
             <a href={`/login${location.search}`}>Log in</a>
+          </Show>
+          <Show when={closed()}>
+            {' · '}
+            <button class="btn plain small" type="button" onClick={() => setListed(true)}>
+              My address is on the list
+            </button>
           </Show>
           <Show when={props.way === 'join' && !me()?.user}>
             <button class="btn plain small" type="button" onClick={() => setKnown(!known())}>

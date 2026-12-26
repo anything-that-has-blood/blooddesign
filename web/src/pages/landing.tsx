@@ -67,7 +67,9 @@ export function Landing() {
           <img src="/icon.svg" alt="" width="28" height="28" /> {NAME}
         </a>
         <nav>
-          <a href="#plans">Plans</a>
+          <Show when={me()?.sells}>
+            <a href="#plans">Plans</a>
+          </Show>
           <a class="btn" href="/login">
             Log in
           </a>
@@ -87,6 +89,9 @@ export function Landing() {
               {me()?.open ? 'Sign up' : 'Log in'}
             </a>
           </div>
+          <Show when={me()?.open === false}>
+            <p class="hint">New accounts are by invitation only for now.</p>
+          </Show>
           <a href="#agents">Connect your coding agent</a>
         </div>
         <Demo />
@@ -114,25 +119,24 @@ export function Landing() {
           </button>
         </div>
       </section>
-      <section class="prices" id="plans">
-        <h2>Plans</h2>
-        <ul>
-          <For each={plans}>
-            {(p) => (
-              <li>
-                <h3>{p.name}</h3>
-                <p>{p.about}</p>
-                <ul>
-                  <For each={p.facts}>{(f) => <li>{f}</li>}</For>
-                </ul>
-              </li>
-            )}
-          </For>
-        </ul>
-        <Show when={me() && !me()?.sells}>
-          <p class="hint">Paid plans are not on sale here yet.</p>
-        </Show>
-      </section>
+      <Show when={me()?.sells}>
+        <section class="prices" id="plans">
+          <h2>Plans</h2>
+          <ul>
+            <For each={plans}>
+              {(p) => (
+                <li>
+                  <h3>{p.name}</h3>
+                  <p>{p.about}</p>
+                  <ul>
+                    <For each={p.facts}>{(f) => <li>{f}</li>}</For>
+                  </ul>
+                </li>
+              )}
+            </For>
+          </ul>
+        </section>
+      </Show>
     </div>
   )
 }

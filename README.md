@@ -6,6 +6,8 @@
 
 A design tool where you and any AI model work on the same canvas. Ask for a page, then move a layer, change a colour or edit the layout by hand. What an agent draws has the same layers that you draw.
 
+**[designyard.app](https://designyard.app)** is the official site. [Try the editor there](https://designyard.app/try) without an account. New accounts are by invitation only for now, or [run your own](#run-it).
+
 ![The editor with two phone screens of a ferry app](docs/editor.png)
 
 - **Any model**: Anthropic, OpenAI, Gemini, Mistral, OpenRouter, or a model on your own computer.

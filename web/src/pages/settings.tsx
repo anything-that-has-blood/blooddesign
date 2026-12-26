@@ -480,7 +480,10 @@ export function Money(props: { home: Home }) {
   ]
   return (
     <>
-      <Head title="Plan and usage" about={`This workspace has the ${props.home.plan.name} plan.`} />
+      <Head
+        title={me()?.sells ? 'Plan and usage' : 'Usage'}
+        about={me()?.sells ? `This workspace has the ${props.home.plan.name} plan.` : 'What this workspace uses.'}
+      />
       <ul class="meters">
         <For each={meters()}>
           {(m) => (
@@ -500,30 +503,32 @@ export function Money(props: { home: Home }) {
           </span>
         </li>
       </ul>
-      <ul class="plans">
-        <For each={props.home.plans}>
-          {(p) => (
-            <li class={p.id === props.home.plan.id ? 'on' : ''}>
-              <h2>{p.name}</h2>
-              <ul>
-                <For each={facts(p)}>{(f) => <li>{f}</li>}</For>
-              </ul>
-              <Show
-                when={p.id === props.home.plan.id}
-                fallback={
-                  <Show when={p.id !== 'free' && me()?.sells && props.home.role === 'owner'}>
-                    <button type="button" class="btn main" disabled={busy()} onClick={() => visit('buy', p.id)}>
-                      Choose {p.name}
-                    </button>
-                  </Show>
-                }
-              >
-                <span class="hint">Your plan</span>
-              </Show>
-            </li>
-          )}
-        </For>
-      </ul>
+      <Show when={me()?.sells}>
+        <ul class="plans">
+          <For each={props.home.plans}>
+            {(p) => (
+              <li class={p.id === props.home.plan.id ? 'on' : ''}>
+                <h2>{p.name}</h2>
+                <ul>
+                  <For each={facts(p)}>{(f) => <li>{f}</li>}</For>
+                </ul>
+                <Show
+                  when={p.id === props.home.plan.id}
+                  fallback={
+                    <Show when={p.id !== 'free' && props.home.role === 'owner'}>
+                      <button type="button" class="btn main" disabled={busy()} onClick={() => visit('buy', p.id)}>
+                        Choose {p.name}
+                      </button>
+                    </Show>
+                  }
+                >
+                  <span class="hint">Your plan</span>
+                </Show>
+              </li>
+            )}
+          </For>
+        </ul>
+      </Show>
       <Show when={props.home.paid && props.home.role === 'owner'}>
         <button type="button" class="btn" disabled={busy()} onClick={() => visit('portal', '')}>
           Bills, card and ending the plan
@@ -531,9 +536,6 @@ export function Money(props: { home: Home }) {
       </Show>
       <Show when={props.home.usage.asset_bytes > 0}>
         <Pictures home={props.home} />
-      </Show>
-      <Show when={!me()?.sells}>
-        <p class="hint">Payments are not set up on this server, so plans cannot be changed here.</p>
       </Show>
     </>
   )

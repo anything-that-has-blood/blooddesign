@@ -72,6 +72,22 @@ try {
     await until(ground, (now) => now === before, 'the ground after undo')
   })
 
+  await step('no plans without payments, and an invitation where accounts are closed', async () => {
+    await page.goto(home)
+    await page.locator('.hero').waitFor()
+    assert.equal(await page.locator('#plans, [href="#plans"]').count(), 0)
+    await page.route('**/api/me', async (route) => {
+      const response = await route.fetch()
+      await route.fulfill({ response, json: { ...(await response.json()), open: false } })
+    })
+    await page.goto(`${home}/signup`)
+    await page.getByRole('heading', { name: 'Invite only' }).waitFor()
+    assert.equal(await page.locator('[name=email]').count(), 0)
+    await page.click('text=My address is on the list')
+    await page.locator('[name=email]').waitFor()
+    await page.unroute('**/api/me')
+  })
+
   await step('an account and a design', async () => {
     await page.goto(`${home}/signup`)
     await page.fill('[name=email]', `page-${Date.now()}@yard.test`)

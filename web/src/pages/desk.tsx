@@ -100,7 +100,7 @@ export function Desk(props: { workspace: string; tab: string }) {
               href={`/w/${props.workspace}${t.id === 'files' ? '' : `/${t.id}`}`}
               class={tab()?.id === t.id ? 'on' : ''}
             >
-              <Icon of={t.icon} /> {t.text}
+              <Icon of={t.icon} /> {t.id === 'plan' && !me()?.sells ? 'Usage' : t.text}
             </a>
           )}
         </For>
