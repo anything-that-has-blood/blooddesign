@@ -1,5 +1,6 @@
 import { DEMO } from './brand'
 import type { Token } from './editor/engine'
+import { trackRequest } from './insights'
 import { at } from './route'
 
 export type Role = 'viewer' | 'editor' | 'admin' | 'owner'
@@ -16,6 +17,7 @@ export type Me = {
   open: boolean
   papers: ('privacy' | 'imprint')[]
   contact: string
+  umami?: string
   guests: boolean
 }
 export type Plan = {
@@ -167,6 +169,7 @@ export async function ask<T>(method: string, path: string, body?: unknown): Prom
   if (!res) throw new Refused(0, words[0] ?? '')
   const text = await res.text()
   if (!res.ok) throw new Refused(res.status, said(res.status, text))
+  trackRequest(method, path)
   return JSON.parse(text || 'null')
 }
 

@@ -347,6 +347,39 @@ dialog.sheet h2 {
   box-shadow: var(--shade);
 }
 
+.ask-insights {
+  position: fixed;
+  z-index: 50;
+  right: 16px;
+  bottom: 16px;
+  display: grid;
+  gap: 12px;
+  width: min(400px, calc(100vw - 32px));
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--raised);
+  box-shadow: var(--shade);
+}
+
+.ask-insights p {
+  margin: 0;
+}
+
+.ask-insights .btn {
+  flex: 1;
+}
+
+button.link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
 .face {
   flex: none;
   display: grid;

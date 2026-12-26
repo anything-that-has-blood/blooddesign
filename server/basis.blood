@@ -35,6 +35,8 @@ pub struct Site {
     pub brand: str = ""
     /// An address where people reach whoever runs the service. Empty: the page shows none.
     pub contact: str = ""
+    /// The id of the website in Umami that counts the visits of people who agree. Empty: nothing is counted.
+    pub umami: str = ""
 }
 
 /// Whether people show with a mail, Google or GitHub who they are. Then nobody gets a password.

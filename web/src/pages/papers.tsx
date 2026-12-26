@@ -1,4 +1,5 @@
 import { For, Show } from 'solid-js'
+import { askAgain, offered } from '../insights'
 import { me } from '../me'
 
 const names = { privacy: 'Privacy', imprint: 'Impressum' }
@@ -14,5 +15,10 @@ export const Papers = () => (
       )}
     </For>
     <Show when={me()?.contact}>{(address) => <a href={`mailto:${address()}`}>Contact</a>}</Show>
+    <Show when={offered()}>
+      <button type="button" class="link" onClick={askAgain}>
+        Analytics
+      </button>
+    </Show>
   </>
 )

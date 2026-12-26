@@ -6,6 +6,7 @@ import { why } from './api'
 import { DEMO } from './brand'
 import './look.css'
 import { me, refresh } from './me'
+import { AskInsights } from './pages/ask-insights'
 import { Consent } from './pages/consent'
 import { Desk } from './pages/desk'
 import { Landing } from './pages/landing'
@@ -99,6 +100,7 @@ function App() {
           </Switch>
         </Loading>
       </Show>
+      <AskInsights />
       <Menus />
       <Toasts />
     </>

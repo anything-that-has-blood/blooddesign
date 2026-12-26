@@ -90,6 +90,46 @@ try {
     await page.unroute('**/api/me')
   })
 
+  await step('analytics only after a yes, without ids and names', async () => {
+    const other = watch(await (await browser.newContext()).newPage())
+    const sent = []
+    await other.route('**/api/me', async (route) => {
+      const response = await route.fetch()
+      await route.fulfill({ response, json: { ...(await response.json()), umami: 'a-website' } })
+    })
+    // A stand-in for the script of Umami, which gives all that it sends to beforeSend.
+    await other.exposeFunction('sent', (payload) => sent.push(payload))
+    await other.route('**/u/script.js', (route) => {
+      sent.push('script')
+      return route.fulfill({
+        contentType: 'text/javascript',
+        body: `const send = (name) => { const payload = umamiConfig.beforeSend('event', { url: location.href, referrer: location.href, title: 'A secret name', name }); if (payload) sent(payload) }
+          window.umami = { track: send, identify: () => {} }; send('')`,
+      })
+    })
+    await other.goto(`${home}/s/a-secret?page=1`)
+    await other.click('.ask-insights >> text=No')
+    await other.reload()
+    await other.locator('.wait, .sign, main').first().waitFor()
+    assert.equal(await other.locator('.ask-insights').count(), 0)
+    assert.deepEqual(sent, [])
+    await other.goto(home)
+    await other.click('footer >> text=Analytics')
+    await other.click('.ask-insights >> text=Yes')
+    await until(() => sent.length, (n) => n === 2, 'the script and the first view')
+    await other.goto(`${home}/s/a-secret?page=1`)
+    await until(() => sent.length, (n) => n === 4, 'a view with a secret')
+    assert.equal(sent[3].url, '/s')
+    assert.ok(!JSON.stringify(sent).includes('secret'))
+    await other.goto(home)
+    await until(() => sent.length, (n) => n === 6, 'the start again')
+    await other.click('footer >> text=Analytics')
+    await other.click('.ask-insights >> text=No')
+    await other.evaluate(() => window.umami.track('after the no'))
+    assert.equal(sent.length, 6)
+    await other.context().close()
+  })
+
   await step('the whole app in light and dark', async () => {
     const now = () => page.evaluate(() => document.documentElement.dataset.look)
     await page.goto(home)

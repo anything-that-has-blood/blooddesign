@@ -1,7 +1,21 @@
 import type { IconNode } from 'lucide'
-import { Bot, Cable, CreditCard, Ellipsis, LayoutGrid, LogOut, Palette, Plus, Search, Trash2, Users } from 'lucide'
+import {
+  Bot,
+  Cable,
+  ChartNoAxesColumn,
+  CreditCard,
+  Ellipsis,
+  LayoutGrid,
+  LogOut,
+  Palette,
+  Plus,
+  Search,
+  Trash2,
+  Users,
+} from 'lucide'
 import { createEffect, createMemo, createSignal, For, Match, Show, Switch } from 'solid-js'
 import { ago, type Card, get, type Home, patch, post, remove, type Skill, type Workspace } from '../api'
+import { askAgain, offered } from '../insights'
 import { me, refresh } from '../me'
 import { go } from '../route'
 import { Face, Icon, look, looks, menuUnder, openMenu, Sheet, tell, tellWhy } from '../ui'
@@ -35,6 +49,7 @@ export function Desk(props: { workspace: string; tab: string }) {
   const account = (e: { currentTarget: Element }) =>
     menuUnder(e, [
       ...looks(),
+      ...(offered() ? [{ text: 'Analytics', icon: ChartNoAxesColumn, line: true, do: askAgain }] : []),
       {
         text: 'Log out',
         icon: LogOut,

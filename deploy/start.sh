@@ -6,6 +6,7 @@
 #                           commas between them, such as ada@example.com,@example.org. Empty: only who was invited
 #   NAME, BRAND             another name for the app, and a folder with another icon.svg, cover.jpg and brand.css
 #   CONTACT                 a mail address where people reach you
+#   UMAMI_SITE              the id of a website in Umami, which counts how people use the app: see HOSTING.md
 #   SECRET                  seals kept keys. Made and kept in the data folder when it is not set
 #   WORKER_KEY              what the worker shows to the server. Made at each start when it is not set
 #   HOUSE_MODEL             a model for everyone: kind|name|address|key|model|vision

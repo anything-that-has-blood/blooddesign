@@ -1,5 +1,6 @@
 import { keepPicture } from '../api'
 import { accent } from '../brand'
+import { track } from '../insights'
 import { copyText, tell, tellWhy } from '../ui'
 import { around, type Box, bottom, right } from './canvas'
 import { type DesignNode, type Op, px, round, type Style } from './engine'
@@ -99,6 +100,7 @@ export const pin = (s: Studio, axis: 'x' | 'y', to: Hold) => {
 
 export const add = (s: Studio, node: Omit<DesignNode, 'id'>, before = ''): string => {
   const id = s.fresh()
+  track('draw', { kind: node.kind })
   s.change([{ op: 'add', node: { ...node, id }, before }], `new ${id}`)
   return id
 }
@@ -118,6 +120,7 @@ const next = (s: Studio, id: string): string => {
 }
 
 export const duplicate = (s: Studio) => {
+  track('duplicate')
   const made: string[] = []
   for (const id of inOrder(s, roots(s))) {
     const el = s.canvas.el(id)
@@ -228,6 +231,7 @@ const looseOps = (id: string): Op[] =>
 
 export const paste = (s: Studio, text: string) => {
   if (!s.may || text.trim() === '') return
+  track('paste')
   if (text.startsWith(HEAD)) {
     const nodes: DesignNode[] = JSON.parse(text.slice(HEAD.length))
     const [first] = nodes
@@ -277,6 +281,7 @@ const start = () => `<style>
 
 /** A small mock that works, to begin with. */
 export const startLive = (s: Studio) => {
+  track('live frame')
   const { parent, before } = landing(s)
   settle(s, [addLive(s, start(), parent, before)], parent)
 }
@@ -330,6 +335,7 @@ export const draw = (s: Studio, html: string, parent = pageOf(s), before = '') =
 }
 
 export const place = (s: Studio, component: string) => {
+  track('place component')
   const parent = landing(s).parent
   const inside = parent === component || s.canvas.chain(parent).includes(component)
   const to = inside ? pageOf(s) : parent
@@ -358,6 +364,7 @@ const inside = (file: File): Promise<string> =>
 
 export const addPictures = async (s: Studio, files: File[]) => {
   if (!s.may) return
+  track('add pictures', { files: files.length })
   for (const file of files) {
     if (file.type === 'image/svg+xml') {
       draw(s, await file.text())
@@ -422,6 +429,7 @@ export const group = (s: Studio, laid = false) => {
   const ids = inOrder(s, roots(s))
   const [first] = ids
   if (!first || !s.may) return
+  track('group')
   const parent = s.canvas.parent(first) || pageOf(s)
   const boxes = s.canvas.boxesOf(ids)
   const box = around(boxes)
@@ -496,6 +504,7 @@ export const layOut = (s: Studio) => {
   const [id] = roots(s)
   const el = id ? s.canvas.el(id) : null
   if (!id || !el) return
+  track('lay out')
   if (roots(s).length > 1 || el.dataset.kind !== 'frame') {
     group(s, true)
     return
@@ -577,6 +586,7 @@ export const nudge = (s: Studio, dx: number, dy: number) => {
 export type Edge = 'left' | 'middle' | 'right' | 'top' | 'center' | 'bottom'
 /** Aligns one node in its frame, or several with each other. */
 export const align = (s: Studio, edge: Edge) => {
+  track('align', { edge })
   const ids = roots(s).filter((id) => isLooseId(s, id))
   const boxes = s.canvas.boxesOf(ids)
   const [only] = ids
@@ -627,6 +637,7 @@ export const makeComponent = (s: Studio) => {
   const [id] = roots(s)
   const el = id ? s.canvas.el(id) : null
   if (!id || !el) return
+  track('make component')
   if (roots(s).length > 1 || el.dataset.kind !== 'frame') group(s, true)
   s.set('component', 'true')
   tell('It is a component now. Take copies of it from the Library.')
@@ -637,6 +648,7 @@ export const addVariant = (s: Studio) => {
   const [id] = roots(s)
   const node = id ? s.engine('seen', { id }) : null
   if (!id || !node) return
+  track('add variant')
   const family = node.node.family || node.title
   const count = s.about.now.components.filter((c) => c.family === family && c.origin === '').length || 1
   if (!node.node.family) s.change([setOp(id, 'family', family), setOp(id, 'variant', 'variant=1')])
@@ -652,6 +664,7 @@ export const addVariant = (s: Studio) => {
 }
 
 export const detach = (s: Studio) => {
+  track('detach component')
   const ids = roots(s).flatMap((id) => (s.may ? s.engine('detach', { id }) : []))
   if (ids.length === 0) return
   s.changed()
@@ -669,6 +682,7 @@ export const flip = (s: Studio, key: 'hidden' | 'locked', ids = s.picked.now) =>
 export const copyCode = (s: Studio, kind: 'html' | 'react' | 'css') => {
   const [id] = roots(s)
   if (!id) return
+  track('copy code', { kind })
   if (kind === 'react') {
     const { name, jsx, css: sheet } = s.engine('react', { id })
     copyText(`// ${name}.tsx\n${jsx}\n/* ${name}.css */\n${sheet}`, 'The component is on the clipboard.')

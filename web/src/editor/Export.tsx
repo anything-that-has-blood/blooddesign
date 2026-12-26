@@ -1,6 +1,7 @@
 import { Download } from 'lucide'
 import { createSignal, Show } from 'solid-js'
 import { post } from '../api'
+import { track } from '../insights'
 import { download, Icon, Sheet, tell, tellWhy } from '../ui'
 import { type Entry, zip } from '../zip'
 import type { Screen } from './engine'
@@ -85,6 +86,7 @@ export function ExportSheet(props: { s: Studio; close: () => void }) {
     const [only] = files
     if (only && files.length === 1) download(only.name, new Blob([only.bytes]))
     else download(`${fileName(s.card.now.name)}.zip`, zip(files))
+    track('export', { format: format(), frames: screens.length })
     tell('Saved.')
     props.close()
   }

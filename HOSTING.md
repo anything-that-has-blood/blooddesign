@@ -26,6 +26,7 @@ one of these to stay on a version.
 | `RESEND_KEY`, `MAIL_FROM` | Sends mail with [Resend](https://resend.com): links to log in, and invitations |
 | `GOOGLE_ID`, `GOOGLE_SECRET` | Lets people log in with Google. `ORIGIN` must start with `https://`, or be on `http://localhost` |
 | `GITHUB_ID`, `GITHUB_SECRET` | Lets people log in with GitHub, with the same rule for `ORIGIN` |
+| `UMAMI_SITE` | The id of a website in [Umami](https://umami.is), which then counts how people use the app, see below |
 | `SECRET` | Seals the kept model keys. Made and kept in the data folder when it is not set |
 
 An entry with an `@domain` in `SIGNUP_ALLOW` works only with a login without a password.
@@ -80,6 +81,18 @@ Put a proxy in front that sets `cf-connecting-ip` or `x-forwarded-for` itself. W
 ```sh
 docker run ... -e NAME=Paintbox -e BRAND=/app/brand -v ./brand:/app/brand:ro ghcr.io/anything-that-has-blood/blooddesign:latest
 ```
+
+## Analytics
+
+This is optional and off until `UMAMI_SITE` is set. The page then asks each visitor, and loads nothing of Umami before a yes. People
+change their answer under "Analytics": at the bottom of the start page and of the login, and in the menu of their account.
+
+1. Run your own Umami, and add a website there. Its id is `UMAMI_SITE`.
+2. Let your proxy send only `/u/script.js` and `/u/api/send` of `ORIGIN` to Umami, without the `/u`. The rest of Umami needs no way in.
+3. Say in your `privacy.html` what you count, for how long you keep it, and how people take their yes back.
+
+Umami gets the views that people open, without ids and secrets in the address, and the names of the tools that they use and of the requests
+that change something. Of people with an account it gets the id and the email address. It never gets the names or contents of designs.
 
 ## Data
 

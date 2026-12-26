@@ -607,7 +607,7 @@ test "a design keeps versions while people work" {
 }
 
 test "another name and logo take the place of ours" {
-    let site = Site { name: "Paint & Co", brand: "brand", ..TEST_SITE.clone() }
+    let site = Site { name: "Paint & Co", brand: "brand", umami: "a-website", ..TEST_SITE.clone() }
     provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Test, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(site), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, SqlSessions, App("page") } {
         let _ = sql.migrate(migrations())?
         for folder in ["page", "brand"] { std.sys.Fs.make_dir_all(folder)? }
@@ -620,6 +620,7 @@ test "another name and logo take the place of ours" {
         std.test.assert_eq("the logo", guest.get("/icon.svg"), "theirs")
         std.test.assert_eq("the colours", guest.get("/brand.css"), "ours")
         assert raw_of(guest.get("/api/me"), "contact") == "\"\"" && raw_of(guest.get("/api/me"), "papers") == "[]" && guest.get("/imprint") == html
+        assert raw_of(guest.get("/api/me"), "umami") == "\"a-website\""
         std.sys.Fs.write("brand/imprint.html", std.slice.to_vec(b"Paint Street 1"))?
         assert raw_of(guest.get("/api/me"), "papers") == "[\"imprint\"]" && guest.get("/imprint") == "Paint Street 1"
         std.sys.Fs.make_dir_all("page/fonts")?

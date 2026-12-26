@@ -1,3 +1,4 @@
+import { track } from '../insights'
 import { download, tell } from '../ui'
 import { zip } from '../zip'
 import type { GodotScene } from './engine'
@@ -49,5 +50,6 @@ export const godotFiles = async (s: Studio, id: string) => {
 export const saveGodot = async (s: Studio, id: string) => {
   const { name, files, notes } = await godotFiles(s, id)
   download(`${name}.zip`, zip(files))
+  track('copy code', { kind: 'godot' })
   tell(notes.length > 0 ? 'Saved. The notes in the file say what Godot shows in another way.' : 'Saved.')
 }
