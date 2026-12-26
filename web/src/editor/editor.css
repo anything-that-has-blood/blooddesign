@@ -21,7 +21,8 @@
 .top {
   grid-area: top;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  /* The right side always gets what it needs. The tools move aside instead of lying under it. */
+  grid-template-columns: minmax(0, 1fr) auto minmax(max-content, 1fr);
   align-items: center;
   gap: 12px;
   padding: 0 10px;
@@ -2224,20 +2225,52 @@
   color: #fff;
 }
 
-@media (width < 1080px) {
-  .bench {
-    grid-template-columns: 260px minmax(0, 1fr) 248px;
-  }
-
-  .top .state,
+@media (width < 1400px) {
   .zoom,
-  .faces,
+  .tools .gap,
   .tools .steps {
     display: none;
   }
 
   .float {
     display: flex;
+  }
+
+  .narrow {
+    display: inline-flex;
+  }
+
+  .narrow[aria-pressed="true"] {
+    background: var(--mat);
+    color: var(--mat-ink);
+  }
+
+  /* The tools get what the rest leaves. Those that do not fit wrap out of sight, and the menu has them. */
+  .top {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+
+  .top .file-name {
+    max-width: 150px;
+  }
+
+  .top .tools {
+    flex-wrap: wrap;
+    justify-content: center;
+    height: 32px;
+    overflow: clip;
+  }
+}
+
+@media (width < 1080px) {
+  .bench {
+    grid-template-columns: 260px minmax(0, 1fr) 248px;
+  }
+
+  .top .state,
+  .faces,
+  .tabs button:not(.push) svg {
+    display: none;
   }
 }
 
@@ -2293,22 +2326,12 @@
     background: var(--mat-soft);
   }
 
-  .narrow {
-    display: inline-flex;
-  }
-
   .top {
-    grid-template-columns: auto minmax(0, 1fr) auto;
     gap: 6px;
   }
 
   .top .tools {
-    overflow-x: auto;
-    scrollbar-width: none;
-  }
-
-  .tools button {
-    flex: none;
+    justify-content: flex-start;
   }
 }
 

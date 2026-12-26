@@ -309,6 +309,21 @@ export function Bench(props: { s: Studio; join?: string; restart?: () => void })
   const [thread, setThread] = createSignal('')
   const [name, setName] = createSignal(s.opened.card.name)
   let files: HTMLInputElement | undefined
+  let bar: HTMLDivElement | undefined
+  /** The names of the tools that the bar has no room for. They wrap out of sight, and are in the menu instead. */
+  const [tucked, setTucked] = createSignal<string[]>([])
+  onSettled(() => {
+    if (!bar) return undefined
+    const { children } = bar
+    const watcher = new ResizeObserver(() => {
+      const all = [...children].filter((el) => el instanceof HTMLButtonElement)
+      const line = all[0]?.offsetTop ?? 0
+      setTucked(all.filter((el) => el.offsetTop > line).map((el) => el.ariaLabel ?? ''))
+    })
+    watcher.observe(bar)
+    return () => watcher.disconnect()
+  })
+  const unseen = (name: string) => ({ visibility: tucked().includes(name) ? 'hidden' : 'visible' }) as const
 
   const leader = () => s.visitors.see().find((v) => v.visit === s.following.see())
   const screens = () => s.layers.now.filter((l) => l.depth === 0 && !l.hidden).reverse()
@@ -425,11 +440,17 @@ export function Bench(props: { s: Studio; join?: string; restart?: () => void })
     ])
   const more = (e: { currentTarget: Element }) => {
     const { currentTarget } = e
+    const more: Choice[] = [
+      ...tools.map((t) => ({ text: t.text, icon: t.icon, do: () => s.tool.set(t.id) })),
+      { text: 'Image', icon: Image, do: () => files?.click() },
+    ].filter((t) => tucked().includes(t.text))
     menuUnder(e, [
-      { text: 'Show everything', do: () => todo.showAll(s) },
+      ...more,
+      { text: 'Show everything', line: more.length > 0, do: () => todo.showAll(s) },
       { text: s.dark.now ? 'Show it in light' : 'Show it in dark', do: () => s.setDark(!s.dark.now) },
       ...(s.stays ? [{ text: 'Versions', do: () => setSheet('versions') }] : []),
       { text: 'Export', do: () => exports({ currentTarget }) },
+      ...(s.stays ? [{ text: 'Share', do: () => setSheet('share') }] : []),
       ...(s.stays ? [{ text: 'Build it', do: () => setSheet('build') }] : []),
       ...(props.restart ? [{ text: 'Start the demo again', do: props.restart }] : []),
     ])
@@ -569,7 +590,7 @@ export function Bench(props: { s: Studio; join?: string; restart?: () => void })
             <Show when={s.saving.see() === 'offline'}>{states.offline.text}</Show>
           </span>
         </div>
-        <div class="tools" role="toolbar" aria-label="Tools">
+        <div class="tools" role="toolbar" aria-label="Tools" ref={bar}>
           <For each={tools}>
             {(t) => (
               <Show when={t.id === 'note' ? s.stays : s.may || t.id === 'move' || t.id === 'hand'}>
@@ -578,6 +599,7 @@ export function Bench(props: { s: Studio; join?: string; restart?: () => void })
                   title={`${t.text} (${t.key})`}
                   aria-label={t.text}
                   aria-pressed={s.tool.see() === t.id ? 'true' : 'false'}
+                  style={unseen(t.text)}
                   onClick={() => s.tool.set(t.id)}
                 >
                   <Icon of={t.icon} />
@@ -587,7 +609,13 @@ export function Bench(props: { s: Studio; join?: string; restart?: () => void })
           </For>
           <Show when={s.may}>
             <Show when={s.stays}>
-              <button type="button" title="Image (Shift I)" aria-label="Image" onClick={() => files?.click()}>
+              <button
+                type="button"
+                title="Image (Shift I)"
+                aria-label="Image"
+                style={unseen('Image')}
+                onClick={() => files?.click()}
+              >
                 <Icon of={Image} />
               </button>
             </Show>
@@ -677,7 +705,13 @@ export function Bench(props: { s: Studio; join?: string; restart?: () => void })
           <button type="button" class="btn" onClick={exports}>
             Export
           </button>
-          <button type="button" class="btn plain icon keep narrow" aria-label="More" onClick={more}>
+          <button
+            type="button"
+            class="btn plain icon keep narrow"
+            aria-label="More"
+            aria-pressed={tools.some((t) => t.id === s.tool.see() && tucked().includes(t.text)) ? 'true' : 'false'}
+            onClick={more}
+          >
             <Icon of={Ellipsis} />
           </button>
           <Show

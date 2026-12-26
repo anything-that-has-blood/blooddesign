@@ -337,6 +337,48 @@ try {
     await phone.locator('.drawer >> text=Library').tap()
     await phone.locator('.skill').first().waitFor()
     assert.ok(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'the page scrolls sideways')
+
+    // Everything in the bar at the top is there as a whole, also with an account, which has the most of it.
+    const own = watch(await context.newPage())
+    await own.goto(page.url())
+    await own.locator('.tools >> [aria-label="Image"]').waitFor()
+    const cut = () =>
+      [...document.querySelectorAll('.top :is(button, a, input:not([type=file])), .tabs button')]
+        .filter((el) => el.checkVisibility({ visibilityProperty: true }))
+        .filter((el) => {
+          const { left, right, top, bottom, width, height } = el.getBoundingClientRect()
+          const seen = [[left + 2, top + height / 2], [right - 2, top + height / 2]].every(([x, y]) => el.contains(document.elementFromPoint(x, y)))
+          return !seen || left < 0 || right > innerWidth || top < 0 || bottom > innerHeight || width < 16
+        })
+        .map((el) => el.ariaLabel ?? el.textContent)
+    for (const width of [320, 390, 430, 759, 760, 820, 1079, 1080, 1280, 1399, 1400, 1440]) {
+      await own.setViewportSize({ width, height: 844 })
+      await own.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done)))))
+      assert.deepEqual(await own.evaluate(cut), [], `cut off at ${width}`)
+      // The menu has the tools that the bar has no room for, and only those.
+      const names = ['Move', 'Move the view', 'Frame', 'Box', 'Oval', 'Text', 'Comment', 'Image']
+      const shown = await own.locator('.tools > button:visible').evaluateAll((all) => all.map((el) => el.ariaLabel))
+      const rest = names.filter((name) => !shown.includes(name))
+      if (width === 390 || width === 820 || width === 1080 || width === 1440) await shoot(own, `top-${width}`)
+      if (width >= 1400) {
+        assert.deepEqual(rest, [])
+        continue
+      }
+      await own.click('[aria-label="More"]')
+      const offered = (await own.locator('.menu button').allInnerTexts()).map((text) => text.trim())
+      assert.deepEqual(offered.filter((text) => names.includes(text)), rest, `the menu at ${width}`)
+      if (width === 390) {
+        await shoot(own, 'phone-more')
+        assert.ok(offered.includes('Share'))
+        await own.click('.menu >> text=Oval')
+        assert.equal(await own.locator('.stage').getAttribute('data-tool'), 'oval')
+        assert.equal(await own.locator('[aria-label="More"]').getAttribute('aria-pressed'), 'true')
+        await own.keyboard.press('v')
+      } else await own.keyboard.press('Escape')
+    }
+    assert.equal(await phone.evaluate(cut).then((all) => all.length), 0, 'cut off without an account')
+    await shoot(phone, 'phone-try')
+    await own.close()
   })
 
   await step('two fingers on a phone, and undo in reach of a thumb', async () => {
