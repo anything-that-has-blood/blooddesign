@@ -5,6 +5,7 @@
 #   SIGNUP_ALLOW            who may make an account without an invitation: * for everyone, or addresses and @domains with
 #                           commas between them, such as ada@example.com,@example.org. Empty: only who was invited
 #   NAME, BRAND             another name for the app, and a folder with another icon.svg, cover.jpg and brand.css
+#   CONTACT                 a mail address where people reach you
 #   SECRET                  seals kept keys. Made and kept in the data folder when it is not set
 #   WORKER_KEY              what the worker shows to the server. Made at each start when it is not set
 #   HOUSE_MODEL             a model for everyone: kind|name|address|key|model|vision

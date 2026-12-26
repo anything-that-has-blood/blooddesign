@@ -60,6 +60,7 @@ Put a proxy in front that sets `cf-connecting-ip` or `x-forwarded-for` itself. W
 | Variable | What |
 |---|---|
 | `NAME` | What the app is called on the page, in mails and for agents. The command stays `blooddesign` |
+| `CONTACT` | A mail address where people reach you. The page then shows it at the bottom, and where somebody needs an invitation |
 | `BRAND` | A folder in the container with files that take the place of ours. Each is optional |
 
 | File in `BRAND` | What |

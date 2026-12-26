@@ -160,7 +160,7 @@ export function Landing() {
           </ul>
         </section>
       </Show>
-      <Show when={me()?.papers?.length}>
+      <Show when={me()?.papers?.length || me()?.contact}>
         <footer>
           <Papers />
         </footer>

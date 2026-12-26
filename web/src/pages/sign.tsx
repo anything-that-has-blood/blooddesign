@@ -224,6 +224,14 @@ export function Sign(props: { way: Way; secret?: string }) {
           <p>
             New accounts are by invitation only for now. Ask somebody with an account to invite you, and open the link
             that you get.
+            <Show when={me()?.contact}>
+              {(address) => (
+                <>
+                  {' '}
+                  You can also write to <a href={`mailto:${address()}`}>{address()}</a>.
+                </>
+              )}
+            </Show>
           </p>
         </Show>
         <Show when={trouble()}>

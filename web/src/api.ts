@@ -15,6 +15,7 @@ export type Me = {
   sells: boolean
   open: boolean
   papers: ('privacy' | 'imprint')[]
+  contact: string
   guests: boolean
 }
 export type Plan = {

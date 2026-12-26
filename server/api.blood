@@ -78,7 +78,7 @@ priv fn visitor_of(req: bl.Req) -> str {
 @derive(std.Json) priv struct UseBody { id: str, values: bool = true }
 @derive(std.Json) priv struct IdsBody { ids: Vec<str> }
 
-@derive(std.Json) priv struct MeAnswer { user: Option<User>, csrf: str, workspaces: Vec<Workspace>, mail: bool, google: str, github: str, sells: bool, papers: Vec<str>, open: bool, guests: bool }
+@derive(std.Json) priv struct MeAnswer { user: Option<User>, csrf: str, workspaces: Vec<Workspace>, mail: bool, google: str, github: str, sells: bool, papers: Vec<str>, contact: str, open: bool, guests: bool }
 @derive(std.Json) priv struct WorkspaceAnswer { id: str, role: str, plan: Plan, usage: Usage, people: Vec<Person>, invites: Vec<Invite>, plans: Vec<Plan>, paid: bool }
 @derive(std.Json) priv struct FileAnswer { card: Card, role: str, doc: str, seq: u64, run: Option<Job>, models: Vec<Model>, me: User }
 @derive(std.Json) priv struct GuestBody { doc: str }
@@ -200,7 +200,7 @@ priv fn ok() -> bl.Resp { json_text(200, "{}") }
 
 priv fn me(session: Option<bl.Session>) -> bl.Resp needs { sql.Db, Settings, std.sys.Fs } fails { bl.Fail } {
     let site = Settings.site()
-    let answer = MeAnswer { user: .None, csrf: "", workspaces: [], mail: site.mail, google: site.google.clone(), github: site.github.clone(), sells: site.stripe_key != "", papers: papers(), open: is_open(site.signup_allow), guests: site.guests > 0 }
+    let answer = MeAnswer { user: .None, csrf: "", workspaces: [], mail: site.mail, google: site.google.clone(), github: site.github.clone(), sells: site.stripe_key != "", papers: papers(), contact: site.contact.clone(), open: is_open(site.signup_allow), guests: site.guests > 0 }
     if session is .Some(s) {
         answer.user = .Some(user_of(s.data)?)
         answer.csrf = bl.csrf_token(s)

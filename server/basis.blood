@@ -33,6 +33,8 @@ pub struct Site {
     pub name: str = "blooddesign"
     /// A folder whose `icon.svg`, `cover.jpg` and `brand.css` take the place of ours, and whose `privacy.html` and `imprint.html` are at /privacy and /imprint. Empty: none.
     pub brand: str = ""
+    /// An address where people reach whoever runs the service. Empty: the page shows none.
+    pub contact: str = ""
 }
 
 /// Whether people show with a mail, Google or GitHub who they are. Then nobody gets a password.
