@@ -1,5 +1,6 @@
 import { createSignal, onSettled, Show } from 'solid-js'
 import { type Opened, why } from '../api'
+import { DEMO, SOURCE } from '../brand'
 import { Bench } from '../editor/Editor'
 import { Studio } from '../editor/studio'
 import { me } from '../me'
@@ -71,7 +72,7 @@ export function Try() {
   })
   return (
     <Show when={studio()} keyed fallback={<div class="wait">{trouble() || 'Opening the editor'}</div>}>
-      {(s) => <Bench s={s} join={me()?.open ? '/signup' : '/login'} restart={restart} />}
+      {(s) => <Bench s={s} join={DEMO ? SOURCE : me()?.open ? '/signup' : '/login'} restart={restart} />}
     </Show>
   )
 }

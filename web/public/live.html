@@ -3,7 +3,8 @@
 <style></style>
 <script>
   // Runs the code of one live frame. The server gives this page an origin of its own and no network: see LIVE_POLICY.
-  {
+  // Without such an origin it runs nothing: any site could hand it code that then reaches what is kept here.
+  if (self.origin === 'null') {
     let shown
     const show = ({ code, theme }) => {
       const from = code.indexOf('<style>') + 7

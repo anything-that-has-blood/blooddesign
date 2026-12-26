@@ -37,9 +37,9 @@ import {
 } from 'lucide'
 import { createEffect, createMemo, createSignal, For, Match, onSettled, Show, Switch } from 'solid-js'
 import { patch, post, type System, why } from '../api'
-import { NAME } from '../brand'
+import { DEMO, NAME } from '../brand'
 import { me } from '../me'
-import { go } from '../route'
+import { at, go } from '../route'
 import { type Choice, colorOf, download, Face, Icon, menuUnder, openMenu, tell, tellWhy } from '../ui'
 import { BuildSheet } from './Build'
 import { Chat } from './Chat'
@@ -568,10 +568,10 @@ export function Bench(props: { s: Studio; join?: string; restart?: () => void })
         <div class="row">
           <a
             class="btn plain icon"
-            href={s.stays ? `/w/${s.opened.card.workspace}` : '/'}
+            href={s.stays ? `/w/${s.opened.card.workspace}` : at('/')}
             aria-label={s.stays ? 'All designs' : 'Start page'}
           >
-            <img src="/icon.svg" alt="" width="28" height="28" />
+            <img src={at('/icon.svg')} alt="" width="28" height="28" />
           </a>
           <input
             class="file-name"
@@ -718,7 +718,7 @@ export function Bench(props: { s: Studio; join?: string; restart?: () => void })
             when={s.stays}
             fallback={
               <a class="btn main" href={props.join}>
-                {me()?.open ? 'Sign up to keep it' : 'Log in'}
+                {DEMO ? 'Run your own' : me()?.open ? 'Sign up to keep it' : 'Log in'}
               </a>
             }
           >

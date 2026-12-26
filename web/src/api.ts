@@ -1,4 +1,6 @@
+import { DEMO } from './brand'
 import type { Token } from './editor/engine'
+import { at } from './route'
 
 export type Role = 'viewer' | 'editor' | 'admin' | 'owner'
 export type User = { id: string; email: string; name: string }
@@ -150,7 +152,9 @@ const said = (status: number, text: string): string => {
 
 /** Asks the server. What comes back is what the server's own types say. */
 export async function ask<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const res = await fetch(`/api${path}`, {
+  // The demo has the answers that it needs as files.
+  if (DEMO && method !== 'GET') throw new Refused(501, words[501] ?? '')
+  const res = await fetch(at(`/api${path}${DEMO ? '.json' : ''}`), {
     method,
     headers: { 'content-type': 'application/json', 'x-csrf-token': csrf },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),

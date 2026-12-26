@@ -3,13 +3,14 @@ import { createEffect, createMemo, createSignal, Loading, lazy, Match, onSettled
 import '@fontsource-variable/geist'
 import '@fontsource-variable/geist-mono'
 import { why } from './api'
+import { DEMO } from './brand'
 import './look.css'
 import { me, refresh } from './me'
 import { Consent } from './pages/consent'
 import { Desk } from './pages/desk'
 import { Landing } from './pages/landing'
 import { Sign } from './pages/sign'
-import { go, path } from './route'
+import { at as address, go, path } from './route'
 import { Menus, Toasts } from './ui'
 
 const Editor = lazy(() => import('./editor/Editor').then((m) => ({ default: m.Editor })))
@@ -19,7 +20,8 @@ const Shared = lazy(() => import('./pages/shared').then((m) => ({ default: m.Sha
 function App() {
   const [trouble, setTrouble] = createSignal('')
   const at = createMemo(() => path().split('/').filter(Boolean))
-  const first = () => at()[0] ?? ''
+  // The demo has no more than these two.
+  const first = () => (DEMO && at().length > 0 && at()[0] !== 'try' ? 'nothing' : (at()[0] ?? ''))
   const second = () => at()[1] ?? ''
   onSettled(() => {
     refresh().catch((error) => setTrouble(why(error)))
@@ -47,7 +49,7 @@ function App() {
             fallback={
               <div class="wait">
                 <p>
-                  There is nothing here. <a href="/">Go to the start</a>
+                  There is nothing here. <a href={address('/')}>Go to the start</a>
                 </p>
               </div>
             }

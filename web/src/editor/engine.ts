@@ -1,3 +1,4 @@
+import { at } from '../route'
 export type Kind = 'frame' | 'text' | 'image' | 'svg' | 'instance' | 'live'
 export type Style = Record<string, string>
 export type DesignNode = {
@@ -134,7 +135,7 @@ const parts = ['blood_alloc', 'blood_free', 'dy_new', 'dy_call', 'dy_answer', '_
 const isWasm = (it: WebAssembly.Exports): it is WebAssembly.Exports & Wasm =>
   it.memory instanceof WebAssembly.Memory && parts.every((name) => typeof it[name] === 'function')
 
-const code = WebAssembly.compileStreaming(fetch('/engine.wasm'))
+const code = WebAssembly.compileStreaming(fetch(at('/engine.wasm')))
 const write = new TextEncoder()
 const read = new TextDecoder()
 

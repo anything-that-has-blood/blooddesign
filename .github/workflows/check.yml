@@ -1,4 +1,4 @@
-# Checks each change and tries the finished image. From `main`, the image goes to ghcr.io.
+# Checks each change and tries the finished image. From `main`, the image goes to ghcr.io and the demo to GitHub Pages.
 name: Checks
 
 on:
@@ -65,9 +65,35 @@ jobs:
           (cd tools/try && npm ci --no-audit --no-fund)
           SERVER=http://localhost:8080 node tools/try/page.mjs
 
+      - name: Build the demo and try it
+        run: |
+          sh tools/demo.sh
+          node tools/try/demo.mjs
+
+      - uses: actions/upload-pages-artifact@v4
+        if: github.ref == 'refs/heads/main'
+        with:
+          path: web/demo
+
       - name: Publish the image
         if: github.ref == 'refs/heads/main'
         run: |
           image="ghcr.io/$GITHUB_REPOSITORY"
           echo "${{ github.token }}" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           for tag in latest "$GITHUB_SHA"; do docker tag blooddesign "$image:$tag" && docker push "$image:$tag"; done
+
+  # The start page and the editor without a server: https://anything-that-has-blood.github.io/blooddesign/
+  demo:
+    if: github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v4

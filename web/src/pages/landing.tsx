@@ -1,8 +1,9 @@
 import type { IconNode } from 'lucide'
 import { Bot, Cable, Code, Copy, LibraryBig, MousePointer2, Square, Type, Users } from 'lucide'
 import { For, Show } from 'solid-js'
-import { HANDLE, NAME } from '../brand'
+import { DEMO, HANDLE, NAME, SOURCE } from '../brand'
 import { me } from '../me'
+import { at } from '../route'
 import { copyText, Icon } from '../ui'
 import './landing.css'
 
@@ -56,23 +57,25 @@ const plans = [
   },
 ]
 
-const command = `claude mcp add --transport http ${HANDLE} ${location.origin}/mcp`
+const command = DEMO
+  ? "docker run -d -p 8080:8080 -v blooddesign:/app/data -e ORIGIN=http://localhost:8080 -e SIGNUP_ALLOW='*' ghcr.io/anything-that-has-blood/blooddesign:latest"
+  : `claude mcp add --transport http ${HANDLE} ${location.origin}/mcp`
 
 export function Landing() {
   return (
     <div class="landing">
       <header>
-        <a class="brand" href="/">
-          <img src="/icon.svg" alt="" width="28" height="28" /> {NAME}
+        <a class="brand" href={at('/')}>
+          <img src={at('/icon.svg')} alt="" width="28" height="28" /> {NAME}
         </a>
         <nav>
           <Show when={me()?.sells}>
             <a href="#plans">Plans</a>
           </Show>
-          <a class="btn" href="/login">
-            Log in
+          <a class="btn" href={DEMO ? SOURCE : '/login'}>
+            {DEMO ? 'GitHub' : 'Log in'}
           </a>
-          <a class="btn main wide-only" href="/try">
+          <a class="btn main wide-only" href={at('/try')}>
             Try the editor
           </a>
         </nav>
@@ -84,7 +87,7 @@ export function Landing() {
             Ask any AI model to draw a design. Then move a layer, change a colour or edit the layout with your team.
           </p>
           <div class="row wrap">
-            <a class="btn main large" href="/try">
+            <a class="btn main large" href={at('/try')}>
               Try it without an account
             </a>
             <Show when={me()?.open}>
@@ -93,10 +96,10 @@ export function Landing() {
               </a>
             </Show>
           </div>
-          <Show when={me()?.open === false}>
+          <Show when={!DEMO && me()?.open === false}>
             <p class="hint">New accounts are by invitation only for now.</p>
           </Show>
-          <a href="#agents">Connect your coding agent</a>
+          <a href="#agents">{DEMO ? 'Run it on your own server' : 'Connect your coding agent'}</a>
         </div>
         <Demo />
       </section>
@@ -113,8 +116,12 @@ export function Landing() {
       </section>
       <section class="wire" id="agents">
         <div>
-          <h2>Your coding agent can already use it</h2>
-          <p>One line connects it. It asks you to log in, and works in the workspace that you choose.</p>
+          <h2>{DEMO ? 'Run it on your own server' : 'Your coding agent can already use it'}</h2>
+          <p>
+            {DEMO
+              ? 'What you draw in the demo stays in this browser. Your own server adds agents, a team and shared links.'
+              : 'One line connects it. It asks you to log in, and works in the workspace that you choose.'}
+          </p>
         </div>
         <div class="command">
           <code class="mono">{command}</code>
@@ -126,7 +133,7 @@ export function Landing() {
       <section class="last">
         <h2>See for yourself</h2>
         <p>The whole editor opens in your browser with a design to change. No account, and nothing to install.</p>
-        <a class="btn main large" href="/try">
+        <a class="btn main large" href={at('/try')}>
           Try it without an account
         </a>
       </section>

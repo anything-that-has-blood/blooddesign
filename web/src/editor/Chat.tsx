@@ -2,6 +2,7 @@ import { ArrowUp, Check, Eraser, LibraryBig, Paperclip, Square, TriangleAlert, X
 import type { Element as Piece } from 'solid-js'
 import { createEffect, createMemo, createSignal, For, Show } from 'solid-js'
 import { keepPicture, type Message, type Part, post, remove, type Skill } from '../api'
+import { DEMO } from '../brand'
 import { colorOf, Icon, tellWhy } from '../ui'
 import { choose, loadShelf, rulesOf, search, unchoose } from './skills'
 import { joined, partsOf, type Studio } from './studio'
@@ -188,10 +189,12 @@ export function Chat(props: { s: Studio; toLibrary: () => void }) {
         when={models.length > 0}
         fallback={
           <div class="no-model stack-tight">
-            <h3>{s.stays ? 'Connect an AI model' : 'The agent needs an account'}</h3>
+            <h3>
+              {s.stays ? 'Connect an AI model' : DEMO ? 'The agent is not in the demo' : 'The agent needs an account'}
+            </h3>
             <p class="hint">
               {!s.stays
-                ? 'With an account you bring any model, and it draws on this canvas with you.'
+                ? `${DEMO ? 'On your own server' : 'With an account'} you bring any model, and it draws on this canvas with you.`
                 : manages(s)
                   ? 'Use a key of your own, or connect the coding agent that you have.'
                   : 'This workspace has no model yet. An admin of the workspace can add one.'}

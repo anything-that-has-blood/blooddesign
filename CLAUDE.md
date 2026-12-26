@@ -1,7 +1,9 @@
 # blooddesign: notes for contributors
 
 Run `sh tools/check.sh` before a push. The CI runs it again, then tries the finished image with `tools/try/whole.mjs` and, in a
-browser, with `tools/try/page.mjs`. From `main` it publishes the image to `ghcr.io/anything-that-has-blood/blooddesign`.
+browser, with `tools/try/page.mjs`. From `main` it publishes the image to `ghcr.io/anything-that-has-blood/blooddesign`, and
+the demo to https://anything-that-has-blood.github.io/blooddesign/. The demo has no server: `DEMO` in `web/src/brand.ts` leaves out
+what needs one, and links and files of the start page and the editor go through `at()` in `route.ts`.
 
 | To do this | Run this |
 |---|---|
@@ -9,6 +11,7 @@ browser, with `tools/try/page.mjs`. From `main` it publishes the image to `ghcr.
 | Check and test all | `sh tools/check.sh` |
 | A model without a key | `node tools/try/model.mjs`, then add `http://127.0.0.1:9444/v1` as a custom model |
 | Payments and mail, with stand-ins | `node tools/try/money.mjs` (takes `bin/`) |
+| The demo on GitHub Pages | `sh tools/build.sh`, `sh tools/demo.sh`, then `node tools/try/demo.mjs` |
 | Use the page as people do | `(cd tools/try && npm ci)`, then `SERVER=http://localhost:5180 node tools/try/page.mjs` |
 
 ## How it fits together
