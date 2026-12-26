@@ -1,0 +1,982 @@
+/// A frame as a scene for Godot 4, with the nodes that a person would build it from: boxes, panels, labels and buttons.
+namespace engine
+
+@derive(std.Json)
+pub struct GodotFile {
+    pub path: str
+    /// What is in it, or in `src` the address of the picture, or of the style sheet that names the font.
+    @std.Json(omit_empty: true) pub text: str = ""
+    @std.Json(omit_empty: true) pub src: str = ""
+}
+
+@derive(std.Json)
+pub struct GodotScene {
+    pub name: str
+    pub scene: str
+    /// Pictures, with paths next to the scene.
+    pub files: Vec<GodotFile>
+    /// What Godot shows in another way than the design.
+    pub notes: Vec<str>
+}
+
+/// How the parent gives a node its place.
+@derive(Copy, Eq)
+priv enum Place { Root, Free, Row, Column, Cell, Fill }
+
+priv struct Spot {
+    path: str
+    place: Place
+    /// The most room that there is, or a negative number when nobody knows.
+    wide: f64
+    high: f64
+    align: str = "stretch"
+    /// The border of the parent, from which places are counted.
+    edge: f64 = 0.0
+    /// Whether a cell of a grid takes a share of the room.
+    grow: bool = true
+    dark: bool
+    /// Whether something below has to get the clicks.
+    quiet: bool = false
+    letters: Map<str, str>
+}
+
+priv struct Laid { props: str, low: f64, tall: f64, wide: f64, high: f64 }
+
+priv struct Godot {
+    folder: str
+    /// Whether fonts are files. Otherwise they come from the computer of the player.
+    font_files: bool
+    outside: str = ""
+    resources: str = ""
+    nodes: str = ""
+    /// The names of the resources that there are, by what is in them.
+    made: Map<str, str>
+    names: Set<str>
+    handles: Set<str>
+    files: Vec<GodotFile>
+    notes: Vec<str>
+    left: u64 = MOST_SHOWN
+}
+
+const LETTER_KEYS: Vec<str> = ["color", "font-family", "font-size", "font-weight", "font-style", "line-height", "letter-spacing", "text-align", "text-transform", "white-space"]
+
+pub fn Doc.export_godot(d: Doc, id: str, dark: bool, font_files: bool) -> GodotScene {
+    let name = pascal(d.title_of(id), "Screen")
+    let g = Godot { folder: "${std.text.lower(name)}_art", font_files, made: Map.new<str, str>(), names: Set.new<str>(), handles: Set.new<str>(), files: [], notes: [] }
+    let letters = Map.new<str, str>()
+    letters.insert("color", "#111111")
+    letters.insert("font-family", "Inter, sans-serif")
+    letters.insert("font-size", "16px")
+    letters.insert("line-height", "1.5")
+    if d.nodes.get_cloned(id) is .Some(n) { g.node(d, n, .None, Spot { path: "", place: .Root, wide: -1.0, high: -1.0, dark, letters }, 0) }
+    GodotScene { name, scene: "[gd_scene format=3]\n\n${g.outside}${g.resources}${g.nodes}", files: g.files.clone(), notes: g.notes.clone() }
+}
+
+priv fn Godot.note(mut g: Godot, text: str) {
+    for n in g.notes { if n == text { return } }
+    g.notes.push(text.clone())
+}
+
+priv fn pascal(title: str, other: str) -> str {
+    let out: str = ""
+    let up = true
+    let b: [u8] = title
+    for c in b {
+        if out.len() >= 28 && up { break }
+        let small = c >= 'a' && c <= 'z'
+        if !(small || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) {
+            up = true
+            continue
+        }
+        if small && up { out.push(std.text.upper(std.text.from_utf8_lossy([c]))) } else { out.push(std.text.from_utf8_lossy([c])) }
+        up = false
+    }
+    if out == "" { return other.clone() }
+    if out.byte(0) <= '9' { "N$out" } else { out }
+}
+
+priv fn quoted(text: str) -> str { "\"${text.replace("\\", "\\\\").replace("\"", "\\\"")}\"" }
+
+/// A number with four decimals, for colors.
+priv fn fine(x: f64) -> str {
+    let n = std.f64.round(between(x, 0.0, 1.0) * 10000.0).to_i64()
+    if n >= 10000 { return "1" }
+    if n == 0 { return "0" }
+    let digits = "${10000 + n}"
+    while digits.ends_with("0") { digits = digits[0..digits.len() - 1].clone() }
+    "0.${digits[1..]}"
+}
+
+priv fn ink(c: Rgba) -> str { "Color(${fine(c.r)}, ${fine(c.g)}, ${fine(c.b)}, ${fine(c.a)})" }
+
+priv fn whole(x: f64) -> str { "${std.f64.round(x).to_i64()}" }
+
+/// Opens a node and gives the path under which its children hang.
+priv fn Godot.open(mut g: Godot, name: str, type: str, spot: Spot, props: str, handle: bool) -> str {
+    let at = name.clone()
+    let n: u64 = 1
+    while !g.names.insert("${spot.path}/$at") {
+        n += 1
+        at = "$name$n"
+    }
+    let parent = if spot.path == "" { "" } else { " parent=\"${spot.path}\"" }
+    g.nodes.push("[node name=\"$at\" type=\"$type\"$parent]\n")
+    if handle && spot.path != "" && g.handles.insert(at.clone()) { g.nodes.push("unique_name_in_owner = true\n") }
+    g.nodes.push(props)
+    if type != "Label" && !type.ends_with("Button") && (spot.quiet || type == "Control") { g.nodes.push("mouse_filter = 2\n") }
+    g.nodes.push("\n")
+    if spot.path == "" { "." } else if spot.path == "." { at } else { "${spot.path}/$at" }
+}
+
+/// Gives the reference to a resource, and makes each only once.
+priv fn Godot.resource(mut g: Godot, type: str, body: str) -> str {
+    let key = "$type\n$body"
+    if g.made.get_cloned(key) is .Some(found) { return found }
+    let id = "${type}_${g.made.len() + 1}"
+    g.resources.push("[sub_resource type=\"$type\" id=\"$id\"]\n$body\n")
+    let found = "SubResource(\"$id\")"
+    g.made.insert(key, found.clone())
+    found
+}
+
+priv fn Godot.art(mut g: Godot, name: str, text: str, src: str) -> str {
+    let key = "$src$text"
+    if g.made.get_cloned(key) is .Some(found) { return found }
+    let end = if text != "" { "svg" } else { ending(src) }
+    let found = g.outer("Texture2D", GodotFile { path: "${g.folder}/${std.text.lower(name)}_${g.files.len() + 1}.$end", text: text.clone(), src: src.clone() })
+    g.made.insert(key, found.clone())
+    found
+}
+
+priv fn Godot.outer(mut g: Godot, type: str, move file: GodotFile) -> str {
+    let id = "File_${g.files.len() + 1}"
+    g.outside.push("[ext_resource type=\"$type\" path=\"${file.path}\" id=\"$id\"]\n\n")
+    g.files.push(move file)
+    "ExtResource(\"$id\")"
+}
+
+/// A font as a file next to the scene.
+priv fn Godot.font_file(mut g: Godot, name: str, weight: f64, italic: bool) -> str {
+    let cut_of = "${whole(weight)}${if italic { "i" } else { "" }}"
+    let src = "https://fonts.googleapis.com/css?family=${name.replace(" ", "+")}:$cut_of"
+    if g.made.get_cloned(src) is .Some(found) { return found }
+    let found = g.outer("FontFile", GodotFile { path: "${g.folder}/${std.text.lower(name).replace(" ", "_")}_$cut_of.ttf", src: src.clone() })
+    g.made.insert(src, found.clone())
+    found
+}
+
+priv fn ending(src: str) -> str {
+    for e in ["png", "webp", "gif", "svg"] { if src.starts_with("data:image/$e") || src.ends_with(".$e") { return e.clone() } }
+    if src.contains(".") && (src.ends_with(".jpg") || src.ends_with(".jpeg")) || src.starts_with("data:image/jpeg") { "jpg" } else { "png" }
+}
+
+priv fn Doc.plain_look(d: Doc, rules: Map<str, str>, dark: bool) -> Map<str, str> {
+    let out = Map.new<str, str>()
+    for k in rules.keys_view() { out.insert(k.clone(), d.plain_value(rules.get_cloned(k) ?? "", dark)) }
+    out
+}
+
+priv fn merged(a: Map<str, str>, b: Map<str, str>) -> Map<str, str> {
+    let out = a.clone()
+    for k in b.keys_view() { out.insert(k.clone(), b.get_cloned(k) ?? "") }
+    out
+}
+
+priv fn letters_of(before: Map<str, str>, look: Map<str, str>) -> Map<str, str> {
+    let out = before.clone()
+    for k in LETTER_KEYS { if look.get_cloned(k) is .Some(v) { out.insert(k.clone(), v) } }
+    out
+}
+
+priv fn of(look: Map<str, str>, key: str) -> str { look.get_cloned(key) ?? "" }
+
+/// Pixels, or a negative number for what is not a plain length.
+priv fn pixels(look: Map<str, str>, key: str) -> f64 {
+    let l = length_of(of(look, key)) ?? return -1.0
+    if l.part != 0.0 { -1.0 } else { std.f64.max(l.px, 0.0) }
+}
+
+priv fn four(look: Map<str, str>, head: str, tail: str) -> Vec<f64> {
+    let out: Vec<f64> = []
+    for side in ["top", "right", "bottom", "left"] { out.push(std.f64.max(pixels(look, "$head$side$tail"), 0.0)) }
+    out
+}
+
+priv fn borders(look: Map<str, str>) -> Vec<f64> {
+    let out: Vec<f64> = [0.0, 0.0, 0.0, 0.0]
+    if of(look, "border-width") != "" && of(look, "border-style") != "" && of(look, "border-style") != "none" {
+        let all = sides(of(look, "border-width"))
+        for i in 0..4 { out[i] = if length_of(all[i]) is .Some(l) { l.px } else { 1.0 } }
+    }
+    let names = ["border-top", "border-right", "border-bottom", "border-left"]
+    for i in 0..4 {
+        let v = of(look, names[i])
+        if v == "" { continue }
+        out[i] = 0.0
+        for w in words(v) { if length_of(w) is .Some(l) { out[i] = l.px } }
+    }
+    out
+}
+
+priv fn border_color(look: Map<str, str>, other: str) -> Rgba {
+    for w in words(of(look, "border-color")) { if color_of(w) is .Some(c) { return c } }
+    for side in ["border-top", "border-right", "border-bottom", "border-left"] {
+        for w in words(of(look, side)) { if color_of(w) is .Some(c) { return c } }
+    }
+    color_of(other) ?? Rgba { r: 0.0, g: 0.0, b: 0.0 }
+}
+
+priv fn corners(look: Map<str, str>) -> Vec<f64> {
+    let out: Vec<f64> = []
+    let all = sides(words_before_slash(of(look, "border-radius")))
+    for v in all { out.push(corner(v)) }
+    let names = ["border-top-left-radius", "border-top-right-radius", "border-bottom-right-radius", "border-bottom-left-radius"]
+    for i in 0..4 { if of(look, names[i]) != "" { out[i] = corner(words(of(look, names[i]))[0]) } }
+    out
+}
+
+priv fn words_before_slash(v: str) -> str { v.split("/")[0].trim().clone() }
+
+priv fn corner(v: str) -> f64 {
+    let l = length_of(v) ?? return 0.0
+    if l.part >= 0.5 { 999.0 } else if l.part > 0.0 { l.part * 100.0 } else { std.f64.min(l.px, 999.0) }
+}
+
+/// The plain color of a frame, and the gradient or the picture on it.
+priv fn paints(look: Map<str, str>) -> (Option<Rgba>, str) {
+    let color = color_of(of(look, "background-color"))
+    let image: str = ""
+    for key in ["background", "background-image"] {
+        for layer in args(of(look, key)) {
+            if layer.contains("gradient(") || layer.contains("url(") {
+                if image == "" { image = layer.clone() }
+                continue
+            }
+            for w in words(layer) { if color.is_none() && color_of(w) is .Some(c) { color = .Some(c) } }
+        }
+    }
+    (color, image)
+}
+
+/// A gradient or a picture as a texture, or an empty text.
+priv fn Godot.texture(mut g: Godot, image: str, name: str) -> str {
+    if (try image.find("url(")) is .Ok(at) {
+        let inside = image[at + 4..closing(image, at + 3)].clone()
+        let src = inside.replace("\"", "").replace("'", "").trim().clone()
+        return if src == "" { "" } else { g.art(name, "", src) }
+    }
+    let open = image.find("(") ?? return ""
+    let parts = args(image[open + 1..closing(image, open)])
+    let radial = image.contains("radial-gradient(")
+    if image.contains("conic-gradient(") { g.note("$name: Godot has no conic gradient, so it is a plain one from left to right.") }
+    let angle = 180.0
+    let first: u64 = 0
+    let head = parts[0].clone()
+    if color_of(words(head)[0]) is .None {
+        first = 1
+        if head.ends_with("deg") { angle = number_in(head) } else if head.ends_with("turn") { angle = number_in(head) * 360.0 } else if head.starts_with("to ") {
+            let (up, down, left, right) = (head.contains("top"), head.contains("bottom"), head.contains("left"), head.contains("right"))
+            angle = if up && right { 45.0 } else if down && right { 135.0 } else if down && left { 225.0 } else if up && left { 315.0 } else if up { 0.0 } else if right { 90.0 } else if left { 270.0 } else { 180.0 }
+        }
+    }
+    let stops: Vec<(f64, Rgba)> = []
+    for i in first..parts.len() {
+        let w = words(parts[i])
+        let c = color_of(w[0]) ?? continue
+        let even = if parts.len() - first > 1 { (i - first).to_f64() / (parts.len() - first - 1).to_f64() } else { 0.0 }
+        stops.push((if w.len() > 1 && w[1].ends_with("%") { number_in(w[1]) / 100.0 } else { even }, c))
+    }
+    if stops.len() == 0 { return "" }
+    let offsets: Vec<str> = []
+    let colors: Vec<str> = []
+    for s in stops {
+        offsets.push(fine(s.0))
+        colors.push("${fine(s.1.r)}, ${fine(s.1.g)}, ${fine(s.1.b)}, ${fine(s.1.a)}")
+    }
+    let gradient = g.resource("Gradient", "offsets = PackedFloat32Array(${std.text.join(offsets, ", ")})\ncolors = PackedColorArray(${std.text.join(colors, ", ")})\n")
+    let turn = angle * std.f64.PI / 180.0
+    let (x, y) = (std.f64.sin(turn), 0.0 - std.f64.cos(turn))
+    let reach = (std.f64.abs(x) + std.f64.abs(y)) / 2.0
+    let line = if radial { "fill = 1\nfill_from = Vector2(0.5, 0.5)\nfill_to = Vector2(1, 1)\n" } else { "fill_from = Vector2(${number(0.5 - x * reach)}, ${number(0.5 - y * reach)})\nfill_to = Vector2(${number(0.5 + x * reach)}, ${number(0.5 + y * reach)})\n" }
+    g.resource("GradientTexture2D", "gradient = $gradient\nwidth = 256\nheight = 256\n$line")
+}
+
+/// The look of a frame as a style box. `pads` are kept free on its inside.
+priv fn Godot.style_box(mut g: Godot, look: Map<str, str>, pads: Vec<f64>, letters: Map<str, str>, name: str) -> str {
+    let (color, image) = paints(look)
+    let border = borders(look)
+    let round = corners(look)
+    let shadow = shadow_of(look)
+    if of(look, "box-shadow").contains("inset") { g.note("$name: Godot has no shadow on the inside of a box.") }
+    let names = ["left", "top", "right", "bottom"]
+    let order: Vec<u64> = [3, 0, 1, 2]
+    let margins: str = ""
+    for i in 0..4 { margins.push("content_margin_${names[i]} = ${number(pads[order[i]] + border[order[i]])}\n") }
+    let widest = 0.0
+    let rounded = 0.0
+    for i in 0..4 {
+        widest = std.f64.max(widest, border[i])
+        rounded = std.f64.max(rounded, round[i])
+    }
+    if color.is_none() && widest == 0.0 && shadow == "" && image == "" { return g.resource("StyleBoxEmpty", margins) }
+    if image != "" && rounded == 0.0 && widest == 0.0 && shadow == "" {
+        let texture = g.texture(image, name)
+        if texture != "" { return g.resource("StyleBoxTexture", "${margins}texture = $texture\n") }
+    }
+    let body = margins
+    // Behind a gradient with round corners there has to be something that cuts it.
+    body.push("bg_color = ${ink(if image != "" { Rgba { r: 1.0, g: 1.0, b: 1.0 } } else { color ?? Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.0 } })}\n")
+    if color.is_none() && image == "" { body.push("draw_center = false\n") }
+    if widest > 0.0 {
+        for i in 0..4 { body.push("border_width_${names[i]} = ${whole(border[order[i]])}\n") }
+        body.push("border_color = ${ink(border_color(look, of(letters, "color")))}\n")
+    }
+    if rounded > 0.0 {
+        let places = ["top_left", "top_right", "bottom_right", "bottom_left"]
+        for i in 0..4 { body.push("corner_radius_${places[i]} = ${whole(round[i])}\n") }
+        if rounded > 12.0 { body.push("corner_detail = 16\n") }
+    }
+    body.push(shadow)
+    g.resource("StyleBoxFlat", body)
+}
+
+priv fn shadow_of(look: Map<str, str>) -> str {
+    for one in args(of(look, "box-shadow")) {
+        if one == "" || one == "none" || one.contains("inset") { continue }
+        let sizes: Vec<f64> = []
+        let color = Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.3 }
+        for w in words(one) { if length_of(w) is .Some(l) { sizes.push(l.px) } else if color_of(w) is .Some(c) { color = c } }
+        while sizes.len() < 4 { sizes.push(0.0) }
+        let size = std.f64.max(1.0, sizes[2] * 0.7 + sizes[3])
+        if sizes[2] > 0.0 { color.a *= 0.65 }
+        return "shadow_color = ${ink(color)}\nshadow_size = ${whole(size)}\nshadow_offset = Vector2(${number(sizes[0])}, ${number(sizes[1])})\n"
+    }
+    ""
+}
+
+priv fn has_look(look: Map<str, str>) -> bool {
+    let (color, image) = paints(look)
+    if image != "" || shadow_of(look) != "" { return true }
+    if color is .Some(c) { if c.a > 0.0 { return true } }
+    for b in borders(look) { if b > 0.0 { return true } }
+    false
+}
+
+/// Whether something is moved back by half of its own size, across and down.
+priv fn halves(look: Map<str, str>) -> (bool, bool) {
+    let v = "${of(look, "translate")} ${of(look, "transform")}".replace(",", " ")
+    if v.contains("translateX(-50%)") { return (true, v.contains("translateY(-50%)")) }
+    if v.contains("translateY(-50%)") { return (false, true) }
+    let parts = words(of(look, "translate"))
+    if (try v.find("translate(")) is .Ok(at) { parts = words(v[at + 10..closing(v, at + 9)]) }
+    (parts[0] == "-50%", parts.len() > 1 && parts[1] == "-50%")
+}
+
+/// One direction of a free place: where it begins and ends, as anchor and offset, and to which side it grows.
+priv fn axis(from: Option<Length>, to: Option<Length>, size: Option<Length>, half: bool, middle: bool, edge: f64) -> (Length, Length, u8) {
+    let start = Length {}
+    let end = Length {}
+    let grow: u8 = 1
+    if middle && size is .Some(z) {
+        start = Length { part: 0.5 - z.part / 2.0, px: 0.0 - z.px / 2.0 }
+        end = Length { part: 0.5 + z.part / 2.0, px: z.px / 2.0 }
+        grow = 2
+    } else if from is .Some(f) && to is .Some(t) && size.is_none() {
+        start = f
+        end = Length { part: 1.0 - t.part, px: 0.0 - t.px }
+        grow = 2
+    } else if from is .None && to is .Some(t) {
+        end = Length { part: 1.0 - t.part, px: 0.0 - t.px }
+        start = if size is .Some(z) { Length { part: end.part - z.part, px: end.px - z.px } } else { end }
+        grow = 0
+    } else {
+        start = from ?? Length {}
+        if half { grow = 2 }
+        if size is .Some(z) {
+            if half { start = Length { part: start.part - z.part / 2.0, px: start.px - z.px / 2.0 } }
+            end = Length { part: start.part + z.part, px: start.px + z.px }
+        } else { end = start }
+    }
+    (Length { part: start.part, px: start.px + edge * (1.0 - 2.0 * start.part) }, Length { part: end.part, px: end.px + edge * (1.0 - 2.0 * end.part) }, grow)
+}
+
+/// Where a node goes, in the words of Godot.
+priv fn lay(look: Map<str, str>, spot: Spot) -> Laid {
+    let wide = pixels(look, "width")
+    let high = pixels(look, "height")
+    let shape = words(of(look, "aspect-ratio").replace("/", " "))
+    let ratio = if shape[0] != "" { number_in(shape[0]) / (if shape.len() > 1 { std.f64.max(number_in(shape[1]), 0.01) } else { 1.0 }) } else { 0.0 }
+    let room = if wide >= 0.0 { wide } else { spot.wide }
+    if ratio > 0.0 && high < 0.0 && room > 0.0 { high = room / ratio }
+    let most = pixels(look, "max-width")
+    if most > 0.0 && (room < 0.0 || most < room) { room = most }
+    let low = std.f64.max(std.f64.max(wide, pixels(look, "min-width")), 0.0)
+    let tall = std.f64.max(std.f64.max(high, pixels(look, "min-height")), 0.0)
+    let props: str = ""
+    match spot.place {
+        .Root => if wide >= 640.0 && high >= 360.0 {
+            props.push("layout_mode = 3\nanchors_preset = 15\nanchor_right = 1.0\nanchor_bottom = 1.0\ngrow_horizontal = 2\ngrow_vertical = 2\n")
+            low = 0.0
+            tall = 0.0
+        } else { props.push("layout_mode = 3\nanchors_preset = 0\noffset_right = ${number(low)}\noffset_bottom = ${number(tall)}\n") }
+        .Free => {
+            let (halfway, halfdown) = halves(look)
+            let (l, r) = (length_of(of(look, "left")), length_of(of(look, "right")))
+            let (t, b) = (length_of(of(look, "top")), length_of(of(look, "bottom")))
+            let w = length_of(of(look, "width"))
+            let h: Option<Length> = if high >= 0.0 { .Some(Length { px: high }) } else { length_of(of(look, "height")) }
+            let across = axis(l, r, w, halfway, l.is_some() && r.is_some() && of(look, "margin-left") == "auto", spot.edge)
+            let down = axis(t, b, h, halfdown, t.is_some() && b.is_some() && of(look, "margin-top") == "auto", spot.edge)
+            props.push("layout_mode = 1\nanchors_preset = -1\n")
+            let ends = [("left", across.0), ("top", down.0), ("right", across.1), ("bottom", down.1)]
+            for (side, at) in ends { if at.part != 0.0 { props.push("anchor_$side = ${number(at.part)}\n") } }
+            for (side, at) in ends { if at.px != 0.0 { props.push("offset_$side = ${number(at.px)}\n") } }
+            if across.2 != 1 { props.push("grow_horizontal = ${across.2}\n") }
+            if down.2 != 1 { props.push("grow_vertical = ${down.2}\n") }
+            if wide < 0.0 && spot.wide >= 0.0 {
+                let free = (across.1.part - across.0.part) * spot.wide + across.1.px - across.0.px
+                if free > 0.0 { room = free }
+            }
+            props.push(turned(look, wide, high))
+        }
+        _ => {
+            props.push("layout_mode = 2\n")
+            let (h, v, ratio_of) = flags(look, spot)
+            if h != 1 { props.push("size_flags_horizontal = $h\n") }
+            if v != 1 { props.push("size_flags_vertical = $v\n") }
+            if ratio_of != 1.0 && ratio_of > 0.0 { props.push("size_flags_stretch_ratio = ${number(ratio_of)}\n") }
+        }
+    }
+    Laid { props, low, tall, wide: room, high }
+}
+
+priv fn turned(look: Map<str, str>, wide: f64, high: f64) -> str {
+    let v = of(look, "rotate")
+    if v == "" { if (try of(look, "transform").find("rotate(")) is .Ok(at) {
+        let move_by = of(look, "transform")
+        v = move_by[at + 7..closing(move_by, at + 6)].clone()
+    } }
+    if !v.ends_with("deg") { return "" }
+    "rotation = ${fine_turn(number_in(v) * std.f64.PI / 180.0)}\npivot_offset = Vector2(${number(std.f64.max(wide, 0.0) / 2.0)}, ${number(std.f64.max(high, 0.0) / 2.0)})\n"
+}
+
+priv fn fine_turn(x: f64) -> str { if x < 0.0 { "-${fine_turn(-x)}" } else { "${x.to_u64()}.${"${10000 + ((x - x.to_u64().to_f64()) * 10000.0).to_u64()}"[1..]}" } }
+
+priv fn side_flag(v: str, fixed: bool) -> u8 {
+    match v {
+        "center" => 4
+        "flex-end" | "end" | "baseline" => 8
+        "flex-start" | "start" | "self-start" => 0
+        _ => if fixed { 0 } else { 1 }
+    }
+}
+
+/// The size flags across and down, and the share of the room.
+priv fn flags(look: Map<str, str>, spot: Spot) -> (u8, u8, f64) {
+    let grow = number_in(of(look, "flex-grow"))
+    let own = of(look, "align-self")
+    let align = if own == "" || own == "auto" { spot.align.clone() } else { own }
+    let (w, h) = (of(look, "width"), of(look, "height"))
+    let fixed_wide = pixels(look, "width") >= 0.0 || w == "fit-content" || w == "max-content"
+    let fixed_high = pixels(look, "height") >= 0.0 || h == "fit-content"
+    let (left, right) = (of(look, "margin-left") == "auto", of(look, "margin-right") == "auto")
+    let (top, bottom) = (of(look, "margin-top") == "auto", of(look, "margin-bottom") == "auto")
+    let part = if w.ends_with("%") { number_in(w) / 100.0 } else { 0.0 }
+    match spot.place {
+        .Row => {
+            let across: u8 = if grow > 0.0 || part > 0.0 { 3 } else if left && right { 6 } else if left { 10 } else if right { 2 } else { 1 }
+            (across, side_flag(align, fixed_high), if grow > 0.0 { grow } else if part > 0.0 { part } else { 1.0 })
+        }
+        .Column => {
+            let down: u8 = if grow > 0.0 || h == "100%" { 3 } else if top && bottom { 6 } else if top { 10 } else if bottom { 2 } else { 1 }
+            let across: u8 = if left && right { 4 } else if left { 8 } else { side_flag(if w == "100%" { "stretch" } else { align }, fixed_wide) }
+            (across, down, if grow > 0.0 { grow } else { 1.0 })
+        }
+        .Cell => {
+            let across = side_flag(of(look, "justify-self"), fixed_wide)
+            (if spot.grow { across + 2 } else { across }, side_flag(align, fixed_high), 1.0)
+        }
+        _ => (1, 1, 1.0)
+    }
+}
+
+/// What every node may have.
+priv fn Godot.common(mut g: Godot, look: Map<str, str>, n: Node, name: str) -> str {
+    let out: str = ""
+    if n.hidden { out.push("visible = false\n") }
+    if of(look, "opacity") != "" {
+        let a = share(of(look, "opacity"), 1.0)
+        if a < 1.0 { out.push("modulate = Color(1, 1, 1, ${fine(a)})\n") }
+    }
+    for (key, what) in [("backdrop-filter", "a blur of what is behind it"), ("filter", "filters"), ("mix-blend-mode", "blend modes"), ("clip-path", "clip paths"), ("mask-image", "masks")] {
+        let v = of(look, key)
+        if v != "" && v != "none" && v != "normal" { g.note("$name: $what needs a shader in Godot, so it was left out.") }
+    }
+    out
+}
+
+priv fn sized(low: f64, tall: f64) -> str { if low > 0.0 || tall > 0.0 { "custom_minimum_size = Vector2(${number(low)}, ${number(tall)})\n" } else { "" } }
+
+priv fn Godot.node(mut g: Godot, d: Doc, n: Node, inst: Option<Node>, spot: Spot, depth: u64) {
+    if n.backdrop || depth > 80 || g.left == 0 || g.nodes.len() + g.resources.len() > MOST_WRITTEN { return }
+    g.left -= 1
+    let dark = if n.theme == "" { spot.dark } else { n.theme == "dark" }
+    let look = d.plain_look(d.look_of(n), dark)
+    let name = pascal(d.title_of(n.id), match n.kind { .Text => "Words", .Image => "Picture", .Svg => "Drawing", _ => "Box" })
+    let here = Spot { dark, letters: letters_of(spot.letters, look), ..spot.clone() }
+    let around = four(look, "margin-", "")
+    if (here.place == .Row || here.place == .Column || here.place == .Cell) && around[0] + around[1] + around[2] + around[3] > 0.0 {
+        let laid = lay(look, here)
+        let props = laid.props
+        let order: Vec<u64> = [3, 0, 1, 2]
+        let names = ["left", "top", "right", "bottom"]
+        for i in 0..4 { if around[order[i]] > 0.0 { props.push("theme_override_constants/margin_${names[i]} = ${whole(around[order[i]])}\n") } }
+        here.path = g.open("${name}Margin", "MarginContainer", here, props, false)
+        here.place = .Fill
+        if here.wide > 0.0 { here.wide = std.f64.max(here.wide - around[1] - around[3], 0.0) }
+    }
+    match n.kind {
+        .Text => if n.link != "" || n.tag == "button" { g.button(d, n, look, n, here, name) } else { g.label(d, n, mut look, here, name) }
+        .Image => g.picture(n, look, here, name, "")
+        .Svg => g.picture(n, look, here, name, svg_file(d.plain_value(n.text, dark), look, here))
+        .Live => {
+            let laid = lay(look, here)
+            let _ = g.open(name, "Control", here, "${laid.props}${sized(laid.low, laid.tall)}", true)
+            g.note("$name: a live frame has code for a browser. In the scene there is an empty Control in its place.")
+        }
+        _ => g.frame(d, n, mut look, inst, mut here, mut name, depth)
+    }
+}
+
+/// A drawing as a file of its own, twice as large as it is shown, so that it stays sharp.
+priv fn svg_file(svg: str, look: Map<str, str>, spot: Spot) -> str {
+    let wide = pixels(look, "width")
+    let high = pixels(look, "height")
+    let head: str = ""
+    if !svg.contains("xmlns=") { head.push(" xmlns=\"http://www.w3.org/2000/svg\"") }
+    for k in ["fill", "stroke", "stroke-width"] { if of(look, k) != "" { head.push(" $k=\"${escape_attr(of(look, k))}\"") } }
+    let end = svg.find(">") ?? return ""
+    let open = svg[0..end].clone()
+    for k in ["width", "height"] {
+        let size = if k == "width" { wide } else { high }
+        if size <= 0.0 { continue }
+        if (try open.find(" $k=\"")) is .Ok(at) {
+            let to = open.find_from("\"", at + k.len() + 3) ?? continue
+            open = "${open[0..at]}${open[to + 1..]}"
+        }
+        head.push(" $k=\"${number(size * 2.0)}\"")
+    }
+    let color = color_of(of(spot.letters, "color")) ?? Rgba { r: 0.0, g: 0.0, b: 0.0 }
+    "$open$head${svg[end..]}".replace("currentColor", hex_of(color)).replace("currentcolor", hex_of(color))
+}
+
+priv fn hex_of(c: Rgba) -> str {
+    let digits = "0123456789abcdef"
+    let out = "#"
+    for x in [c.r, c.g, c.b] {
+        let n = std.f64.round(between(x, 0.0, 1.0) * 255.0).to_u64()
+        out.push(digits[n / 16..n / 16 + 1])
+        out.push(digits[n % 16..n % 16 + 1])
+    }
+    out
+}
+
+priv fn Godot.picture(mut g: Godot, n: Node, look: Map<str, str>, spot: Spot, name: str, svg: str) {
+    let laid = lay(look, spot)
+    let texture = if svg == "" && n.src == "" { "" } else { g.art(name, svg, n.src) }
+    let fit = match of(look, "object-fit") { "cover" => "6", "contain" => "5", _ => if svg == "" { "0" } else { "5" } }
+    let grow = if laid.high >= 0.0 || spot.place == .Free { "1" } else if laid.low > 0.0 { "5" } else { "0" }
+    let own = "texture = $texture\nexpand_mode = $grow\nstretch_mode = $fit\n"
+    let round = corners(look)
+    let place = "${laid.props}${sized(laid.low, laid.tall)}${g.common(look, n, name)}"
+    if svg == "" && (round[0] + round[1] + round[2] + round[3] > 0.0 || has_look(look)) {
+        let box = g.style_box(merged(look, white(look)), [0.0, 0.0, 0.0, 0.0], spot.letters, name)
+        let path = g.open(name, "Panel", spot, "${place}clip_children = 2\ntheme_override_styles/panel = $box\n", n.name != "")
+        let edge = borders(look)[0]
+        let _ = g.open("Picture", "TextureRect", Spot { path, quiet: true, ..spot.clone() }, "${filled(edge)}$own", false)
+        return
+    }
+    let _ = g.open(name, "TextureRect", spot, "$place$own", n.name != "")
+}
+
+priv fn white(look: Map<str, str>) -> Map<str, str> {
+    let out = Map.new<str, str>()
+    if paints(look).0.is_none() { out.insert("background-color", "#ffffff") }
+    out
+}
+
+/// A child that fills its parent up to the border.
+priv fn filled(edge: f64) -> str {
+    let e = number(edge)
+    let offsets = if edge > 0.0 { "offset_left = $e\noffset_top = $e\noffset_right = -$e\noffset_bottom = -$e\n" } else { "" }
+    "layout_mode = 1\nanchors_preset = 15\nanchor_right = 1.0\nanchor_bottom = 1.0\n${offsets}grow_horizontal = 2\ngrow_vertical = 2\n"
+}
+
+priv fn font_size(letters: Map<str, str>) -> f64 { if length_of(of(letters, "font-size")) is .Some(l) { if l.px > 0.0 { l.px } else { 16.0 } } else { 16.0 } }
+
+priv fn line_height(letters: Map<str, str>) -> f64 {
+    let v = of(letters, "line-height")
+    let size = font_size(letters)
+    if v == "" || v == "normal" { return size * 1.2 }
+    if v.ends_with("px") { return number_in(v) }
+    if v.ends_with("%") { size * number_in(v) / 100.0 } else { size * number_in(v) }
+}
+
+priv fn weight_of(v: str) -> f64 { match v { "bold" | "bolder" => 700.0, "" | "normal" => 400.0, "lighter" => 300.0, _ => number_in(v) } }
+
+priv fn Godot.font(mut g: Godot, letters: Map<str, str>) -> str {
+    let names: Vec<str> = []
+    for f in args(of(letters, "font-family")) {
+        let name = f.replace("\"", "").replace("'", "").trim().clone()
+        names.push(quoted(match name { "system-ui" | "ui-sans-serif" | "-apple-system" => "sans-serif", "ui-monospace" => "monospace", "ui-serif" => "serif", _ => name }))
+    }
+    let first = first_font(of(letters, "font-family"))
+    let weight = weight_of(of(letters, "font-weight"))
+    let filed = first != "" && g.font_files
+    if first != "" && !filed { g.note("The font $first comes from the computer of the player. Put its file in your project and set it in the font resources, so that everybody sees it.") }
+    let body = "font_names = PackedStringArray(${std.text.join(names, ", ")})\n"
+    if of(letters, "font-style") == "italic" { body.push("font_italic = true\n") }
+    if weight != 400.0 { body.push("font_weight = ${whole(weight)}\n") }
+    let font = if filed { g.font_file(first, weight, of(letters, "font-style") == "italic") } else { g.resource("SystemFont", body) }
+    let gap = of(letters, "letter-spacing")
+    let space = if gap.ends_with("em") && !gap.ends_with("rem") { number_in(gap) * font_size(letters) } else if length_of(gap) is .Some(l) { l.px } else { 0.0 }
+    let steps = std.f64.round(space)
+    if steps == 0.0 { font } else { g.resource("FontVariation", "base_font = $font\nspacing_glyph = ${whole(steps)}\n") }
+}
+
+/// The words of a text, with breaks as new lines.
+priv fn spoken(text: str) -> str {
+    let out: Vec<str> = []
+    let ready = text.replace("<br/>", "<br>").replace("<br />", "<br>")
+    for part in ready.split("<br>") { out.push(plain(part)) }
+    std.text.join(out, "\n")
+}
+
+/// About how wide words are.
+priv fn guess(words: str, letters: Map<str, str>) -> f64 {
+    let most: u64 = 0
+    for line in words.split("\n") { most = std.num.max(most, line.len()) }
+    let each = if of(letters, "text-transform") == "uppercase" || of(letters, "font-family").contains("mono") { 0.64 } else if weight_of(of(letters, "font-weight")) >= 600.0 { 0.56 } else { 0.52 }
+    most.to_f64() * font_size(letters) * each
+}
+
+priv fn Godot.label(mut g: Godot, d: Doc, n: Node, mut look: Map<str, str>, spot: Spot, name: str) {
+    let laid = lay(look, spot)
+    let letters = spot.letters.clone()
+    let words = spoken(n.text)
+    let pads = four(look, "padding-", "")
+    let size = font_size(letters)
+    let tall_line = line_height(letters)
+    let limit = laid.wide - pads[1] - pads[3]
+    let wraps = limit > 0.0 && of(letters, "white-space") != "nowrap" && guess(words, letters) > limit
+    let color = color_of(of(letters, "color"))
+    let (_, image) = paints(look)
+    if of(look, "background-clip") == "text" || of(look, "-webkit-background-clip") == "text" {
+        color = .None
+        for part in args(image[(image.find("(") ?? 0) + 1..]) { if color.is_none() { color = color_of(words_first(part)) } }
+        for k in ["background", "background-image", "background-color"] { let _ = look.shift_remove(k) }
+        g.note("$name: Godot has no gradient on letters, so they have its first color.")
+    }
+    let props = "${laid.props}"
+    let low = if wraps && laid.low == 0.0 && !props.contains("size_flags_horizontal = 3") && spot.align != "stretch" { limit } else { laid.low }
+    props.push(sized(low, std.f64.max(laid.tall, if wraps { 0.0 } else { std.f64.round(tall_line) + pads[0] + pads[2] })))
+    props.push(g.common(look, n, name))
+    props.push("theme_override_colors/font_color = ${ink(color ?? Rgba { r: 0.0, g: 0.0, b: 0.0 })}\n")
+    let shadow = args(of(look, "text-shadow"))[0].clone()
+    if shadow != "" && shadow != "none" {
+        let sizes: Vec<f64> = []
+        for w in engine.words(shadow) { if length_of(w) is .Some(l) { sizes.push(l.px) } else if color_of(w) is .Some(c) { props.push("theme_override_colors/font_shadow_color = ${ink(c)}\n") } }
+        if sizes.len() > 1 { props.push("theme_override_constants/shadow_offset_x = ${whole(sizes[0])}\ntheme_override_constants/shadow_offset_y = ${whole(sizes[1])}\n") }
+        if sizes.len() > 2 && sizes[2] > 0.0 { props.push("theme_override_constants/shadow_outline_size = ${whole(sizes[2])}\n") }
+    }
+    if wraps || words.contains("\n") { props.push("theme_override_constants/line_spacing = ${whole(tall_line - size * 1.21)}\n") }
+    props.push("theme_override_fonts/font = ${g.font(letters)}\ntheme_override_font_sizes/font_size = ${whole(size)}\n")
+    if has_look(look) || pads[0] + pads[1] + pads[2] + pads[3] > 0.0 { props.push("theme_override_styles/normal = ${g.style_box(look, pads, letters, name)}\n") }
+    props.push("text = ${quoted(words)}\n")
+    let side = text_side(letters)
+    if side > 0 { props.push("horizontal_alignment = $side\n") }
+    if !wraps { props.push("vertical_alignment = 1\n") } else { props.push("autowrap_mode = 3\n") }
+    if of(look, "text-overflow") == "ellipsis" { props.push("text_overrun_behavior = 3\nclip_text = true\n") }
+    if number_in(of(look, "-webkit-line-clamp")) > 0.0 { props.push("max_lines_visible = ${whole(number_in(of(look, "-webkit-line-clamp")))}\ntext_overrun_behavior = 3\n") }
+    if of(letters, "text-transform") == "uppercase" { props.push("uppercase = true\n") }
+    if n.text.replace("<br>", "").contains("<") { g.note("$name: a Label has one look for all of its words. Use a RichTextLabel for bold or colored parts.") }
+    let _ = g.open(name, "Label", spot, props, n.name != "")
+}
+
+priv fn words_first(v: str) -> str { words(v)[0].clone() }
+
+priv fn text_side(letters: Map<str, str>) -> u8 { match of(letters, "text-align") { "center" => 1, "right" | "end" => 2, _ => 0 } }
+
+priv fn faded(c: Rgba) -> Rgba { Rgba { a: c.a * 0.45, ..c } }
+
+priv fn darker(look: Map<str, str>) -> Map<str, str> {
+    let out = look.clone()
+    if paints(look).0 is .Some(c) {
+        if c.a > 0.0 { out.insert("background-color", "rgba(${number(c.r * 217.0)}, ${number(c.g * 217.0)}, ${number(c.b * 217.0)}, ${fine(c.a)})") }
+    }
+    out
+}
+
+/// The looks of a button in all of its states.
+priv fn Godot.states(mut g: Godot, d: Doc, n: Node, look: Map<str, str>, pads: Vec<f64>, letters: Map<str, str>, dark: bool, name: str) -> str {
+    let hover = merged(look, d.plain_look(n.hover, dark))
+    let press = if n.press.len() > 0 { merged(hover, d.plain_look(n.press, dark)) } else { darker(hover) }
+    let out: str = ""
+    for (state, one) in [("normal", look.clone()), ("hover", hover.clone()), ("pressed", press.clone())] { out.push("theme_override_styles/$state = ${g.style_box(one, pads, letters, name)}\n") }
+    let faint = look.clone()
+    if paints(look).0 is .Some(c) { faint.insert("background-color", "rgba(${number(c.r * 255.0)}, ${number(c.g * 255.0)}, ${number(c.b * 255.0)}, ${fine(c.a * 0.45)})") }
+    out.push("theme_override_styles/disabled = ${g.style_box(faint, pads, letters, name)}\n")
+    let ring = Map.new<str, str>()
+    let accent = of(letters, "color")
+    for t in d.tokens { if t.name == "focus" || t.name == "accent" { accent = d.plain_value("var(--${t.name})", dark) } }
+    ring.insert("border-width", "2px")
+    ring.insert("border-style", "solid")
+    ring.insert("border-color", accent)
+    if of(look, "border-radius") != "" { ring.insert("border-radius", of(look, "border-radius")) }
+    out.push("theme_override_styles/focus = ${g.style_box(ring, [0.0, 0.0, 0.0, 0.0], letters, name)}\n")
+    let normal = color_of(of(letters, "color")) ?? Rgba { r: 0.0, g: 0.0, b: 0.0 }
+    let over = color_of(of(hover, "color")) ?? normal
+    let down = color_of(of(press, "color")) ?? over
+    for (state, c) in [("font_color", normal), ("font_hover_color", over), ("font_pressed_color", down), ("font_hover_pressed_color", down), ("font_focus_color", normal), ("font_disabled_color", faded(normal))] { out.push("theme_override_colors/$state = ${ink(c)}\n") }
+    out
+}
+
+/// A button with nothing but words. `words` is the text in it, or the node itself.
+priv fn Godot.button(mut g: Godot, d: Doc, n: Node, look: Map<str, str>, words: Node, spot: Spot, name: str) {
+    let laid = lay(look, spot)
+    let own = d.plain_look(d.look_of(words), spot.dark)
+    let letters = letters_of(spot.letters, own)
+    let pads = four(look, "padding-", "")
+    let border = borders(look)
+    let plain_look = look.clone()
+    let _ = plain_look.shift_remove("color")
+    let props = laid.props
+    props.push(sized(laid.low, if laid.tall > 0.0 { laid.tall } else { std.f64.round(line_height(letters)) + pads[0] + pads[2] + border[0] + border[2] }))
+    props.push(g.common(look, n, name))
+    props.push("mouse_default_cursor_shape = 2\n")
+    props.push(g.states(d, n, plain_look, pads, letters, spot.dark, name))
+    props.push("theme_override_fonts/font = ${g.font(letters)}\ntheme_override_font_sizes/font_size = ${whole(font_size(letters))}\n")
+    let said = spoken(words.text)
+    props.push("text = ${quoted(if of(letters, "text-transform") == "uppercase" { std.text.upper(said) } else { said })}\n")
+    let middle = n.id == words.id && text_side(letters) == 0
+    let row = of(look, "justify-content")
+    if middle || (row != "center" && text_side(letters) == 0 && !(of(look, "flex-direction") == "column" && of(look, "align-items") == "center")) { props.push("alignment = 0\n") }
+    let _ = g.open(name, "Button", spot, props, true)
+}
+
+priv struct Box { type: str, name: str, props: str, place: Place, columns: Vec<str>, gap: f64 }
+
+/// The container that lays out children as `display` says.
+priv fn box_of(look: Map<str, str>, wide: f64) -> Box {
+    let display = of(look, "display")
+    let all = pixels(look, "gap")
+    let across = std.f64.max(if of(look, "column-gap") != "" { pixels(look, "column-gap") } else { all }, 0.0)
+    let down = std.f64.max(if of(look, "row-gap") != "" { pixels(look, "row-gap") } else { all }, 0.0)
+    let both = "theme_override_constants/h_separation = ${whole(across)}\ntheme_override_constants/v_separation = ${whole(down)}\n"
+    if display.ends_with("grid") {
+        let columns = tracks(of(look, "grid-template-columns"), wide, across)
+        return Box { type: "GridContainer", name: "Grid", props: "${both}columns = ${std.num.max(columns.len(), 1)}\n", place: .Cell, columns, gap: across }
+    }
+    let row = display.ends_with("flex") && !of(look, "flex-direction").starts_with("column")
+    if row && of(look, "flex-wrap").starts_with("wrap") && wide > 0.0 { return Box { type: "HFlowContainer", name: "Wrap", props: both, place: .Row, columns: [], gap: across } }
+    let gap = if row { across } else { down }
+    let side = match of(look, "justify-content") { "center" => "alignment = 1\n", "flex-end" | "end" => "alignment = 2\n", _ => "" }
+    let between_all = of(look, "justify-content").starts_with("space")
+    Box { type: if row { "HBoxContainer" } else { "VBoxContainer" }, name: if row { "Row" } else { "Column" }, props: "theme_override_constants/separation = ${whole(if between_all { gap / 2.0 } else { gap })}\n$side", place: if row { .Row } else { .Column }, columns: [], gap }
+}
+
+/// The columns of a grid, each written out.
+priv fn tracks(v: str, wide: f64, gap: f64) -> Vec<str> {
+    let out: Vec<str> = []
+    for w in words(v) {
+        if !w.starts_with("repeat(") {
+            if w != "" { out.push(w.clone()) }
+            continue
+        }
+        let parts = args(w[7..closing(w, 6)])
+        if parts.len() < 2 { continue }
+        let count = number_in(parts[0]).to_u64()
+        if parts[0].starts_with("auto") {
+            let least = if parts[1].starts_with("minmax(") { length_of(args(parts[1][7..])[0]) } else { length_of(parts[1]) }
+            let px = if least is .Some(l) { std.f64.max(l.px, 1.0) } else { 240.0 }
+            count = if wide > 0.0 { std.num.max(((wide + gap) / (px + gap)).to_u64(), 1) } else { 3 }
+        }
+        for _ in 0..std.num.min(count, 48) { for one in words(parts[1]) { out.push(one.clone()) } }
+    }
+    out
+}
+
+priv fn Godot.frame(mut g: Godot, d: Doc, n: Node, mut look: Map<str, str>, inst: Option<Node>, mut spot: Spot, mut name: str, depth: u64) {
+    let inside: Option<Node> = if n.kind == .Instance { .Some(n.clone()) } else { inst.clone() }
+    let from = if n.kind == .Instance { n.of.clone() } else { n.id.clone() }
+    let flow: Vec<Node> = []
+    let under: Vec<Node> = []
+    let over: Vec<Node> = []
+    if !(n.kind == .Instance && d.is_in(n.id, n.of)) {
+        for kid in d.children(from) {
+            let k = if inside is .Some(i) { d.with_over(kid, i) } else { d.nodes.get_cloned(kid) ?? continue }
+            if k.backdrop { continue }
+            let s = d.look_of(k)
+            if of(s, "position") != "absolute" { flow.push(move k) } else if of(s, "z-index").starts_with("-") || (flow.len() == 0 && of(s, "z-index") == "") { under.push(move k) } else { over.push(move k) }
+        }
+    }
+    if flow.len() == 0 && over.len() > 0 {
+        for k in over { under.push(k.clone()) }
+        over = []
+    }
+    if of(look, "flex-direction").ends_with("reverse") {
+        let turned_flow: Vec<Node> = []
+        while flow.len() > 0 { if (try flow.pop()) is .Ok(k) { turned_flow.push(move k) } }
+        flow = move turned_flow
+    }
+    let presses = n.tag == "button" || n.link != "" || n.hover.len() > 0 || n.press.len() > 0
+    if presses && under.len() == 0 && flow.len() == 1 && flow[0].kind == .Text && over.len() == 0 {
+        g.button(d, n, look, flow[0], spot, name)
+        return
+    }
+    let laid = lay(look, spot)
+    let pads = four(look, "padding-", "")
+    let border = borders(look)
+    let none: Vec<f64> = [0.0, 0.0, 0.0, 0.0]
+    let seen = has_look(look)
+    let (color, image) = paints(look)
+    let round = corners(look)
+    let rounded = round[0] + round[1] + round[2] + round[3] > 0.0
+    let cut_off = of(look, "overflow") == "hidden" || of(look, "overflow-x") == "hidden" || of(look, "overflow-y") == "hidden"
+    let scrolls = "${of(look, "overflow")} ${of(look, "overflow-y")} ${of(look, "overflow-x")}"
+    let can_scroll = scrolls.contains("auto") || scrolls.contains("scroll")
+    let filling = image != "" && (rounded || border[0] > 0.0 || shadow_of(look) != "")
+    let head = "${laid.props}${sized(laid.low, laid.tall)}${g.common(look, n, name)}"
+    let named = n.name != ""
+    let cuts = filling || (cut_off && rounded && seen)
+    if cuts && !presses && shadow_of(look) != "" {
+        // What cuts its children also cuts its shadow, so the shadow belongs to a panel around it.
+        let back = look.clone()
+        for k in ["border-width", "border-style", "background", "background-image"] { let _ = back.shift_remove(k) }
+        if color is .Some(c) { back.insert("background-color", "${hex_of(c)}") } else { back.insert("background-color", "#ffffff") }
+        spot.path = g.open(name, "PanelContainer", spot, "${head}theme_override_styles/panel = ${g.style_box(back, none, spot.letters, name)}\n", named)
+        spot.place = .Fill
+        named = false
+        name = "Cut"
+        head = "layout_mode = 2\n"
+        let _ = look.shift_remove("box-shadow")
+    }
+    if cuts { head.push("clip_children = 2\n") } else if cut_off { head.push("clip_contents = true\n") }
+    let wide = if laid.wide > 0.0 { std.f64.max(laid.wide - border[1] - border[3], 0.0) } else { -1.0 }
+    let high = if laid.high > 0.0 { std.f64.max(laid.high - border[0] - border[2], 0.0) } else { -1.0 }
+    let inner = Spot { place: .Free, wide, high, align: "stretch", edge: 0.0, grow: true, quiet: spot.quiet || presses, ..spot.clone() }
+
+    if flow.len() == 0 {
+        let type = if presses { "Button" } else if seen { "Panel" } else { "Control" }
+        if presses { head.push("mouse_default_cursor_shape = 2\n${g.states(d, n, look, none, spot.letters, spot.dark, name)}") } else if seen { head.push("theme_override_styles/panel = ${g.style_box(look, none, spot.letters, name)}\n") }
+        inner.path = g.open(name, type, spot, head, named || presses)
+        inner.edge = border[0]
+        if filling { g.fill(image, inner, name) }
+        for k in under { g.node(d, k, inside, inner, depth + 1) }
+        return
+    }
+
+    let split = filling || under.len() > 0 || over.len() > 0 || presses || can_scroll
+    let padded = pads[0] + pads[1] + pads[2] + pads[3] > 0.0
+    let here = spot.clone()
+    let place_props = head
+    let whole_frame = false
+    if seen && !presses {
+        place_props.push("theme_override_styles/panel = ${g.style_box(look, if split { none } else { pads }, spot.letters, name)}\n")
+        inner.path = g.open(name, "PanelContainer", spot, place_props, named)
+        whole_frame = true
+    } else if split {
+        inner.path = g.open(name, "MarginContainer", spot, place_props, named)
+        whole_frame = true
+        if presses { let _ = g.open("Press", "Button", Spot { path: inner.path.clone(), ..spot.clone() }, "layout_mode = 2\nmouse_default_cursor_shape = 2\n${g.states(d, n, look, none, spot.letters, spot.dark, name)}", false) }
+    } else if padded {
+        inner.path = g.open(name, "MarginContainer", spot, "$place_props${margins(pads)}", named)
+        whole_frame = true
+    }
+    if whole_frame { here = Spot { path: inner.path.clone(), place: .Fill, quiet: inner.quiet, ..spot.clone() } }
+    if filling { g.fill(image, Spot { place: .Fill, ..inner.clone() }, name) }
+    if under.len() > 0 { g.loose(d, under, inside, inner, "Behind", depth) }
+    let step = here.clone()
+    if can_scroll {
+        step.path = g.open("Scroll", "ScrollContainer", here, "layout_mode = 2\n${if of(look, "overflow-x") == "auto" || of(look, "overflow-x") == "scroll" { "" } else { "horizontal_scroll_mode = 0\n" }}", false)
+    }
+    if split && padded { step.path = g.open("Padding", "MarginContainer", step, "layout_mode = 2\n${if can_scroll { "size_flags_horizontal = 3\nsize_flags_vertical = 3\n" } else { "" }}${margins(pads)}", false) }
+
+    let room = if wide > 0.0 { std.f64.max(wide - pads[1] - pads[3], 0.0) } else { -1.0 }
+    let box = box_of(look, room)
+    let sits = if box.type != "GridContainer" { "" } else { match of(look, "align-content") { "center" => "size_flags_vertical = 4\n", "end" | "flex-end" => "size_flags_vertical = 8\n", _ => "" } }
+    let box_props = if whole_frame { "layout_mode = 2\n${if can_scroll && !padded { "size_flags_horizontal = 3\nsize_flags_vertical = 3\n" } else { sits }}${box.props}" } else { "$place_props${box.props}" }
+    let path = g.open(if whole_frame { box.name } else { name }, box.type, step, box_props, named && !whole_frame)
+    let align = of(look, "align-items")
+    let kid_spot = Spot { path, place: box.place, wide: room, high: -1.0, align: if align == "" || align == "normal" { "stretch" } else { align }, ..inner.clone() }
+    let spread = of(look, "justify-content")
+    let spacer = if box.type != "HBoxContainer" && box.type != "VBoxContainer" { "" } else if spread == "space-between" { "between" } else if spread.starts_with("space-") { "around" } else { "" }
+    let shares = share_out(d, flow, spot.letters, spot.dark, room, box)
+    for i in 0..flow.len() {
+        if spacer == "around" || (spacer == "between" && i > 0) { g.space(kid_spot, box.place == .Row) }
+        kid_spot.wide = shares[i]
+        if box.columns.len() > 0 {
+            let track = box.columns[i % box.columns.len()].clone()
+            kid_spot.grow = length_of(track).is_none() && track != "auto" && !track.ends_with("content")
+            if of(d.look_of(flow[i]), "grid-column").contains("span") { g.note("$name: a GridContainer has no cells that span columns.") }
+        }
+        let k = flow[i].clone()
+        if box.columns.len() > 0 && !kid_spot.grow && pixels(k.style, "width") < 0.0 { if length_of(box.columns[i % box.columns.len()]) is .Some(l) { k.style.insert("width", "${number(l.px)}px") } }
+        g.node(d, k, inside, kid_spot, depth + 1)
+    }
+    if spacer == "around" { g.space(kid_spot, box.place == .Row) }
+    if over.len() > 0 { g.loose(d, over, inside, inner, "Above", depth) }
+}
+
+priv fn margins(pads: Vec<f64>) -> str {
+    let out: str = ""
+    let names = ["left", "top", "right", "bottom"]
+    let order: Vec<u64> = [3, 0, 1, 2]
+    for i in 0..4 { if pads[order[i]] > 0.0 { out.push("theme_override_constants/margin_${names[i]} = ${whole(pads[order[i]])}\n") } }
+    out
+}
+
+/// Children with places of their own, on a layer that covers the frame.
+priv fn Godot.loose(mut g: Godot, d: Doc, kids: Vec<Node>, inside: Option<Node>, spot: Spot, name: str, depth: u64) {
+    let path = g.open(name, "Control", spot, "layout_mode = 2\n", false)
+    for k in kids { g.node(d, k, inside, Spot { path: path.clone(), ..spot.clone() }, depth + 1) }
+}
+
+priv fn Godot.fill(mut g: Godot, image: str, spot: Spot, name: str) {
+    let texture = g.texture(image, name)
+    if texture == "" { return }
+    let place = if spot.place == .Fill { "layout_mode = 2\n" } else { filled(spot.edge) }
+    let _ = g.open("Fill", "TextureRect", Spot { quiet: true, ..spot.clone() }, "${place}texture = $texture\nexpand_mode = 1\nstretch_mode = ${if image.contains("url(") { "6" } else { "0" }}\n", false)
+}
+
+/// Pushes the neighbours apart.
+priv fn Godot.space(mut g: Godot, spot: Spot, row: bool) {
+    let _ = g.open("Space", "Control", spot, "layout_mode = 2\nsize_flags_${if row { "horizontal" } else { "vertical" }} = 3\n", false)
+}
+
+/// How much room each child has across.
+priv fn share_out(d: Doc, kids: Vec<Node>, letters: Map<str, str>, dark: bool, room: f64, box: Box) -> Vec<f64> {
+    let out: Vec<f64> = []
+    let count = std.num.max(box.columns.len(), 1).to_f64()
+    if box.type == "GridContainer" {
+        let fixed: f64 = 0.0
+        let free: f64 = 0.0
+        for c in box.columns { if length_of(c) is .Some(l) { fixed += l.px } else { free += 1.0 } }
+        for i in 0..kids.len() {
+            let own: Option<Length> = if box.columns.len() > 0 { length_of(box.columns[i % box.columns.len()]) } else { .None }
+            out.push(if own is .Some(l) { l.px } else if room > 0.0 { (room - fixed - box.gap * (count - 1.0)) / std.f64.max(free, 1.0) } else { -1.0 })
+        }
+        return out
+    }
+    let taken = box.gap * (std.num.max(kids.len(), 1) - 1).to_f64()
+    let growing: f64 = 0.0
+    for k in kids {
+        let s = d.plain_look(d.look_of(k), dark)
+        if number_in(of(s, "flex-grow")) > 0.0 { growing += number_in(of(s, "flex-grow")) } else if pixels(s, "width") > 0.0 { taken += pixels(s, "width") } else if k.kind == .Text { taken += std.f64.min(guess(spoken(k.text), letters_of(letters, s)), room) }
+    }
+    for k in kids {
+        let grow = number_in(of(d.look_of(k), "flex-grow"))
+        out.push(if box.place == .Row && grow > 0.0 && room > 0.0 { std.f64.max((room - taken) * grow / growing, 1.0) } else { room })
+    }
+    out
+}

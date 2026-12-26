@@ -1,0 +1,8 @@
+/// The slow work, apart from the server: talking to models, taking pictures of designs, mail and payments.
+Package {
+    name: "worker"
+    entry: "worker.main"
+    deps: [
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    ]
+}

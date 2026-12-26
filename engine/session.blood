@@ -1,0 +1,344 @@
+/// A design that somebody has open. Changes show at once and reach the server later. When others change something in
+/// between, one's own changes that the server does not have yet are taken back, and made again on top.
+namespace engine
+
+priv struct Step { back: Vec<Op>, group: str }
+
+pub struct Session {
+    pub doc: Doc
+    /// The number of the last change from the server.
+    pub seq: u64 = 0
+    me: str
+    count: u64 = 0
+    /// What is on its way to the server, under which tag, and what came after that.
+    sent: Vec<Op> = []
+    tag: str = ""
+    waiting: Vec<Op> = []
+    undo: Vec<Step> = []
+    redo: Vec<Step> = []
+    page: str = ""
+    dirty: Set<str>
+    /// Whether the tokens, or which nodes there are, changed since the page asked.
+    tokens: bool = true
+    tree: bool = true
+    /// Takes back `waiting` and then `sent`.
+    back_waiting: Vec<Op> = []
+    back_sent: Vec<Op> = []
+    ids: Ids
+}
+
+@derive(std.Json)
+pub struct Tx { pub tag: str, pub ops: Vec<Op> }
+
+@derive(std.Json)
+pub struct Picture {
+    pub patches: Vec<Patch>
+    pub tokens: Option<str> = .None
+    pub fonts: Option<Vec<str>> = .None
+    pub tree: bool
+}
+
+pub fn Session.open(move doc: Doc, seq: u64, me: str) -> Session {
+    let page = doc.shown_pages()[0].id.clone()
+    Session { doc: move doc, seq, me: me.clone(), page, dirty: Set.new<str>(), ids: Ids { prefix: me.clone() } }
+}
+
+priv fn Session.make(mut s: Session, ops: Vec<Op>) -> Vec<Op> {
+    for op in ops { s.mark(op) }
+    s.doc.apply_all(ops)
+}
+
+/// Notes what has to be drawn again.
+priv fn Session.mark(mut s: Session, op: Op) {
+    match op {
+        .Add { node, .. } => {
+            let _ = s.dirty.insert(node.id.clone())
+            s.tree = true
+            if node.style.contains("font-family") { s.tokens = true }
+        }
+        .Set { id, key, .. } => {
+            let _ = s.dirty.insert(id.clone())
+            if !key.starts_with("style.") && !key.starts_with("hover.") && !key.starts_with("press.") { s.tree = true }
+            if key == "style.font-family" { s.tokens = true }
+        }
+        .Move { id, parent, .. } => {
+            for main in s.mains_of(id) { let _ = s.dirty.insert(main.clone()) }
+            let _ = s.dirty.insert(id.clone())
+            // What comes from another page has never been drawn on this one.
+            let to = if s.doc.is_page(parent) { parent.clone() } else { s.doc.page_of(parent) }
+            if s.doc.page_of(id) != to { for n in s.doc.subtree(id) { let _ = s.dirty.insert(n.id.clone()) } }
+            s.tree = true
+        }
+        .Remove { id } => {
+            // Those who show a component have to know that something in it is gone.
+            for main in s.mains_of(id) { let _ = s.dirty.insert(main.clone()) }
+            let _ = s.dirty.insert(id.clone())
+            s.tree = true
+        }
+        .SetToken { .. } | .RemoveToken { .. } => s.tokens = true
+        .RenameToken { .. } => {
+            for id in s.doc.nodes.keys_view() { let _ = s.dirty.insert(id.clone()) }
+            s.tokens = true
+        }
+        _ => s.tree = true
+    }
+}
+
+/// The components that a node is in.
+priv fn Session.mains_of(s: Session, id: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let at = id.clone()
+    let steps: u64 = 0
+    while at != "" && steps < 80 {
+        let n = s.doc.nodes.get_view(at) ?? break
+        if n.component { out.push(at.clone()) }
+        at = n.parent.clone()
+        steps += 1
+    }
+    out
+}
+
+/// Makes changes of one's own. Those with the same `group` one after the other are undone together.
+pub fn Session.change(mut s: Session, ops: Vec<Op>, group: str) {
+    let back = s.make(ops)
+    if back.len() == 0 { return }
+    s.queue(ops, back)
+    s.redo.clear()
+    let last = s.undo.len()
+    if group != "" && last > 0 && s.undo[last - 1].group == group {
+        let fresh: Vec<Op> = []
+        for op in back { if !is_known_set(s.undo[last - 1].back, op) { fresh.push(op.clone()) } }
+        for op in s.undo[last - 1].back { fresh.push(op.clone()) }
+        s.undo[last - 1].back = move fresh
+        return
+    }
+    s.undo.push(Step { back, group: group.clone() })
+    if s.undo.len() > 300 { let _ = try s.undo.remove(0) }
+}
+
+/// Whether an older change already brings back what this one would.
+priv fn is_known_set(ops: Vec<Op>, op: Op) -> bool {
+    let .Set { id, key, .. } = op else { return false }
+    for o in ops { if o is .Set { id: i, key: k, .. } { if i == id && k == key { return true } } }
+    false
+}
+
+priv fn Session.queue(mut s: Session, ops: Vec<Op>, back: Vec<Op>) {
+    for op in ops {
+        // While something is dragged only its last place matters.
+        if op is .Set { id, key, .. } {
+            let last = s.waiting.len()
+            let from = last.saturating_sub(8)
+            let same: Option<u64> = .None
+            for i in from..last { if s.waiting[i] is .Set { id: a, key: b, .. } { if a == id && b == key { same = .Some(i) } } }
+            if same is .Some(i) { let _ = try s.waiting.remove(i) }
+        }
+        s.waiting.push(op.clone())
+    }
+    let all: Vec<Op> = []
+    for op in back { if !is_known_set(s.back_waiting, op) { all.push(op.clone()) } }
+    for op in s.back_waiting { all.push(op.clone()) }
+    s.back_waiting = move all
+}
+
+/// The next message for the server, when it has answered the last one.
+pub fn Session.send(mut s: Session) -> Option<Tx> {
+    if s.tag != "" || s.waiting.len() == 0 { return .None }
+    s.count += 1
+    s.tag = "${s.me}-${s.count}"
+    s.sent = std.mem.take(mut s.waiting)
+    s.back_sent = std.mem.take(mut s.back_waiting)
+    .Some(Tx { tag: s.tag.clone(), ops: s.sent.clone() })
+}
+
+/// Everything that the server may not have yet, for a page that closes and will not hear an answer.
+pub fn Session.last(mut s: Session) -> Option<Tx> {
+    let ops = std.mem.take(mut s.sent)
+    for op in std.mem.take(mut s.waiting) { ops.push(op.clone()) }
+    if ops.len() == 0 { return .None }
+    s.waiting = move ops
+    s.tag = ""
+    s.send()
+}
+
+/// A change from the server, in its order. Says whether it was the next one: otherwise the design has to be loaded again.
+pub fn Session.remote(mut s: Session, seq: u64, tag: str, ops: Vec<Op>) -> bool {
+    if seq <= s.seq { return true }
+    if seq != s.seq + 1 { return false }
+    s.seq = seq
+    if tag != "" && tag == s.tag {
+        s.tag = ""
+        s.sent.clear()
+        s.back_sent.clear()
+        return true
+    }
+    let back = std.mem.take(mut s.back_waiting)
+    let _ = s.make(back)
+    back = std.mem.take(mut s.back_sent)
+    let _ = s.make(back)
+    let _ = s.make(ops)
+    let again = s.sent.clone()
+    s.back_sent = s.make(again)
+    again = s.waiting.clone()
+    s.back_waiting = s.make(again)
+    true
+}
+
+/// Goes on with the design as the server has it now, and keeps what it does not have yet.
+pub fn Session.reload(mut s: Session, move doc: Doc, seq: u64) {
+    let mine = std.mem.take(mut s.sent)
+    for op in s.waiting { mine.push(op.clone()) }
+    s.doc = move doc
+    s.seq = seq
+    s.tag = ""
+    s.back_sent.clear()
+    s.back_waiting = s.make(mine)
+    s.waiting = move mine
+    s.tree = true
+    s.tokens = true
+}
+
+pub fn Session.step(mut s: Session, forward: bool) -> bool {
+    let step = if forward { s.redo.pop() ?? return false } else { s.undo.pop() ?? return false }
+    let back = s.make(step.back)
+    s.queue(step.back, back)
+    if forward { s.undo.push(Step { back, group: "" }) } else { s.redo.push(Step { back, group: "" }) }
+    true
+}
+
+/// What the canvas has to draw since it last asked. Parents come before children, and later siblings before earlier ones,
+/// so that everything finds its place.
+pub fn Session.picture(mut s: Session) -> Picture {
+    // What runs in a live frame has the values in it.
+    if s.tokens { for n in s.doc.nodes.values_view() { if n.kind == .Live { let _ = s.dirty.insert(n.id.clone()) } } }
+    let shown = s.shown_by()
+    let list: Vec<(u64, str)> = []
+    let out: Vec<Patch> = []
+    for id in shown {
+        if !s.doc.has(id) {
+            out.push(Patch { id: id.clone(), gone: true })
+            continue
+        }
+        if s.doc.page_of(id) != s.page {
+            out.push(Patch { id: id.clone(), gone: true })
+            continue
+        }
+        list.push((s.doc.depth_of(id) * 1_000_000 + 999_999 - s.doc.place_of(id), id.clone()))
+    }
+    list.sort_by({ (a: (u64, str), b: (u64, str)) -> Ordering => a.0.cmp(b.0) })
+    for one in list { out.push(s.doc.patch_of(one.1)) }
+    let fresh = s.tokens
+    let tree = s.tree
+    s.dirty.clear()
+    s.tokens = false
+    s.tree = false
+    Picture {
+        patches: out
+        tokens: if fresh { .Some("$RESET\n${s.doc.tokens_css(".dy")}") } else { .None }
+        fonts: if fresh { .Some(s.doc.fonts()) } else { .None }
+        tree
+    }
+}
+
+/// The changed nodes, and the instances that show one of them.
+priv fn Session.shown_by(s: Session) -> Vec<str> {
+    let seen = Set.new<str>()
+    let out: Vec<str> = []
+    for id in s.dirty.items_view() { if seen.insert(id.clone()) { out.push(id.clone()) } }
+    let instances: Vec<(str, str)> = []
+    for n in s.doc.nodes.values_view() { if n.kind == .Instance { instances.push((n.id.clone(), n.of.clone())) } }
+    if instances.len() == 0 { return out }
+    let at: u64 = 0
+    while at < out.len() {
+        let mains = s.mains_of(out[at])
+        for i in instances { if mains.contains(i.1) && seen.insert(i.0.clone()) { out.push(i.0.clone()) } }
+        at += 1
+    }
+    out
+}
+
+priv fn Doc.place_of(d: Doc, id: str) -> u64 {
+    let kids = d.kids.get_view(d.parent_of(id)) ?? return 0
+    for i in 0..kids.len() { if kids[i] == id { return i } }
+    0
+}
+
+/// Everything on a page at once, which is much faster than one patch for each node.
+pub fn Session.mount(mut s: Session, page: str) -> str {
+    if s.doc.is_page(page) { s.page = page.clone() } else { s.page = s.doc.shown_pages()[0].id.clone() }
+    s.dirty.clear()
+    s.tokens = true
+    s.tree = true
+    let out: str = ""
+    for id in s.doc.children(s.page) { s.doc.push_canvas(id, mut out) }
+    out
+}
+
+priv fn Doc.push_canvas(d: Doc, id: str, mut out: str) {
+    let p = d.patch_of(id)
+    let head = "data-id=\"$id\" data-kind=\"${p.kind}\" class=\"n\" style=\"${escape_attr(p.css)}\""
+    if p.theme != "" { head.push(" data-theme=\"${p.theme}\"") }
+    if p.kind == "image" {
+        out.push("<img $head src=\"${escape_attr(p.src)}\" draggable=\"false\">")
+        return
+    }
+    if p.kind == "live" {
+        out.push("<div $head data-doc=\"${escape_attr(p.html ?? "")}\"></div>")
+        return
+    }
+    out.push("<div $head>")
+    if p.html is .Some(h) { out.push(h) } else { for kid in d.children(id) { d.push_canvas(kid, mut out) } }
+    out.push("</div>")
+}
+
+/// One line of the list of layers.
+@derive(std.Json)
+pub struct Layer {
+    pub id: str
+    pub parent: str
+    pub depth: u64
+    pub kind: Kind
+    pub title: str
+    pub kids: u64
+    pub hidden: bool
+    pub locked: bool
+    pub component: bool
+    pub option: str
+}
+
+/// A frame that lies on a page, as somebody chooses it to build or to save.
+@derive(std.Json)
+pub struct Screen { pub id: str, pub title: str, pub page: str, pub w: f64 }
+
+/// The frames of all pages, in their order.
+pub fn Session.screens(s: Session) -> Vec<Screen> {
+    let out: Vec<Screen> = []
+    for p in s.doc.shown_pages() { for id in s.doc.children(p.id) {
+        let n = s.doc.nodes.get_cloned(id) ?? continue
+        if n.hidden || n.component { continue }
+        let width = s.doc.look_of(n).get_cloned("width") ?? ""
+        let w = if width.ends_with("px") { std.num.parse_f64(width[0..width.len() - 2]) ?? 0.0 } else { 0.0 }
+        out.push(Screen { id: id.clone(), title: s.doc.title_of(id), page: p.id.clone(), w })
+    } }
+    out
+}
+
+/// The layers of the page that is shown, the topmost first.
+pub fn Session.layers(s: Session) -> Vec<Layer> {
+    let out: Vec<Layer> = []
+    s.push_layers(s.page, 0, mut out)
+    out
+}
+
+priv fn Session.push_layers(s: Session, id: str, depth: u64, mut out: Vec<Layer>) {
+    let kids = s.doc.children(id)
+    kids.reverse()
+    for kid in kids {
+        let n = s.doc.nodes.get_view(kid) ?? continue
+        out.push(Layer {
+            id: kid.clone(), parent: id.clone(), depth, kind: n.kind, title: s.doc.title_of(kid)
+            kids: s.doc.children(kid).len(), hidden: n.hidden, locked: n.locked, component: n.component, option: n.option.clone()
+        })
+        s.push_layers(kid, depth + 1, mut out)
+    }
+}

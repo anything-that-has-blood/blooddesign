@@ -1,0 +1,319 @@
+namespace engine
+
+priv fn drawn(html: str) -> Doc {
+    let d = Doc.empty()
+    let ids = Ids { prefix: "n" }
+    for n in d.import(html, "page1", "", mut ids) { let _ = try d.apply(.Add { node: n.clone(), before: "" }) }
+    d
+}
+
+test "html becomes frames and texts" {
+    let d = drawn("<section data-name=\"Hero\" style=\"width:1200px;padding:40px 24px;background:#fff\"><h1>Hello <b>you</b></h1><p style='color:red'>Tom &amp; Ann</p><button style=\"padding:12px 20px;color:#fff;background:#111\">Buy</button></section>")
+    std.test.assert_eq("outline", d.outline("page1", 9), "- frame n1 \"Hero\" at 0px,0px 1200px x auto flex column\n  - text n2: Hello you\n  - text n3: Tom & Ann\n  - frame n4 fit-content x auto flex \n    - text n5: Buy\n")
+    let hero = d.nodes.get("n1")?
+    assert hero.style.get("padding-left")? == "24px" && hero.style.get("padding-top")? == "40px"
+    assert d.nodes.get("n5")?.style.get("color")? == "#fff"
+    assert d.nodes.get("n4")?.style.get_cloned("color") is .None
+}
+
+test "nothing harmful gets in" {
+    let d = drawn("<div onclick=\"x()\" style=\"color:red;background:url(javascript:alert(1));width:10px}body{display:none\"><script>bad()</script><p>a<img src=x onerror=bad()>b</p><a href=\"javascript:bad()\">c</a><svg><script>bad()</script><path d=\"M0 0\" onload=\"bad()\"/></svg></div>")
+    let all = d.save()
+    for word in ["script", "onclick", "onerror", "onload", "bad()", "body{", "alert"] { assert !all.contains(word) }
+    assert clean_inline("<b onmouseover=\"x\">hi</b><iframe src=x></iframe>") == "<b>hi</b>"
+    assert clean_value("red;color:blue") is .None && clean_value("calc(1px") is .None && clean_value("\"a") is .None
+    assert clean_value("url(https://a.b/c.png)").is_some() && clean_value("url(//evil)") is .None
+}
+
+test "what was changed can be taken back" {
+    let d = drawn("<div><p>one</p><p>two</p><div><p>three</p></div></div>")
+    let before = d.save()
+    let ops: Vec<Op> = [
+        .Set { id: "n2", key: "style.padding", value: "4px 8px" }
+        .Set { id: "n2", key: "text", value: "1 < 2" }
+        .Move { id: "n2", parent: "n4", before: "n5" }
+        .Remove { id: "n4" }
+        .SetToken { token: Token { name: "brand", value: "#123456" } }
+        .AddPage { page: Page { id: "p2", name: "More" }, before: "" }
+        .Remove { id: "gone" }
+    ]
+    let back = d.apply_all(ops)
+    assert d.save() != before && d.nodes.len() == 2
+    let _ = d.apply_all(back)
+    std.test.assert_eq("saved", d.save(), before)
+}
+
+test "a frame cannot go into itself" {
+    let d = drawn("<div><div><p>x</p></div></div>")
+    assert (try d.apply(.Move { id: "n1", parent: "n2", before: "" })) is .Err(_)
+    assert (try d.apply(.Move { id: "n2", parent: "n3", before: "" })) is .Err(_)
+}
+
+test "agents read back what they wrote" {
+    let d = drawn("<div data-name=\"Card\" data-hover=\"opacity:0.5\" style=\"padding:8px\"><h2 style=\"color:#222\">Hi <i>there</i></h2><svg viewBox=\"0 0 24 24\"><path d=\"M1 1\"/></svg></div>")
+    let html = d.html_of("n1")
+    let again = Doc.empty()
+    let ids = Ids { prefix: "z" }
+    for n in again.import(html, "page1", "", mut ids) { let _ = again.apply(.Add { node: n.clone(), before: "" })? }
+    std.test.assert_eq("html", again.html_of("n1"), html)
+}
+
+test "instances show their component with changes" {
+    let d = drawn("<div data-component=\"true\" style=\"padding:8px\"><p>Name</p></div><instance of=\"n1\"><set target=\"n2\" key=\"text\" value=\"Ann\"></set></instance>")
+    let p = d.patch_of("n3")
+    assert p.html is .Some(h) && h.contains(">Ann<") && h.contains("data-id=\"n3/n2\"")
+    assert p.css.contains("padding-top:8px")
+    let page = d.export_html(["n3"], "t", "", .Code)
+    assert page.contains(">Ann<")
+}
+
+test "code has readable classes" {
+    let d = drawn("<div data-name=\"Price card\"><p>10 €</p><p>{a}</p><p>Hi<br><span style=\"color:red\">x</span></p></div>")
+    let code = d.export_react("n1")
+    assert code.name == "PriceCard"
+    assert code.jsx.contains("className=\"price-card\"") && code.jsx.contains("&#123;a&#125;") && code.jsx.contains("<br />") && code.jsx.contains("style={{ color: \"red\" }}")
+    assert code.css.contains(".price-card {")
+}
+
+test "a screen has a size" {
+    let d = drawn("<div style=\"width:390px;height:844px\"><div style=\"min-height:100vh;width:50vw\"></div></div>")
+    let inner = d.nodes.get("n2")?
+    let ids = Ids { prefix: "q" }
+    let kids = d.import("<div style=\"min-height:100vh;width:50vw\"></div>", "n1", "", mut ids)
+    assert inner.style.get("min-height")? == "900px"
+    assert kids[0].style.get("min-height")? == "844px" && kids[0].style.get("width")? == "195px"
+}
+
+priv fn step(id: str, key: str, value: str) -> Vec<Op> { [.Set { id: id.clone(), key: key.clone(), value: value.clone() }] }
+
+test "two people change a design and see the same" {
+    let start = drawn("<div><p>one</p><p>two</p></div>").save()
+    let a = Session.open(Doc.load(start)?, 0, "a")
+    let b = Session.open(Doc.load(start)?, 0, "b")
+    let server = Doc.load(start)?
+    a.change(step("n2", "style.color", "red"), "")
+    b.change(step("n2", "style.color", "blue"), "")
+    b.change(step("n3", "text", "deux"), "")
+    let .Some(from_b) = b.send() else { fail std.NotFound {} }
+    let .Some(from_a) = a.send() else { fail std.NotFound {} }
+    a.change([.Remove { id: "n3" }], "")
+    let _ = server.apply_all(from_b.ops)
+    let _ = server.apply_all(from_a.ops)
+    assert a.remote(1, from_b.tag, from_b.ops) && b.remote(1, from_b.tag, from_b.ops)
+    assert a.remote(2, from_a.tag, from_a.ops) && b.remote(2, from_a.tag, from_a.ops)
+    assert b.doc.save() == server.save()
+    let .Some(last) = a.send() else { fail std.NotFound {} }
+    let _ = server.apply_all(last.ops)
+    assert a.remote(3, last.tag, last.ops) && b.remote(3, last.tag, last.ops)
+    assert a.doc.save() == server.save() && b.doc.save() == server.save()
+    assert a.doc.nodes.get("n2")?.style.get("color")? == "red" && !a.doc.has("n3")
+    assert !a.remote(9, "", [])
+}
+
+test "a drag is one step to undo and one change to send" {
+    let s = Session.open(drawn("<div><p>one</p></div>"), 0, "a")
+    let before = s.doc.save()
+    for i in 1..40 { s.change(step("n1", "style.left", "${i}px"), "drag 1") }
+    let .Some(tx) = s.send() else { fail std.NotFound {} }
+    assert tx.ops.len() == 1
+    assert s.step(false) && !s.step(false)
+    assert s.doc.save() == before
+    assert s.step(true) && s.doc.nodes.get("n1")?.style.get("left")? == "39px"
+}
+
+test "the canvas hears what to draw" {
+    let s = Session.open(drawn("<div data-component=\"true\"><p>Name</p></div><instance of=\"n1\"></instance>"), 0, "a")
+    assert s.mount("page1").contains("data-id=\"n3/n2\"")
+    let _ = s.picture()
+    s.change(step("n2", "text", "Ann"), "")
+    let p = s.picture()
+    let ids = [q.id.clone() for q in p.patches]
+    assert ids.contains("n2") && ids.contains("n3") && p.tokens is .None
+    let ops = s.doc.draw("<p>a</p><p>b</p>", "n1", "n2", "", mut s.ids)
+    s.change(ops, "")
+    let order = [q.id.clone() for q in s.picture().patches]
+    // The later sibling first: the earlier one goes in front of it.
+    assert order.contains("a2") && order[0] == "n3" || order.contains("a1")
+    assert s.doc.children("n1") == ["a1", "a2", "n2"]
+}
+
+test "an instance becomes frames of its own" {
+    let d = drawn("<div data-component=\"true\" data-name=\"Card\" style=\"padding:4px\"><p>Name</p></div><instance of=\"n1\" style=\"left:300px\"><set target=\"n2\" key=\"text\" value=\"Ann\"></set></instance>")
+    let ids = Ids { prefix: "x" }
+    let _ = d.apply_all(d.detach("n3", mut ids))
+    assert !d.has("n3") && plain(d.nodes.get("x2")?.text) == "Ann" && d.nodes.get("x1")?.style.get("left")? == "300px" && !d.nodes.get("x1")?.component
+}
+
+test "code of a live frame never becomes a part of the page around it" {
+    let code = "<button onclick=\"n++\">+</button><script>let n = 0 // \"</script>"
+    let d = drawn("<div style=\"width:400px\"><iframe data-name=\"Counter\" srcdoc=\"${escape_attr(code)}\"></iframe></div>")
+    std.test.assert_eq("code", d.nodes.get("n2")?.text, code)
+    let s = Session.open(Doc.load(d.save())?, 0, "a")
+    for page in [s.mount("page1"), d.export_html(["n1"], "", "", .Code), d.html_of("n1")] {
+        assert !page.contains("<script") && !page.contains("<button")
+        assert page.contains("&lt;script&gt;")
+    }
+    assert d.export_html(["n1"], "", "", .Code).contains("sandbox=\"allow-scripts\"")
+    assert !d.export_html(["n1"], "", "", .Code).contains("allow-same-origin")
+}
+
+test "a value with a new name keeps everything that uses it" {
+    let d = drawn("<div style=\"width:9px;color:var(--ink);background:linear-gradient(var(--ink-soft), var(--ink, #000))\"></div>")
+    for name in ["ink", "ink-soft"] { let _ = d.apply(.SetToken { token: Token { name: name.clone(), value: "#123456" } })? }
+    let before = d.save()
+    let back = d.apply(.RenameToken { name: "ink", to: "words" })?
+    let look = std.json.encode(d.nodes.get("n1")?.style)
+    assert look.contains("\"var(--words)\"") && look.contains("var(--ink-soft)") && look.contains("var(--words,")
+    let _ = d.apply_all(back)
+    std.test.assert_eq("undone", d.save(), before)
+}
+
+test "links in new HTML lead to the screens that come with it" {
+    let d = drawn("<div id='one' data-link='#two' style='width:9px;height:9px'></div><div id='two' style='width:9px;height:9px'></div>")
+    std.test.assert_eq("link", d.nodes.get("n1")?.link, "#n2")
+}
+
+test "a game screen becomes a scene with real nodes" {
+    let d = drawn(r##"<div data-name="Hud" style="position:relative;width:1920px;height:1080px"><img data-backdrop="true" src="https://a.b/shot.png" style="position:absolute;left:0;top:0;width:1920px;height:1080px"><div data-name="Orders" style="position:absolute;right:32px;top:32px;width:360px;padding:20px;background:var(--panel);border-radius:16px;display:flex;flex-direction:column;gap:12px"><h3 style="font-size:20px">Orders</h3><div style="display:flex;justify-content:space-between"><span>a</span><span>b</span></div></div><button data-name="Go on" data-press="background:#0000ff" style="position:absolute;left:50%;bottom:32px;translate:-50% 0;padding:10px 20px;background:#ff0000;color:#fff">Go</button></div>"##)
+    let _ = d.apply(.SetToken { token: Token { name: "panel", value: "#ffffff", dark: "#000000" } })?
+    let made = d.export_godot("n1", false, false)
+    assert made.name == "Hud" && made.files.len() == 0
+    for part in ["[node name=\"Hud\" type=\"Control\"]", "[node name=\"Orders\" type=\"PanelContainer\" parent=\".\"]", "anchor_right = 1\noffset_left = -392", "[node name=\"Column\" type=\"VBoxContainer\" parent=\"Orders\"]", "parent=\"Orders/Column/Frame\"", "name=\"Space\"", "[node name=\"GoOn\" type=\"Button\" parent=\".\"]", "anchor_left = 0.5", "grow_horizontal = 2", "theme_override_styles/pressed", "bg_color = Color(0, 0, 1, 1)", "bg_color = Color(1, 1, 1, 1)"] {
+        std.test.assert_eq(part, "${made.scene.contains(part)}", "true")
+    }
+    assert !made.scene.contains("shot.png") && !d.export_html(["n1"], "", "", .Code).contains("shot.png")
+    assert d.export_html(["n1"], "", "", .Picture).contains("shot.png") && d.export_html(["n1"], "", "", .Code).contains(":active")
+    assert d.export_godot("n1", true, false).scene.contains("bg_color = Color(0, 0, 0, 1)")
+    assert d.export_godot("n1", false, true).files[0].src == "https://fonts.googleapis.com/css?family=Inter:700"
+}
+
+test "CSS values are numbers for code that is not CSS" {
+    let hex = color_of("#ff000080") ?? Rgba { r: 0.0, g: 0.0, b: 0.0 }
+    assert hex.r == 1.0 && hex.a > 0.5 && hex.a < 0.51
+    let teal = color_of("hsl(180 100% 25%)") ?? hex
+    assert teal.r < 0.01 && teal.g > 0.49 && teal.g < 0.51
+    let red = color_of("oklch(62.8% 0.2577 29.23)") ?? hex
+    assert red.r > 0.99 && red.g < 0.03 && red.b < 0.03
+    assert color_of("linear-gradient(red, blue)") is .None
+    let l = length_of("calc(50% - 12px)") ?? Length {}
+    assert l.part == 0.5 && l.px == -12.0
+    assert (length_of("calc(8px * 3)") ?? l).px == 24.0 && (length_of("1.5rem") ?? l).px == 24.0 && (length_of("min(40px, 30px)") ?? l).px == 30.0
+}
+
+test "a button is as wide as the layout around it says" {
+    let d = drawn("<div style=\"display:flex;flex-direction:column;width:300px\"><button style=\"padding:9px\">In a layout</button></div><section style=\"width:300px\"><button style=\"padding:9px\">On its own</button></section>")
+    assert d.nodes.get("n2")?.style.get_cloned("width") is .None
+    std.test.assert_eq("own", d.nodes.get("n5")?.style.get("width")?, "fit-content")
+}
+
+test "a border knows its width from its colour" {
+    let out = Map.new<str, str>()
+    push_rule(mut out, "border", "var(--stroke) solid var(--line)")
+    assert (out.get_cloned("border-width") ?? "") == "var(--stroke)" && (out.get_cloned("border-color") ?? "") == "var(--line)"
+    let other = Map.new<str, str>()
+    push_rule(mut other, "border", "solid var(--line)")
+    assert (other.get_cloned("border-width") ?? "") == "1px" && (other.get_cloned("border-color") ?? "") == "var(--line)"
+}
+
+priv fn instance(id: str, parent: str, of: str) -> Op { .Add { node: Node { id: id.clone(), parent: parent.clone(), kind: .Instance, of: of.clone() }, before: "" } }
+
+test "components cannot show themselves, and chains of them end" {
+    let d = drawn("<div data-component=\"true\"></div><div data-component=\"true\"></div><div></div>")
+    d.apply(instance("i1", "n1", "n2"))?
+    for bad in [instance("i2", "n2", "n1"), instance("i3", "n3", "i3"), instance("i4", "n1", "n1")] { assert (try d.apply(bad)) is .Err(_) }
+    d.apply(instance("i5", "n3", "n1"))?
+    assert (try d.apply(.Move { id: "n3", parent: "n2" })) is .Err(_)
+
+    // Each shows the one before it four times.
+    let long = Doc.empty()
+    long.apply(.Add { node: Node { id: "c0", parent: "page1", kind: .Text, text: "x" }, before: "" })?
+    for i in 1..14 {
+        long.apply(.Add { node: Node { id: "c$i", parent: "page1" }, before: "" })?
+        for k in 0..4 { long.apply(instance("c$i-$k", "c$i", "c${i - 1}"))? }
+    }
+    assert long.export_html(["c13"], "", "", .Picture).len() < 30_000_000
+    assert long.export_godot("c13", false, false).scene.len() < 30_000_000
+}
+
+test "what is said at the end holds what is still on its way" {
+    let s = Session.open(drawn("<div><p>one</p></div>"), 0, "a")
+    s.change(step("n1", "style.left", "1px"), "")
+    let .Some(first) = s.send() else { fail std.NotFound {} }
+    s.change(step("n1", "style.top", "2px"), "")
+    assert s.send() is .None
+    let .Some(all) = s.last() else { fail std.NotFound {} }
+    assert all.ops.len() == 2 && all.tag != first.tag
+}
+
+test "an option takes the place of the first frame" {
+    let d = drawn("<div data-name=\"Page\" style=\"left:0px;top:0px;width:400px;height:300px\"><p>one</p></div><div data-name=\"Other\" style=\"left:520px;top:0px;width:100px;height:300px\"><a>go</a></div>")
+    let _ = d.apply(.Set { id: "n3", key: "link", value: "#n1" })?
+    let ids = Ids { prefix: "o" }
+    let made = d.copy_options("n1", 2, mut ids)
+    let before = d.save()
+    let back = d.apply_all(made)
+    assert d.options("n1").len() == 3 && d.options("n1") == d.options("o1")
+    let row = d.outline("page1", 1)
+    assert row.contains("n3 \"Other\" at 520px,0px")
+    assert row.contains("o1 \"Page\" at 740px,0px")
+    assert row.contains("o3 \"Page\" at 1260px,0px")
+    assert row.contains("option of n1")
+    let undo = d.apply_all(d.choose("o3", mut ids))
+    let won = d.nodes.get("o3")?
+    assert won.option == "" && won.style.get("left")? == "0px" && d.nodes.get("n3")?.link == "#o3"
+    assert d.pages.len() == 2 && d.pages[1].name == "Set aside" && d.children(d.pages[1].id).len() == 2 && d.children("page1")[0] == "o3"
+    assert d.options("o3").len() == 1
+    let _ = d.apply_all(undo)
+    let _ = d.apply_all(back)
+    std.test.assert_eq("taken back", d.save(), before)
+}
+
+priv fn buttons() -> Doc {
+    let d = drawn("<button data-name=\"Large\" data-component=\"true\" data-family=\"Button\" data-variant=\"tone = loud, size=large\" style=\"padding:16px;color:var(--ink)\"><span data-name=\"Label\">Go</span></button><button data-name=\"Small\" data-component=\"true\" data-family=\"Button\" data-variant=\"size=small,tone=loud\" style=\"padding:4px\"><span data-name=\"Label\">Go</span></button><div data-name=\"Plain\" style=\"width:10px\"></div>")
+    let _ = d.apply_all([.SetToken { token: Token { name: "ink", value: "#111111" } }])
+    d
+}
+
+test "a design takes the components of a design system" {
+    let source = buttons()
+    assert source.components().len() == 2 && source.components()[0].variant == "size=large, tone=loud"
+    let first = source.components()[0].id.clone()
+    let parts = Parts { system: "sys", edition: 1, tokens: source.tokens.clone(), nodes: source.for_publishing() }
+    assert heads_of(parts.nodes).len() == 2
+
+    let d = drawn("<div data-name=\"Page\" style=\"width:400px\"></div>")
+    let _ = d.apply_all(d.adopt(parts, [first.clone()]))
+    assert d.components().len() == 2 && d.shown_pages().len() == 1 && d.tokens.len() == 1
+    assert d.adopt(parts, [first.clone()]).len() == 0
+    let large = d.components()[0].id.clone()
+    let small = d.components()[1].id.clone()
+    let label = d.children(large)[0].clone()
+    let _ = d.apply(.Add { node: Node { id: "copy", kind: .Instance, parent: "n1", of: large.clone() } })?
+    let _ = d.apply(.Set { id: "copy", key: "over.$label/text", value: "Buy" })?
+
+    let undo = d.apply_all(d.swap("copy", small))
+    let copy = d.nodes.get("copy")?
+    assert copy.of == small && copy.over.len() == 1 && copy.over.get("${d.children(small)[0]}/text")? == "Buy"
+    let _ = d.apply_all(undo)
+    assert d.nodes.get("copy")?.of == large && d.nodes.get("copy")?.over.get("$label/text")? == "Buy"
+
+    let _ = source.apply(.Set { id: first.clone(), key: "style.padding", value: "20px" })?
+    let _ = d.apply_all(d.renew(Parts { system: "sys", edition: 2, tokens: source.tokens.clone(), nodes: source.for_publishing() }))
+    assert d.nodes.get(large)?.style.get("padding-top")? == "20px" && d.nodes.get(large)?.origin == "sys/2"
+    assert d.nodes.get("copy")?.over.get("$label/text")? == "Buy" && d.html_of("copy").contains("Buy")
+    assert (try d.apply(.RemovePage { id: "page1" })) is .Err(_)
+}
+
+test "the frames of all pages can be chosen, in their order" {
+    let s = Session.open(Doc.empty(), 0, "me")
+    s.change([
+        .AddPage { page: Page { id: "page2", name: "Second" } }
+        .Add { node: Node { id: "a", parent: "page2", name: "Late" } }
+        .Set { id: "a", key: "style.width", value: "390px" }
+        .Add { node: Node { id: "b", parent: "page1", name: "First" } }
+        .Add { node: Node { id: "c", parent: "b", name: "Inside" } }
+        .Add { node: Node { id: "d", parent: "page1", name: "Away", hidden: true } }
+        .Add { node: Node { id: "e", parent: "page1", name: "Part", component: true } }
+    ], "")
+    std.test.assert_eq("screens", std.json.encode(s.screens()), r#"[{"id":"b","title":"First","page":"page1","w":0.0},{"id":"a","title":"Late","page":"page2","w":390.0}]"#)
+}

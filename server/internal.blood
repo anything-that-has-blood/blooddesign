@@ -1,0 +1,139 @@
+/// What the worker asks and tells. It is another process, and shows a key that only it and the server have.
+namespace server
+
+/// A job that has said nothing for so long is over: the worker must have ended.
+const SILENCE_MS: i64 = 180_000
+
+@derive(std.Json) priv struct Claim { kinds: Vec<str> }
+
+/// What a run needs to begin.
+@derive(std.Json)
+priv struct Run {
+    kind: str
+    address: str
+    key: str
+    model: str
+    vision: bool
+    system: str
+    messages: Vec<Turn>
+    token: str
+    file: str
+}
+@derive(std.Json) priv struct Turn { role: str, text: str }
+
+@derive(std.Json) priv struct Told { job: str, parts: Vec<Part> = [] }
+@derive(std.Json) priv struct Done { job: str, answer: str = "", trouble: str = "", tokens_in: i64 = 0, tokens_out: i64 = 0 }
+
+priv fn internal(req: bl.Req) -> bl.Resp needs { Shop } fails { bl.Fail } {
+    if !std.crypto.ct_eq(req.header("x-worker-key") ?? "", Settings.site().worker_key) { fail .NotFound }
+    match req.path {
+        "/internal/claim" => claim(req.json<Claim>()?)?
+        "/internal/say" => say(req.json<Told>()?)?
+        "/internal/done" => done(req.json<Done>()?)?
+        _ => fail .NotFound
+    }
+}
+
+priv fn claim(c: Claim) -> bl.Resp needs { Shop } fails { bl.Fail } {
+    let old = sql.int(now_ms() - SILENCE_MS)
+    for j in rows<Job>("$JOB WHERE state = 'running' AND beat < ?", [old])? { if j.kind == "chat" { finish_run(j, "The run ended without an answer. Try again.")? } }
+    let _ = run("DELETE FROM jobs WHERE beat < ? AND (state = 'done' OR kind <> 'chat')", [sql.int(now_ms() - DAY)])?
+    if c.kinds.contains("look") { order_cover()? }
+    let marks = std.text.join(c.kinds.map({ _ => "?" }), ",")
+    let kinds = c.kinds.map({ k => sql.text(k) })
+    let .Some(j) = maybe<Job>("$JOB WHERE state = 'waiting' AND kind IN ($marks) ORDER BY at LIMIT 1", kinds)? else { return bl.Resp.empty(204) }
+    let _ = run("UPDATE jobs SET state = 'running', beat = ? WHERE id = ?", [sql.int(now_ms()), sql.text(j.id)])?
+    if j.kind == "chat" {
+        match (try begin_run(j)) {
+            .Ok(r) => return bl.Resp.json(200, Job { input: std.json.encode(r), ..j })
+            .Err(_) => {
+                finish_run(j, "This model cannot be used any more. Choose another one.")?
+                return bl.Resp.empty(204)
+            }
+        }
+    }
+    bl.Resp.json(200, j)
+}
+
+const PART: str = r#"
+
+You are the designer inside blooddesign, and you work with a person on the design that is open. Use the tools to change it; do not write HTML into the chat. The person sees every change on the canvas at once. Before larger work, read the outline. After it, call look on what you made and correct what is wrong. When the person asks for ideas or variants, draw two or three frames with option_of, and name each after its idea. For values that are worth playing with, use set_values with min and max. Be bold and specific in style: choose fitting typefaces from Google Fonts, a clear hierarchy and real texts, and avoid generic looks. Keep your words short: at the end say in one or two sentences what you did, in the language of the person."#
+
+priv fn begin_run(j: Job) -> Run needs { Shop } fails { bl.Fail } {
+    let a = std.json.decode<Ask>(j.input) catch { _ => fail .Internal }
+    let p = open_place(j.user, j.file)?
+    let (model, key) = model_with_key(j.workspace, a.model)?
+    let card = card_of(p)?
+    let (doc, _) = Rooms.read(j.file)?
+    let system = "$GUIDE$PART\n\nThe design is \"${card.name}\" with the id ${j.file}."
+    if card.system != "" { if (try system_of(p.member(), card.system)) is .Ok(s) { system.push("\n\nIts design system is ${s.name}. Follow it:\n${s.guide}") } }
+    system.push(rules_text(p.member(), card.rules)?)
+    let where = "The page that the person sees: ${a.page}."
+    if a.selection.len() > 0 { where.push(" They selected: ${std.text.join(a.selection.map({ id => "$id (${doc.title_of(id)})" }), ", ")}. \"This\" means the selection.") }
+    let messages: Vec<Turn> = []
+    let all = messages_of(p)?
+    for i in all.len().saturating_sub(24)..all.len() {
+        let words = said(all[i].parts)
+        if words != "" { messages.push(Turn { role: if all[i].role == "user" { "user" } else { "assistant" }, text: words }) }
+    }
+    if messages.len() > 0 {
+        messages[messages.len() - 1].text.push("\n\n[$where]")
+        for s in picked_skills(p.member(), a.skills)? { messages[messages.len() - 1].text.push("\n\n${s.as_task()}") }
+    }
+    let token = new_key(p.member(), "job", model.name, j.file, j.id, HOUR)?
+    Run { kind: model.kind.clone(), address: model.address.clone(), key, model: model.model.clone(), vision: model.vision, system, messages, token, file: j.file.clone() }
+}
+
+/// The words of a message, and in short what was done in it.
+priv fn said(parts: str) -> str {
+    let out = ""
+    for p in std.json.decode<Vec<Part>>(parts) ?? [] {
+        if p.t == "text" { out.push(p.v) }
+        if p.t == "skill" { out.push("[${p.v}] ") }
+        if p.t == "tool" && out.len() < 20_000 { out.push("\n[used ${p.v}]\n") }
+    }
+    out.trim().clone()
+}
+
+/// Passes on what an agent says while it works. Tells whether it should go on.
+priv fn say(t: Told) -> bl.Resp needs { Shop } fails { bl.Fail } {
+    let j = row<Job>("$JOB WHERE id = ?", [sql.text(t.job)])?
+    if j.state != "running" { return json_text(200, "{\"go\":false}") }
+    let more = ""
+    for p in t.parts {
+        more.push("${std.json.encode(p)},")
+        tell_file(j.file, "agent", std.json.encode(Say { job: j.id.clone(), t: p.t.clone(), v: p.v.clone() }))
+    }
+    let _ = run("UPDATE jobs SET answer = answer || ?, beat = ? WHERE id = ?", [sql.text(more), sql.int(now_ms()), sql.text(j.id)])?
+    json_text(200, "{\"go\":true}")
+}
+
+priv fn done(d: Done) -> bl.Resp needs { Shop } fails { bl.Fail } {
+    let j = row<Job>("$JOB WHERE id = ?", [sql.text(d.job)])?
+    if j.kind == "chat" {
+        count_run(j.workspace, false, d.tokens_in, d.tokens_out)?
+        finish_run(j, d.trouble)?
+        return bl.Resp.empty(204)
+    }
+    let _ = run("DELETE FROM jobs WHERE id = ?", [sql.text(j.id)])?
+    let trouble = std.json.encode(d.trouble)
+    match j.kind {
+        "stripe" => {
+            if d.trouble == "" { note_checkout(j.workspace, d.answer)? }
+            let _ = bl.Later.keep(j.user, if d.trouble != "" { "{\"error\":$trouble}" } else { d.answer.clone() })
+        }
+        "look" => {
+            let shot = std.json.decode<Shot>(j.input) catch { _ => fail .Internal }
+            if shot.way == "cover" {
+                keep_cover(j.file, d.answer)?
+                return bl.Resp.empty(204)
+            }
+            // For agents, `user` holds their question.
+            let _ = bl.Later.keep(shot.promise, if shot.way == "mcp" {
+                answer_question(j.user, if d.trouble != "" { mcp.Tool.Result.error(d.trouble.clone()) } else { mcp.Tool.Result { content: [.Image { data_base64: d.answer.clone(), mime_type: "image/png" }] } })?
+            } else if d.trouble != "" { "{\"error\":$trouble}" } else { "{\"data\":\"${d.answer}\"}" })
+        }
+        _ => {}
+    }
+    bl.Resp.empty(204)
+}

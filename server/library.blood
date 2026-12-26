@@ -1,0 +1,111 @@
+/// The library: instructions that people and agents pick instead of writing them again. A `move` changes what is there, a
+/// `piece` is something to design, a `rule` holds for all work on a design, and a `look` is a design system.
+namespace server
+
+@derive(std.Json)
+pub struct Skill {
+    pub id: str
+    pub kind: str
+    pub group: str
+    pub name: str
+    pub about: str
+    pub text: str
+    /// What often comes after it.
+    pub next: Vec<str> = []
+    /// The values of a look.
+    pub values: Vec<engine.Token> = []
+    /// Whether the workspace made it.
+    pub own: bool = false
+}
+
+@derive(sql.Row) priv struct SkillRow { id: str, kind: str, name: str, about: str, text: str }
+
+priv fn SkillRow.skill(r: SkillRow) -> Skill { Skill { id: r.id.clone(), kind: r.kind.clone(), group: "Yours", name: r.name.clone(), about: r.about.clone(), text: r.text.clone(), own: true } }
+
+/// What the workspace made, and then what everybody has.
+pub fn skills_in(m: Member) -> Vec<Skill> needs { sql.Db } fails { bl.Fail } {
+    let all: Vec<Skill> = []
+    for r in rows<SkillRow>("SELECT id, kind, name, about, text FROM skills WHERE workspace = ? ORDER BY name", [sql.text(m.workspace())])? { all.push(r.skill()) }
+    for s in systems_in(m)? { all.push(Skill { id: s.id.clone(), kind: "look", group: "Yours", name: s.name.clone(), about: "A design system of this workspace.", text: s.guide.clone(), values: s.tokens_of()?, own: true }) }
+    for s in shelf() { all.push(s.clone()) }
+    all
+}
+
+/// Those with these ids or names for agents, in this order. What is gone is left out.
+pub fn picked_skills(m: Member, ids: Vec<str>) -> Vec<Skill> needs { sql.Db } fails { bl.Fail } {
+    if ids.len() == 0 { return [] }
+    if ids.len() > MOST_PICKED { fail bl.invalid("skills", "are at most $MOST_PICKED at once") }
+    let all = skills_in(m)?
+    let out: Vec<Skill> = []
+    for id in ids { for s in all { if s.id == id || s.slug() == id {
+        out.push(s.clone())
+        break
+    } } }
+    out
+}
+
+const MOST_PICKED: u64 = 12
+
+/// The name that agents and commands use, such as our-tone.
+pub fn Skill.slug(s: Skill) -> str {
+    if !s.own { return s.id.clone() }
+    let out = ""
+    let name = std.text.lower(s.name)
+    for i in 0..name.len() {
+        let b = std.text.byte(name, i)
+        if (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') { std.text.push_byte(mut out, b) } else if out != "" && !out.ends_with("-") { out.push("-") }
+    }
+    let clean = without_end(out, "-")
+    if clean.len() < 2 { s.id.clone() } else { clean }
+}
+
+/// The skill as something to do now.
+pub fn Skill.as_task(s: Skill) -> str {
+    let how = match s.kind {
+        "look" => "Use this look: ${s.name}"
+        "rule" => "Keep to this rule: ${s.name}"
+        _ => "Work in this way: ${s.name}"
+    }
+    let out = "# $how\n\n${s.text}"
+    if s.values.len() > 0 { out.push("\n\nIts values, for set_values:\n${std.json.encode(s.values)}") }
+    out
+}
+
+@derive(std.Json)
+pub struct NewSkill { pub id: str = "", pub kind: str, pub name: str, pub about: str = "", pub text: str }
+
+pub fn keep_skill(m: Member, n: NewSkill) -> Skill needs { sql.Db, std.sys.Random, std.sys.Clock } fails { bl.Fail } {
+    m.need(.Editor)?
+    if n.kind != "move" && n.kind != "piece" && n.kind != "rule" { fail bl.invalid("kind", "is move, piece or rule. A look is a design system") }
+    if n.name.trim() == "" { fail bl.invalid("name", "is missing") }
+    if n.text.trim() == "" || n.text.len() > 20_000 { fail bl.invalid("text", "needs between 1 and 20000 characters") }
+    let id = n.id.clone()
+    if id == "" {
+        if count("SELECT count(*) FROM skills WHERE workspace = ?", [sql.text(m.workspace())])? >= 300 { fail .Conflict }
+        id = new_id(12)?
+    } else if count("SELECT count(*) FROM skills WHERE workspace = ? AND id = ?", [sql.text(m.workspace()), sql.text(id)])? == 0 { fail .NotFound }
+    let _ = run("INSERT INTO skills (id, workspace, kind, name, about, text, updated) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) ON CONFLICT (id) DO UPDATE SET kind = ?3, name = ?4, about = ?5, text = ?6, updated = ?7", [sql.text(id), sql.text(m.workspace()), sql.text(n.kind), sql.text(tidy(n.name, "Skill")), sql.text(engine.cut(n.about.trim(), 300)), sql.text(n.text.trim()), sql.int(now_ms())])?
+    row<SkillRow>("SELECT id, kind, name, about, text FROM skills WHERE id = ?", [sql.text(id)])?.skill()
+}
+
+pub fn delete_skill(m: Member, id: str) needs { sql.Db } fails { bl.Fail } {
+    m.need(.Editor)?
+    let _ = run("DELETE FROM skills WHERE workspace = ? AND id = ?", [sql.text(m.workspace()), sql.text(id)])?
+}
+
+/// Says which rules hold for all work on a design.
+pub fn use_rules(p: Place, ids: Vec<str>) needs { sql.Db, bl.Live } fails { bl.Fail } {
+    p.need_edit()?
+    let good: Vec<str> = []
+    for s in picked_skills(p.member(), ids)? { if s.kind == "rule" && !good.contains(s.id) { good.push(s.id.clone()) } }
+    let _ = run("UPDATE files SET rules = ? WHERE id = ?", [sql.text(std.text.join(good, " ")), sql.text(p.file())])?
+    tell_card(p)?
+}
+
+/// The rules of a design in words, for an agent.
+priv fn rules_text(m: Member, ids: str) -> str needs { sql.Db } fails { bl.Fail } {
+    if ids == "" { return "" }
+    let out = "\n\nPeople chose these rules for the design. They hold for all of your work on it:"
+    for s in picked_skills(m, ids.split(" ").map({ id => id.clone() }))? { out.push("\n\n## ${s.name}\n${s.text}") }
+    out
+}

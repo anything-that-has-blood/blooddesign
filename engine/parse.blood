@@ -1,0 +1,236 @@
+/// Reads HTML the way browsers forgive it, into a flat list of elements. Nothing in here trusts what it reads.
+namespace engine
+
+/// An element, or with an empty tag a piece of text.
+pub struct El {
+    pub tag: str = ""
+    pub attrs: Vec<(str, str)> = []
+    /// The words of a piece of text, or what is inside a `style`.
+    pub text: str = ""
+    pub kids: Vec<u64> = []
+    pub parent: u64 = 0
+}
+
+priv struct Tag {
+    name: str = ""
+    attrs: Vec<(str, str)> = []
+    closes: bool = false
+    alone: bool = false
+    end: u64
+}
+
+const MOST_ELS: u64 = 40_000
+const VOID: str = " img br hr input meta link area base col embed source track wbr "
+/// What ends when the next of its kind begins.
+const ENDS_BY_ITSELF: str = " li p tr td th option dt dd "
+
+/// The first element is the root that holds all others.
+pub fn parse_html(src: str) -> Vec<El> {
+    let els: Vec<El> = [El { tag: "root" }]
+    let b: [u8] = src
+    let here: u64 = 0
+    let at: u64 = 0
+    while at < b.len() && els.len() < MOST_ELS {
+        if b[at] != '<' {
+            let end = std.num.min(src.find_from("<", at) ?? b.len(), b.len())
+            let raw = src[at..end].clone()
+            push_text(mut els, here, decode(raw))
+            at = end
+            continue
+        }
+        if src[at..].starts_with("<!--") {
+            at = (src.find_from("-->", at) ?? b.len()) + 3
+            continue
+        }
+        if at + 1 < b.len() && (b[at + 1] == '!' || b[at + 1] == '?') {
+            at = (src.find_from(">", at) ?? b.len()) + 1
+            continue
+        }
+        let tag = read_tag(src, at) ?? {
+            push_text(mut els, here, "<")
+            at += 1
+            continue
+        }
+        at = tag.end
+        if tag.closes {
+            here = close(els, here, tag.name)
+            continue
+        }
+        if tag.name == "script" || tag.name == "style" || tag.name == "noscript" || tag.name == "template" || tag.name == "title" {
+            let end = std.text.lower(src[at..]).find("</${tag.name}") ?? src.len() - at
+            if tag.name == "style" { push_el(mut els, here, El { tag: "style", text: src[at..at + end].clone(), parent: here }) }
+            at = (src.find_from(">", at + end) ?? b.len()) + 1
+            continue
+        }
+        if ENDS_BY_ITSELF.contains(" ${tag.name} ") && els[here].tag == tag.name { here = els[here].parent }
+        let alone = tag.alone || VOID.contains(" ${tag.name} ")
+        let i = els.len()
+        push_el(mut els, here, El { tag: tag.name.clone(), attrs: tag.attrs.clone(), parent: here })
+        if !alone { here = i }
+    }
+    els
+}
+
+priv fn push_el(mut els: Vec<El>, parent: u64, move el: El) {
+    let i = els.len()
+    els.push(move el)
+    els[parent].kids.push(i)
+}
+
+priv fn push_text(mut els: Vec<El>, parent: u64, move text: str) {
+    if text != "" { push_el(mut els, parent, El { text: move text, parent }) }
+}
+
+/// Where the reading goes on after a closing tag. One that closes nothing is ignored.
+priv fn close(els: Vec<El>, here: u64, name: str) -> u64 {
+    let i = here
+    while i != 0 {
+        if els[i].tag == name { return els[i].parent }
+        i = els[i].parent
+    }
+    here
+}
+
+priv fn is_letter(c: u8) -> bool { (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') }
+
+priv fn is_space(c: u8) -> bool { c == ' ' || c == '\n' || c == '\t' || c == '\r' }
+
+priv fn read_tag(src: str, from: u64) -> Option<Tag> {
+    let b: [u8] = src
+    let at = from + 1
+    let t = Tag { end: 0 }
+    if at < b.len() && b[at] == '/' {
+        t.closes = true
+        at += 1
+    }
+    if at >= b.len() || !is_letter(b[at]) { return .None }
+    let start = at
+    while at < b.len() && !is_space(b[at]) && b[at] != '>' && b[at] != '/' { at += 1 }
+    t.name = std.text.lower(src[start..at])
+    loop {
+        while at < b.len() && (is_space(b[at]) || b[at] == '/') {
+            t.alone = b[at] == '/'
+            at += 1
+        }
+        if at >= b.len() { break }
+        if b[at] == '>' {
+            at += 1
+            break
+        }
+        let name_from = at
+        while at < b.len() && !is_space(b[at]) && b[at] != '>' && b[at] != '=' && b[at] != '/' { at += 1 }
+        if at == name_from { at += 1 }
+        let name = src[name_from..src.floor_char_boundary(at)].clone()
+        at = src.floor_char_boundary(at)
+        while at < b.len() && is_space(b[at]) { at += 1 }
+        let value: str = ""
+        if at < b.len() && b[at] == '=' {
+            at += 1
+            while at < b.len() && is_space(b[at]) { at += 1 }
+            if at < b.len() && (b[at] == '"' || b[at] == '\'') {
+                let quote = b[at]
+                at += 1
+                let value_from = at
+                while at < b.len() && b[at] != quote { at += 1 }
+                let raw = src[value_from..at].clone()
+                value = decode(raw)
+                if at < b.len() { at += 1 }
+            } else {
+                let value_from = at
+                while at < b.len() && !is_space(b[at]) && b[at] != '>' { at += 1 }
+                let raw = src[value_from..at].clone()
+                value = decode(raw)
+            }
+        }
+        t.alone = false
+        t.attrs.push((name, value))
+    }
+    t.end = at
+    .Some(t)
+}
+
+pub fn El.attr(e: El, name: str) -> str {
+    for a in e.attrs { if a.0 == name || std.text.lower(a.0) == name { return a.1.clone() } }
+    ""
+}
+
+/// Text with its `&amp;` and the like read.
+pub fn decode(text: str) -> str from {} {
+    if !text.contains("&") { return text.clone() }
+    let out: str = ""
+    let at: u64 = 0
+    while at < text.len() {
+        let amp = text.find_from("&", at) ?? text.len()
+        out.push(text[at..amp])
+        if amp >= text.len() { break }
+        let end = text.find_from(";", amp) ?? text.len()
+        let name: str = if end < text.len() && end - amp <= 10 { text[amp + 1..end].clone() } else { "" }
+        let c = scalar_of(name)
+        if c == 0 {
+            out.push("&")
+            at = amp + 1
+        } else {
+            std.text.push_scalar(mut out, c)
+            at = end + 1
+        }
+    }
+    out
+}
+
+/// The letter that a name such as `mdash` or `#8212` stands for, or 0.
+priv fn scalar_of(name: str) -> u32 {
+    if name.starts_with("#x") || name.starts_with("#X") { return good_scalar(parse_hex(name[2..])) }
+    if name.starts_with("#") { return good_scalar(std.num.parse_u64(name[1..]) ?? 0) }
+    match name {
+        "amp" => 38
+        "lt" => 60
+        "gt" => 62
+        "quot" => 34
+        "apos" => 39
+        "nbsp" => 160
+        "copy" => 169
+        "reg" => 174
+        "trade" => 8482
+        "deg" => 176
+        "middot" => 183
+        "times" => 215
+        "ndash" => 8211
+        "mdash" => 8212
+        "lsquo" => 8216
+        "rsquo" => 8217
+        "ldquo" => 8220
+        "rdquo" => 8221
+        "laquo" => 171
+        "raquo" => 187
+        "bull" => 8226
+        "hellip" => 8230
+        "euro" => 8364
+        "pound" => 163
+        "cent" => 162
+        "larr" => 8592
+        "uarr" => 8593
+        "rarr" => 8594
+        "darr" => 8595
+        "check" => 10003
+        "star" => 9734
+        "starf" => 9733
+        _ => 0
+    }
+}
+
+priv fn good_scalar(n: u64) -> u32 { if n < 32 || n > 1_114_111 || (n >= 55_296 && n <= 57_343) { 0 } else { n.to_u32() } }
+
+priv fn parse_hex(text: str) -> u64 {
+    let n: u64 = 0
+    let b: [u8] = text
+    if b.len() > 6 { return 0 }
+    for c in b {
+        let d: u8 = if c >= '0' && c <= '9' { c - '0' } else if c >= 'a' && c <= 'f' { c - 'a' + 10 } else if c >= 'A' && c <= 'F' { c - 'A' + 10 } else { return 0 }
+        n = n * 16 + d.to_u64()
+    }
+    n
+}
+
+pub fn escape(text: str) -> str { text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;") }
+
+pub fn escape_attr(text: str) -> str { escape(text).replace("\"", "&quot;") }

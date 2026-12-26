@@ -1,0 +1,348 @@
+/// Runs an agent in a design: asks a model, does what it wants with the tools of the server, and asks again until it is
+/// done. Models speak one of two languages, and the rest here does not know which.
+namespace worker
+
+@derive(std.Json) priv struct Turn { role: str, text: str }
+@derive(std.Json) priv struct Run { kind: str, address: str, key: str, model: str, vision: bool, system: str, messages: Vec<Turn>, token: str, file: str }
+@derive(std.Json) priv struct Part { t: str, v: str }
+@derive(std.Json) priv struct Say { job: str, parts: Vec<Part> }
+
+/// A tool that a model wants to use.
+priv struct Use { id: str, name: str, args: str }
+
+/// What a tool gave: words, and maybe a picture.
+priv struct Got { words: str, picture: str, missed: bool = false }
+
+/// One answer of a model, put together from the pieces in which it comes.
+priv struct Answer {
+    words: str = ""
+    uses: Vec<Use> = []
+    /// The answer in the model's own form, to show it again in the next question.
+    blocks: Vec<Block> = []
+    why_ended: str = ""
+    trouble: str = ""
+    tokens_in: i64 = 0
+    tokens_out: i64 = 0
+}
+priv struct Block { kind: str, text: str = "", id: str = "", name: str = "", extra: str = "" }
+
+const MOST_STEPS: u64 = 60
+
+/// Passes on to the page what is said, several times a second and not for each word.
+priv struct Voice { job: str, waiting: str = "", last: u64 = 0, stopped: bool = false }
+
+priv fn Voice.say(mut v: Voice, words: str) needs { Tools } {
+    v.waiting.push(words)
+    if std.sys.Clock.now().saturating_sub(v.last) > 120_000_000 { v.flush(.None) }
+}
+
+priv fn Voice.flush(mut v: Voice, also: Option<Part>) needs { Tools } {
+    let parts: Vec<Part> = []
+    if v.waiting != "" { parts.push(Part { t: "text", v: std.mem.take(mut v.waiting) }) }
+    if also is .Some(p) { parts.push(p.clone()) }
+    v.last = std.sys.Clock.now()
+    let (status, body) = Home.post("/internal/say", std.json.encode(Say { job: v.job.clone(), parts }), "")
+    if status == 200 && body.contains("false") { v.stopped = true }
+}
+
+priv fn run_agent(job: str, input: str) -> (i64, i64) needs { Tools } fails { Trouble } {
+    let r = std.json.decode<Run>(input) catch { _ => fail Trouble { why: "The run could not begin." } }
+    let tools = raw(raw(call_server(r.token, "tools/list", "{}"), "result"), "tools")
+    if tools == "" { fail Trouble { why: "The run could not begin." } }
+    let history: Vec<str> = []
+    for m in r.messages { history.push(if r.kind == "anthropic" { "{\"role\":\"${m.role}\",\"content\":[{\"type\":\"text\",\"text\":${std.json.encode(m.text)}}]}" } else { "{\"role\":\"${m.role}\",\"content\":${std.json.encode(m.text)}}" }) }
+    let voice = Voice { job: job.clone() }
+    let total: (i64, i64) = (0, 0)
+    for _ in 0..MOST_STEPS {
+        let a = ask_model(r, tools, history, mut voice)?
+        total = (total.0 + a.tokens_in, total.1 + a.tokens_out)
+        voice.flush(.None)
+        if voice.stopped { return total }
+        if a.trouble != "" { fail Trouble { why: a.trouble.clone() } }
+        if a.uses.len() == 0 {
+            if a.why_ended == "refusal" { fail Trouble { why: "The model did not want to do this." } }
+            return total
+        }
+        history.push(own_words(r.kind, a))
+        let results: Vec<Got> = []
+        for u in a.uses {
+            voice.flush(.Some(Part { t: "tool", v: u.name.clone() }))
+            if voice.stopped { return total }
+            let got = use_tool(r, u)
+            if got.missed { voice.flush(.Some(Part { t: "miss", v: u.name.clone() })) }
+            results.push(move got)
+        }
+        push_results(r, a.uses, results, mut history)
+    }
+    fail Trouble { why: "The agent stopped after $MOST_STEPS steps. Tell it to go on if there is more to do." }
+}
+
+priv fn call_server(token: str, method: str, params: str) -> str needs { Home } {
+    Home.post("/mcp", "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"$method\",\"params\":$params}", token).1
+}
+
+priv fn use_tool(r: Run, u: Use) -> Got needs { Home } {
+    // A model that was cut off gives half of its JSON.
+    let args = if raw_ok(u.args) { u.args.clone() } else { return Got { words: "The arguments were not complete JSON. Do it in smaller steps.", picture: "", missed: true } }
+    if u.name == "look" && !r.vision { return Got { words: "You cannot see pictures. Check with read_design instead.", picture: "", missed: true } }
+    let answer = call_server(r.token, "tools/call", "{\"name\":${std.json.encode(u.name)},\"arguments\":$args}")
+    let first = try { std.text.from_utf8_lossy(std.json.Cursor.new(answer).field("result")?.field("content")?.index(0)?.raw()?) } catch { _ => "" }
+    if text(first, "type") == "image" { return Got { words: "", picture: text(first, "data") } }
+    Got { words: if first == "" { "That did not work. Try again." } else { text(first, "text") }, picture: "", missed: first == "" || raw(raw(answer, "result"), "isError") == "true" }
+}
+
+priv fn raw_ok(json: str) -> bool {
+    try {
+        let c = std.json.Cursor.new(json)
+        let _ = c.kind()?
+        c.skip_value()?
+        json.trim().starts_with("{")
+    } catch { _ => false }
+}
+
+// ── The two languages ──
+
+/// The question, as the model wants it.
+priv fn question(r: Run, tools: str, history: Vec<str>) -> str {
+    let list = std.json.decode<Vec<Tool>>(tools) ?? []
+    let all: Vec<str> = []
+    let past = std.text.join(history, ",")
+    if r.kind == "anthropic" {
+        for t in list { all.push("{\"name\":${std.json.encode(t.name)},\"description\":${std.json.encode(t.description)},\"input_schema\":${schema_of(tools, all.len())}}") }
+        return "{\"model\":${std.json.encode(r.model)},\"max_tokens\":32000,\"stream\":true,\"system\":[{\"type\":\"text\",\"text\":${std.json.encode(r.system)},\"cache_control\":{\"type\":\"ephemeral\"}}],\"tools\":[${std.text.join(all, ",")}],\"messages\":[$past]}"
+    }
+    for t in list { all.push("{\"type\":\"function\",\"function\":{\"name\":${std.json.encode(t.name)},\"description\":${std.json.encode(t.description)},\"parameters\":${schema_of(tools, all.len())}}}") }
+    "{\"model\":${std.json.encode(r.model)},\"stream\":true,\"stream_options\":{\"include_usage\":true},\"tools\":[${std.text.join(all, ",")}],\"messages\":[{\"role\":\"system\",\"content\":${std.json.encode(r.system)}},$past]}"
+}
+
+@derive(std.Json) priv struct Tool { name: str, description: str }
+
+priv fn schema_of(tools: str, i: u64) -> str {
+    try { std.text.from_utf8_lossy(std.json.Cursor.new(tools).index(i)?.field("inputSchema")?.raw()?) } catch { _ => "{\"type\":\"object\"}" }
+}
+
+/// What the model said, for the next question.
+priv fn own_words(kind: str, a: Answer) -> str {
+    let out: Vec<str> = []
+    if kind == "anthropic" {
+        for b in a.blocks {
+            match b.kind {
+                "text" => if b.text != "" { out.push("{\"type\":\"text\",\"text\":${std.json.encode(b.text)}}") }
+                "tool_use" => out.push("{\"type\":\"tool_use\",\"id\":${std.json.encode(b.id)},\"name\":${std.json.encode(b.name)},\"input\":${if raw_ok(b.text) { b.text.clone() } else { "{}" }}}")
+                "thinking" => out.push("{\"type\":\"thinking\",\"thinking\":${std.json.encode(b.text)},\"signature\":${std.json.encode(b.extra)}}")
+                // Blocks that only the model understands go back as they came.
+                _ => if b.extra != "" { out.push(b.extra.clone()) }
+            }
+        }
+        return "{\"role\":\"assistant\",\"content\":[${std.text.join(out, ",")}]}"
+    }
+    for u in a.uses { out.push("{\"id\":${std.json.encode(u.id)},\"type\":\"function\",\"function\":{\"name\":${std.json.encode(u.name)},\"arguments\":${std.json.encode(if raw_ok(u.args) { u.args } else { "{}" })}}}") }
+    "{\"role\":\"assistant\",\"content\":${if a.words == "" { "null" } else { std.json.encode(a.words) }},\"tool_calls\":[${std.text.join(out, ",")}]}"
+}
+
+priv fn push_results(r: Run, uses: Vec<Use>, results: Vec<Got>, mut history: Vec<str>) {
+    if r.kind == "anthropic" {
+        let out: Vec<str> = []
+        for i in 0..uses.len() {
+            let content = if results[i].picture != "" { "[{\"type\":\"image\",\"source\":{\"type\":\"base64\",\"media_type\":\"image/png\",\"data\":\"${results[i].picture}\"}}]" } else { std.json.encode(results[i].words) }
+            out.push("{\"type\":\"tool_result\",\"tool_use_id\":${std.json.encode(uses[i].id)},\"content\":$content}")
+        }
+        history.push("{\"role\":\"user\",\"content\":[${std.text.join(out, ",")}]}")
+        return
+    }
+    let pictures: Vec<str> = []
+    for i in 0..uses.len() {
+        let words = if results[i].picture != "" { "The picture follows." } else { results[i].words.clone() }
+        history.push("{\"role\":\"tool\",\"tool_call_id\":${std.json.encode(uses[i].id)},\"content\":${std.json.encode(words)}}")
+        if results[i].picture != "" { pictures.push("{\"type\":\"image_url\",\"image_url\":{\"url\":\"data:image/png;base64,${results[i].picture}\"}}") }
+    }
+    // Answers of tools can only be words here, so pictures come from the user.
+    if pictures.len() > 0 { history.push("{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"This is how it looks now.\"},${std.text.join(pictures, ",")}]}") }
+}
+
+/// Takes one event of an answer.
+priv fn Answer.take(mut a: Answer, kind: str, data: str) -> str {
+    if kind == "anthropic" { a.take_block(data) } else { a.take_choice(data) }
+}
+
+priv fn number_in(json: str, name: str) -> i64 { std.json.decode<i64>(raw(json, name)) ?? 0 }
+
+priv fn Answer.take_block(mut a: Answer, data: str) -> str {
+    match text(data, "type") {
+        "message_start" => {
+            let usage = raw(raw(data, "message"), "usage")
+            a.tokens_in = number_in(usage, "input_tokens") + number_in(usage, "cache_read_input_tokens") + number_in(usage, "cache_creation_input_tokens")
+        }
+        "content_block_start" => {
+            let b = raw(data, "content_block")
+            let kind = text(b, "type")
+            a.blocks.push(Block { id: text(b, "id"), name: text(b, "name"), text: text(b, "text"), extra: if kind == "text" || kind == "tool_use" || kind == "thinking" { "" } else { b.clone() }, kind })
+        }
+        "content_block_delta" => {
+            let d = raw(data, "delta")
+            let i = a.blocks.len()
+            if i == 0 { return "" }
+            match text(d, "type") {
+                "text_delta" => {
+                    let more = text(d, "text")
+                    a.blocks[i - 1].text.push(more)
+                    a.words.push(more)
+                    return more
+                }
+                "input_json_delta" => a.blocks[i - 1].text.push(text(d, "partial_json"))
+                "thinking_delta" => a.blocks[i - 1].text.push(text(d, "thinking"))
+                "signature_delta" => a.blocks[i - 1].extra.push(text(d, "signature"))
+                _ => {}
+            }
+        }
+        "content_block_stop" => if a.blocks.len() > 0 {
+            let i = a.blocks.len() - 1
+            if a.blocks[i].kind == "tool_use" {
+                if a.blocks[i].text == "" { a.blocks[i].text = "{}" }
+                a.uses.push(Use { id: a.blocks[i].id.clone(), name: a.blocks[i].name.clone(), args: a.blocks[i].text.clone() })
+            }
+        }
+        "message_delta" => {
+            a.why_ended = text(raw(data, "delta"), "stop_reason")
+            a.tokens_out = number_in(raw(data, "usage"), "output_tokens")
+        }
+        "error" => a.trouble = "The model said: ${text(raw(data, "error"), "message")}"
+        _ => {}
+    }
+    ""
+}
+
+@derive(std.Json) priv struct Chunk { choices: Vec<Choice> = [] }
+@derive(std.Json) priv struct Choice { delta: Delta = Delta {}, finish_reason: Option<str> = .None }
+@derive(std.Json) priv struct Delta { content: Option<str> = .None, tool_calls: Option<Vec<Piece>> = .None }
+@derive(std.Json) priv struct Piece { index: Option<u64> = .None, id: Option<str> = .None, function: Option<Named> = .None }
+@derive(std.Json) priv struct Named { name: Option<str> = .None, arguments: Option<str> = .None }
+
+priv fn Answer.take_choice(mut a: Answer, data: str) -> str {
+    let error = raw(data, "error")
+    if error != "" && error != "null" { a.trouble = "The model said: ${text(error, "message")}" }
+    let usage = raw(data, "usage")
+    if usage.starts_with("{") {
+        a.tokens_in = number_in(usage, "prompt_tokens")
+        a.tokens_out = number_in(usage, "completion_tokens")
+    }
+    let c = std.json.decode<Chunk>(data) ?? Chunk {}
+    if c.choices.len() == 0 { return "" }
+    if c.choices[0].finish_reason is .Some(why) { a.why_ended = why.clone() }
+    for p in c.choices[0].delta.tool_calls.clone() ?? [] {
+        // Some leave the number out, and then each piece is a whole one.
+        let i = p.index ?? a.uses.len()
+        if i > a.uses.len() || i > 100 { continue }
+        if i == a.uses.len() { a.uses.push(Use { id: "call_$i", name: "", args: "" }) }
+        if p.id is .Some(id) { if id != "" { a.uses[i].id = id.clone() } }
+        if p.function is .Some(f) {
+            if f.name is .Some(n) { if a.uses[i].name == "" { a.uses[i].name = n.clone() } }
+            if f.arguments is .Some(more) { a.uses[i].args.push(more) }
+        }
+    }
+    let words = c.choices[0].delta.content.clone() ?? ""
+    a.words.push(words)
+    words
+}
+
+/// Asks the model, and says what it says as it comes. Tries again when the model is busy.
+priv fn ask_model(r: Run, tools: str, history: Vec<str>, mut voice: Voice) -> Answer needs { Tools } fails { Trouble } {
+    let body = question(r, tools, history)
+    for round in 0..4 {
+        let url = if r.kind == "anthropic" { "${r.address}/v1/messages" } else { "${r.address}/chat/completions" }
+        let req = http.ClientRequest.post(url).with_json_body(body).with_timeout(http.ClientTimeout { connect_ms: 15_000, headers_ms: 180_000, total_ms: 900_000, idle_ms: 180_000 })
+        let ready = try {
+            if r.kind == "anthropic" { req.with_header("x-api-key", r.key)?.with_header("anthropic-version", "2023-06-01")? } else if r.key != "" { req.with_bearer(r.key)? } else { req }
+        } catch { _ => fail Trouble { why: "The key of this model cannot be used." } }
+        let opened = match (try http.Client.open(ready)) {
+            .Ok(o) => move o
+            .Err(_) => {
+                if round < 1 { continue }
+                fail Trouble { why: "The model at ${r.address} did not answer. Check its address." }
+            }
+        }
+        let (status, headers, handle) = opened.into_parts()
+        let a = Answer {}
+        let rest: Vec<u8> = []
+        let broken = false
+        loop {
+            match (try http.Client.read_body(mut handle, 65_536)) {
+                .Ok(chunk) => {
+                    for b in chunk.data { rest.push(b) }
+                    if status == 200 { a.take_lines(r.kind, mut rest, mut voice) }
+                    if chunk.done || voice.stopped || rest.len() > 4_000_000 { break }
+                }
+                .Err(_) => {
+                    broken = true
+                    break
+                }
+            }
+        }
+        http.Client.close_body_quiet(move handle)
+        if status == 200 {
+            if broken && a.words == "" && a.uses.len() == 0 && round < 3 { continue }
+            if broken { a.trouble = "The connection to the model broke. Try again." }
+            return a
+        }
+        let busy = status == 429 || status >= 500
+        if !busy || round == 3 {
+            let said = std.text.from_utf8_lossy(rest)
+            let words = text(raw(said, "error"), "message")
+            fail Trouble { why: "The model answered with an error ($status)${if words == "" { "." } else { ": ${cut(words, 400)}" }}" }
+        }
+        let secs = std.num.parse_i64(headers.get("retry-after") ?? "") ?? (2 << round).to_i64()
+        wait(std.num.min(secs, 30) * 1000)
+    }
+    fail Trouble { why: "The model is too busy." }
+}
+
+priv fn cut(words: str, most: u64) -> str { words[0..words.floor_char_boundary(std.num.min(words.len(), most))].clone() }
+
+/// Takes the complete lines out of what came, and leaves the last one until its end is there.
+priv fn Answer.take_lines(mut a: Answer, kind: str, mut rest: Vec<u8>, mut voice: Voice) needs { Tools } {
+    let end: u64 = 0
+    for i in 0..rest.len() { if rest[i] == '\n' { end = i + 1 } }
+    if end == 0 { return }
+    let whole = std.text.from_utf8_lossy(rest[0..end])
+    rest = std.slice.to_vec(rest[end..])
+    for line in whole.split("\n") {
+        if !line.starts_with("data:") { continue }
+        let data = line["data:".len()..].trim().clone()
+        if data == "" || data == "[DONE]" { continue }
+        let words = a.take(kind, data)
+        if words != "" { voice.say(words) }
+    }
+}
+
+test "both languages give the same answer" {
+    let a = Answer {}
+    for e in [
+        r#"{"type":"message_start","message":{"usage":{"input_tokens":7,"cache_read_input_tokens":3}}}"#
+        r#"{"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}"#
+        r#"{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"Hm"}}"#
+        r#"{"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":"S"}}"#
+        r#"{"type":"content_block_stop","index":0}"#
+        r#"{"type":"content_block_start","index":1,"content_block":{"type":"text","text":""}}"#
+        r#"{"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"I \"draw\""}}"#
+        r#"{"type":"content_block_stop","index":1}"#
+        r#"{"type":"content_block_start","index":2,"content_block":{"type":"tool_use","id":"t1","name":"draw","input":{}}}"#
+        r#"{"type":"content_block_delta","index":2,"delta":{"type":"input_json_delta","partial_json":"{\"html\":"}}"#
+        r#"{"type":"content_block_delta","index":2,"delta":{"type":"input_json_delta","partial_json":"\"<b>\"}"}}"#
+        r#"{"type":"content_block_stop","index":2}"#
+        r#"{"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":9}}"#
+    ] { let _ = a.take("anthropic", e) }
+    let b = Answer {}
+    for e in [
+        r#"{"choices":[{"index":0,"delta":{"role":"assistant","content":"I \"draw\""},"finish_reason":null}]}"#
+        r#"{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"t1","type":"function","function":{"name":"draw","arguments":"{\"html\":"}}]}}]}"#
+        r#"{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\"<b>\"}"}}]}}]}"#
+        r#"{"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}"#
+        r#"{"choices":[],"usage":{"prompt_tokens":10,"completion_tokens":9}}"#
+    ] { let _ = b.take("openai", e) }
+    for x in [a.clone(), b.clone()] {
+        assert x.words == "I \"draw\"" && x.tokens_in == 10 && x.tokens_out == 9
+        assert x.uses.len() == 1 && x.uses[0].id == "t1" && x.uses[0].name == "draw" && x.uses[0].args == r#"{"html":"<b>"}"#
+    }
+    std.test.assert_eq("claude", own_words("anthropic", a), r#"{"role":"assistant","content":[{"type":"thinking","thinking":"Hm","signature":"S"},{"type":"text","text":"I \"draw\""},{"type":"tool_use","id":"t1","name":"draw","input":{"html":"<b>"}}]}"#)
+    std.test.assert_eq("openai", own_words("openai", b), r#"{"role":"assistant","content":"I \"draw\"","tool_calls":[{"id":"t1","type":"function","function":{"name":"draw","arguments":"{\"html\":\"<b>\"}"}}]}"#)
+}

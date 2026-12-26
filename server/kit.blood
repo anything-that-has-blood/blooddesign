@@ -1,0 +1,102 @@
+/// The first components of a new design system. They have nothing but shared values in them, so that they fit each look.
+namespace server
+
+/// A component of the kit. `family` and `variant` say which other ones an instance can turn into.
+priv fn component(tag: str, name: str, variant: str, x: u64, y: u64, style: str, more: str, inside: str) -> str {
+    "<$tag data-name=\"$name\" data-component=\"true\" data-family=\"${if variant == "" { "" } else { name }}\" data-variant=\"$variant\" $more style=\"left:${x}px;top:${y}px;font-family:var(--font-body);color:var(--ink);$style\">$inside</$tag>"
+}
+
+const TOP: u64 = 620
+const ROW: u64 = 190
+
+priv fn button(tone: str, size: str, x: u64, y: u64) -> str {
+    let paint = match tone {
+        "primary" => "background-color:var(--accent);color:var(--on-accent);border:var(--stroke) solid var(--accent);"
+        "secondary" => "background-color:var(--surface);color:var(--ink);border:var(--stroke) solid var(--line);"
+        _ => "color:var(--accent);border:var(--stroke) solid transparent;"
+    }
+    let room = if size == "small" { "min-height:32px;padding:0 12px;font-size:14px;" } else { "min-height:44px;padding:0 20px;font-size:16px;" }
+    component("button", "Button", "size=$size, tone=$tone", x, y, "display:flex;align-items:center;justify-content:center;gap:8px;width:fit-content;border-radius:var(--radius);font-weight:600;cursor:pointer;$paint$room", "data-hover=\"opacity:0.88\" data-press=\"translate:0 1px\"", "<span data-name=\"Label\" style=\"white-space:nowrap\">Save changes</span>")
+}
+
+priv fn field(state: str, x: u64, y: u64) -> str {
+    let bad = state == "error"
+    let line = if bad { "var(--danger)" } else { "var(--line)" }
+    let hint = if bad { "<p data-name=\"Hint\" style=\"margin:0;font-size:13px;color:var(--danger)\">This address has no @ in it</p>" } else { "<p data-name=\"Hint\" style=\"margin:0;font-size:13px;color:var(--muted)\">We send the receipt here</p>" }
+    component("div", "Text field", "state=$state", x, y, "display:flex;flex-direction:column;gap:6px;width:280px;", "", "<span data-name=\"Label\" style=\"font-size:14px;font-weight:600\">Email</span><div data-name=\"Box\" style=\"display:flex;align-items:center;min-height:44px;padding:0 12px;border:1px solid $line;border-radius:var(--radius);background-color:var(--surface)\"><span data-name=\"Value\" style=\"font-size:16px;color:var(--ink)\">${if bad { "ada.example.org" } else { "ada@example.org" }}</span></div>$hint")
+}
+
+priv fn checkbox(on: bool, x: u64, y: u64) -> str {
+    let paint = if on { "background-color:var(--accent);border:1px solid var(--accent)" } else { "background-color:var(--surface);border:1px solid var(--muted)" }
+    let mark = if on { "<svg data-name=\"Mark\" width=\"14\" height=\"14\" viewBox=\"0 0 14 14\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M3 7.5 6 10.5 11.5 4\"/></svg>" } else { "" }
+    component("div", "Checkbox", "checked=${if on { "yes" } else { "no" }}", x, y, "display:flex;align-items:center;gap:10px;width:fit-content;min-height:28px;", "", "<div data-name=\"Box\" style=\"display:flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:calc(var(--radius) / 3);color:var(--on-accent);$paint\">$mark</div><span data-name=\"Label\" style=\"font-size:16px\">Send me a reminder</span>")
+}
+
+priv fn switch_of(on: bool, x: u64, y: u64) -> str {
+    let (side, paint, knob) = if on { ("flex-end", "var(--accent)", "var(--on-accent)") } else { ("flex-start", "var(--muted)", "var(--surface)") }
+    component("div", "Switch", "on=${if on { "yes" } else { "no" }}", x, y, "display:flex;align-items:center;justify-content:$side;width:44px;height:26px;padding:3px;border-radius:13px;background-color:$paint;", "", "<div data-name=\"Knob\" style=\"width:20px;height:20px;border-radius:10px;background-color:$knob\"></div>")
+}
+
+priv fn badge(tone: str, x: u64, y: u64) -> str {
+    let (paint, word) = match tone {
+        "accent" => ("background-color:var(--accent);color:var(--on-accent);", "New")
+        "danger" => ("background-color:var(--danger);color:var(--on-danger);", "Late")
+        _ => ("background-color:var(--bg);color:var(--ink);border:1px solid var(--line);", "Draft")
+    }
+    component("div", "Badge", "tone=$tone", x, y, "display:flex;align-items:center;width:fit-content;min-height:24px;padding:0 10px;border-radius:12px;font-size:13px;font-weight:600;$paint", "", "<span data-name=\"Label\">$word</span>")
+}
+
+priv fn notice(tone: str, x: u64, y: u64) -> str {
+    let paint = if tone == "danger" { "var(--danger)" } else { "var(--accent)" }
+    let (head, text) = if tone == "danger" { ("The payment did not go through", "Nothing was taken from your account. Try another card.") } else { ("Your booking is safe", "You can change the time until tomorrow at noon.") }
+    component("div", "Notice", "tone=$tone", x, y, "display:flex;align-items:flex-start;gap:12px;width:360px;padding:16px;border:1px solid $paint;border-radius:var(--radius);background-color:var(--surface);", "", "<div data-name=\"Dot\" style=\"width:10px;height:10px;margin-top:6px;border-radius:5px;flex-shrink:0;background-color:$paint\"></div><div data-name=\"Words\" style=\"display:flex;flex-direction:column;gap:4px\"><span data-name=\"Title\" style=\"font-size:16px;font-weight:600\">$head</span><span data-name=\"Text\" style=\"font-size:14px;line-height:1.5;color:var(--muted)\">$text</span></div>")
+}
+
+priv fn tab(here: bool, x: u64, y: u64) -> str {
+    let paint = if here { "color:var(--ink);border-bottom:2px solid var(--accent);" } else { "color:var(--muted);border-bottom:2px solid transparent;" }
+    component("button", "Tab", "current=${if here { "yes" } else { "no" }}", x, y, "display:flex;align-items:center;width:fit-content;min-height:44px;padding:0 14px;font-size:15px;font-weight:600;cursor:pointer;$paint", "data-hover=\"color:var(--ink)\"", "<span data-name=\"Label\">${if here { "Overview" } else { "History" }}</span>")
+}
+
+priv fn swatch(name: str) -> str {
+    "<div data-name=\"$name\" style=\"display:flex;flex-direction:column;gap:8px;flex:1\"><div data-name=\"Colour\" style=\"height:72px;border:1px solid var(--line);border-radius:var(--radius);background-color:var(--$name)\"></div><span style=\"font-size:13px;color:var(--muted)\">$name</span></div>"
+}
+
+/// The changes that draw a page with the values and the first components.
+priv fn kit(doc: engine.Doc, name: str, mut ids: engine.Ids) -> Vec<engine.Op> {
+    let ops: Vec<engine.Op> = [
+        .SetToken { token: engine.Token { name: "danger", value: "#b42318", dark: "#ff9a8f", kind: "color" } }
+        .SetToken { token: engine.Token { name: "on-danger", value: "#ffffff", dark: "#3a0a06", kind: "color" } }
+    ]
+    let title = name.replace("&", "&amp;").replace("<", "&lt;")
+    let html = "<div data-name=\"Overview\" style=\"left:0px;top:0px;width:1120px;height:480px;display:flex;flex-direction:column;gap:32px;padding:56px;background-color:var(--bg);color:var(--ink);font-family:var(--font-body)\"><h1 style=\"margin:0;font-family:var(--font-head);font-weight:var(--weight-head);font-size:56px;line-height:1.05\">$title</h1><div data-name=\"Colours\" style=\"display:flex;gap:16px\">"
+    for c in ["bg", "surface", "ink", "muted", "line", "accent", "danger"] { html.push(swatch(c)) }
+    html.push("</div><div data-name=\"Type\" style=\"display:flex;gap:48px\"><div data-name=\"Headings\" style=\"display:flex;flex-direction:column;gap:10px;flex:1;font-family:var(--font-head);font-weight:var(--weight-head)\"><span style=\"font-size:40px;line-height:1.1\">A clear first line</span><span style=\"font-size:28px;line-height:1.2\">What the part is about</span><span style=\"font-size:20px;line-height:1.3\">A small heading</span></div><div data-name=\"Text\" style=\"display:flex;flex-direction:column;gap:10px;flex:1\"><p style=\"margin:0;font-size:16px;line-height:1.6\">Text that people read from beginning to end. It has room between its lines, and no more than 75 letters in one of them.</p><p style=\"margin:0;font-size:14px;line-height:1.5;color:var(--muted)\">Smaller words that explain, next to what they are about.</p></div></div></div>")
+    let y = TOP
+    let x: u64 = 0
+    for size in ["medium", "small"] { for tone in ["primary", "secondary", "quiet"] {
+        html.push(button(tone, size, x, y))
+        x += 190
+    } }
+    y += ROW
+    html.push(field("normal", 0, y))
+    html.push(field("error", 340, y))
+    y += ROW
+    html.push(checkbox(true, 0, y))
+    html.push(checkbox(false, 260, y))
+    html.push(switch_of(true, 520, y))
+    html.push(switch_of(false, 620, y))
+    y += ROW
+    html.push(badge("neutral", 0, y))
+    html.push(badge("accent", 120, y))
+    html.push(badge("danger", 240, y))
+    html.push(tab(true, 400, y))
+    html.push(tab(false, 560, y))
+    y += ROW
+    html.push(notice("accent", 0, y))
+    html.push(notice("danger", 420, y))
+    y += ROW
+    html.push(component("div", "Card", "", 0, y, "display:flex;flex-direction:column;gap:12px;width:320px;padding:24px;border:var(--stroke) solid var(--line);border-radius:var(--radius);background-color:var(--surface);box-shadow:var(--shadow);", "", "<span data-name=\"Title\" style=\"font-family:var(--font-head);font-weight:var(--weight-head);font-size:20px\">Table for two</span><span data-name=\"Text\" style=\"font-size:15px;line-height:1.5;color:var(--muted)\">Friday at 19:40, by the window. We keep it for a quarter of an hour.</span>"))
+    html.push(component("div", "List row", "", 420, y, "display:flex;align-items:center;gap:12px;width:360px;min-height:64px;padding:0 4px;border-bottom:1px solid var(--line);", "", "<div data-name=\"Picture\" style=\"display:flex;align-items:center;justify-content:center;width:40px;height:40px;flex-shrink:0;border-radius:20px;background-color:var(--accent);color:var(--on-accent);font-weight:600\"><span data-name=\"Letter\">M</span></div><div data-name=\"Words\" style=\"display:flex;flex-direction:column;gap:2px;flex:1\"><span data-name=\"Title\" style=\"font-size:16px;font-weight:600\">Mila Okafor</span><span data-name=\"Text\" style=\"font-size:14px;color:var(--muted)\">Answers within a day</span></div><span data-name=\"Side\" style=\"font-size:14px;color:var(--muted)\">09:12</span>"))
+    for op in doc.draw(html, doc.pages[0].id, "", "", mut ids) { ops.push(op.clone()) }
+    ops
+}

@@ -1,0 +1,10 @@
+.blood/
+node_modules/
+dist/
+bin/
+data/
+web/public/engine.wasm
+.env
+*.log
+release/
+.data/

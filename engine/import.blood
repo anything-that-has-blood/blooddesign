@@ -1,0 +1,436 @@
+/// Turns HTML into nodes. Agents write HTML best, so this is how they draw. What a browser would lay out as blocks becomes
+/// a frame that lays out its children, so that a person can go on with it by hand.
+namespace engine
+
+/// Gives new nodes ids that nobody else gives: `prefix` is made of chance.
+pub struct Ids { pub prefix: str, pub next: u64 = 0 }
+
+pub fn Ids.fresh(mut ids: Ids) -> str {
+    ids.next += 1
+    "${ids.prefix}${ids.next}"
+}
+
+priv struct Importer {
+    els: Vec<El>
+    sheet: Vec<Rule>
+    out: Vec<Node>
+    ids: Ids
+    /// Ids that nodes in the HTML may keep: those that are free, or are about to be.
+    taken: Set<str>
+    /// The nodes made of elements with an `id`, for the links that lead to them.
+    named: Map<str, str>
+    wide: f64
+    high: f64
+}
+
+/// One rule of a `style` element. Its selector is a tag, a class, or both.
+/// `state` is empty, `hover` or `active`.
+priv struct Rule { tag: str, class: str, state: str, rules: Map<str, str> }
+
+/// Reads HTML into nodes for `parent`, each after its own parent. `leaving` is a node whose place they take, so its ids are free again.
+pub fn Doc.import(d: Doc, html: str, parent: str, leaving: str, mut ids: Ids) -> Vec<Node> {
+    let taken = Set.new<str>()
+    for id in d.nodes.keys_view() { if leaving == "" || !d.is_in(id, leaving) { let _ = taken.insert(id.clone()) } }
+    for p in d.pages { let _ = taken.insert(p.id.clone()) }
+    let (wide, high) = d.screen_of(parent)
+    let im = Importer { els: parse_html(html), sheet: [], out: [], ids: Ids { prefix: ids.prefix.clone(), next: ids.next }, taken, named: Map.new<str, str>(), wide, high }
+    im.read_sheets()
+    let top = im.top()
+    im.kids(top, parent, d.is_page(parent))
+    ids.next = im.ids.next
+    for i in 0..im.out.len() {
+        let link = im.out[i].link.clone()
+        if link.starts_with("#") && im.named.get_cloned(link[1..].clone()) is .Some(to) { im.out[i].link = "#$to" }
+        if im.named.get_cloned(im.out[i].of) is .Some(of) { im.out[i].of = of }
+    }
+    im.out
+}
+
+/// The size that `100vw` and `100vh` mean at a place: that of the outermost frame.
+priv fn Doc.screen_of(d: Doc, id: str) -> (f64, f64) {
+    let at = id.clone()
+    while !d.is_page(at) && !d.is_page(d.parent_of(at)) && at != "" { at = d.parent_of(at) }
+    let style = if d.nodes.get_cloned(at) is .Some(n) { n.style.clone() } else { Map.new<str, str>() }
+    let w = style.get_cloned("width") ?? ""
+    let h = style.get_cloned("height") ?? ""
+    (px(w, 1440.0), px(h, 900.0))
+}
+
+/// The number of a length in `px`, or `other`.
+pub fn px(v: str, other: f64) -> f64 { if v.ends_with("px") { std.num.parse_f64(v[0..v.len() - 2].clone()) ?? other } else { other } }
+
+/// The element whose children are drawn: `body` when the HTML is a whole page.
+priv fn Importer.top(im: Importer) -> u64 {
+    for i in 0..im.els.len() { if im.els[i].tag == "body" { return i } }
+    0
+}
+
+priv fn Importer.read_sheets(mut im: Importer) {
+    let texts: Vec<str> = []
+    for e in im.els { if e.tag == "style" { texts.push(e.text.clone()) } }
+    for text in texts {
+        for part in text.split("}") {
+            let halves = std.text.split_once(part, "{") ?? continue
+            if halves.before.contains("@") { continue }
+            let rules = Map.new<str, str>()
+            push_css(mut rules, halves.after)
+            for one in halves.before.split(",") {
+                let s = one.trim().clone()
+                let state = ""
+                for one in ["hover", "active"] {
+                    if s.ends_with(":$one") {
+                        state = one.clone()
+                        s = s[0..s.len() - one.len() - 1].clone()
+                    }
+                }
+                let dot = s.find(".") ?? s.len()
+                let tag = s[0..dot].clone()
+                let class: str = if dot < s.len() { s[dot + 1..].clone() } else { "" }
+                if s == "" || (tag != "" && !is_id(tag)) || (class != "" && !is_id(class)) { continue }
+                im.sheet.push(Rule { tag, class, state, rules: rules.clone() })
+            }
+        }
+    }
+}
+
+/// The declarations for an element: from tags, then classes, then its own.
+priv fn Importer.style_of(im: Importer, i: u64, state: str) -> Map<str, str> {
+    let e = im.els[i]
+    let out = Map.new<str, str>()
+    let classes = " ${e.attr("class")} "
+    for by_class in [false, true] {
+        for r in im.sheet {
+            if r.state != state || (r.class != "") != by_class { continue }
+            if (r.tag != "" && r.tag != e.tag) || (r.class != "" && !classes.contains(" ${r.class} ")) { continue }
+            for k in r.rules.keys_view() { out.insert(k.clone(), r.rules.get_cloned(k) ?? "") }
+        }
+    }
+    push_css(mut out, e.attr(match state { "hover" => "data-hover", "active" => "data-press", _ => "style" }))
+    for k in out.keys() {
+        let v = out.get_cloned(k) ?? ""
+        if v.contains("vh") || v.contains("vw") { out.insert(k.clone(), im.fix_screen(v)) }
+    }
+    out
+}
+
+/// A design has no window, so `100vh` becomes the height of the frame that stands for the screen.
+priv fn Importer.fix_screen(im: Importer, v: str) -> str {
+    let parts: Vec<str> = []
+    for w in words(v) {
+        let unit = if w.ends_with("dvh") || w.ends_with("svh") { 3u64 } else { 2u64 }
+        let good = w.len() > unit && (w.ends_with("vh") || w.ends_with("vw"))
+        let n = if good { std.num.parse_f64(w[0..w.len() - unit].clone()) ?? -1.0 } else { -1.0 }
+        let size = if w.ends_with("vw") { im.wide } else { im.high }
+        parts.push(if n >= 0.0 { "${number(n * size / 100.0)}px" } else { w.clone() })
+    }
+    std.text.join(parts, " ")
+}
+
+/// A number with at most two decimals, and none that are not needed.
+pub fn number(x: f64) -> str {
+    let n = std.f64.round(x * 100.0).to_i64()
+    let sign = if n < 0 { "-" } else { "" }
+    let a = std.num.max(n, -n)
+    let rest = a % 100
+    if rest == 0 { return "$sign${a / 100}" }
+    if rest % 10 == 0 { return "$sign${a / 100}.${rest / 10}" }
+    if rest < 10 { "$sign${a / 100}.0$rest" } else { "$sign${a / 100}.$rest" }
+}
+
+priv fn Importer.id_for(mut im: Importer, i: u64) -> str {
+    let own = im.els[i].attr("data-id")
+    if is_id(own) && !im.taken.contains(own) {
+        let _ = im.taken.insert(own.clone())
+        return own
+    }
+    let id = im.ids.fresh()
+    while im.taken.contains(id) { id = im.ids.fresh() }
+    let _ = im.taken.insert(id.clone())
+    id
+}
+
+const DROPPED: str = " style meta link base head script source track wbr option "
+
+priv fn Importer.kids(mut im: Importer, i: u64, parent: str, on_page: bool) {
+    let run: Vec<u64> = []
+    let kids = im.els[i].kids.clone()
+    // Where a layout gives the places, a button is as wide as it says.
+    let display = im.style_of(i, "").get_cloned("display") ?? ""
+    let laid = display.ends_with("flex") || display.ends_with("grid")
+    let mixed = false
+    for k in kids { mixed = mixed || (im.els[k].tag != "" && !im.is_words(k)) }
+    for k in kids {
+        let e_tag = im.els[k].tag.clone()
+        if DROPPED.contains(" $e_tag ") && e_tag != "" { continue }
+        // Loose words between other elements become texts of their own.
+        if e_tag == "" || (mixed && is_inline(e_tag) && im.is_words(k) && !im.is_box(k) && e_tag != "a" && e_tag != "span") {
+            run.push(k)
+            continue
+        }
+        im.words_node(run, parent)
+        run.clear()
+        im.element(k, parent, on_page, laid)
+    }
+    im.words_node(run, parent)
+}
+
+/// Whether an element holds nothing but words.
+priv fn Importer.is_words(im: Importer, i: u64) -> bool {
+    let e = im.els[i]
+    if e.tag == "" { return true }
+    if e.tag == "svg" || e.tag == "img" || e.tag == "instance" || e.tag == "iframe" || e.tag == "input" || e.tag == "hr" { return false }
+    // In a layout each element has a place of its own, however small it is.
+    let display = im.style_of(i, "").get_cloned("display") ?? ""
+    let laid = e.kids.len() > 1 && (display.ends_with("flex") || display.ends_with("grid"))
+    for k in e.kids {
+        if laid && im.els[k].tag != "" { return false }
+        let kid = im.els[k]
+        if kid.tag != "" && (!is_inline(kid.tag) || !im.is_words(k) || im.is_box(k)) { return false }
+    }
+    true
+}
+
+/// Whether an element is drawn as a box, so that its words are something apart in it.
+priv fn Importer.is_box(im: Importer, i: u64) -> bool {
+    let e = im.els[i]
+    if e.tag == "button" { return true }
+    let s = im.style_of(i, "")
+    let display = s.get_cloned("display") ?? ""
+    display == "flex" || display == "inline-flex" || display == "grid" || display == "inline-block"
+        || s.contains("padding-left") || s.contains("padding-top") || s.contains("border-width") || s.contains("height")
+        || (s.contains("background-color") && s.get_cloned("-webkit-background-clip") is .None && s.get_cloned("background-clip") is .None) || s.contains("border-radius")
+}
+
+priv fn Importer.has_words(im: Importer, i: u64) -> bool {
+    let e = im.els[i]
+    if e.text.trim() != "" { return true }
+    for k in e.kids { if im.has_words(k) { return true } }
+    false
+}
+
+priv fn squeeze(text: str) -> str {
+    let out: str = ""
+    let gap = false
+    let b: [u8] = text
+    let from: u64 = 0
+    for i in 0..b.len() {
+        if is_space(b[i]) {
+            if i > from { out.push(text[from..i]) }
+            from = i + 1
+            if !gap { out.push(" ") }
+            gap = true
+        } else { gap = false }
+    }
+    if from < text.len() { out.push(text[from..]) }
+    out
+}
+
+priv fn Importer.words_node(mut im: Importer, run: Vec<u64>, parent: str) {
+    let any = false
+    for k in run { any = any || im.has_words(k) }
+    if !any { return }
+    let holder = El { tag: "root", kids: run.clone() }
+    let at = im.els.len()
+    im.els.push(move holder)
+    let html: str = ""
+    push_inline(im.els, at, .Html, mut html)
+    let id = im.ids.fresh()
+    im.out.push(Node { id, kind: .Text, parent: parent.clone(), text: squeeze(html).trim().clone() })
+}
+
+const LETTERS: str = " color font-family font-size font-weight font-style font-variant-numeric font-feature-settings line-height letter-spacing text-align text-transform text-decoration text-shadow text-wrap white-space "
+
+priv fn default(mut s: Map<str, str>, key: str, value: str) { if !s.contains(key) { s.insert(key.clone(), value.clone()) } }
+
+/// How browsers show headings and the like when nobody says otherwise.
+priv fn letter_defaults(tag: str, mut s: Map<str, str>) {
+    let size = match tag { "h1" => "32px", "h2" => "24px", "h3" => "19px", "h4" => "16px", "small" => "13px", _ => "" }
+    if size != "" { default(mut s, "font-size", size) }
+    if tag == "h1" || tag == "h2" || tag == "h3" || tag == "h4" || tag == "h5" || tag == "h6" || tag == "strong" || tag == "b" || tag == "th" { default(mut s, "font-weight", "700") }
+    if tag == "em" || tag == "i" { default(mut s, "font-style", "italic") }
+    if tag == "code" || tag == "pre" { default(mut s, "font-family", "ui-monospace, monospace") }
+    if tag == "pre" { default(mut s, "white-space", "pre-wrap") }
+}
+
+priv fn Importer.element(mut im: Importer, i: u64, parent: str, on_page: bool, laid: bool) {
+    let e = im.els[i].clone()
+    let style = im.style_of(i, "")
+    letter_defaults(e.tag, mut style)
+    let href = clean_link(e.attr("href"))
+    let link = clean_link(e.attr("data-link"))
+    let n = Node {
+        id: im.id_for(i)
+        parent: parent.clone()
+        name: e.attr("data-name")
+        tag: clean_tag(e.tag)
+        theme: clean_theme(e.attr("data-theme"))
+        link: if link != "" { link } else { href }
+        hover: im.style_of(i, "hover")
+        press: im.style_of(i, "active")
+        hidden: e.attr("data-hidden") == "true"
+        component: e.attr("data-component") == "true"
+        family: e.attr("data-family")
+        variant: e.attr("data-variant")
+        backdrop: e.attr("data-backdrop") == "true"
+        style
+    }
+    if e.attr("id") != "" { im.named.insert(e.attr("id"), n.id.clone()) }
+    if on_page { place_on_page(mut n) }
+    match e.tag {
+        "svg" => {
+            n.kind = .Svg
+            n.text = svg_as(im.els, i, .Html)
+            for side in ["width", "height"] {
+                let v = e.attr(side)
+                if v != "" && (std.num.parse_f64(v) ?? -1.0) >= 0.0 { default(mut n.style, side, "${v}px") }
+            }
+            default(mut n.style, "width", "24px")
+            default(mut n.style, "height", "24px")
+            default(mut n.style, "flex-shrink", "0")
+            im.out.push(move n)
+        }
+        "img" => {
+            n.kind = .Image
+            n.src = clean_src(e.attr("src"))
+            if n.name == "" { n.name = e.attr("alt") }
+            default(mut n.style, "object-fit", "cover")
+            im.out.push(move n)
+        }
+        "iframe" => {
+            n.kind = .Live
+            n.text = e.attr("srcdoc")
+            default(mut n.style, "width", "390px")
+            default(mut n.style, "height", "600px")
+            if n.text != "" { im.out.push(move n) }
+        }
+        "instance" => {
+            n.kind = .Instance
+            n.of = e.attr("of")
+            for k in e.kids {
+                let c = im.els[k]
+                if c.tag == "set" { n.over.insert("${c.attr("target")}/${c.attr("key")}", c.attr("value")) }
+            }
+            im.out.push(move n)
+        }
+        "hr" => {
+            default(mut n.style, "height", "1px")
+            default(mut n.style, "background-color", "currentColor")
+            im.out.push(move n)
+        }
+        "input" | "textarea" | "select" => im.field(e, move n)
+        _ => {
+            if im.is_words(i) && im.has_words(i) {
+                if im.is_box(i) { im.boxed_words(i, laid, move n) } else {
+                    n.kind = .Text
+                    let html: str = ""
+                    push_inline(im.els, i, .Html, mut html)
+                    n.text = squeeze(html).trim().clone()
+                    im.out.push(move n)
+                }
+            } else {
+                im.lay_out(i, mut n)
+                let id = n.id.clone()
+                im.out.push(move n)
+                im.kids(i, id, false)
+            }
+        }
+    }
+}
+
+/// An outermost frame needs a place on the page and a width.
+priv fn place_on_page(mut n: Node) {
+    n.style.insert("position", "absolute")
+    default(mut n.style, "left", "0px")
+    default(mut n.style, "top", "0px")
+    if n.kind == .Frame { default(mut n.style, "width", "1440px") }
+}
+
+/// Blocks inside a block lie below each other, and words with links and buttons beside each other.
+priv fn Importer.lay_out(im: Importer, i: u64, mut n: Node) {
+    let display = n.style.get_cloned("display") ?? ""
+    let is_row = n.tag == "tr"
+    if display == "inline-flex" { default(mut n.style, "width", "fit-content") }
+    if display == "inline-flex" { n.style.insert("display", "flex") }
+    if display != "" && display != "block" && display != "inline-block" { return }
+    if display == "inline-block" { default(mut n.style, "width", "fit-content") }
+    if im.els[i].kids.len() == 0 {
+        let _ = n.style.shift_remove("display")
+        return
+    }
+    let inline = true
+    for k in im.els[i].kids {
+        let kid = im.els[k]
+        inline = inline && (kid.tag == "" || is_inline(kid.tag) || kid.tag == "button" || kid.tag == "svg")
+    }
+    let free = true
+    let any = false
+    for k in im.els[i].kids {
+        if im.els[k].tag == "" { continue }
+        any = true
+        free = free && (im.style_of(k, "").get_cloned("position") ?? "") == "absolute"
+    }
+    // Children with places of their own need no layout.
+    if any && free {
+        let _ = n.style.shift_remove("display")
+        return
+    }
+    n.style.insert("display", "flex")
+    n.style.insert("flex-direction", if inline || is_row { "row" } else { "column" })
+    if inline {
+        default(mut n.style, "flex-wrap", "wrap")
+        default(mut n.style, "align-items", "center")
+        default(mut n.style, "column-gap", "8px")
+    }
+}
+
+/// A button or a badge: a frame, and its words in it as a text that carries what is about letters.
+priv fn Importer.boxed_words(mut im: Importer, i: u64, laid: bool, move n: Node) {
+    let letters = Map.new<str, str>()
+    for k in n.style.keys() {
+        if LETTERS.contains(" $k ") {
+            letters.insert(k.clone(), n.style.get_cloned(k) ?? "")
+            let _ = n.style.shift_remove(k)
+        }
+    }
+    let display = n.style.get_cloned("display") ?? ""
+    let narrow = n.tag == "button" || is_inline(im.els[i].tag) || display == "inline-block" || display == "inline-flex"
+    if display == "" || display == "block" || display.starts_with("inline") {
+        n.style.insert("display", "flex")
+        if n.tag == "button" || display == "inline-flex" {
+            default(mut n.style, "align-items", "center")
+            default(mut n.style, "justify-content", "center")
+        } else { default(mut n.style, "flex-direction", "column") }
+    }
+    if narrow && !laid && !n.style.contains("flex-grow") && !n.style.contains("align-self") { default(mut n.style, "width", "fit-content") }
+    if n.tag == "button" { default(mut n.style, "cursor", "pointer") }
+    let html: str = ""
+    push_inline(im.els, i, .Html, mut html)
+    let id = im.ids.fresh()
+    let words = Node { id, kind: .Text, parent: n.id.clone(), text: squeeze(html).trim().clone(), style: letters }
+    im.out.push(move n)
+    im.out.push(move words)
+}
+
+/// An input shows its value or its hint, as a text in a frame.
+priv fn Importer.field(mut im: Importer, e: El, move n: Node) {
+    let letters = Map.new<str, str>()
+    for k in n.style.keys() {
+        if LETTERS.contains(" $k ") {
+            letters.insert(k.clone(), n.style.get_cloned(k) ?? "")
+            let _ = n.style.shift_remove(k)
+        }
+    }
+    let value = e.attr("value")
+    let hint = e.attr("placeholder")
+    if value == "" && hint != "" { default(mut letters, "opacity", "0.55") }
+    default(mut n.style, "display", "flex")
+    default(mut n.style, "align-items", if e.tag == "textarea" { "flex-start" } else { "center" })
+    if n.name == "" { n.name = if hint != "" { hint.clone() } else { "Field" } }
+    let words = if value != "" { value } else { hint }
+    let id = n.id.clone()
+    im.out.push(move n)
+    if words != "" {
+        let kid = im.ids.fresh()
+        im.out.push(Node { id: kid, kind: .Text, parent: id, text: escape(words), style: letters })
+    }
+}

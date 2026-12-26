@@ -1,0 +1,155 @@
+/// Serves the page, the API and the tools for agents.
+///
+///   server [ADDRESS] [PORT]      defaults to 127.0.0.1 8080
+///
+/// The rest comes from the environment: see tools/start.sh.
+namespace server
+
+const MOST_BODY: u64 = 24_000_000
+
+/// Fonts of designs come from Google. Styles are set by the page itself, on elements.
+const POLICY: str = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https:; connect-src 'self'; frame-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+
+/// For the code in live frames, which nobody has checked. It gets an origin of its own, so it reaches no account and no
+/// other design, and it cannot open, send or load anything but pictures, fonts and scripts of the known libraries.
+const LIVE_POLICY: str = "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' https://cdn.jsdelivr.net https://unpkg.com https://esm.sh; style-src 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net https://unpkg.com; font-src data: https://fonts.gstatic.com https://cdn.jsdelivr.net; img-src 'self' https: data: blob:; media-src https: data: blob:; form-action 'none'; base-uri 'none'; frame-ancestors 'self'"
+
+/// Installs the command line tool: `curl -fsSL ORIGIN/install.sh | sh`.
+const INSTALL: str = r##"#!/bin/sh
+set -eu
+if [ "$(uname -s)-$(uname -m)" != Linux-x86_64 ]; then
+  echo "The command blooddesign is there for Linux on x86-64 only, up to now. Connect your agent over MCP instead: ORIGIN/mcp" >&2
+  exit 1
+fi
+to="${XDG_BIN_HOME:-$HOME/.local/bin}"
+mkdir -p "$to"
+curl -fsSL "ORIGIN/blooddesign-linux-x86_64.bin" -o "$to/blooddesign.new"
+chmod +x "$to/blooddesign.new"
+if ! "$to/blooddesign.new" help > /dev/null; then
+  rm -f "$to/blooddesign.new"
+  echo "The program does not run on this computer, so nothing was installed." >&2
+  exit 1
+fi
+mv "$to/blooddesign.new" "$to/blooddesign"
+echo "blooddesign is in $to."
+case ":$PATH:" in *":$to:"*) ;; *) echo "Add $to to your PATH." ;; esac
+echo "Now run: blooddesign login ORIGIN"
+"##
+
+pub layer App(page: str): bl.Web needs { Shop, bl.Log, bl.Sessions } {
+    fn respond(req: bl.Req) -> bl.Resp {
+        // The worker asks several times a second. Nobody wants to read that.
+        if req.path.starts_with("/internal/") { return bl.recover(try internal(req)) }
+        bl.trace(req) { req =>
+            // The log never sees what is asked for, because it could hold a secret.
+            bl.access_log(bl.Req { path: loggable(req.path), ..req.clone() }) { _ =>
+                bl.secure_headers(req) { req =>
+                    bl.sessions(req) { req => bl.recover(try answer(req, page)) }
+                }
+            }
+        }
+    }
+}
+
+/// The first two parts of the path, which are never a secret.
+priv fn loggable(path: str) -> str {
+    let parts = path.split("/")
+    if parts.len() < 4 && !path.starts_with("/s/") && !path.starts_with("/join/") && !path.starts_with("/reset/") { return engine.cut(path, 60) }
+    "/${engine.cut(parts[1], 30)}/-"
+}
+
+priv fn answer(req: bl.Req, page: str) -> bl.Resp needs { Shop, bl.Sessions } fails { bl.Fail } {
+    if req.path == "/health" { return bl.Resp.text(200, "ok") }
+    if req.path == "/install.sh" { return bl.Resp.text(200, INSTALL.replace("ORIGIN", Settings.site().origin)) }
+    let path = req.path.clone()
+    if path.starts_with("/api/") { return api(req)? }
+    if path == "/mcp" { return answer_agent(req)? }
+    if path == "/oauth/register" || path == "/oauth/token" {
+        if req.method == "OPTIONS" { return open_to_all(bl.Resp.empty(204)) }
+        if req.method != "POST" { fail .MethodNotAllowed("POST") }
+        need_calm("oauth", visitor_of(req), 30, 30)?
+        return open_to_all(if path == "/oauth/token" { token(req)? } else { register_client(req)? })
+    }
+    if path == "/hooks/stripe" && req.method == "POST" {
+        hear_stripe(req)?
+        return bl.Resp.empty(200)
+    }
+    if req.method != "GET" && req.method != "HEAD" { fail .MethodNotAllowed("GET, HEAD") }
+    if path.starts_with("/.well-known/") { return well_known(path) ?? fail .NotFound }
+    if path.starts_with("/assets/") { return picture(req)? }
+    if path.starts_with("/s/") && path.ends_with(".jpg") { return cover(path)? }
+    site(req, page)?
+}
+
+/// The page. Everything that is not a file is one of its views, which it finds by itself.
+priv fn site(req: bl.Req, page: str) -> bl.Resp needs { sql.Db, Settings, std.sys.Fs } fails { bl.Fail } {
+    let is_file = req.path.contains(".")
+    let resp = if is_file { bl.serve_file(page, req.path[1..], req)? } else { view(req.path, page)? }
+    if req.path == "/live.html" {
+        return resp.with_header("cache-control", "no-cache").with_header("content-security-policy", LIVE_POLICY).with_header("x-frame-options", "SAMEORIGIN")
+    }
+    // Built files have the hash of what is in them in their names.
+    resp
+        .with_header("cache-control", if req.path.starts_with("/built/") { "public, max-age=31536000, immutable" } else { "no-cache" })
+        .with_header("content-security-policy", POLICY)
+        .with_header("strict-transport-security", "max-age=31536000")
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        let address = parse_address(args.get_cloned(0) ?? "127.0.0.1")
+        let port = std.num.parse_u64(args.get_cloned(1) ?? "8080") ?? 0
+        let site = Site {
+            origin: setting("ORIGIN", "http://localhost:8080"), secret: setting("SECRET", ""), worker_key: setting("WORKER_KEY", "")
+            stripe_key: setting("STRIPE_KEY", ""), stripe_hook: setting("STRIPE_WEBHOOK_SECRET", "")
+            price_pro: setting("STRIPE_PRICE_PRO", ""), price_team: setting("STRIPE_PRICE_TEAM", "")
+            mail: setting("RESEND_KEY", "") != "", house_model: setting("HOUSE_MODEL", ""), local_models: setting("LOCAL_MODELS", "") == "1"
+            signup_allow: setting("SIGNUP_ALLOW", ""), data: setting("DATA", "data")
+        }
+        if address.is_none() || port == 0 || port > 65_535 {
+            std.sys.Stdio.eprintln("usage: server [ADDRESS] [PORT]")
+            return 2
+        }
+        if site.secret.len() < 32 || site.worker_key.len() < 32 {
+            std.sys.Stdio.eprintln("server: SECRET and WORKER_KEY need at least 32 characters")
+            return 2
+        }
+        try {
+            listen(address ?? [127, 0, 0, 1], port.to_u16(), site, setting("PAGE", "web/dist"))?
+            0
+        } catch {
+            _ => {
+                std.sys.Stdio.eprintln("server: cannot use that address and port, or the database in DATA")
+                1
+            }
+        }
+    }
+}
+
+priv fn setting(name: str, other: str) -> str needs { std.sys.Env } { std.sys.Env.var(name) ?? other.clone() }
+
+/// Listens until the process is told to stop.
+priv fn listen(address: [u8; 4], port: u16, site: Site, page: str) needs { std.sys.Host } fails { std.os.Errno, std.sys.IoError, http.RouteConflict, sql.Error } {
+    std.sys.Fs.make_dir_all("${site.data}/assets")?
+    std.sys.Fs.make_dir_all("${site.data}/covers")?
+    let topics = http.SseHubConfig { max_topics_per_conn: 4 }
+    let limits = bl.server.Limits { body: MOST_BODY, connections: 2000 }
+    provide { bl.Log.Stderr, sql.sqlite.Open("${site.data}/designyard.db", sql.sqlite.OpenOptions {}), http.SseHub.Memory(topics), bl.server.Sender, Settings.Of(site.clone()), bl.ratelimit.Memory, bl.Later.Memory, Rooms.Memory, SqlSessions } {
+        let _ = sql.migrate(migrations())?
+        provide { App(page) } { bl.server.serve_later_on(address, port, limits)? }
+        Rooms.settle()
+    }
+}
+
+priv fn parse_address(text: str) -> Option<[u8; 4]> {
+    let parts = text.split(".")
+    if parts.len() != 4 { return .None }
+    let out: [u8; 4] = [0, 0, 0, 0]
+    for i in 0..4 {
+        let part = std.num.parse_u64(parts[i]) ?? return .None
+        if part > 255 { return .None }
+        out[i] = part.to_u8()
+    }
+    .Some(out)
+}

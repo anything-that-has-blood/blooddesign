@@ -1,0 +1,177 @@
+export type Kind = 'frame' | 'text' | 'image' | 'svg' | 'instance' | 'live'
+export type Style = Record<string, string>
+export type DesignNode = {
+  id: string
+  kind: Kind
+  parent: string
+  name?: string
+  tag?: string
+  text?: string
+  src?: string
+  link?: string
+  of?: string
+  style?: Style
+  hover?: Style
+  press?: Style
+  over?: Record<string, string>
+  theme?: string
+  hidden?: boolean
+  locked?: boolean
+  component?: boolean
+  backdrop?: boolean
+  option?: string
+  family?: string
+  variant?: string
+  origin?: string
+}
+export type Page = { id: string; name: string }
+export type Component = { id: string; name: string; family: string; variant: string; origin: string }
+export type Parts = { system: string; edition: number; tokens: Token[]; nodes: DesignNode[] }
+export type Token = {
+  name: string
+  value: string
+  dark?: string
+  kind: 'color' | 'size' | 'number' | 'font' | 'shadow' | 'text'
+  min?: number
+  max?: number
+  step?: number
+}
+export type Op =
+  | { op: 'add'; node: DesignNode; before?: string }
+  | { op: 'set'; id: string; key: string; value: string }
+  | { op: 'move'; id: string; parent: string; before?: string }
+  | { op: 'remove'; id: string }
+  | { op: 'add_page'; page: Page; before?: string }
+  | { op: 'name_page'; id: string; name: string }
+  | { op: 'remove_page'; id: string }
+  | { op: 'set_token'; token: Token }
+  | { op: 'remove_token'; name: string }
+  | { op: 'rename_token'; name: string; to: string }
+export type Patch = {
+  id: string
+  gone: boolean
+  parent?: string
+  before?: string
+  css?: string
+  kind?: Kind
+  html?: string | null
+  src?: string
+  theme?: string
+}
+export type Picture = { patches: Patch[]; tokens?: string | null; fonts?: string[] | null; tree: boolean }
+export type Layer = {
+  id: string
+  parent: string
+  depth: number
+  kind: Kind
+  title: string
+  kids: number
+  hidden: boolean
+  locked: boolean
+  component: boolean
+  option: string
+}
+export type Screen = { id: string; title: string; page: string; w: number }
+export type About = {
+  pages: Page[]
+  tokens: Token[]
+  components: Component[]
+  page: string
+  can_undo: boolean
+  can_redo: boolean
+}
+export type Seen = { node: DesignNode; look: Style; parent: Style | null; title: string; inside: string }
+export type GodotScene = {
+  name: string
+  scene: string
+  files: { path: string; text?: string; src?: string }[]
+  notes: string[]
+}
+export type Tx = { tag: string; ops: Op[] }
+
+/** The methods of the engine: what each takes and gives. */
+type Methods = {
+  open: [{ doc: string; seq: number; me: string }, boolean]
+  change: [{ ops: Op[]; group: string }, boolean]
+  send: [null, Tx | null]
+  last: [null, Tx | null]
+  remote: [{ seq: number; tag: string; ops: Op[] }, boolean]
+  reload: [{ doc: string; seq: number; me: string }, boolean]
+  undo: [null, boolean]
+  redo: [null, boolean]
+  picture: [null, Picture]
+  mount: [{ id: string }, string]
+  layers: [null, Layer[]]
+  screens: [null, Screen[]]
+  about: [null, About]
+  seen: [{ id: string }, Seen | null]
+  copy: [{ ids: string[] }, DesignNode[]]
+  paste: [{ nodes: DesignNode[]; parent: string; before: string }, string[]]
+  options: [{ id: string; count: number }, string[]]
+  choose: [{ id: string }, boolean]
+  adopt: [{ parts: Parts; ids: string[] }, string[]]
+  renew: [Parts, boolean]
+  swap: [{ id: string; to: string }, boolean]
+  detach: [{ id: string }, string[]]
+  import: [{ html: string; parent: string; before: string; instead: string }, string[]]
+  html: [{ ids: string[]; title: string; theme: string; use: 'code' | 'picture' | 'play' }, string]
+  react: [{ id: string }, { name: string; jsx: string; css: string }]
+  godot: [{ id: string; dark: boolean }, GodotScene]
+  save: [null, string]
+}
+export type Engine = <M extends keyof Methods>(method: M, args: Methods[M][0]) => Methods[M][1]
+
+type Wasm = {
+  memory: WebAssembly.Memory
+  blood_alloc: (size: number, align: number) => number
+  blood_free: (at: number, size: number) => void
+  dy_new: () => bigint
+  dy_call: (desk: bigint, name: number, nameSize: number, args: number, argsSize: number) => number
+  dy_answer: (desk: bigint, out: number, size: number) => void
+  __wasm_call_ctors: () => void
+}
+const parts = ['blood_alloc', 'blood_free', 'dy_new', 'dy_call', 'dy_answer', '__wasm_call_ctors']
+const isWasm = (it: WebAssembly.Exports): it is WebAssembly.Exports & Wasm =>
+  it.memory instanceof WebAssembly.Memory && parts.every((name) => typeof it[name] === 'function')
+
+const code = WebAssembly.compileStreaming(fetch('/engine.wasm'))
+const write = new TextEncoder()
+const read = new TextDecoder()
+
+export const openEngine = async (doc: string, seq: number, me: string): Promise<Engine> => {
+  const { exports: wasm } = await WebAssembly.instantiate(await code)
+  if (!isWasm(wasm)) throw new Error('The design engine does not fit this page. Load the page again.')
+  wasm.__wasm_call_ctors()
+  const desk = wasm.dy_new()
+  const put = (text: string): [number, number] => {
+    const bytes = write.encode(text)
+    const at = wasm.blood_alloc(bytes.length || 1, 16) >>> 0
+    new Uint8Array(wasm.memory.buffer).set(bytes, at)
+    return [at, bytes.length]
+  }
+  const engine: Engine = (method, args) => {
+    const name = put(method)
+    const given = put(JSON.stringify(args))
+    const size = wasm.dy_call(desk, ...name, ...given)
+    wasm.blood_free(name[0], name[1] || 1)
+    wasm.blood_free(given[0], given[1] || 1)
+    const out = wasm.blood_alloc(size || 1, 16) >>> 0
+    wasm.dy_answer(desk, out, size)
+    const text = read.decode(new Uint8Array(wasm.memory.buffer, out, size))
+    wasm.blood_free(out, size || 1)
+    const answer = JSON.parse(text)
+    if (answer && typeof answer === 'object' && 'error' in answer) throw new Error(`${method}: ${answer.error}`)
+    return answer
+  }
+  engine('open', { doc, seq, me })
+  return engine
+}
+
+/** The address of the style sheet for some fonts of Google Fonts, asked in the way that gives the weights that there are. */
+export const fontsLink = (names: string[]) =>
+  `https://fonts.googleapis.com/css?family=${names
+    .map((name) => `${name.replaceAll(' ', '+')}:100,200,300,400,500,600,700,800,900,400i,700i`)
+    .join('%7C')}&display=swap`
+
+export const px = (value: string | undefined): number => Number.parseFloat(value ?? '') || 0
+export const round = (n: number, steps = 1) => Math.round(n * steps) / steps

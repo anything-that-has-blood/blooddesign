@@ -1,0 +1,166 @@
+/// The words of a text node, with bold, links and the like in them, and drawings in SVG. Both are written anew from what
+/// was read, with only the elements and attributes that are known here, so that nothing else can get into a page.
+namespace engine
+
+/// Who reads what is written: a page, or the source of a React component.
+@derive(Copy, Eq)
+pub enum Voice { Html, Jsx }
+
+const INLINE: str = " b strong i em u s del mark small sub sup code br span a "
+
+pub fn is_inline(tag: str) -> bool { !tag.contains(" ") && INLINE.contains(" $tag ") }
+
+pub fn clean_inline(text: str) -> str { if text.contains("<") || text.contains("&") { inline_as(text, .Html) } else { escape(text) } }
+
+pub fn inline_as(text: str, voice: Voice) -> str {
+    let els = parse_html(text)
+    let out: str = ""
+    push_inline(els, 0, voice, mut out)
+    out
+}
+
+/// What is inside an element, as inline HTML. Elements that are not known disappear, and their words stay.
+pub fn push_inline(els: Vec<El>, i: u64, voice: Voice, mut out: str) {
+    for k in els[i].kids {
+        let e = els[k]
+        if e.tag == "" {
+            let words = escape(e.text)
+            out.push(if voice == .Jsx { words.replace("{", "&#123;").replace("}", "&#125;") } else { words })
+            continue
+        }
+        if e.tag == "style" { continue }
+        if e.tag == "br" {
+            out.push(if voice == .Jsx { "<br />" } else { "<br>" })
+            continue
+        }
+        if !is_inline(e.tag) {
+            // A browser puts what is typed on a new line into a block of its own.
+            if (e.tag == "div" || e.tag == "p") && out != "" && !out.ends_with("<br>") { out.push("<br>") }
+            push_inline(els, k, voice, mut out)
+            continue
+        }
+        let rules = Map.new<str, str>()
+        push_css(mut rules, e.attr("style"))
+        let href = if e.tag == "a" { clean_link(e.attr("href")) } else { "" }
+        if e.tag == "span" && rules.len() == 0 {
+            push_inline(els, k, voice, mut out)
+            continue
+        }
+        out.push("<${e.tag}")
+        if href != "" { out.push(" href=\"${escape_attr(href)}\"") }
+        if rules.len() > 0 { out.push(if voice == .Jsx { " style={{${jsx_rules(rules)}}}" } else { " style=\"${escape_attr(css_text(rules))}\"" }) }
+        out.push(">")
+        push_inline(els, k, voice, mut out)
+        out.push("</${e.tag}>")
+    }
+}
+
+/// `background-color` as React wants it: `backgroundColor`.
+pub fn camel(name: str) -> str {
+    let out: str = ""
+    let up = false
+    let b: [u8] = name
+    for c in b {
+        if c == '-' {
+            up = true
+            continue
+        }
+        std.text.push_byte(mut out, if up && c >= 'a' && c <= 'z' { c - 32 } else { c })
+        up = false
+    }
+    out
+}
+
+priv fn jsx_rules(rules: Map<str, str>) -> str {
+    let parts = [" ${camel(k)}: ${std.json.encode(rules.get_cloned(k) ?? "")}" for k in rules.keys_view()]
+    "${std.text.join(parts, ",")} "
+}
+
+/// The words alone, without any elements.
+pub fn plain(text: str) -> str {
+    let out: str = ""
+    for e in parse_html(text) {
+        out.push(e.text)
+        if e.tag == "br" { out.push(" ") }
+    }
+    out.trim().clone()
+}
+
+const SVG_TAGS: str = " svg g path rect circle ellipse line polyline polygon text tspan defs lineargradient radialgradient stop clippath mask pattern symbol use title filter fegaussianblur feoffset feblend feflood fecomposite fecolormatrix femerge femergenode feturbulence fedisplacementmap "
+const SVG_ATTRS: str = " id viewbox width height x y x1 y1 x2 y2 cx cy r rx ry d points fill fill-rule fill-opacity stroke stroke-width stroke-linecap stroke-linejoin stroke-dasharray stroke-dashoffset stroke-opacity stroke-miterlimit opacity transform offset stop-color stop-opacity gradientunits gradienttransform fx fy clip-path clip-rule clippathunits mask maskunits patternunits patterntransform preserveaspectratio font-size font-family font-weight letter-spacing text-anchor dominant-baseline vector-effect filter stddeviation in in2 result mode dx dy values type flood-color flood-opacity operator basefrequency numoctaves scale color "
+
+/// One `svg` element without scripts, or an empty text.
+pub fn clean_svg(text: str) -> str {
+    let els = parse_html(text)
+    for i in 0..els.len() {
+        if els[i].tag == "svg" { return svg_as(els, i, .Html) }
+    }
+    ""
+}
+
+pub fn svg_text_as(text: str, voice: Voice) -> str {
+    let els = parse_html(text)
+    for i in 0..els.len() { if els[i].tag == "svg" { return svg_as(els, i, voice) } }
+    ""
+}
+
+pub fn svg_as(els: Vec<El>, i: u64, voice: Voice) -> str {
+    let out: str = ""
+    push_svg(els, i, voice, mut out)
+    out
+}
+
+priv fn push_svg(els: Vec<El>, i: u64, voice: Voice, mut out: str) {
+    let e = els[i]
+    if e.tag == "" {
+        if e.text.trim() != "" { out.push(escape(e.text)) }
+        return
+    }
+    if e.tag == "style" || !SVG_TAGS.contains(" ${e.tag} ") { return }
+    let tag = svg_case(e.tag)
+    out.push("<$tag")
+    if e.tag == "svg" { out.push(" xmlns=\"http://www.w3.org/2000/svg\"") }
+    for a in e.attrs {
+        let name = std.text.lower(a.0)
+        let reference = (name == "href" || name == "xlink:href") && a.1.starts_with("#") && is_id(a.1[1..])
+        if reference { out.push(" href=\"${a.1}\"") }
+        if name.contains(" ") || !SVG_ATTRS.contains(" $name ") { continue }
+        let v = svg_value(a.1) ?? continue
+        let written = if voice == .Jsx && a.0.contains("-") { camel(a.0) } else { a.0.clone() }
+        out.push(" $written=\"${escape_attr(v)}\"")
+    }
+    if e.kids.len() == 0 {
+        out.push("/>")
+        return
+    }
+    out.push(">")
+    for k in e.kids { push_svg(els, k, voice, mut out) }
+    out.push("</$tag>")
+}
+
+priv fn svg_value(v: str) -> Option<str> {
+    let low = std.text.lower(v)
+    if low.contains("javascript:") || low.contains("data:") || v.contains("<") { return .None }
+    if low.contains("url(") && !low.replace(" ", "").contains("url(#") { return .None }
+    .Some(v.clone())
+}
+
+/// SVG minds the case of its elements, and the parser does not keep it.
+priv fn svg_case(tag: str) -> str {
+    match tag {
+        "lineargradient" => "linearGradient"
+        "radialgradient" => "radialGradient"
+        "clippath" => "clipPath"
+        "fegaussianblur" => "feGaussianBlur"
+        "feoffset" => "feOffset"
+        "feblend" => "feBlend"
+        "feflood" => "feFlood"
+        "fecomposite" => "feComposite"
+        "fecolormatrix" => "feColorMatrix"
+        "femerge" => "feMerge"
+        "femergenode" => "feMergeNode"
+        "feturbulence" => "feTurbulence"
+        "fedisplacementmap" => "feDisplacementMap"
+        _ => tag.clone()
+    }
+}

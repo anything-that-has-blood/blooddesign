@@ -1,0 +1,33 @@
+/// The service: accounts, workspaces, designs, live changes, billing, and the tools for agents.
+Package {
+    name: "server"
+    entry: "server.main"
+    deps: [
+        Dep { name: "engine", source: .Path { path: "../engine" } }
+        Dep {
+            name: "bl"
+            source: .Git { url: "https://github.com/gothammm/bloodline.git", rev: "d6bc20fb783e6678f60f2dbb423de407f3f1b8c0", path: "packages/core" }
+            caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio]
+        }
+        Dep {
+            name: "bl.mcp"
+            source: .Git { url: "https://github.com/gothammm/bloodline.git", rev: "d6bc20fb783e6678f60f2dbb423de407f3f1b8c0", path: "packages/mcp" }
+            caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio]
+        }
+        Dep {
+            name: "bl.ratelimit"
+            source: .Git { url: "https://github.com/gothammm/bloodline.git", rev: "d6bc20fb783e6678f60f2dbb423de407f3f1b8c0", path: "packages/ratelimit" }
+            caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio]
+        }
+        Dep {
+            name: "bl.server"
+            source: .Git { url: "https://github.com/gothammm/bloodline.git", rev: "d6bc20fb783e6678f60f2dbb423de407f3f1b8c0", path: "packages/server" }
+            caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+        }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "jsonrpc", source: .Blood }
+        Dep { name: "mcp", source: .Blood }
+        Dep { name: "sql", source: .Blood, caps: [.Clock] }
+        Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }
+    ]
+}

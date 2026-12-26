@@ -1,0 +1,177 @@
+/// Components that come from a design system, and the variants among which an instance chooses.
+namespace engine
+
+/// What a design system gives to designs. The edition grows each time that it is published.
+@derive(std.Json)
+pub struct Parts { pub system: str, pub edition: i64 = 0, pub tokens: Vec<Token> = [], pub nodes: Vec<Node> = [] }
+
+/// A component, as lists show it.
+@derive(std.Json)
+pub struct Part { pub id: str, pub name: str, pub family: str = "", pub variant: str = "", pub origin: str = "" }
+
+priv fn Node.part(n: Node, name: str) -> Part { Part { id: n.id.clone(), name: name.clone(), family: n.family.clone(), variant: n.variant.clone(), origin: n.origin.clone() } }
+
+/// All components of a design, in the order of its pages.
+pub fn Doc.components(d: Doc) -> Vec<Part> {
+    let out: Vec<Part> = []
+    for p in d.pages { for n in d.subtree(p.id) { if n.component { out.push(n.part(d.title_of(n.id))) } } }
+    out
+}
+
+/// The outermost nodes of what was published.
+pub fn heads_of(nodes: Vec<Node>) -> Vec<Part> {
+    let out: Vec<Part> = []
+    for n in nodes { if n.parent == "" { out.push(n.part(if n.name == "" { "Component" } else { n.name.clone() })) } }
+    out
+}
+
+/// The components of a design with everything in them, and with the ones that they show, whether they were made here
+/// or came from somewhere else.
+pub fn Doc.for_publishing(d: Doc) -> Vec<Node> {
+    let wanted: Vec<str> = []
+    for c in d.components() { if c.origin == "" { wanted.push(c.id.clone()) } }
+    let done = Set.new<str>()
+    let out: Vec<Node> = []
+    let i = 0
+    while i < wanted.len() {
+        let id = wanted[i].clone()
+        i += 1
+        if done.contains(id) || wanted.any({ w => w != id && d.is_in(id, w) }) { continue }
+        let _ = done.insert(id.clone())
+        for n in d.subtree(id) {
+            let own = n.clone()
+            if n.id == id {
+                own.parent = ""
+                own.name = d.title_of(id)
+            }
+            own.origin = ""
+            own.option = ""
+            if n.of != "" && d.has(n.of) { wanted.push(n.of.clone()) }
+            out.push(move own)
+        }
+    }
+    out
+}
+
+/// The id that a node of a design system has in designs that use it. It is the same in each edition, so that
+/// instances and what they change stay.
+pub fn adopted(system: str, id: str) -> str { "$system-$id" }
+
+/// The changes that bring components into a design, with their families and the components that they show. What is
+/// there in this edition already stays.
+pub fn Doc.adopt(d: Doc, parts: Parts, wanted: Vec<str>) -> Vec<Op> {
+    let known = Map.new<str, Node>()
+    for n in parts.nodes { known.insert(n.id.clone(), n.clone()) }
+    let list = wanted.clone()
+    let done = Set.new<str>()
+    let add: Vec<Op> = []
+    let gone: Vec<Op> = []
+    let origin = "${parts.system}/${parts.edition}"
+    let i = 0
+    while i < list.len() {
+        let id = list[i].clone()
+        i += 1
+        let head = known.get_cloned(id) ?? continue
+        if head.parent != "" || done.contains(id) { continue }
+        let _ = done.insert(id.clone())
+        if head.family != "" { for n in parts.nodes { if n.parent == "" && n.family == head.family { list.push(n.id.clone()) } } }
+        let here = adopted(parts.system, id)
+        let fresh = true
+        if d.nodes.get_view(here) is .Some(old) {
+            if old.origin == origin { fresh = false } else { gone.push(.Remove { id: here.clone() }) }
+        }
+        for n in parts.nodes {
+            if !is_below(known, n, id) { continue }
+            if n.of != "" { list.push(n.of.clone()) }
+            if fresh { add.push(.Add { node: n.as_adopted(parts.system, origin, known), before: "" }) }
+        }
+    }
+    if add.len() == 0 { return [] }
+    let out: Vec<Op> = []
+    for t in parts.tokens { if !d.tokens.any({ o => o.name == t.name }) { out.push(.SetToken { token: t.clone() }) } }
+    if !d.is_page(STORE) { out.push(.AddPage { page: Page { id: STORE, name: "Components" }, before: "" }) }
+    for op in gone { out.push(op.clone()) }
+    for op in add { out.push(op.clone()) }
+    out
+}
+
+priv fn is_below(known: Map<str, Node>, n: Node, id: str) -> bool {
+    let at = n.clone()
+    for _ in 0..MOST_DEPTH {
+        if at.id == id { return true }
+        at = known.get_cloned(at.parent) ?? return false
+    }
+    false
+}
+
+priv fn Node.as_adopted(n: Node, system: str, origin: str, known: Map<str, Node>) -> Node {
+    let own = n.clone()
+    let head = n.parent == ""
+    own.id = adopted(system, n.id)
+    own.parent = if head { STORE } else { adopted(system, n.parent) }
+    if known.contains(n.of) { own.of = adopted(system, n.of) }
+    if n.link.starts_with("#") { own.link = "" }
+    let over = Map.new<str, str>()
+    for k in n.over.keys_view() {
+        let p = std.text.split_once(k, "/") ?? continue
+        let child = p.before.clone()
+        over.insert("${if known.contains(child) { adopted(system, child) } else { child }}/${p.after}", n.over.get_cloned(k) ?? "")
+    }
+    own.over = move over
+    if head {
+        own.origin = origin.clone()
+        for side in ["left", "top"] { own.style.insert(side.clone(), "0px") }
+    }
+    own
+}
+
+/// The changes that bring everything from a design system to its newest edition: its values, and the components that
+/// this design has from it.
+pub fn Doc.renew(d: Doc, parts: Parts) -> Vec<Op> {
+    let wanted: Vec<str> = []
+    for c in d.components() {
+        if !c.origin.starts_with("${parts.system}/") { continue }
+        for n in parts.nodes { if n.parent == "" && adopted(parts.system, n.id) == c.id { wanted.push(n.id.clone()) } }
+    }
+    let out: Vec<Op> = []
+    for t in parts.tokens { out.push(.SetToken { token: t.clone() }) }
+    for op in d.adopt(parts, wanted) { out.push(op.clone()) }
+    out
+}
+
+/// The changes that let an instance show another component, such as another size of the same button. What it changes
+/// goes along to the layers that have the same name there.
+pub fn Doc.swap(d: Doc, id: str, to: str) -> Vec<Op> {
+    let inst = d.nodes.get_cloned(id) ?? return []
+    if inst.kind != .Instance || !d.has(to) || inst.of == to { return [] }
+    let there = Map.new<str, str>()
+    d.push_ways(to, "", mut there)
+    let ways = Map.new<str, str>()
+    d.push_ways(inst.of, "", mut ways)
+    let back = Map.new<str, str>()
+    for way in ways.keys_view() { if ways.get_cloned(way) is .Some(node) { back.insert(node, way.clone()) } }
+    let out: Vec<Op> = [.Set { id: id.clone(), key: "of", value: to.clone() }]
+    for k in inst.over.keys_view() {
+        let p = std.text.split_once(k, "/") ?? continue
+        let way = back.get_cloned(p.before.clone()) ?? continue
+        out.push(.Set { id: id.clone(), key: "over.$k", value: "" })
+        if there.get_cloned(way) is .Some(node) { out.push(.Set { id: id.clone(), key: "over.$node/${p.after}", value: inst.over.get_cloned(k) ?? "" }) }
+    }
+    out
+}
+
+/// Each node by the names that lead to it. Of siblings with the same name the later ones have a number.
+priv fn Doc.push_ways(d: Doc, id: str, way: str, mut out: Map<str, str>) {
+    out.insert(way.clone(), id.clone())
+    for kid in d.children(id) {
+        let n = d.nodes.get_view(kid) ?? continue
+        let name = "$way/${if n.name == "" { kind_name(n.kind) } else { n.name.clone() }}"
+        let own = name.clone()
+        let i: u64 = 2
+        while out.contains(own) {
+            own = "$name:$i"
+            i += 1
+        }
+        d.push_ways(kid, own, mut out)
+    }
+}

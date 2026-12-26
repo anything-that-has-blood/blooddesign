@@ -1,0 +1,197 @@
+/// The designs that are open. Each change gets a number, is written down, and goes to everyone who looks. The whole design
+/// is written only now and then, and what came after that is made again when it is loaded.
+namespace server
+
+const MOST_ROOMS: u64 = 60
+/// The whole design is written after so many changes.
+const NOTE_EVERY: u64 = 40
+/// How many changes behind the last written design are kept.
+const KEPT_CHANGES: u64 = 500
+/// While people work, a version is kept on its own after this time, and at most so many of them for one design.
+const VERSION_EVERY: i64 = 15 * 60 * 1000
+const MOST_AUTO: i64 = 100
+
+priv struct Room {
+    doc: engine.Doc
+    seq: u64
+    noted: u64
+    used: u64
+    /// When the last version was kept, and who made the last change.
+    kept: i64
+    author: str
+    /// What each visitor last said about where they are, by their name for this visit.
+    here: Map<str, Here>
+}
+
+priv struct Shelf { rooms: Map<str, Room>, uses: u64 = 0 }
+
+pub service Rooms {
+    fn read(file: str) -> (engine.Doc, u64) from {} fails { bl.Fail }
+    /// Makes changes and tells everyone. Gives their number.
+    fn change(file: str, tag: str, author: str, ops: Vec<engine.Op>) -> u64 fails { bl.Fail }
+    /// Puts another design in the place of this one. Everyone loads it anew.
+    fn replace(file: str, doc: str) fails { bl.Fail }
+    /// Gives whether the others should hear of it.
+    fn arrive(file: str, visit: str, about: str) -> bool fails { bl.Fail }
+    fn here(file: str) -> Vec<str> from {} fails { bl.Fail }
+    /// Writes every design that has changes since it was last written.
+    fn settle()
+}
+
+pub layer Rooms.Memory: Rooms needs { sql.Db, bl.Live, std.sys.Clock } {
+    let shelf: std.sync.Mutex<Shelf> = std.sync.Mutex.new(Shelf { rooms: Map.new<str, Room>() })
+
+    fn read(file: str) -> (engine.Doc, u64) fails { bl.Fail } {
+        let r: Result<(engine.Doc, u64), bl.Fail> = shelf.with({ mut s => try s.read(file) })
+        r?
+    }
+    fn change(file: str, tag: str, author: str, ops: Vec<engine.Op>) -> u64 fails { bl.Fail } {
+        let r: Result<u64, bl.Fail> = shelf.with({ mut s => try s.change(file, tag, author, ops) })
+        r?
+    }
+    fn replace(file: str, doc: str) fails { bl.Fail } {
+        let r: Result<(), bl.Fail> = shelf.with({ mut s => try s.replace(file, doc) })
+        r?
+    }
+    fn arrive(file: str, visit: str, about: str) -> bool fails { bl.Fail } {
+        let r: Result<bool, bl.Fail> = shelf.with({ mut s => try s.arrive(file, visit, about) })
+        r?
+    }
+    fn here(file: str) -> Vec<str> fails { bl.Fail } {
+        let r: Result<Vec<str>, bl.Fail> = shelf.with({ mut s => try s.here(file) })
+        r?
+    }
+    fn settle() { shelf.with({ mut s => s.settle() }) }
+}
+
+@derive(sql.Row) priv struct DocRow { doc: str, seq: i64 }
+@derive(sql.Row) priv struct ChangeRow { seq: i64, author: str, ops: str }
+@derive(sql.Row) priv struct KeptRow { at: i64 }
+
+/// Takes a room out of the shelf, or loads it. Whoever takes it puts it back.
+priv fn Shelf.take(mut s: Shelf, file: str) -> Room needs { sql.Db } fails { bl.Fail } {
+    s.uses += 1
+    if s.rooms.remove(file) is .Some(r) {
+        r.used = s.uses
+        return r
+    }
+    let kept = row<DocRow>("SELECT doc, seq FROM files WHERE id = ?", [sql.text(file)])?
+    let doc = engine.Doc.load(kept.doc) catch { _ => fail .Internal }
+    let seq = kept.seq
+    let author = ""
+    for c in rows<ChangeRow>("SELECT seq, author, ops FROM changes WHERE file = ? AND seq > ? ORDER BY seq", [sql.text(file), sql.int(seq)])? {
+        let ops = std.json.decode<Vec<engine.Op>>(c.ops) catch { _ => fail .Internal }
+        let _ = doc.apply_all(ops)
+        seq = c.seq
+        author = c.author.clone()
+    }
+    let last = row<KeptRow>("SELECT coalesce((SELECT max(at) FROM versions WHERE file = ?1), created) AS at FROM files WHERE id = ?1", [sql.text(file)])?.at
+    Room { kept: last, author, doc: move doc, seq: seq.to_u64(), noted: kept.seq.to_u64(), used: s.uses, here: Map.new<str, Here>() }
+}
+
+priv fn Shelf.put(mut s: Shelf, file: str, move r: Room) needs { sql.Db } {
+    if s.rooms.len() >= MOST_ROOMS {
+        let oldest: str = ""
+        let least = std.u64.MAX
+        for k in s.rooms.keys_view() { if s.rooms.get_view(k) is .Some(o) { if o.used < least {
+            least = o.used
+            oldest = k.clone()
+        } } }
+        if s.rooms.remove(oldest) is .Some(old) { let _ = try note(oldest, mut old) }
+    }
+    s.rooms.insert(file.clone(), move r)
+}
+
+priv fn Shelf.read(mut s: Shelf, file: str) -> (engine.Doc, u64) needs { sql.Db } fails { bl.Fail } {
+    let r = s.take(file)?
+    let out = (r.doc.clone(), r.seq)
+    s.put(file, move r)
+    out
+}
+
+@derive(std.Json) priv struct News { seq: u64, tag: str, author: str, ops: Vec<engine.Op> }
+
+priv fn Shelf.change(mut s: Shelf, file: str, tag: str, author: str, ops: Vec<engine.Op>) -> u64 needs { sql.Db, bl.Live, std.sys.Clock } fails { bl.Fail } {
+    let r = s.take(file)?
+    let done = try r.change(file, tag, author, ops)
+    s.put(file, move r)
+    done?
+}
+
+priv fn Room.change(mut r: Room, file: str, tag: str, author: str, ops: Vec<engine.Op>) -> u64 needs { sql.Db, bl.Live, std.sys.Clock } fails { bl.Fail } {
+    if now_ms() - r.kept >= VERSION_EVERY { keep_auto(file, mut r)? }
+    let seq = r.seq + 1
+    let _ = run("INSERT INTO changes (file, seq, tag, author, ops, at) VALUES (?, ?, ?, ?, ?, ?)", [sql.text(file), sql.int(seq.to_i64()), sql.text(tag), sql.text(author), sql.text(std.json.encode(ops)), sql.int(now_ms())])?
+    let _ = r.doc.apply_all(ops)
+    r.seq = seq
+    r.author = author.clone()
+    tell_file(file, "change", std.json.encode(News { seq, tag: tag.clone(), author: author.clone(), ops: ops.clone() }))
+    age_cover(file)?
+    if seq - r.noted >= NOTE_EVERY { note(file, mut r)? }
+    seq
+}
+
+/// Keeps what was there before a change as a version, so that nobody has to think of it.
+priv fn keep_auto(file: str, mut r: Room) needs { sql.Db, std.sys.Clock } fails { bl.Fail } {
+    r.kept = now_ms()
+    if r.doc.nodes.len() == 0 { return }
+    let by = if r.author.starts_with("agent:") { r.author["agent:".len()..].clone() } else { r.author.clone() }
+    let _ = run("INSERT INTO versions (id, file, name, author, doc, at, auto) VALUES (?, ?, 'Automatic', ?, ?, ?, 1) ON CONFLICT DO NOTHING", [sql.text("$file-${r.seq}"), sql.text(file), sql.text(by), sql.text(r.doc.save()), sql.int(r.kept)])?
+    let _ = run("DELETE FROM versions WHERE file = ?1 AND auto = 1 AND id NOT IN (SELECT id FROM versions WHERE file = ?1 AND auto = 1 ORDER BY at DESC LIMIT $MOST_AUTO)", [sql.text(file)])?
+}
+
+/// Writes the whole design.
+priv fn note(file: str, mut r: Room) needs { sql.Db } fails { bl.Fail } {
+    if r.noted == r.seq { return }
+    let _ = run("UPDATE files SET doc = ?, seq = ?, updated = coalesce((SELECT max(at) FROM changes WHERE file = ?3), updated) WHERE id = ?3", [sql.text(r.doc.save()), sql.int(r.seq.to_i64()), sql.text(file)])?
+    let _ = run("DELETE FROM changes WHERE file = ? AND seq < ?", [sql.text(file), sql.int(r.seq.saturating_sub(KEPT_CHANGES).to_i64())])?
+    r.noted = r.seq
+}
+
+priv fn Shelf.replace(mut s: Shelf, file: str, doc: str) needs { sql.Db, bl.Live, std.sys.Clock } fails { bl.Fail } {
+    let r = s.take(file)?
+    r.doc = engine.Doc.load(doc) catch { _ => fail .BadRequest }
+    r.seq += 1
+    let done = try note(file, mut r)
+    let seq = r.seq
+    s.put(file, move r)
+    done?
+    age_cover(file)?
+    tell_file(file, "reload", "{\"seq\":$seq}")
+}
+
+/// Where somebody is, and since when. Who said goodbye has nothing in `about`.
+priv struct Here { about: str, at: i64 }
+
+/// A page tells where it is all 20 seconds, so whoever is silent for longer is gone.
+const HERE_MS: i64 = 50_000
+/// What was sent before a goodbye may come after it.
+const LATE_MS: i64 = 2000
+
+priv fn Shelf.arrive(mut s: Shelf, file: str, visit: str, about: str) -> bool needs { sql.Db, std.sys.Clock } fails { bl.Fail } {
+    let r = s.take(file)?
+    let now = now_ms()
+    let late = match r.here.get_view(visit) { .Some(h) => h.about == "" && about != "" && now - h.at < LATE_MS, .None => false }
+    if !late {
+        for k in r.here.keys() { if (match r.here.get_view(k) { .Some(h) => now - h.at > HERE_MS, .None => false }) { let _ = r.here.remove(k) } }
+        r.here.insert(visit.clone(), Here { about: about.clone(), at: now })
+    }
+    s.put(file, move r)
+    !late
+}
+
+priv fn Shelf.here(mut s: Shelf, file: str) -> Vec<str> needs { sql.Db, std.sys.Clock } fails { bl.Fail } {
+    let r = s.take(file)?
+    let now = now_ms()
+    let out: Vec<str> = []
+    for h in r.here.values_view() { if h.about != "" && now - h.at <= HERE_MS { out.push(h.about.clone()) } }
+    s.put(file, move r)
+    out
+}
+
+priv fn Shelf.settle(mut s: Shelf) needs { sql.Db } {
+    for file in s.rooms.keys() { if s.rooms.remove(file) is .Some(r) {
+        let _ = try note(file, mut r)
+        s.rooms.insert(file.clone(), move r)
+    } }
+}

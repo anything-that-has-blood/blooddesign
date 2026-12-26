@@ -1,0 +1,338 @@
+// Uses the page as people do, in a real browser: the server and model.mjs have to run. CHROME_BIN names the browser.
+import assert from 'node:assert/strict'
+import { globSync, readFileSync } from 'node:fs'
+import { chromium } from 'playwright-core'
+
+const home = process.env.SERVER ?? 'http://localhost:8080'
+const model = process.env.MODEL ?? 'http://127.0.0.1:9444'
+const kept = `${process.env.HOME}/.cache/ms-playwright/chromium_headless_shell-*/*/chrome-headless-shell`
+const browser = await chromium.launch({
+  executablePath: process.env.CHROME_BIN ?? ['/usr/bin/google-chrome', ...globSync(kept)].findLast((path) => globSync(path).length > 0),
+})
+const troubles = []
+const watch = (page) => {
+  page.on('pageerror', (error) => troubles.push(error.stack ?? error.message))
+  page.setDefaultTimeout(15_000)
+  return page
+}
+const step = async (name, run) => {
+  const begin = performance.now()
+  await run()
+  console.log(`${name}: ${Math.round(performance.now() - begin)} ms`)
+}
+/** Asks again until it is so: changes travel, and pictures of the design come a frame later. */
+const until = async (ask, is, what) => {
+  let got
+  for (let i = 0; i < 80; i++) {
+    got = await ask()
+    if (is(got)) return got
+    await new Promise((done) => setTimeout(done, 100))
+  }
+  assert.fail(`${what}: ${JSON.stringify(got)}`)
+}
+const drag = async (page, ...points) => {
+  const [first, ...rest] = points
+  await page.mouse.move(...first)
+  await page.mouse.down()
+  for (const at of rest) await page.mouse.move(...at, { steps: 4 })
+  await page.mouse.up()
+}
+/** SHOTS names a folder for pictures, to look at. */
+const shoot = async (page, name) => process.env.SHOTS && page.screenshot({ path: `${process.env.SHOTS}/${name}.png` })
+const titles = (page) => page.locator('.line .title').allInnerTexts()
+const drawn = (page) => page.locator('.world [data-kind]').count()
+const middle = (page) =>
+  page.evaluate(() => {
+    const [x, y, z] = (document.querySelector('.world').style.transform.match(/-?[\d.]+/g) ?? []).map(Number)
+    const { width, height } = document.querySelector('.stage').getBoundingClientRect()
+    return [(width / 2 - x) / z, (height / 2 - y) / z].map(Math.round)
+  })
+
+try {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } })
+  const page = watch(await context.newPage())
+
+  await step('without an account, a look changes the whole design', async () => {
+    await page.goto(`${home}/try`)
+    await page.locator('.world >> text=Hold my seats').waitFor()
+    const ground = () => page.evaluate(() => getComputedStyle(document.querySelector('.world .n')).backgroundColor)
+    const before = await ground()
+    await page.click('.left .tabs >> text=Library')
+    await page.click('.kinds >> text=Looks')
+    await page.locator('.look', { hasText: 'Hard block' }).click()
+    await until(ground, (now) => now === 'rgb(255, 243, 214)', 'the ground')
+    await page.locator('.stage').focus()
+    await page.keyboard.press('Control+z')
+    await until(ground, (now) => now === before, 'the ground after undo')
+  })
+
+  await step('an account and a design', async () => {
+    await page.goto(`${home}/signup`)
+    await page.fill('[name=email]', `page-${Date.now()}@yard.test`)
+    await page.fill('[name=name]', 'Ada')
+    await page.fill('[name=password]', 'long enough password')
+    await page.click('button[type=submit]')
+    await page.waitForURL('**/w/**')
+    await page.click('text=AI models')
+    await page.click('text=Add a model')
+    await page.click('dialog >> text=Custom')
+    await page.fill('[name=address]', `${model}/v1`)
+    await page.fill('dialog [name=model]', 'pretend')
+    await page.fill('[name=key]', 'k')
+    await page.click('dialog button[type=submit]')
+    await page.locator('.lines strong').first().waitFor()
+    await page.goto(home)
+    await page.click('text=New design')
+    await page.fill('dialog [name=name]', 'Tried')
+    await page.click('dialog button[type=submit]')
+    await page.locator('.stage').waitFor()
+  })
+
+  await step('drawing by hand', async () => {
+    await page.click('.left .tabs >> text=Layers')
+    await page.keyboard.press('f')
+    await drag(page, [450, 200], [900, 600])
+    await page.keyboard.press('r')
+    await drag(page, [500, 250], [600, 330])
+    await page.keyboard.press('t')
+    await page.mouse.click(700, 280)
+    await page.keyboard.type('Hello yard')
+    await page.keyboard.press('Escape')
+    await until(() => titles(page), (all) => all.length === 3 && all.includes('Hello yard'), 'the layers')
+    await page.keyboard.press('Control+z')
+    await until(() => titles(page), (all) => all.length === 2, 'the layers after undo')
+    await page.keyboard.press('Control+Shift+z')
+    await until(() => titles(page), (all) => all.length === 3, 'the layers after redo')
+  })
+
+  await step('pages as tabs above the canvas, whatever panel is open', async () => {
+    const tabs = page.locator('nav.pages button[aria-pressed]')
+    await page.click('.left .tabs >> text=Agent')
+    await page.getByLabel('New page').click()
+    await until(() => drawn(page), (n) => n === 0, 'the new page')
+    await tabs.last().dblclick()
+    await page.keyboard.type('Second')
+    await page.keyboard.press('Enter')
+    await until(() => tabs.allInnerTexts(), (all) => all.join() === 'Page 1,Second', 'the names')
+    await tabs.first().click()
+    await until(() => drawn(page), (n) => n === 3, 'the first page again')
+    // A link can open one page, and leads to all of them.
+    await page.locator('.top >> text=Share').click()
+    await page.click('text=Everyone with the link')
+    await page.getByLabel('The page that the link opens').selectOption({ label: 'Second' })
+    const guest = watch(await (await browser.newContext()).newPage())
+    await page.waitForFunction(() => document.querySelector('[aria-label="The link"]').value.includes('?page='))
+    await guest.goto(await page.getByLabel('The link', { exact: true }).inputValue())
+    await guest.locator('nav.pages [aria-pressed=true]', { hasText: 'Second' }).waitFor()
+    await shoot(page, 'share')
+    await guest.click('nav.pages >> text=Page 1')
+    await until(() => drawn(guest), (n) => n === 3, 'what a guest sees')
+    assert.ok(!guest.url().includes('page='))
+    await guest.context().close()
+    await page.keyboard.press('Escape')
+    // Building and saving take the frames of all pages.
+    await tabs.last().click()
+    await page.keyboard.press('f')
+    await drag(page, [500, 250], [800, 500])
+    await until(() => drawn(page), (n) => n === 1, 'a frame on the second page')
+    await tabs.first().click()
+    await page.keyboard.press('Escape')
+    await page.click('header >> text=Build')
+    await until(() => page.locator('.build-task').inputValue(), (task) => /page “Page 1”:[^]*page “Second”:/.test(task), 'the task')
+    await shoot(page, 'build-pages')
+    await page.locator('.screens label', { hasText: 'Second' }).click()
+    assert.ok(!(await page.locator('.build-task').inputValue()).includes('Second'))
+    await page.keyboard.press('Escape')
+    for (const format of ['PNG', 'Web page (HTML)', 'React', 'Scene for Godot']) {
+      await page.click('header >> text=Export')
+      await page.click('text=All pages, or some of them')
+      await page.getByLabel('Save as').selectOption({ label: format })
+      if (format === 'PNG') await shoot(page, 'export')
+      const [saved] = await Promise.all([page.waitForEvent('download'), page.click('dialog >> text="Export"')])
+      const bytes = readFileSync(await saved.path()).toString('latin1')
+      assert.ok(saved.suggestedFilename() === 'Tried.zip' && bytes.includes('1 Page 1/') && bytes.includes('2 Second/'), format)
+    }
+    await tabs.last().click({ button: 'right' })
+    await page.click('text=Delete the page')
+    await until(() => tabs.count(), (n) => n === 1, 'one page')
+    await page.click('.left .tabs >> text=Layers')
+  })
+
+  const other = watch(await context.newPage())
+  await step('two people at once', async () => {
+    await other.setViewportSize({ width: 1100, height: 700 })
+    await other.goto(page.url())
+    await until(() => drawn(other), (n) => n === 3, 'what the other sees')
+    await page.mouse.click(550, 290)
+    await until(() => other.locator('.rim.theirs:visible').count(), (n) => n === 1, 'what the first picked')
+    await other.locator('.faces button').first().click()
+    await page.mouse.wheel(300, 200)
+    await until(
+      async () => [await middle(page), await middle(other)],
+      ([a, b]) => Math.abs(a[0] - b[0]) < 2 && Math.abs(a[1] - b[1]) < 2,
+      'the views',
+    )
+  })
+
+  await step('the buttons above a frame', async () => {
+    await page.mouse.move(700, 400)
+    await page.mouse.wheel(-300, -200)
+    await page.locator('.deeds').first().getByLabel(/^Fill the window/).click()
+    await page.locator('.deeds').first().getByLabel(/^Play/).click()
+    await page.locator('.play iframe').waitFor()
+    await page.keyboard.press('Escape')
+    await shoot(page, 'deeds')
+    await page.getByLabel('Play from a frame').click()
+    await page.locator('.menu button').first().click()
+    await page.locator('.play iframe').waitFor()
+    await page.keyboard.press('Escape')
+  })
+
+  await step('options of a page, and one of them wins', async () => {
+    await page.locator('.deeds').first().getByLabel(/^Options of/).click()
+    await page.getByLabel('Who draws them').selectOption('copies')
+    await shoot(page, 'options')
+    await page.click('text=Make the copies')
+    await until(() => page.locator('.note.label b').allInnerTexts(), (all) => all.sort().join() === 'A,B,C', 'the names of the options')
+    await until(() => drawn(other), (n) => n === 12, 'the options, as the other sees them')
+    await page.locator('.line .title', { hasText: 'Frame' }).last().click({ button: 'right' })
+    await page.locator('.menu >> text=Options to choose from').click()
+    await until(() => page.locator('.options iframe').count(), (n) => n === 4, 'the options side by side')
+    assert.deepEqual(await page.locator('.options header strong').allInnerTexts(), ['Now', 'A', 'B', 'C'])
+    await page.locator('.options section').nth(2).getByText('Vote').click()
+    await page.locator('.options .voters .face').waitFor()
+    await shoot(page, 'compare')
+    await page.locator('.options section').nth(2).getByText('Use this one').click()
+    await until(() => drawn(page), (n) => n === 3, 'the one that won')
+    await page.locator('text=Set aside').first().waitFor()
+    await page.keyboard.press('Control+z')
+    await until(() => drawn(page), (n) => n === 12, 'all of them after undo')
+    await page.keyboard.press('Control+z')
+    await until(() => drawn(page), (n) => n === 3, 'the page before the options')
+    await page.keyboard.press('Shift+1')
+  })
+
+  await step('from a design to a build', async () => {
+    await page.click('header >> text=Build')
+    assert.match(await page.locator('.build-task').inputValue(), /1\. Call read_design/)
+    await page.locator('.build >> text=Copy the task').click()
+    const file = page.url().split('/d/')[1].split('?')[0]
+    await page.evaluate(async (design) => {
+      const me = await (await fetch('/api/me')).json()
+      const headers = { 'content-type': 'application/json', 'x-csrf-token': me.csrf }
+      const { link } = await (await fetch(`/api/workspaces/${me.workspaces[0].id}/keys`, { method: 'POST', headers, body: '{"name":"Coder"}' })).json()
+      const body = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'read_design', arguments: { design } } })
+      await fetch('/mcp', { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${link}` }, body })
+    }, file)
+    await page.locator('.build >> text=Coder reads the design').waitFor()
+    await page.locator('.build >> text=Coder is connected').waitFor()
+    await shoot(page, 'build')
+    await page.keyboard.press('Escape')
+  })
+
+  await step('a live line that says nothing', async () => {
+    const alone = watch(await context.newPage())
+    await alone.route('**/events', () => {})
+    await alone.goto(page.url())
+    await until(() => drawn(alone), (n) => n === 3, 'the design without the live line')
+    for (const x of [620, 700]) {
+      await alone.keyboard.press('r')
+      await drag(alone, [x, 420], [x + 50, 470])
+      await new Promise((done) => setTimeout(done, 300))
+    }
+    await until(() => drawn(page), (n) => n === 5, 'what the others see of it')
+    await alone.keyboard.press('Control+z')
+    await alone.keyboard.press('Control+z')
+    await until(() => drawn(page), (n) => n === 3, 'what the others see after undo')
+    await alone.close()
+  })
+
+  await step('a page that closes loses nothing', async () => {
+    await other.mouse.wheel(0, 40)
+    await other.route('**/changes', async (route) => {
+      await new Promise((done) => setTimeout(done, 600))
+      await route.continue().catch(() => undefined)
+    })
+    await other.keyboard.press('r')
+    await drag(other, [400, 560], [470, 640])
+    await new Promise((done) => setTimeout(done, 250))
+    await other.keyboard.press('t')
+    await other.mouse.click(520, 600)
+    await other.keyboard.type('Last words')
+    await other.close({ runBeforeUnload: true })
+    await until(() => drawn(page), (n) => n === 5, 'the last box and text')
+    await until(() => titles(page), (all) => all.includes('Last words'), 'the last words')
+    await until(() => page.locator('.faces button').count(), (n) => n === 0, 'who is there')
+  })
+
+  await step('a live line that is refused once', async () => {
+    const broken = watch(await context.newPage())
+    let refused = 0
+    await broken.route('**/events', (route) => (refused++ === 0 ? route.fulfill({ status: 502, body: '' }) : route.continue()))
+    await broken.goto(page.url())
+    await until(() => drawn(broken), (n) => n === 5, 'the design')
+    await until(() => refused, (n) => n >= 2, 'another try')
+    await until(() => page.locator('.faces button').count(), (n) => n === 1, 'who is there')
+    await page.keyboard.press('Escape')
+    await page.keyboard.press('r')
+    await drag(page, [620, 420], [680, 470])
+    await until(() => drawn(broken), (n) => n === 6, 'what comes over the new line')
+    await broken.close()
+  })
+
+  await step('the agent, with a skill', async () => {
+    await page.click('.left .tabs >> text=Agent')
+    await page.locator('.ask textarea').click()
+    await page.keyboard.type('For a bakery /pric')
+    await page.keyboard.press('Enter')
+    await page.keyboard.press('Enter')
+    await page.locator('.said.user .with', { hasText: 'Prices' }).waitFor()
+    await page.locator('.world >> text=Drawn by a model.').waitFor()
+    await page.locator('.said.agent >> text=Done: a card with a greeting.').waitFor()
+  })
+
+  await step('a design system, and a design that uses it', async () => {
+    const source = watch(await context.newPage())
+    await source.goto(`${home}/`)
+    await source.click('text=Design systems')
+    await source.click('text=New design system')
+    await shoot(source, 'new-system')
+    await source.fill('dialog [name=name]', 'House style')
+    await source.locator('dialog button[type=submit]').click()
+    await source.locator('.world >> text=Table for two').waitFor()
+    await source.keyboard.press('Shift+1')
+    await source.click('.left .tabs >> text=Library')
+    await source.locator('.component-list >> text=6 variants').first().waitFor()
+    await shoot(source, 'source')
+
+    await page.keyboard.press('Escape')
+    await page.click('.left .tabs >> text=Library')
+    await page.locator('.component-list button', { hasText: 'Button' }).click()
+    const copy = page.locator('.world [data-kind=instance]')
+    await copy.waitFor()
+    const height = async () => (await copy.boundingBox()).height
+    const large = await height()
+    await page.getByLabel('size', { exact: true }).selectOption('small')
+    await until(height, (h) => h < large, 'the small button')
+    await shoot(page, 'variant')
+
+    await source.locator('.note.label', { hasText: 'Button' }).nth(3).click()
+    await source.locator('.right >> text=Add a variant').waitFor()
+    await source.click('text=Publish')
+    await source.locator('text=Edition 2 of House style is out').waitFor()
+    await page.click('.stale >> text=Update')
+    await page.locator('.stale').waitFor({ state: 'detached' })
+    await source.close()
+  })
+
+  await step('on a phone', async () => {
+    const phone = watch(await (await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })).newPage())
+    await phone.goto(`${home}/try`)
+    await phone.locator('.drawer >> text=Library').tap()
+    await phone.locator('.skill').first().waitFor()
+    assert.ok(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'the page scrolls sideways')
+  })
+  assert.deepEqual(troubles, [])
+} finally {
+  await browser.close()
+}

@@ -1,0 +1,17 @@
+#!/bin/sh
+# Builds everything into release/: the server, the page, and how to start them.
+set -eu
+cd "$(dirname "$0")/.."
+. tools/env.sh
+blood pkg fetch
+blood build engine --release --target wasm32-unknown-unknown --emit cdylib -o web/public/engine.wasm
+(cd web && npm ci --no-audit --no-fund && npm run build)
+mkdir -p bin
+blood build server --release -o bin/server
+blood build worker --release -o bin/worker
+blood build cli --release -o bin/blooddesign
+rm -rf release
+mkdir -p release
+cp -R bin/server bin/worker web/dist deploy/Dockerfile deploy/start.sh LICENSE THIRD_PARTY.md release/
+mv release/dist release/page
+cp bin/blooddesign release/page/blooddesign-linux-x86_64.bin

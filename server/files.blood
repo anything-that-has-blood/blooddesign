@@ -1,0 +1,257 @@
+/// Designs, and what hangs on them: links to share, versions, comments, votes and uploaded pictures.
+namespace server
+
+/// A design that a user may open, and what they may do there.
+pub struct Place {
+    priv file: str
+    priv member: Member
+    priv trashed: bool
+}
+
+pub fn Place.file(p: Place) -> str { p.file.clone() }
+pub fn Place.member(p: Place) -> Member { p.member.clone() }
+pub fn Place.need(p: Place, least: Role) fails { bl.Fail } { p.member.need(least)? }
+
+/// What somebody may do in the design itself.
+pub fn Place.role(p: Place) -> Role { if p.trashed { .Viewer } else { p.member.role() } }
+
+/// Changing what is in a design. Nothing changes in the trash.
+pub fn Place.need_edit(p: Place) fails { bl.Fail } {
+    p.member.need(.Editor)?
+    if p.trashed { fail .Conflict }
+}
+
+@derive(sql.Row) priv struct Home { workspace: str, trashed: i64 }
+@derive(sql.Row) priv struct Line { id: str, line: i64 }
+
+/// The topic of the events of a design. Its number goes up when somebody loses the way in, so that what they still have open
+/// hears nothing more.
+pub fn line_of(file: str) -> str needs { sql.Db } fails { bl.Fail } {
+    let l = row<Line>("SELECT id, line FROM files WHERE id = ?", [sql.text(file)])?
+    "file ${l.id} ${l.line}"
+}
+
+/// Tells everybody who has a design open.
+pub fn tell_file(file: str, event: str, data: str) needs { sql.Db, bl.Live } {
+    let line = line_of(file) ?? return
+    let _ = bl.Live.send(line, event, data)
+}
+
+/// Ends the open lines of a workspace. Pages open them again at once, if they still may.
+pub fn move_lines(workspace: str) needs { sql.Db, bl.Live } fails { bl.Fail } {
+    for l in rows<Line>("SELECT id, line FROM files WHERE workspace = ?", [sql.text(workspace)])? { let _ = bl.Live.send("file ${l.id} ${l.line}", "moved", "{}") }
+    let _ = run("UPDATE files SET line = line + 1 WHERE workspace = ?", [sql.text(workspace)])?
+}
+
+/// The only way to a design. One of another workspace is as good as none.
+pub fn open_place(user: str, file: str) -> Place needs { sql.Db } fails { bl.Fail } {
+    let f = row<Home>("SELECT workspace, trashed FROM files WHERE id = ?", [sql.text(file)])?
+    let member = enter(user, f.workspace) catch { _ => fail .NotFound }
+    Place { file: file.clone(), member, trashed: f.trashed > 0 }
+}
+
+@derive(std.Json, sql.Row)
+pub struct Card { pub id: str, pub workspace: str, pub name: str, pub system: str, pub rules: str, pub share: str, pub created: i64, pub updated: i64, pub trashed: i64, pub source: str }
+
+/// `source` is the design system that is made in this design.
+const CARD: str = "SELECT id, workspace, name, system, rules, share, created, updated, trashed, coalesce((SELECT s.id FROM systems s WHERE s.file = files.id), '') AS source FROM files"
+
+pub fn card_of(p: Place) -> Card needs { sql.Db } fails { bl.Fail } { row<Card>("$CARD WHERE id = ?", [sql.text(p.file)])? }
+
+pub fn cards_in(m: Member, trashed: bool) -> Vec<Card> needs { sql.Db } fails { bl.Fail } {
+    rows<Card>("$CARD WHERE workspace = ? AND (trashed > 0) = ? ORDER BY updated DESC LIMIT 1000", [sql.text(m.workspace()), sql.bool(trashed)])?
+}
+
+/// A new design, empty or as a copy, with the values of a design system.
+pub fn new_file(m: Member, name: str, system: str, from: str) -> Place needs { sql.Db, Rooms, std.sys.Random, std.sys.Clock } fails { bl.Fail } {
+    m.need(.Editor)?
+    need_file(m)?
+    let doc = engine.Doc.empty()
+    let of = ""
+    if from != "" {
+        let source = open_place(m.user(), from)?
+        if source.member.workspace() != m.workspace() { fail .Forbidden }
+        doc = Rooms.read(from)?.0
+        of = card_of(source)?.system
+    }
+    if system != "" {
+        for t in system_of(m, system)?.tokens_of()? { let _ = doc.apply_all([.SetToken { token: t.clone() }]) }
+        of = system.clone()
+    }
+    let id = new_id(12)?
+    let now = sql.int(now_ms())
+    let _ = run("INSERT INTO files (id, workspace, name, doc, system, created, updated) VALUES (?, ?, ?, ?, ?, ?, ?)", [sql.text(id), sql.text(m.workspace()), sql.text(tidy(name, "Untitled")), sql.text(doc.save()), sql.text(of), now.clone(), now])?
+    open_place(m.user(), id)?
+}
+
+pub fn rename_file(p: Place, name: str) needs { sql.Db } fails { bl.Fail } {
+    p.need(.Editor)?
+    let _ = run("UPDATE files SET name = ? WHERE id = ?", [sql.text(tidy(name, "Untitled")), sql.text(p.file)])?
+}
+
+/// Puts a design in the trash, or takes it out again.
+pub fn trash(p: Place, away: bool) needs { sql.Db, Settings, std.sys.Clock, std.sys.Fs } fails { bl.Fail } {
+    p.need(.Editor)?
+    if !away { need_file(p.member)? }
+    let _ = run("UPDATE files SET trashed = ?, share = CASE WHEN ? THEN '' ELSE share END WHERE id = ?", [sql.int(if away { now_ms() } else { 0 }), sql.bool(away), sql.text(p.file)])?
+    if away { drop_cover(p.file)? }
+}
+
+/// Deletes a design for good. Only what is in the trash can go.
+pub fn delete_file(p: Place) needs { sql.Db, bl.Live } fails { bl.Fail } {
+    p.need(.Admin)?
+    if !p.trashed { fail .Conflict }
+    tell_file(p.file, "moved", "{}")
+    let _ = run("DELETE FROM files WHERE id = ?", [sql.text(p.file)])?
+}
+
+/// Makes a link that shows the design to anyone, or takes it away.
+pub fn share(p: Place, open: bool) -> str needs { sql.Db, Settings, std.sys.Random, std.sys.Fs } fails { bl.Fail } {
+    p.need(.Editor)?
+    let had = card_of(p)?.share
+    let link = if !open { "" } else if had != "" { had } else { new_id(20)? }
+    let _ = run("UPDATE files SET share = ?1, stale = (?1 <> '') WHERE id = ?2", [sql.text(link), sql.text(p.file)])?
+    if !open { drop_cover(p.file)? }
+    link
+}
+
+@derive(std.Json, sql.Row)
+pub struct Shared { pub id: str, pub name: str }
+
+pub fn shared(link: str) -> Shared needs { sql.Db } fails { bl.Fail } {
+    if link.len() < 20 { fail .NotFound }
+    row<Shared>("SELECT id, name FROM files WHERE share = ? AND trashed = 0", [sql.text(link)])?
+}
+
+// ── Versions ──
+
+@derive(std.Json, sql.Row)
+pub struct Version { pub id: str, pub name: str, pub author: str, pub at: i64 }
+
+const VERSION: str = "SELECT v.id, v.name, coalesce(u.name, v.author) AS author, v.at FROM versions v LEFT JOIN users u ON u.id = v.author"
+
+pub fn versions_of(p: Place) -> Vec<Version> needs { sql.Db, std.sys.Clock } fails { bl.Fail } {
+    let days = plan_for(p.member.workspace())?.versions_days
+    rows<Version>("$VERSION WHERE v.file = ? AND v.at > ? ORDER BY v.at DESC LIMIT 200", [sql.text(p.file), sql.int(now_ms() - days * DAY)])?
+}
+
+pub fn save_version(p: Place, name: str) -> Version needs { sql.Db, Rooms, std.sys.Random, std.sys.Clock } fails { bl.Fail } {
+    p.need(.Editor)?
+    let (doc, _) = Rooms.read(p.file)?
+    let id = new_id(12)?
+    let _ = run("INSERT INTO versions (id, file, name, author, doc, at) VALUES (?, ?, ?, ?, ?, ?)", [sql.text(id), sql.text(p.file), sql.text(tidy(name, "Version")), sql.text(p.member.user()), sql.text(doc.save()), sql.int(now_ms())])?
+    row<Version>("$VERSION WHERE v.id = ?", [sql.text(id)])?
+}
+
+@derive(sql.Row) priv struct VersionDoc { name: str, doc: str }
+
+pub fn version_doc(p: Place, id: str) -> str needs { sql.Db } fails { bl.Fail } {
+    row<VersionDoc>("SELECT name, doc FROM versions WHERE id = ? AND file = ?", [sql.text(id), sql.text(p.file)])?.doc
+}
+
+/// Goes back to a version, after it kept what there was.
+pub fn restore(p: Place, id: str) needs { sql.Db, Rooms, std.sys.Random, std.sys.Clock } fails { bl.Fail } {
+    p.need_edit()?
+    let v = row<VersionDoc>("SELECT name, doc FROM versions WHERE id = ? AND file = ?", [sql.text(id), sql.text(p.file)])?
+    let _ = save_version(p, "Before going back to ${v.name}")?
+    Rooms.replace(p.file, v.doc)?
+}
+
+// ── Comments ──
+
+@derive(std.Json, sql.Row)
+pub struct Comment {
+    pub id: str, pub thread: str, pub node: str, pub x: f64, pub y: f64, pub author: str, pub author_id: str, pub body: str, pub resolved: bool, pub at: i64
+}
+
+const COMMENT: str = "SELECT c.id, c.thread, c.node, c.x, c.y, coalesce(u.name, c.author) AS author, c.author AS author_id, c.body, c.resolved, c.at FROM comments c LEFT JOIN users u ON u.id = c.author"
+
+pub fn comments_of(p: Place) -> Vec<Comment> needs { sql.Db } fails { bl.Fail } { rows<Comment>("$COMMENT WHERE c.file = ? ORDER BY c.at LIMIT 2000", [sql.text(p.file)])? }
+
+/// Starts a thread on a node, or answers in one. Whoever can see a design can talk about it.
+pub fn comment(p: Place, thread: str, node: str, x: f64, y: f64, body: str) -> Comment needs { sql.Db, bl.Live, std.sys.Random, std.sys.Clock } fails { bl.Fail } {
+    let words = body.trim()
+    if words == "" || words.len() > 5000 { fail bl.invalid("body", "needs between 1 and 5000 characters") }
+    let id = new_id(12)?
+    let head = if thread == "" { id.clone() } else { row<Comment>("$COMMENT WHERE c.id = ? AND c.file = ?", [sql.text(thread), sql.text(p.file)])?.thread }
+    let _ = run("INSERT INTO comments (id, file, thread, node, x, y, author, body, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", [sql.text(id), sql.text(p.file), sql.text(head), sql.text(engine.cut(node, 80)), sql.real(x), sql.real(y), sql.text(p.member.user()), sql.text(words), sql.int(now_ms())])?
+    tell_file(p.file, "comments", "{}")
+    row<Comment>("$COMMENT WHERE c.id = ?", [sql.text(id)])?
+}
+
+pub fn resolve_thread(p: Place, thread: str, done: bool) needs { sql.Db, bl.Live } fails { bl.Fail } {
+    let n = run("UPDATE comments SET resolved = ? WHERE thread = ? AND file = ?", [sql.bool(done), sql.text(thread), sql.text(p.file)])?
+    if n == 0 { fail .NotFound }
+    tell_file(p.file, "comments", "{}")
+}
+
+/// Everyone can take back their own words. With the first ones the thread goes.
+pub fn delete_comment(p: Place, id: str) needs { sql.Db, bl.Live } fails { bl.Fail } {
+    let c = row<Comment>("$COMMENT WHERE c.id = ? AND c.file = ?", [sql.text(id), sql.text(p.file)])?
+    if c.author_id != p.member.user() { p.need(.Admin)? }
+    let _ = run("DELETE FROM comments WHERE file = ?1 AND (id = ?2 OR thread = ?2)", [sql.text(p.file), sql.text(id)])?
+    tell_file(p.file, "comments", "{}")
+}
+
+// ── Votes ──
+
+@derive(std.Json, sql.Row)
+pub struct Vote { pub node: str, pub user: str, pub name: str }
+
+const MOST_VOTES: i64 = 40
+
+pub fn votes_of(p: Place) -> Vec<Vote> needs { sql.Db } fails { bl.Fail } { rows<Vote>("SELECT v.node, v.user, u.name FROM votes v JOIN users u ON u.id = v.user WHERE v.file = ? ORDER BY u.name LIMIT 5000", [sql.text(p.file)])? }
+
+/// Says that somebody likes an option, or takes it back. Whoever can see a design can vote.
+pub fn vote(p: Place, node: str, on: bool) needs { sql.Db, bl.Live } fails { bl.Fail } {
+    let its = [sql.text(p.file), sql.text(engine.cut(node, 80)), sql.text(p.member.user())]
+    if on {
+        let _ = run("INSERT INTO votes (file, node, user) SELECT ?1, ?2, ?3 WHERE (SELECT count(*) FROM votes WHERE file = ?1 AND user = ?3) < $MOST_VOTES ON CONFLICT DO NOTHING", its)?
+    } else { let _ = run("DELETE FROM votes WHERE file = ? AND node = ? AND user = ?", its)? }
+    tell_file(p.file, "votes", "{}")
+}
+
+// ── Pictures ──
+
+@derive(std.Json, sql.Row)
+pub struct Asset { pub id: str, pub name: str, pub kind: str, pub size: i64, pub at: i64 }
+
+const MOST_PICTURE: u64 = 15_000_000
+
+/// What a picture is, by its first bytes. Whoever sends it may be wrong about that.
+priv fn kind_of_picture(data: [u8]) -> Option<str> {
+    if data.len() < 12 { return .None }
+    if data[0..4] == b"\x89PNG" { return .Some("png") }
+    if data[0..3] == b"\xff\xd8\xff" { return .Some("jpg") }
+    if data[0..4] == b"GIF8" { return .Some("gif") }
+    if data[0..4] == b"RIFF" && data[8..12] == b"WEBP" { return .Some("webp") }
+    .None
+}
+
+pub fn keep_picture(m: Member, name: str, data: str) -> Asset needs { sql.Db, Settings, std.sys.Fs, std.sys.Random, std.sys.Clock } fails { bl.Fail } {
+    m.need(.Editor)?
+    let raw = from_base64(data, .Standard) ?? fail bl.invalid("data", "is not base64")
+    if raw.len() > MOST_PICTURE { fail .PayloadTooLarge }
+    let kind = kind_of_picture(raw) ?? fail .UnsupportedMediaType
+    let plan = plan_for(m.workspace())?
+    if usage_of(m.workspace())?.asset_bytes + raw.len().to_i64() > plan.asset_bytes { fail over("room for pictures", plan) }
+    let a = Asset { id: "${new_id(20)?}.$kind", name: tidy(name, "Picture"), kind, size: raw.len().to_i64(), at: now_ms() }
+    std.sys.Fs.write("${Settings.site().data}/assets/${a.id}", raw) catch { _ => fail .Internal }
+    let _ = run("INSERT INTO assets (id, workspace, name, kind, size, at) VALUES (?, ?, ?, ?, ?, ?)", [sql.text(a.id), sql.text(m.workspace()), sql.text(a.name), sql.text(a.kind), sql.int(a.size), sql.int(a.at)])?
+    a
+}
+
+pub fn pictures_in(m: Member) -> Vec<Asset> needs { sql.Db } fails { bl.Fail } {
+    rows<Asset>("SELECT id, name, kind, size, at FROM assets WHERE workspace = ? ORDER BY at DESC LIMIT 500", [sql.text(m.workspace())])?
+}
+
+pub fn delete_picture(m: Member, id: str) needs { sql.Db, Settings, std.sys.Fs } fails { bl.Fail } {
+    m.need(.Editor)?
+    if run("DELETE FROM assets WHERE workspace = ? AND id = ?", [sql.text(m.workspace()), sql.text(id)])? == 0 { fail .NotFound }
+    drop_picture(id)
+}
+
+priv fn drop_picture(id: str) needs { Settings, std.sys.Fs } { std.sys.Fs.remove("${Settings.site().data}/assets/$id") ?? () }
+
+/// Tells everybody who has the design open what it goes by now.
+priv fn tell_card(p: Place) needs { sql.Db, bl.Live } fails { bl.Fail } { tell_file(p.file, "card", std.json.encode(card_of(p)?)) }

@@ -1,0 +1,67 @@
+/// The tables. Everything that belongs to a workspace names it, and goes away with it.
+namespace server
+
+pub fn migrations() -> Vec<sql.Migration> {
+    [
+        sql.Migration { version: 1, name: "accounts", up: r#"
+CREATE TABLE users (id TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE, name TEXT NOT NULL, password TEXT NOT NULL, created INTEGER NOT NULL);
+CREATE TABLE sessions (id TEXT PRIMARY KEY, user TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, expires INTEGER NOT NULL);
+CREATE TABLE resets (id TEXT PRIMARY KEY, user TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, expires INTEGER NOT NULL);
+CREATE TABLE workspaces (id TEXT PRIMARY KEY, name TEXT NOT NULL, plan TEXT NOT NULL DEFAULT 'free', customer TEXT NOT NULL DEFAULT '', subscription TEXT NOT NULL DEFAULT '', created INTEGER NOT NULL);
+CREATE TABLE members (workspace TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE, user TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, role TEXT NOT NULL, PRIMARY KEY (workspace, user));
+CREATE INDEX members_user ON members(user);
+CREATE TABLE invites (id TEXT PRIMARY KEY, workspace TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE, email TEXT NOT NULL, role TEXT NOT NULL, secret TEXT NOT NULL UNIQUE, expires INTEGER NOT NULL);
+CREATE TABLE usage (workspace TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE, month TEXT NOT NULL, runs INTEGER NOT NULL DEFAULT 0, tokens_in INTEGER NOT NULL DEFAULT 0, tokens_out INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (workspace, month));
+"# }
+        sql.Migration { version: 2, name: "designs", up: r#"
+CREATE TABLE systems (id TEXT PRIMARY KEY, workspace TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE, name TEXT NOT NULL, tokens TEXT NOT NULL, guide TEXT NOT NULL, updated INTEGER NOT NULL);
+CREATE TABLE files (id TEXT PRIMARY KEY, workspace TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE, name TEXT NOT NULL, doc TEXT NOT NULL, seq INTEGER NOT NULL DEFAULT 0, system TEXT NOT NULL DEFAULT '', share TEXT NOT NULL DEFAULT '', created INTEGER NOT NULL, updated INTEGER NOT NULL, trashed INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX files_workspace ON files(workspace, trashed, updated);
+CREATE INDEX files_share ON files(share);
+CREATE TABLE changes (file TEXT NOT NULL REFERENCES files(id) ON DELETE CASCADE, seq INTEGER NOT NULL, tag TEXT NOT NULL, author TEXT NOT NULL, ops TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (file, seq));
+CREATE TABLE versions (id TEXT PRIMARY KEY, file TEXT NOT NULL REFERENCES files(id) ON DELETE CASCADE, name TEXT NOT NULL, author TEXT NOT NULL, doc TEXT NOT NULL, at INTEGER NOT NULL);
+CREATE INDEX versions_file ON versions(file, at);
+CREATE TABLE comments (id TEXT PRIMARY KEY, file TEXT NOT NULL REFERENCES files(id) ON DELETE CASCADE, thread TEXT NOT NULL, node TEXT NOT NULL, x REAL NOT NULL, y REAL NOT NULL, author TEXT NOT NULL, body TEXT NOT NULL, resolved INTEGER NOT NULL DEFAULT 0, at INTEGER NOT NULL);
+CREATE INDEX comments_file ON comments(file, at);
+CREATE TABLE assets (id TEXT PRIMARY KEY, workspace TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE, name TEXT NOT NULL, kind TEXT NOT NULL, size INTEGER NOT NULL, at INTEGER NOT NULL);
+CREATE INDEX assets_workspace ON assets(workspace, at);
+"# }
+        sql.Migration { version: 3, name: "agents", up: r#"
+CREATE TABLE models (id TEXT PRIMARY KEY, workspace TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE, kind TEXT NOT NULL, name TEXT NOT NULL, address TEXT NOT NULL, key TEXT NOT NULL, model TEXT NOT NULL, vision INTEGER NOT NULL, at INTEGER NOT NULL);
+CREATE INDEX models_workspace ON models(workspace);
+CREATE TABLE keys (id TEXT PRIMARY KEY, workspace TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE, user TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, kind TEXT NOT NULL, name TEXT NOT NULL, secret TEXT NOT NULL UNIQUE, file TEXT NOT NULL DEFAULT '', client TEXT NOT NULL DEFAULT '', created INTEGER NOT NULL, used INTEGER NOT NULL DEFAULT 0, expires INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX keys_workspace ON keys(workspace, kind);
+CREATE TABLE clients (id TEXT PRIMARY KEY, name TEXT NOT NULL, redirects TEXT NOT NULL, created INTEGER NOT NULL);
+CREATE TABLE grants (secret TEXT PRIMARY KEY, client TEXT NOT NULL REFERENCES clients(id) ON DELETE CASCADE, workspace TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE, user TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, redirect TEXT NOT NULL, challenge TEXT NOT NULL, expires INTEGER NOT NULL);
+CREATE TABLE messages (id TEXT PRIMARY KEY, file TEXT NOT NULL REFERENCES files(id) ON DELETE CASCADE, role TEXT NOT NULL, author TEXT NOT NULL, parts TEXT NOT NULL, at INTEGER NOT NULL);
+CREATE INDEX messages_file ON messages(file, at);
+CREATE TABLE jobs (id TEXT PRIMARY KEY, kind TEXT NOT NULL, workspace TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE, file TEXT NOT NULL DEFAULT '', user TEXT NOT NULL DEFAULT '', state TEXT NOT NULL DEFAULT 'waiting', input TEXT NOT NULL, answer TEXT NOT NULL DEFAULT '', at INTEGER NOT NULL, beat INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX jobs_state ON jobs(state, at);
+"# }
+        sql.Migration { version: 4, name: "skills", up: r#"
+CREATE TABLE skills (id TEXT PRIMARY KEY, workspace TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE, kind TEXT NOT NULL, name TEXT NOT NULL, about TEXT NOT NULL, text TEXT NOT NULL, updated INTEGER NOT NULL);
+CREATE INDEX skills_workspace ON skills(workspace);
+ALTER TABLE files ADD COLUMN rules TEXT NOT NULL DEFAULT '';
+"# }
+        sql.Migration { version: 5, name: "billed", up: "ALTER TABLE workspaces ADD COLUMN billed INTEGER NOT NULL DEFAULT 0" }
+        sql.Migration { version: 6, name: "lines", up: r#"
+ALTER TABLE files ADD COLUMN line INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE workspaces ADD COLUMN checkout TEXT NOT NULL DEFAULT '';
+"# }
+        sql.Migration { version: 7, name: "votes", up: "CREATE TABLE votes (file TEXT NOT NULL REFERENCES files(id) ON DELETE CASCADE, node TEXT NOT NULL, user TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, PRIMARY KEY (file, node, user))" }
+        sql.Migration { version: 8, name: "parts", up: r#"
+ALTER TABLE systems ADD COLUMN file TEXT NOT NULL DEFAULT '';
+ALTER TABLE systems ADD COLUMN edition INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE systems ADD COLUMN size INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE systems ADD COLUMN parts TEXT NOT NULL DEFAULT '[]';
+CREATE INDEX systems_file ON systems(file);
+ALTER TABLE versions ADD COLUMN auto INTEGER NOT NULL DEFAULT 0;
+"# }
+        sql.Migration { version: 9, name: "covers", up: r#"
+ALTER TABLE files ADD COLUMN covered INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE files ADD COLUMN stale INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX files_stale ON files(stale) WHERE stale > 0;
+UPDATE files SET stale = 1 WHERE share <> '';
+"# }
+    ]
+}

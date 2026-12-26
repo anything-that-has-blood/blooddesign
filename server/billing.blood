@@ -1,0 +1,114 @@
+/// Selling plans with Stripe. The worker makes the calls, and Stripe tells here what became of them.
+namespace server
+
+/// What the worker sends to Stripe: a path of its API, and a form.
+@derive(std.Json) priv struct StripeCall { path: str, form: Vec<Entry> }
+@derive(std.Json) priv struct Entry { k: str, v: str }
+
+/// A page of Stripe where a workspace buys a plan. The promise gives `{url}`.
+pub fn buy(m: Member, plan: str) -> str needs { sql.Db, Settings, bl.Later, std.sys.Random, std.sys.Clock } fails { bl.Fail } {
+    m.need(.Owner)?
+    let site = Settings.site()
+    let price = match plan { "pro" => site.price_pro.clone(), "team" => site.price_team.clone(), _ => "" }
+    if site.stripe_key == "" || price == "" { fail .NotImplemented }
+    let w = row<Paid>("SELECT plan, customer, subscription FROM workspaces WHERE id = ?", [sql.text(m.workspace())])?
+    // Whoever pays already changes the plan where they pay, so that they never pay twice.
+    if w.subscription != "" { return portal(m)? }
+    let back = "${site.origin}/w/${m.workspace()}/plan"
+    let form: Vec<(str, str)> = [
+        ("mode", "subscription"), ("line_items[0][price]", price), ("line_items[0][quantity]", "1")
+        ("client_reference_id", m.workspace()), ("subscription_data[metadata][workspace]", m.workspace())
+        ("success_url", "$back?paid=1"), ("cancel_url", back), ("allow_promotion_codes", "true")
+    ]
+    if w.customer != "" { form.push(("customer", w.customer.clone())) } else { form.push(("customer_email", user_of(m.user())?.email)) }
+    call_stripe(m, "/v1/checkout/sessions", form)?
+}
+
+@derive(sql.Row) priv struct Paid { plan: str, customer: str, subscription: str }
+
+/// The page of Stripe with the bills, where a plan can be changed and ended.
+pub fn portal(m: Member) -> str needs { sql.Db, Settings, bl.Later, std.sys.Random, std.sys.Clock } fails { bl.Fail } {
+    m.need(.Owner)?
+    if Settings.site().stripe_key == "" { fail .NotImplemented }
+    let w = row<Paid>("SELECT plan, customer, subscription FROM workspaces WHERE id = ?", [sql.text(m.workspace())])?
+    if w.customer == "" { fail .NotFound }
+    call_stripe(m, "/v1/billing_portal/sessions", [("customer", w.customer.clone()), ("return_url", "${Settings.site().origin}/w/${m.workspace()}/plan")])?
+}
+
+priv fn call_stripe(m: Member, path: str, form: Vec<(str, str)>) -> str needs { sql.Db, bl.Later, std.sys.Random, std.sys.Clock } fails { bl.Fail } {
+    let id = promised()?
+    tell_stripe(m.workspace(), id, path, form)?
+    id
+}
+
+/// Without a `promise` nobody waits for the answer.
+priv fn tell_stripe(workspace: str, promise: str, path: str, form: Vec<(str, str)>) needs { sql.Db, std.sys.Random, std.sys.Clock } fails { bl.Fail } {
+    let entries: Vec<Entry> = []
+    for f in form { entries.push(Entry { k: f.0.clone(), v: f.1.clone() }) }
+    let _ = new_job("stripe", workspace, "", promise, std.json.encode(StripeCall { path: path.clone(), form: entries }))?
+}
+
+@derive(std.Json) priv struct Opened { id: str = "" }
+@derive(sql.Row) priv struct Open { checkout: str, subscription: str }
+
+/// Keeps which page to pay on is open, and closes the one before it, so that nobody pays on both.
+priv fn note_checkout(workspace: str, answer: str) needs { sql.Db, std.sys.Random, std.sys.Clock } fails { bl.Fail } {
+    let id = (std.json.decode<Opened>(answer) ?? Opened {}).id
+    let had = maybe<Open>("SELECT checkout, subscription FROM workspaces WHERE id = ?", [sql.text(workspace)])? ?? return
+    if !id.starts_with("cs_") || id == had.checkout { return }
+    let _ = run("UPDATE workspaces SET checkout = ? WHERE id = ?", [sql.text(id), sql.text(workspace)])?
+    if had.checkout != "" { tell_stripe(workspace, "", "/v1/checkout/sessions/${had.checkout}/expire", [])? }
+}
+
+/// Whether Stripe signed this, not long ago.
+priv fn is_from_stripe(body: str, header: str, secret: str, now_s: i64) -> bool {
+    if secret == "" { return false }
+    let at = ""
+    let good = false
+    for part in header.split(",") { if part.trim().starts_with("t=") { at = part.trim()[2..].clone() } }
+    let sent = std.num.parse_i64(at) ?? return false
+    if now_s - sent > 300 || sent - now_s > 300 { return false }
+    let want = std.text.to_hex(std.slice.to_vec(std.crypto.hmac_sha256(secret, "$at.$body")))
+    for part in header.split(",") { if part.trim().starts_with("v1=") && std.crypto.ct_eq(part.trim()[3..], want) { good = true } }
+    good
+}
+
+/// What Stripe tells about: a plan was bought, changed or ended. Everything else is taken and forgotten.
+pub fn hear_stripe(req: bl.Req) needs { sql.Db, Settings, bl.Log, std.sys.Random, std.sys.Clock } fails { bl.Fail } {
+    let site = Settings.site()
+    if !is_from_stripe(req.body, req.header("stripe-signature") ?? "", site.stripe_hook, now_ms() / 1000) { fail .Unauthorized }
+    try {
+        let event = std.json.Cursor.new(req.body)
+        let kind = event.field("type")?.as_str()?
+        let it = event.field("data")?.field("object")?
+        if kind == "checkout.session.completed" {
+            // The plan comes with the subscription itself, which may have been told before or after this.
+            let _ = run("UPDATE workspaces SET customer = ?, checkout = '' WHERE id = ? AND subscription = ''", [sql.text(it.str_or("customer", "")?), sql.text(it.str_or("client_reference_id", "")?)])?
+        }
+        if kind.starts_with("customer.subscription.") {
+            let state = it.str_or("status", "")?
+            let price = it.field("items")?.field("data")?.index(0)?.field("price")?.field("id")?.as_str()?
+            let live = kind != "customer.subscription.deleted" && (state == "active" || state == "trialing" || state == "past_due")
+            let plan = if !live { "free" } else if price == site.price_team { "team" } else if price == site.price_pro { "pro" } else { "free" }
+            let workspace = if it.opt_field("metadata")? is .Some(meta) { meta.str_or("workspace", "")? } else { "" }
+            let id = it.str_or("id", "")?
+            let at = event.field("created")?.as_i64()?
+            // Stripe may tell things in another order than they happened, and an old subscription may end after a new one began.
+            // `last` breaks a tie within one second: what is paid or over counts more than what is still on its way.
+            let last = live || kind == "customer.subscription.deleted"
+            let had = maybe<Open>("SELECT checkout, subscription FROM workspaces WHERE id = ?", [sql.text(workspace)])?
+            if live && had is .Some(h) { if h.subscription != "" && h.subscription != id {
+                // Two pages to pay on were open, and both were paid. The first one stays, and this one must not go on.
+                if !it.bool_or("cancel_at_period_end", false)? {
+                    bl.Log.line("the workspace $workspace pays twice: $id ends after this month, and its payment has to be given back")
+                    tell_stripe(workspace, "", "/v1/subscriptions/$id", [("cancel_at_period_end", "true")])?
+                }
+                return
+            } }
+            let _ = run("UPDATE workspaces SET plan = ?1, customer = ?2, subscription = CASE WHEN ?3 THEN ?4 ELSE '' END, billed = ?6 WHERE (id = ?5 OR (?5 = '' AND customer = ?2)) AND (billed < ?6 OR (billed = ?6 AND ?7)) AND (subscription = '' OR subscription = ?4)", [sql.text(plan), sql.text(it.str_or("customer", "")?), sql.bool(live), sql.text(id), sql.text(workspace), sql.int(at), sql.bool(last)])?
+        }
+    } catch {
+        std.json.Bad => fail .BadRequest
+        e => fail e
+    }
+}

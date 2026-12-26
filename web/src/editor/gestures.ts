@@ -1,0 +1,809 @@
+import { around, type Box, bottom, clamp, type Handle, isHandle, type Line, type Point, right } from './canvas'
+import {
+  add,
+  duplicate,
+  flows,
+  inOrder,
+  isLoose,
+  origin,
+  pageOf,
+  paste,
+  placeOps,
+  placeStyle,
+  roots,
+  styleOf,
+} from './commands'
+import { type Op, px, round, type Style } from './engine'
+import { holdsOf, isPinned } from './pins'
+import { type Studio, setOp } from './studio'
+
+/** Something that goes on while a button is held down. */
+type Drag = { move: (e: PointerEvent) => void; end: (e: PointerEvent) => void; drop?: () => void }
+
+const css = (n: number) => `${round(n, 100)}px`
+
+// ── Snapping ──
+
+type Stops = { x: number[]; y: number[]; boxes: Box[] }
+
+const stopsOf = (boxes: Box[]): Stops => ({
+  x: boxes.flatMap((b) => [b.x, b.x + b.w / 2, right(b)]),
+  y: boxes.flatMap((b) => [b.y, b.y + b.h / 2, bottom(b)]),
+  boxes,
+})
+
+const nearest = (stops: number[], mine: number[], reach: number): number | undefined => {
+  let best: number | undefined
+  for (const at of mine)
+    for (const stop of stops) {
+      const way = stop - at
+      if (Math.abs(way) <= reach && (best === undefined || Math.abs(way) < Math.abs(best))) best = way
+    }
+  return best
+}
+
+/** The lines that show what a box now lines up with. */
+const guides = (stops: Stops, box: Box): Line[] => {
+  const lines: Line[] = []
+  const near = (a: number, b: number) => Math.abs(a - b) < 0.05
+  const xs = [box.x, box.x + box.w / 2, right(box)]
+  const ys = [box.y, box.y + box.h / 2, bottom(box)]
+  for (const x of xs) {
+    const mates = stops.boxes.filter((b) => near(b.x, x) || near(b.x + b.w / 2, x) || near(right(b), x))
+    if (mates.length === 0) continue
+    const all = around([box, ...mates])
+    lines.push({ x, y: all.y, length: all.h, upright: true })
+  }
+  for (const y of ys) {
+    const mates = stops.boxes.filter((b) => near(b.y, y) || near(b.y + b.h / 2, y) || near(bottom(b), y))
+    if (mates.length === 0) continue
+    const all = around([box, ...mates])
+    lines.push({ x: all.x, y, length: all.w, upright: false })
+  }
+  return lines
+}
+
+/** How far two boxes are from each other, or a box from the edges of the one around it. */
+const distances = (a: Box, b: Box): Line[] => {
+  const out: Line[] = []
+  const across = (from: number, to: number, y: number) => {
+    if (to - from > 0.5) out.push({ x: from, y, length: to - from, upright: false, text: String(round(to - from, 10)) })
+  }
+  const down = (from: number, to: number, x: number) => {
+    if (to - from > 0.5) out.push({ x, y: from, length: to - from, upright: true, text: String(round(to - from, 10)) })
+  }
+  const holds = (o: Box, i: Box) => o.x <= i.x && o.y <= i.y && right(o) >= right(i) && bottom(o) >= bottom(i)
+  const [outer, inner] = holds(a, b) ? [a, b] : holds(b, a) ? [b, a] : []
+  if (outer && inner) {
+    across(outer.x, inner.x, inner.y + inner.h / 2)
+    across(right(inner), right(outer), inner.y + inner.h / 2)
+    down(outer.y, inner.y, inner.x + inner.w / 2)
+    down(bottom(inner), bottom(outer), inner.x + inner.w / 2)
+    return out
+  }
+  const y = clamp(b.y + b.h / 2, a.y, bottom(a))
+  const x = clamp(b.x + b.w / 2, a.x, right(a))
+  across(right(a), b.x, y)
+  across(right(b), a.x, y)
+  down(bottom(a), b.y, x)
+  down(bottom(b), a.y, x)
+  return out
+}
+
+// ── Picking ──
+
+/** What a click means: a node next to what is picked, or in it, and otherwise the outermost one in its artboard. */
+const choose = (s: Studio, chain: string[], deep: boolean): string => {
+  if (deep) return chain.at(-1) ?? ''
+  const open = new Set<string>()
+  for (const id of s.picked.now) for (const holder of s.canvas.chain(id).slice(0, -1)) open.add(holder)
+  let best = chain[Math.min(1, chain.length - 1)] ?? ''
+  chain.forEach((id, i) => {
+    const holder = chain[i - 1]
+    if (holder && open.has(holder)) best = id
+  })
+  return best
+}
+
+export const takeGestures = (s: Studio, onNote: (at: Point, node: string) => void): (() => void) => {
+  const { canvas } = s
+  const { stage } = canvas
+  let drag: Drag | undefined
+  let space = false
+  let last: { clientX: number; clientY: number } = { clientX: 0, clientY: 0 }
+
+  /** What lies below the pointer. The browser has found it already, so nothing is searched again. */
+  const chainAt = (e: MouseEvent) => {
+    const hit = e.target instanceof Element && canvas.world.contains(e.target) ? e.target : null
+    const el = hit?.closest<HTMLElement>('[data-id]') ?? canvas.under(e.clientX, e.clientY)
+    return el ? canvas.chain(el.dataset.id ?? '') : []
+  }
+
+  const clear = () => {
+    s.marquee = undefined
+    s.home = ''
+    s.lines = []
+    s.busy = false
+    s.trial.set({})
+    s.draw()
+  }
+
+  // ── The view ──
+
+  const pan = (e: PointerEvent): Drag => {
+    s.follow('')
+    const from = { ...canvas.view }
+    const x = e.clientX
+    const y = e.clientY
+    stage.classList.add('panning')
+    return {
+      move: (m) => {
+        canvas.look({ x: from.x + m.clientX - x, y: from.y + m.clientY - y, z: from.z })
+        s.draw()
+      },
+      end: () => stage.classList.remove('panning'),
+    }
+  }
+
+  const wheel = (e: WheelEvent) => {
+    e.preventDefault()
+    s.follow('')
+    const unit = e.deltaMode === 1 ? 20 : 1
+    if (e.ctrlKey || e.metaKey) {
+      canvas.zoomAt(canvas.view.z * Math.exp(-clamp(e.deltaY * unit, -40, 40) * 0.0095), e)
+    } else {
+      const { x, y, z } = canvas.view
+      const flat = e.shiftKey && e.deltaX === 0
+      canvas.look({ x: x - (flat ? e.deltaY : e.deltaX) * unit, y: y - (flat ? 0 : e.deltaY) * unit, z })
+    }
+    s.draw()
+  }
+
+  // ── Picking many ──
+
+  const lasso = (e: PointerEvent, home: string): Drag => {
+    const from = canvas.point(e)
+    const kept = e.shiftKey ? s.picked.now : []
+    const list = home
+      ? [...(canvas.el(home)?.children ?? [])]
+      : canvas.tops().flatMap((top) => (top.dataset.kind === 'frame' && top.children.length > 0 ? [top] : [top]))
+    const boxes = list.flatMap((el) => {
+      const id = el instanceof HTMLElement ? (el.dataset.id ?? '') : ''
+      const box = canvas.box(id)
+      return box ? [{ id, box }] : []
+    })
+    return {
+      move: (m) => {
+        const at = canvas.point(m)
+        const box = {
+          x: Math.min(at.x, from.x),
+          y: Math.min(at.y, from.y),
+          w: Math.abs(at.x - from.x),
+          h: Math.abs(at.y - from.y),
+          turn: 0,
+        }
+        s.marquee = box
+        const hit = boxes.filter(
+          ({ box: b }) => b.x < right(box) && right(b) > box.x && b.y < bottom(box) && bottom(b) > box.y,
+        )
+        s.pick([...new Set([...kept, ...hit.map((h) => h.id)])])
+        s.draw()
+      },
+      end: () => undefined,
+    }
+  }
+
+  // ── Moving ──
+
+  /** The place between the children of a frame that lays them out. */
+  const gapAt = (holder: HTMLElement, at: Point, moving: Set<string>): { before: string; line: Line } | undefined => {
+    const id = holder.dataset.id ?? ''
+    const home = canvas.box(id)
+    if (!home) return undefined
+    const look = getComputedStyle(holder)
+    const row = look.display.includes('grid') || look.flexDirection.startsWith('row')
+    const kids = [...holder.children].flatMap((el) => {
+      const kid = el instanceof HTMLElement ? (el.dataset.id ?? '') : ''
+      const box = kid && !moving.has(kid) && el instanceof HTMLElement && !isLoose(el) ? canvas.box(kid) : undefined
+      return box ? [{ id: kid, box }] : []
+    })
+    const wraps = look.flexWrap !== 'nowrap' || look.display.includes('grid')
+    const mates = wraps && row ? kids.filter(({ box }) => at.y < bottom(box)) : kids
+    const next = mates.find(({ box }) =>
+      row ? at.x < box.x + box.w / 2 && (!wraps || at.y > box.y) : at.y < box.y + box.h / 2,
+    )
+    const near = next ?? (wraps ? mates[0] : undefined)
+    const before = next?.id ?? (wraps && near && at.y < near.box.y ? near.id : '')
+    const i = before ? kids.findIndex((k) => k.id === before) : kids.length
+    const prev = kids[i - 1]?.box
+    const then = kids[i]?.box
+    const mate = then ?? prev
+    if (row) {
+      const x =
+        then && prev && prev.y < bottom(then) && bottom(prev) > then.y
+          ? (right(prev) + then.x) / 2
+          : then
+            ? then.x - 2
+            : prev
+              ? right(prev) + 2
+              : home.x + px(look.paddingLeft)
+      return {
+        before,
+        line: {
+          x,
+          y: mate?.y ?? home.y + px(look.paddingTop),
+          length: mate?.h ?? Math.max(16, home.h - 2 * px(look.paddingTop)),
+          upright: true,
+        },
+      }
+    }
+    const y =
+      then && prev
+        ? (bottom(prev) + then.y) / 2
+        : then
+          ? then.y - 2
+          : prev
+            ? bottom(prev) + 2
+            : home.y + px(look.paddingTop)
+    return {
+      before,
+      line: {
+        x: home.x + px(look.paddingLeft),
+        y,
+        length: Math.max(16, home.w - px(look.paddingLeft) - px(look.paddingRight)),
+        upright: false,
+      },
+    }
+  }
+
+  const carry = (e: PointerEvent): Drag => {
+    if (e.altKey) duplicateInPlace()
+    const ids = inOrder(s, roots(s))
+    const moving = new Set(ids)
+    const things = ids.flatMap((id) => {
+      const el = canvas.el(id)
+      const box = canvas.box(id)
+      return el && box
+        ? [
+            {
+              id,
+              el,
+              box,
+              css: el.getAttribute('style') ?? '',
+              move: el.style.transform,
+              loose: isLoose(el),
+              holds: holdsOf(styleOf(el)),
+              parent: canvas.parent(id),
+            },
+          ]
+        : []
+    })
+    const from = canvas.point(e)
+    const whole = around(things.map((t) => t.box))
+    const homes = new Set(things.map((t) => t.parent))
+    const [first] = things
+    const mates = first
+      ? [...(first.el.parentElement?.children ?? [])].flatMap((el) => {
+          const id = el instanceof HTMLElement ? (el.dataset.id ?? '') : ''
+          const box = id && !moving.has(id) ? canvas.box(id) : undefined
+          return box ? [box] : []
+        })
+      : []
+    const parentBox = first && canvas.box(first.parent)
+    const stops = stopsOf(parentBox ? [...mates, parentBox] : mates)
+    let shift = { x: 0, y: 0 }
+    let target: { parent: string; before: string; laid: boolean } | undefined
+    s.busy = true
+
+    const holderAt = (m: PointerEvent): HTMLElement | null =>
+      canvas.under(m.clientX, m.clientY, (el) => {
+        const id = el.dataset.id ?? ''
+        if (el.dataset.kind !== 'frame' || canvas.chain(id).some((one) => moving.has(one))) return true
+        const box = canvas.box(id)
+        return !homes.has(id) && box !== undefined && (box.w < whole.w * 0.8 || box.h < Math.min(whole.h * 0.8, 200))
+      })
+
+    return {
+      move: (m) => {
+        const at = canvas.point(m)
+        let dx = at.x - from.x
+        let dy = at.y - from.y
+        if (m.shiftKey && Math.abs(dx) > Math.abs(dy)) dy = 0
+        else if (m.shiftKey) dx = 0
+        const holder = m.ctrlKey || m.metaKey ? null : holderAt(m)
+        const parent = holder?.dataset.id ?? ''
+        const stays = things.every((t) => t.loose && t.parent === parent) || m.ctrlKey || m.metaKey
+        const laid = holder !== null && flows(holder) && !stays
+        s.lines = []
+        if (laid && holder) {
+          const gap = gapAt(holder, at, moving)
+          target = { parent, before: gap?.before ?? '', laid: true }
+          if (gap) s.lines = [gap.line]
+        } else {
+          target = m.ctrlKey || m.metaKey ? undefined : { parent: parent || pageOf(s), before: '', laid: false }
+          const reach = 6 / canvas.view.z
+          const box = { ...whole, x: whole.x + dx, y: whole.y + dy }
+          const sx = nearest(stops.x, [box.x, box.x + box.w / 2, right(box)], reach)
+          const sy = nearest(stops.y, [box.y, box.y + box.h / 2, bottom(box)], reach)
+          dx = sx === undefined ? Math.round(whole.x + dx) - whole.x : dx + sx
+          dy = sy === undefined ? Math.round(whole.y + dy) - whole.y : dy + sy
+          if (homes.has(parent)) s.lines = guides(stops, { ...whole, x: whole.x + dx, y: whole.y + dy })
+        }
+        s.home = homes.has(parent) && !laid ? '' : parent
+        shift = { x: dx, y: dy }
+        const [only] = things
+        if (only?.loose && things.length === 1 && !laid) {
+          const home = origin(s, only.parent === pageOf(s) ? '' : only.parent)
+          if (!isPinned(only.holds))
+            s.trial.set({ left: css(only.box.x + dx - home.x), top: css(only.box.y + dy - home.y) })
+        }
+        for (const t of things) {
+          t.el.style.transform = `translate(${dx}px, ${dy}px) ${t.move}`
+          t.el.style.pointerEvents = 'none'
+          t.el.style.zIndex = '9999'
+        }
+        canvas.stale(ids)
+        s.draw()
+      },
+      end: () => {
+        for (const t of things) t.el.setAttribute('style', t.css)
+        canvas.stale()
+        if (shift.x === 0 && shift.y === 0) return
+        const to = target
+        const ops: Op[] = []
+        for (const t of things) {
+          const parent = t.parent || pageOf(s)
+          if (to?.laid) {
+            ops.push({ op: 'move', id: t.id, parent: to.parent, before: to.before })
+            if (t.loose)
+              for (const k of ['position', 'left', 'top', 'right', 'bottom', 'translate'])
+                ops.push({ op: 'set', id: t.id, key: `style.${k}`, value: '' })
+            continue
+          }
+          const place = { x: t.box.x + shift.x, y: t.box.y + shift.y }
+          if (!to || to.parent === parent) {
+            if (t.loose) ops.push(...placeOps(s, t.id, place))
+            continue
+          }
+          const home = origin(s, to.parent === pageOf(s) ? '' : to.parent)
+          ops.push({ op: 'move', id: t.id, parent: to.parent })
+          const style: Style = {
+            position: 'absolute',
+            left: css(place.x - home.x),
+            top: css(place.y - home.y),
+            right: '',
+            bottom: '',
+            translate: '',
+          }
+          if (!t.loose || !t.el.style.width.endsWith('px')) style.width = css(t.box.w)
+          if (!t.loose && t.el.dataset.kind !== 'text') style.height = css(t.box.h)
+          for (const [k, value] of Object.entries(style)) ops.push({ op: 'set', id: t.id, key: `style.${k}`, value })
+        }
+        s.change(ops)
+        s.drawNow()
+      },
+      drop: () => {
+        for (const t of things) t.el.setAttribute('style', t.css)
+        canvas.stale()
+      },
+    }
+  }
+
+  /** Leaves a copy where the picked nodes were, and goes on with the copies. */
+  const duplicateInPlace = () => {
+    const places = roots(s).map((id) => canvas.box(id))
+    duplicate(s)
+    const ids = s.picked.now
+    s.change(
+      ids.flatMap((id, i) => {
+        const box = places[i]
+        const el = canvas.el(id)
+        return box && el && isLoose(el) ? placeOps(s, id, box) : []
+      }),
+    )
+    s.drawNow()
+  }
+
+  // ── Size and turn ──
+
+  const stretch = (e: PointerEvent, handle: Handle): Drag => {
+    const [id = ''] = s.picked.now
+    const el = canvas.el(id)
+    const box = canvas.box(id)
+    if (!el || !box) return pan(e)
+    const kept = el.getAttribute('style') ?? ''
+    const from = canvas.point(e)
+    const loose = isLoose(el)
+    const home = origin(s, canvas.parent(id))
+    const mates = [...(el.parentElement?.children ?? [])].flatMap((mate) => {
+      const other = mate instanceof HTMLElement && mate !== el ? canvas.box(mate.dataset.id ?? '') : undefined
+      return other ? [other] : []
+    })
+    const parent = canvas.box(canvas.parent(id))
+    const stops = stopsOf(parent ? [...mates, parent] : mates)
+    const west = handle.includes('w')
+    const east = handle.includes('e')
+    const north = handle.includes('n')
+    const south = handle.includes('s')
+    const held = loose && canvas.parent(id) !== '' && isPinned(holdsOf(styleOf(el)))
+    const grows = getComputedStyle(el).flexGrow !== '0' && !loose
+    let set: Style = {}
+    s.busy = true
+    return {
+      move: (m) => {
+        const at = canvas.point(m)
+        let dx = at.x - from.x
+        let dy = at.y - from.y
+        if (box.turn) {
+          const a = (-box.turn * Math.PI) / 180
+          ;[dx, dy] = [dx * Math.cos(a) - dy * Math.sin(a), dx * Math.sin(a) + dy * Math.cos(a)]
+        }
+        const reach = box.turn ? 0 : 6 / canvas.view.z
+        const edgeX = west ? box.x + dx : right(box) + dx
+        const edgeY = north ? box.y + dy : bottom(box) + dy
+        if (west || east) dx += nearest(stops.x, [edgeX], reach) ?? Math.round(edgeX) - edgeX
+        if (north || south) dy += nearest(stops.y, [edgeY], reach) ?? Math.round(edgeY) - edgeY
+        const both = m.altKey ? 2 : 1
+        let w = box.w + (west ? -dx : east ? dx : 0) * both
+        let h = box.h + (north ? -dy : south ? dy : 0) * both
+        const square = m.shiftKey || (el.dataset.kind === 'image' && handle.length === 2)
+        if (square && box.w > 0 && box.h > 0) {
+          const k =
+            handle === 'n' || handle === 's'
+              ? h / box.h
+              : handle.length === 1
+                ? w / box.w
+                : Math.max(w / box.w, h / box.h)
+          w = box.w * k
+          h = box.h * k
+        }
+        w = Math.max(1, w)
+        h = Math.max(1, h)
+        const next = {
+          x: m.altKey ? box.x + (box.w - w) / 2 : west ? right(box) - w : box.x,
+          y: m.altKey ? box.y + (box.h - h) / 2 : north ? bottom(box) - h : box.y,
+          w,
+          h,
+          turn: box.turn,
+        }
+        set = {}
+        if (west || east || square) set.width = css(w)
+        if (north || south || square) set.height = css(h)
+        if (held) Object.assign(set, placeStyle(s, id, next))
+        else if (loose && (west || m.altKey)) set.left = css(next.x - home.x)
+        if (!held && loose && (north || m.altKey)) set.top = css(next.y - home.y)
+        if (grows) {
+          set['flex-grow'] = '0'
+          set['flex-basis'] = 'auto'
+        }
+        for (const [k, v] of Object.entries(set)) el.style.setProperty(k, v)
+        s.trial.set(set)
+        canvas.stale()
+        s.lines = box.turn ? [] : guides(stops, next)
+        s.draw()
+      },
+      end: () => {
+        el.setAttribute('style', kept)
+        canvas.stale()
+        s.change(Object.entries(set).map(([k, v]) => setOp(id, `style.${k}`, v)))
+        s.drawNow()
+      },
+      drop: () => el.setAttribute('style', kept),
+    }
+  }
+
+  const turn = (e: PointerEvent): Drag => {
+    const [id = ''] = s.picked.now
+    const el = canvas.el(id)
+    const box = canvas.box(id)
+    if (!el || !box) return pan(e)
+    const middle = { x: box.x + box.w / 2, y: box.y + box.h / 2 }
+    const angle = (p: Point) => (Math.atan2(p.y - middle.y, p.x - middle.x) * 180) / Math.PI
+    const start = angle(canvas.point(e))
+    const was = el.style.rotate
+    let to = box.turn
+    return {
+      move: (m) => {
+        const raw = box.turn + angle(canvas.point(m)) - start
+        const step = m.shiftKey ? 15 : 1
+        to = ((((Math.round(raw / step) * step) % 360) + 540) % 360) - 180
+        el.style.rotate = to ? `${to}deg` : ''
+        canvas.stale([id])
+        s.draw()
+      },
+      end: () => {
+        el.style.rotate = was
+        s.set('style.rotate', to ? `${to}deg` : '')
+        s.drawNow()
+      },
+      drop: () => {
+        el.style.rotate = was
+      },
+    }
+  }
+
+  // ── New things ──
+
+  const holderFor = (e: PointerEvent): HTMLElement | null =>
+    canvas.under(e.clientX, e.clientY, (el) => el.dataset.kind !== 'frame' || (el.dataset.id ?? '').includes('/'))
+
+  const create = (e: PointerEvent): Drag => {
+    const tool = s.tool.now
+    const from = canvas.point(e)
+    const holder = tool === 'frame' && !e.shiftKey && !holderFor(e) ? null : holderFor(e)
+    const parent = holder?.dataset.id ?? pageOf(s)
+    const stops = stopsOf([])
+    let box: Box = { x: from.x, y: from.y, w: 0, h: 0, turn: 0 }
+    s.busy = true
+    return {
+      move: (m) => {
+        const at = canvas.point(m)
+        let w = at.x - from.x
+        let h = at.y - from.y
+        if (m.shiftKey) {
+          const side = Math.max(Math.abs(w), Math.abs(h))
+          w = Math.sign(w) * side
+          h = Math.sign(h) * side
+        }
+        box = {
+          x: Math.round(Math.min(from.x, from.x + w)),
+          y: Math.round(Math.min(from.y, from.y + h)),
+          w: Math.round(Math.abs(w)),
+          h: Math.round(Math.abs(h)),
+          turn: 0,
+        }
+        s.marquee = box
+        s.lines = guides(stops, box)
+        s.draw()
+      },
+      end: (up) => {
+        const drawn = box.w > 3 && box.h > 3
+        const at = drawn ? box : { ...box, w: tool === 'frame' ? 320 : 100, h: tool === 'frame' ? 240 : 100 }
+        const laid = holder && flows(holder) ? gapAt(holder, canvas.point(up), new Set()) : undefined
+        const home = origin(s, holder ? parent : '')
+        const place: Style = laid ? {} : { position: 'absolute', left: css(at.x - home.x), top: css(at.y - home.y) }
+        const size: Style = { width: css(at.w), height: css(at.h) }
+        const looks: Partial<Record<typeof tool, Style>> = {
+          frame: { ...size, 'background-color': '#ffffff', ...(parent === pageOf(s) ? { overflow: 'hidden' } : {}) },
+          box: { ...size, 'background-color': '#d6dad8' },
+          oval: { ...size, 'background-color': '#d6dad8', 'border-radius': '50%' },
+          text: drawn ? { width: size.width ?? '' } : laid ? {} : { width: 'max-content' },
+        }
+        const id = add(
+          s,
+          {
+            kind: tool === 'text' ? 'text' : 'frame',
+            parent,
+            text: tool === 'text' ? 'Text' : '',
+            name: tool === 'box' ? 'Box' : tool === 'oval' ? 'Oval' : '',
+            style: { ...place, ...looks[tool] },
+          },
+          laid?.before ?? '',
+        )
+        s.drawNow()
+        s.pick([id])
+        s.tool.set('move')
+        if (tool === 'text') write(s, id, true)
+      },
+    }
+  }
+
+  // ── The pointer ──
+
+  /** Waits until the pointer has moved a little before it becomes a drag. */
+  const patient = (e: PointerEvent, start: () => Drag, click: () => void): Drag => {
+    let real: Drag | undefined
+    return {
+      move: (m) => {
+        if (!real && Math.hypot(m.clientX - e.clientX, m.clientY - e.clientY) > 3) real = start()
+        real?.move(m)
+      },
+      end: (m) => (real ? real.end(m) : click()),
+      drop: () => real?.drop?.(),
+    }
+  }
+
+  const pickOrMove = (e: PointerEvent): Drag => {
+    const chain = chainAt(e)
+    const deep = e.ctrlKey || e.metaKey
+    const id = choose(s, chain, deep)
+    const held = chain.some((one) => s.picked.now.includes(one))
+    const top = chain[0] ?? ''
+    const board =
+      chain.length === 1 && canvas.el(top)?.dataset.kind === 'frame' && (canvas.el(top)?.childElementCount ?? 0) > 0
+    if (!id || (board && !s.picked.now.includes(top)))
+      return patient(
+        e,
+        () => lasso(e, id),
+        () => s.pick(id ? [id] : []),
+      )
+    if (e.shiftKey)
+      return patient(
+        e,
+        () => lasso(e, ''),
+        () => s.pick(s.picked.now.includes(id) ? s.picked.now.filter((one) => one !== id) : [...s.picked.now, id]),
+      )
+    if (!held) s.pick([id])
+    const start = () => (s.may && roots(s).length > 0 ? carry(e) : lasso(e, ''))
+    return patient(e, start, () => s.pick([id]))
+  }
+
+  const down = (e: PointerEvent) => {
+    if (canvas.typing) {
+      if (canvas.el(canvas.typing)?.contains(e.target instanceof Node ? e.target : null)) return
+      stage.focus({ preventScroll: true })
+    }
+    if (drag || !(e.target instanceof Element) || e.target.closest('.live-note')) return
+    if (canvas.using) canvas.use('')
+    stage.focus({ preventScroll: true })
+    const tool = s.tool.now
+    if (e.button === 1 || tool === 'hand' || (e.button === 0 && space)) drag = pan(e)
+    else if (e.button !== 0) return
+    else if (e.target instanceof HTMLElement && isHandle(e.target.dataset.handle) && s.may)
+      drag = stretch(e, e.target.dataset.handle)
+    else if (e.target instanceof HTMLElement && e.target.dataset.turn && s.may) drag = turn(e)
+    else if (tool === 'note') {
+      const chain = chainAt(e)
+      const node = chain[Math.min(1, chain.length - 1)] ?? ''
+      onNote(canvas.point(e), node)
+      return
+    } else if (tool !== 'move' && s.may) drag = create(e)
+    else {
+      const label = e.target.closest<HTMLElement>('.label')?.dataset.of
+      if (label) {
+        if (!s.picked.now.includes(label)) s.pick(e.shiftKey ? [...s.picked.now, label] : [label])
+        drag = patient(
+          e,
+          () => (s.may ? carry(e) : pan(e)),
+          () => undefined,
+        )
+      } else drag = pickOrMove(e)
+    }
+    e.preventDefault()
+    s.point('')
+    stage.setPointerCapture(e.pointerId)
+  }
+
+  const move = (e: PointerEvent) => {
+    last = e
+    s.sayHere(false, canvas.point(e))
+    if (drag) {
+      drag.move(e)
+      return
+    }
+    if (canvas.typing || s.tool.now !== 'move' || space) {
+      s.point('')
+      return
+    }
+    const label = e.target instanceof Element ? e.target.closest<HTMLElement>('.label')?.dataset.of : undefined
+    s.point(label ?? choose(s, chainAt(e), e.ctrlKey || e.metaKey))
+    const [one] = canvas.boxesOf(s.picked.now)
+    const other = e.altKey && s.hover.now ? canvas.box(s.hover.now) : undefined
+    const lines = one && other && !s.picked.now.includes(s.hover.now) ? distances(one, other) : []
+    if (lines.length > 0 || s.lines.length > 0) {
+      s.lines = lines
+      s.draw()
+    }
+  }
+
+  const up = (e: PointerEvent) => {
+    const done = drag
+    drag = undefined
+    done?.end(e)
+    if (done) clear()
+  }
+
+  const stop = () => {
+    const done = drag
+    drag = undefined
+    done?.drop?.()
+    if (done) clear()
+    return done !== undefined
+  }
+
+  const twice = (e: MouseEvent) => {
+    if (s.tool.now !== 'move') return
+    const chain = chainAt(e)
+    const [picked = ''] = s.picked.now
+    const id = chain[chain.indexOf(picked) + 1] ?? chain.at(-1)
+    if (!id) return
+    const last = chain.at(-1) ?? ''
+    if (canvas.el(last)?.dataset.kind === 'live' && (last === picked || last === id)) {
+      s.pick([last])
+      canvas.use(last)
+    } else if (canvas.el(picked)?.dataset.kind === 'text' && chain.includes(picked)) write(s, picked)
+    else {
+      s.pick([id])
+      if (chain.at(-1) === id && canvas.el(id)?.dataset.kind === 'text') write(s, id)
+    }
+  }
+
+  const held = (e: KeyboardEvent) => {
+    if (e.key === 'Escape' && drag && stop()) e.stopImmediatePropagation()
+    if (e.code !== 'Space' || isField(e.target)) return
+    space = e.type === 'keydown'
+    stage.classList.toggle('grab', space)
+    if (e.target === stage || e.target === document.body) e.preventDefault()
+  }
+  const leave = () => s.point('')
+  const focused = () => canvas.using && canvas.use('')
+  const dropFiles = (e: DragEvent) => {
+    e.preventDefault()
+    const text = e.dataTransfer?.getData('text/plain')
+    if (text && !e.dataTransfer?.files.length) paste(s, text)
+  }
+
+  stage.addEventListener('pointerdown', down)
+  stage.addEventListener('pointermove', move)
+  stage.addEventListener('pointerup', up)
+  stage.addEventListener('pointercancel', stop)
+  stage.addEventListener('pointerleave', leave)
+  stage.addEventListener('dblclick', twice)
+  stage.addEventListener('wheel', wheel, { passive: false })
+  stage.addEventListener('drop', dropFiles)
+  stage.addEventListener('focus', focused)
+  addEventListener('keydown', held, true)
+  addEventListener('keyup', held, true)
+  s.lastPointer = () => last
+  return () => {
+    removeEventListener('keydown', held, true)
+    removeEventListener('keyup', held, true)
+  }
+}
+
+export const isField = (target: EventTarget | null) =>
+  target instanceof HTMLElement &&
+  (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName))
+
+/** Lets somebody type in a text, right where it is. */
+export const write = (s: Studio, id: string, fresh = false) => {
+  const el = s.canvas.el(id)
+  if (!s.may || (el?.dataset.kind !== 'text' && !id.includes('/'))) return
+  if (!el || el.querySelector('[data-id]')) return
+  const { canvas } = s
+  const was = el.innerHTML
+  canvas.typing = id
+  el.contentEditable = 'true'
+  el.classList.add('typing')
+  el.focus({ preventScroll: true })
+  getSelection()?.selectAllChildren(el)
+  s.draw()
+  const grow = new ResizeObserver(() => {
+    canvas.stale()
+    s.draw()
+  })
+  grow.observe(el)
+  const keys = (e: KeyboardEvent) => {
+    e.stopPropagation()
+    if (e.key === 'Escape' || (e.key === 'Enter' && (e.ctrlKey || e.metaKey))) {
+      e.preventDefault()
+      canvas.stage.focus({ preventScroll: true })
+    } else if (e.key === 'Enter') {
+      e.preventDefault()
+      document.execCommand('insertLineBreak')
+    }
+  }
+  const plain = (e: ClipboardEvent) => {
+    e.preventDefault()
+    e.stopPropagation()
+    document.execCommand('insertText', false, e.clipboardData?.getData('text/plain') ?? '')
+  }
+  const done = () => {
+    grow.disconnect()
+    el.removeEventListener('keydown', keys)
+    el.removeEventListener('paste', plain)
+    el.removeAttribute('contenteditable')
+    el.classList.remove('typing')
+    getSelection()?.removeAllRanges()
+    canvas.typing = ''
+    const now = el.innerHTML.replace(/(<br>)+$/, '')
+    // What a new text says belongs to the step that made it.
+    const step = fresh ? `new ${id}` : ''
+    if (now === '' && !id.includes('/')) s.change([{ op: 'remove', id }], step)
+    else if (now !== was || fresh) s.change([setOp(id, 'text', now)], step)
+    s.drawNow()
+  }
+  el.addEventListener('keydown', keys)
+  el.addEventListener('paste', plain)
+  el.addEventListener('blur', done, { once: true })
+}

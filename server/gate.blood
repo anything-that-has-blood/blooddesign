@@ -1,0 +1,7 @@
+/// Limits on how often somebody may ask, because the server does one thing at a time.
+namespace server
+
+/// At most `most` of `what` at once, and `per_minute` after that. Each `what` has one pair of numbers.
+priv fn need_calm(what: str, who: str, most: u64, per_minute: u64) needs { bl.ratelimit.Counter } fails { bl.Fail } {
+    bl.ratelimit.require(bl.ratelimit.Rule { name: what.clone(), burst: most, per_minute }, who)?
+}

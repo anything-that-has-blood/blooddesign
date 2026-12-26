@@ -1,0 +1,921 @@
+import type { IconNode } from 'lucide'
+import {
+  ChevronDown,
+  Circle,
+  Cloud,
+  CloudOff,
+  Columns3,
+  Download,
+  Ellipsis,
+  Frame,
+  Hammer,
+  Hand,
+  History,
+  Image,
+  Layers as LayersIcon,
+  LibraryBig,
+  Maximize,
+  MessageCircle,
+  MessagesSquare,
+  Moon,
+  MousePointer2,
+  PanelLeft,
+  Play as PlayIcon,
+  Redo2,
+  RefreshCw,
+  Rocket,
+  RotateCcw,
+  Share2,
+  SlidersHorizontal,
+  Square,
+  Sun,
+  SwatchBook,
+  Type,
+  Undo2,
+} from 'lucide'
+import { createEffect, createMemo, createSignal, For, Match, onSettled, Show, Switch } from 'solid-js'
+import { patch, post, type System, why } from '../api'
+import { me } from '../me'
+import { go } from '../route'
+import { type Choice, colorOf, download, Face, Icon, menuUnder, openMenu, tell, tellWhy } from '../ui'
+import { BuildSheet } from './Build'
+import { Chat } from './Chat'
+import * as todo from './commands'
+import { Help, ShareSheet, Versions } from './dialogs'
+import { ExportSheet, pictureOf } from './Export'
+import { isField, takeGestures } from './gestures'
+import { saveGodot } from './godot'
+import { Inspector } from './Inspector'
+import { takeKeys } from './keys'
+import { Layers } from './Layers'
+import { Library } from './Library'
+import { keys, nodeMenu } from './menus'
+import { Compare, letterOf, OptionsSheet, openOptions, optionsOf } from './Options'
+import { Pages } from './Pages'
+import { Play } from './Play'
+import { type Fresh, heads, NewRemark, Remarks, spotOf } from './Remarks'
+import { Studio, type Tool } from './studio'
+import { Values } from './Values'
+import './editor.css'
+
+export function Editor(props: { file: string }) {
+  const [studio, setStudio] = createSignal<Studio>()
+  const [trouble, setTrouble] = createSignal('')
+  createEffect(
+    () => props.file,
+    (file) => {
+      let open: Studio | undefined
+      let gone = false
+      Studio.open(file).then(
+        (s) => {
+          open = s
+          if (gone) s.end()
+          else setStudio(s)
+        },
+        (error) => setTrouble(why(error)),
+      )
+      return () => {
+        gone = true
+        open?.end()
+        setStudio(undefined)
+      }
+    },
+  )
+  return (
+    <Show
+      when={studio()}
+      keyed
+      fallback={
+        <div class="wait">
+          {trouble() ? (
+            <p>
+              {trouble()} <a href="/">Go to the designs</a>
+            </p>
+          ) : (
+            <p>Opening the design</p>
+          )}
+        </div>
+      }
+    >
+      {(s) => <Bench s={s} />}
+    </Show>
+  )
+}
+
+/** The canvas, and what lies on it at places of the design: names, pins, and where the others are. */
+export function Board(props: {
+  s: Studio
+  fresh?: Fresh | undefined
+  onNote: (fresh: Fresh) => void
+  closeNote: () => void
+  openRemark: (id: string) => void
+  play?: (id: string) => void
+  save?: (e: { currentTarget: Element }) => void
+}) {
+  const { s } = props
+  let host: HTMLDivElement | undefined
+  let notes: HTMLDivElement | undefined
+  onSettled(() => {
+    host?.append(s.canvas.stage)
+    if (notes) s.canvas.notes.append(notes)
+    s.canvas.stage.focus({ preventScroll: true })
+    const end = takeGestures(s, (at, node) => {
+      s.tool.set('move')
+      props.onNote({ at, node })
+    })
+    s.settle()
+    const wanted = new URLSearchParams(location.search).get('node')
+    const its = wanted && s.engine('screens', null).find((l) => l.id === wanted)?.page
+    if (its && its !== s.about.now.page) s.turnTo(its)
+    if (wanted && s.canvas.el(wanted)) {
+      s.pick([wanted])
+      todo.showPicked(s, 1)
+    }
+    const measure = () => {
+      s.canvas.stale()
+      s.draw()
+    }
+    document.fonts.addEventListener('loadingdone', measure)
+    s.canvas.world.addEventListener('load', measure, true)
+    const size = new ResizeObserver(() => s.draw())
+    size.observe(s.canvas.stage)
+    return () => {
+      end()
+      size.disconnect()
+      document.fonts.removeEventListener('loadingdone', measure)
+    }
+  })
+  createEffect(s.tool.see, (tool) => {
+    s.canvas.stage.dataset.tool = tool
+  })
+  const boards = createMemo(() => {
+    s.beat.see()
+    return s.layers
+      .see()
+      .filter((l) => l.depth === 0 && !l.hidden)
+      .flatMap((l) => {
+        const box = s.canvas.box(l.id)
+        return box
+          ? [
+              {
+                id: l.id,
+                title: l.title,
+                part: l.component,
+                live: l.kind === 'live',
+                letter: letterOf(s.layers.see(), l),
+                ...box,
+              },
+            ]
+          : []
+      })
+  })
+  const pins = createMemo(() => {
+    s.beat.see()
+    s.layers.see()
+    return heads(s.remarks.see())
+      .filter((r) => !r.resolved && (!r.node || s.canvas.el(r.node)))
+      .flatMap((r) => {
+        const at = spotOf(s, r)
+        return at ? [{ ...r, x: at.x, y: at.y }] : []
+      })
+  })
+  const others = createMemo(() => s.visitors.see().filter((v) => v.page === s.about.see().page))
+  return (
+    <>
+      <div class="stage-host" ref={host} />
+      <div class="note-host" ref={notes}>
+        <For each={boards()} keyed={(b) => b.id}>
+          {(b) => (
+            <div
+              class={['note label', { on: s.picked.see().includes(b().id), part: b().part }]}
+              data-of={b().id}
+              style={{ '--x': b().x, '--y': b().y, '--w': b().w }}
+            >
+              <Show when={b().letter}>
+                <b>{b().letter}</b>
+              </Show>
+              <span>{b().title}</span>
+            </div>
+          )}
+        </For>
+        <Show when={props.play} keyed>
+          {(play) => (
+            <For each={boards().filter((b) => !b.part)} keyed={(b) => b.id}>
+              {(b) => (
+                <div
+                  class={['note live-note deeds', { on: s.picked.see().includes(b().id) }]}
+                  style={{ '--x': b().x, '--y': b().y, '--w': b().w }}
+                >
+                  <button
+                    type="button"
+                    title="Save as a file"
+                    aria-label={`Save ${b().title} as a file`}
+                    onClick={(e) => {
+                      s.pick([b().id])
+                      props.save?.(e)
+                    }}
+                  >
+                    <Icon of={Download} size={14} />
+                  </button>
+                  <Show when={s.may}>
+                    <button
+                      type="button"
+                      title="Options to choose from"
+                      aria-label={`Options of ${b().title}`}
+                      onClick={() => openOptions(s, b().id)}
+                    >
+                      <Icon of={Columns3} size={14} />
+                    </button>
+                  </Show>
+                  <Show when={b().live}>
+                    <button
+                      type="button"
+                      title="Start again"
+                      aria-label={`Start ${b().title} again`}
+                      onClick={() => s.canvas.startAgain(b().id)}
+                    >
+                      <Icon of={RotateCcw} size={14} />
+                    </button>
+                  </Show>
+                  <button
+                    type="button"
+                    title="Play from here"
+                    aria-label={`Play ${b().title}`}
+                    onClick={() => play(b().id)}
+                  >
+                    <Icon of={PlayIcon} size={14} />
+                  </button>
+                  <button
+                    type="button"
+                    title="Fill the window"
+                    aria-label={`Fill the window with ${b().title}`}
+                    onClick={() => {
+                      s.pick([b().id])
+                      todo.showPicked(s)
+                    }}
+                  >
+                    <Icon of={Maximize} size={14} />
+                  </button>
+                </div>
+              )}
+            </For>
+          )}
+        </Show>
+        <For each={pins()} keyed={(r) => r.id}>
+          {(r) => (
+            <button
+              type="button"
+              class="note live-note pin"
+              aria-label={`Comment by ${r().author}: ${r().body.slice(0, 60)}`}
+              style={{ '--x': r().x, '--y': r().y, background: colorOf(r().author) }}
+              onClick={() => props.openRemark(r().id)}
+            >
+              {r().author.slice(0, 1).toUpperCase()}
+            </button>
+          )}
+        </For>
+        <Show when={props.fresh} keyed>
+          {(fresh) => <NewRemark s={s} fresh={fresh} close={() => props.closeNote()} />}
+        </Show>
+        <For each={others()} keyed={(v) => v.visit}>
+          {(v) => (
+            <div class="note cursor" style={{ '--x': v().x, '--y': v().y, '--its': colorOf(v().name) }}>
+              <Icon of={MousePointer2} size={18} />
+              <span>{v().name}</span>
+            </div>
+          )}
+        </For>
+      </div>
+    </>
+  )
+}
+
+type Left = 'chat' | 'layers' | 'library'
+type Right = 'design' | 'values' | 'comments'
+
+/** The whole editor. Without an account, `join` leads to one, and what needs a server is not there. */
+export function Bench(props: { s: Studio; join?: string }) {
+  const { s } = props
+  const [front, setFront] = createSignal<'left' | 'right'>('left')
+  const [left, setLeft] = createSignal<Left>(s.opened.models.length > 0 ? 'chat' : 'layers')
+  const [right, setRight] = createSignal<Right>('design')
+  const [panels, setPanels] = createSignal(innerWidth >= 760)
+  const [playing, setPlaying] = createSignal<{ first: string }>()
+  const [sheet, setSheet] = createSignal<'share' | 'versions' | 'help' | 'build' | 'export' | ''>('')
+  const [fresh, setFresh] = createSignal<Fresh>()
+  const [thread, setThread] = createSignal('')
+  const [name, setName] = createSignal(s.opened.card.name)
+  let files: HTMLInputElement | undefined
+
+  const leader = () => s.visitors.see().find((v) => v.visit === s.following.see())
+  const screens = () => s.layers.now.filter((l) => l.depth === 0 && !l.hidden).reverse()
+  const playFrom = (first: string) => {
+    s.canvas.stale()
+    setPlaying({ first })
+  }
+  /** The screen that is picked, or the first one. */
+  const firstScreen = () => {
+    const [id] = s.picked.now
+    const top = id && s.canvas.chain(id)[0]
+    return screens().find((l) => l.id === top) ?? screens()[0]
+  }
+  const play = () => playFrom(firstScreen()?.id ?? '')
+  const playMenu = (e: { currentTarget: Element }) => {
+    const first = firstScreen()?.id
+    menuUnder(
+      e,
+      screens().map((l) => ({
+        text: l.title,
+        ...(l.id === first && { keys: keys('Ctrl Enter') }),
+        do: () => playFrom(l.id),
+      })),
+    )
+  }
+  onSettled(() => {
+    document.title = `${s.opened.card.name} · blooddesign`
+    const end = takeKeys(s, {
+      play,
+      pictures: () => files?.click(),
+      help: () => setSheet('help'),
+      panels: () => setPanels(!panels()),
+    })
+    return () => {
+      end()
+      document.title = 'blooddesign'
+    }
+  })
+
+  const rename = (to: string) => {
+    if (to === '' || to === name()) return
+    patch(`/files/${s.file}`, { name: to }).then(() => {
+      setName(to)
+      document.title = `${to} · blooddesign`
+    }, tellWhy)
+  }
+
+  const publish = () =>
+    s
+      .settled()
+      .then(
+        () =>
+          post<System>(`/files/${s.file}/publish`).then(
+            (system) =>
+              tell(
+                `Edition ${system.edition} of ${system.name} is out, with ${system.size} components. Designs can take it now.`,
+              ),
+            tellWhy,
+          ),
+        tellWhy,
+      )
+
+  /** What is picked, or the first screen of the page. */
+  const wanted = (): string => {
+    const [picked] = s.picked.now.filter((id) => !id.includes('/'))
+    const node = picked ?? s.layers.now.filter((l) => l.depth === 0).at(-1)?.id
+    if (!node) tell('There is nothing on this page yet.')
+    return node ?? ''
+  }
+  const send = async (format: 'png' | 'pdf', scale: number) => {
+    const node = wanted()
+    if (!node) return
+    tell('Making the file.')
+    try {
+      const bytes = await pictureOf(s, node, format, scale)
+      const title = s.engine('seen', { id: node })?.title ?? name()
+      download(`${title}.${format}`, new Blob([bytes], { type: format === 'png' ? 'image/png' : 'application/pdf' }))
+    } catch (error) {
+      tellWhy(error)
+    }
+  }
+  const page = () => {
+    const ids = s.layers.now
+      .filter((l) => l.depth === 0)
+      .map((l) => l.id)
+      .reverse()
+    const picked = todo.roots(s)
+    download(
+      `${name()}.html`,
+      s.engine('html', { ids: picked.length > 0 ? picked : ids, title: name(), theme: '', use: 'code' }),
+      'text/html',
+    )
+  }
+  const exports = (e: { currentTarget: Element }) =>
+    menuUnder(e, [
+      { text: 'All pages, or some of them', do: () => setSheet('export') },
+      ...(s.stays
+        ? [
+            { text: 'PNG', line: true, do: () => send('png', 1) },
+            { text: 'PNG, twice the size', do: () => send('png', 2) },
+            { text: 'PDF', do: () => send('pdf', 1) },
+          ]
+        : []),
+      { text: 'Web page (HTML)', line: true, do: page },
+      {
+        text: 'Scene for Godot',
+        do: () => {
+          const node = wanted()
+          if (node) saveGodot(s, node).catch(tellWhy)
+        },
+      },
+      { text: 'Copy as React', do: () => todo.copyCode(s, 'react') },
+      { text: 'Copy as HTML', do: () => todo.copyCode(s, 'html') },
+    ])
+  const more = (e: { currentTarget: Element }) => {
+    const { currentTarget } = e
+    menuUnder(e, [
+      { text: 'Show everything', do: () => todo.showAll(s) },
+      { text: s.dark.now ? 'Show it in light' : 'Show it in dark', do: () => s.setDark(!s.dark.now) },
+      ...(s.stays ? [{ text: 'Versions', do: () => setSheet('versions') }] : []),
+      { text: 'Export', do: () => exports({ currentTarget }) },
+      ...(s.stays ? [{ text: 'Build it', do: () => setSheet('build') }] : []),
+    ])
+  }
+  /** On a narrow screen one panel is open at a time, and its own tab closes it. */
+  const drawer = [
+    {
+      text: 'Agent',
+      icon: MessagesSquare,
+      on: () => front() === 'left' && left() === 'chat',
+      open: () => showLeft('chat'),
+    },
+    {
+      text: 'Layers',
+      icon: LayersIcon,
+      on: () => front() === 'left' && left() === 'layers',
+      open: () => showLeft('layers'),
+    },
+    {
+      text: 'Library',
+      icon: LibraryBig,
+      on: () => front() === 'left' && left() === 'library',
+      open: () => showLeft('library'),
+    },
+    {
+      text: 'Design',
+      icon: SlidersHorizontal,
+      on: () => front() === 'right' && right() === 'design',
+      open: () => showRight('design'),
+    },
+    {
+      text: 'Values',
+      icon: SwatchBook,
+      on: () => front() === 'right' && right() === 'values',
+      open: () => showRight('values'),
+    },
+    {
+      text: 'Comments',
+      icon: MessageCircle,
+      on: () => front() === 'right' && right() === 'comments',
+      open: () => showRight('comments'),
+    },
+  ]
+  const showLeft = (to: Left) => {
+    setLeft(to)
+    setFront('left')
+  }
+  const showRight = (to: Right) => {
+    setRight(to)
+    setFront('right')
+  }
+  const startWithAgent = () => {
+    setPanels(true)
+    showLeft('chat')
+    requestAnimationFrame(() => document.querySelector<HTMLElement>('.ask textarea')?.focus())
+  }
+
+  const tools: { id: Tool; text: string; icon: IconNode; key: string }[] = [
+    { id: 'move', text: 'Move', icon: MousePointer2, key: 'V' },
+    { id: 'hand', text: 'Move the view', icon: Hand, key: 'H' },
+    { id: 'frame', text: 'Frame', icon: Frame, key: 'F' },
+    { id: 'box', text: 'Box', icon: Square, key: 'R' },
+    { id: 'oval', text: 'Oval', icon: Circle, key: 'O' },
+    { id: 'text', text: 'Text', icon: Type, key: 'T' },
+    { id: 'note', text: 'Comment', icon: MessageCircle, key: 'C' },
+  ]
+  const zooms = (e: { currentTarget: Element }) =>
+    menuUnder(e, [
+      { text: 'Show everything', keys: 'Shift 1', do: () => todo.showAll(s) },
+      { text: 'Show what is picked', keys: 'Shift 2', do: () => todo.showPicked(s) },
+      ...[0.5, 1, 2].map(
+        (z): Choice => ({
+          text: `${z * 100}%`,
+          ...(z === 1 ? { keys: keys('Ctrl 0') } : {}),
+          do: () => todo.zoomTo(s, z),
+        }),
+      ),
+    ])
+  const showThread = (id: string) => {
+    setThread(id)
+    showRight('comments')
+    setPanels(true)
+  }
+  const states = {
+    saved: { text: 'Saved', icon: Cloud },
+    saving: { text: 'Saving', icon: RefreshCw },
+    offline: { text: 'No connection. Your changes wait here', icon: CloudOff },
+  }
+
+  return (
+    <div class={panels() ? 'bench' : 'bench bare'} data-front={front()}>
+      <header class="top">
+        <div class="row">
+          <a
+            class="btn plain icon"
+            href={s.stays ? `/w/${s.opened.card.workspace}` : '/'}
+            aria-label={s.stays ? 'All designs' : 'Start page'}
+          >
+            <img src="/icon.svg" alt="" width="20" height="20" />
+          </a>
+          <input
+            class="file-name"
+            aria-label="Name of the design"
+            value={name()}
+            disabled={!s.may || !s.stays}
+            style={{ width: `${Math.min(28, Math.max(6, name().length + 1))}ch` }}
+            onKeyDown={(e) => {
+              e.stopPropagation()
+              if (e.key === 'Enter') e.currentTarget.blur()
+            }}
+            onChange={(e) => rename(e.currentTarget.value.trim())}
+          />
+          <span class="state" title={states[s.saving.see()].text} role="status">
+            <Icon of={states[s.saving.see()].icon} size={14} />
+            <Show when={s.saving.see() === 'offline'}>{states.offline.text}</Show>
+          </span>
+        </div>
+        <div class="tools" role="toolbar" aria-label="Tools">
+          <For each={tools}>
+            {(t) => (
+              <Show when={t.id === 'note' ? s.stays : s.may || t.id === 'move' || t.id === 'hand'}>
+                <button
+                  type="button"
+                  title={`${t.text} (${t.key})`}
+                  aria-label={t.text}
+                  aria-pressed={s.tool.see() === t.id ? 'true' : 'false'}
+                  onClick={() => s.tool.set(t.id)}
+                >
+                  <Icon of={t.icon} />
+                </button>
+              </Show>
+            )}
+          </For>
+          <Show when={s.may}>
+            <Show when={s.stays}>
+              <button type="button" title="Image (Shift I)" aria-label="Image" onClick={() => files?.click()}>
+                <Icon of={Image} />
+              </button>
+            </Show>
+            <i class="gap" />
+            <button
+              type="button"
+              title={`Undo (${keys('Ctrl Z')})`}
+              aria-label="Undo"
+              disabled={!s.about.see().can_undo}
+              onClick={() => s.step(true)}
+            >
+              <Icon of={Undo2} />
+            </button>
+            <button
+              type="button"
+              title={`Redo (${keys('Ctrl Shift Z')})`}
+              aria-label="Redo"
+              disabled={!s.about.see().can_redo}
+              onClick={() => s.step(false)}
+            >
+              <Icon of={Redo2} />
+            </button>
+          </Show>
+          <input
+            ref={files}
+            type="file"
+            hidden
+            multiple
+            accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml"
+            onChange={(e) => {
+              todo.addPictures(s, [...(e.currentTarget.files ?? [])])
+              e.currentTarget.value = ''
+            }}
+          />
+        </div>
+        <div class="row end">
+          <div class="faces">
+            <For each={s.visitors.see()} keyed={(v) => v.visit}>
+              {(v) => (
+                <button
+                  type="button"
+                  aria-label={`Follow ${v().name}`}
+                  aria-pressed={s.following.see() === v().visit ? 'true' : 'false'}
+                  title={`Follow ${v().name}`}
+                  onClick={() => s.follow(s.following.now === v().visit ? '' : v().visit)}
+                >
+                  <Face name={v().name} />
+                </button>
+              )}
+            </For>
+          </div>
+          <button type="button" class="btn plain small zoom" onClick={zooms}>
+            {Math.round(s.zoom.see() * 100)}% <Icon of={ChevronDown} size={13} />
+          </button>
+          <button
+            type="button"
+            class="btn plain icon"
+            title="Look at it in light or dark"
+            aria-label="Look at it in light or dark"
+            onClick={() => s.setDark(!s.dark.now)}
+          >
+            <Icon of={s.dark.see() ? Moon : Sun} />
+          </button>
+          <Show when={s.stays}>
+            <button
+              type="button"
+              class="btn plain icon"
+              title="Versions"
+              aria-label="Versions"
+              onClick={() => setSheet('versions')}
+            >
+              <Icon of={History} />
+            </button>
+          </Show>
+          <button
+            type="button"
+            class="btn plain icon keep"
+            title={`Play (${keys('Ctrl Enter')})`}
+            aria-label="Play"
+            onClick={play}
+          >
+            <Icon of={PlayIcon} />
+          </button>
+          <button
+            type="button"
+            class="btn plain icon slim"
+            title="Play from a frame"
+            aria-label="Play from a frame"
+            onClick={playMenu}
+          >
+            <Icon of={ChevronDown} size={14} />
+          </button>
+          <button type="button" class="btn" onClick={exports}>
+            Export
+          </button>
+          <button type="button" class="btn plain icon keep narrow" aria-label="More" onClick={more}>
+            <Icon of={Ellipsis} />
+          </button>
+          <Show
+            when={s.stays}
+            fallback={
+              <a class="btn main" href={props.join}>
+                {me()?.open ? 'Sign up to keep it' : 'Log in'}
+              </a>
+            }
+          >
+            <Show when={s.card.see().source !== '' && s.may}>
+              <button
+                type="button"
+                class="btn"
+                title="This design is the source of a design system. Give its values and components to the other designs"
+                onClick={publish}
+              >
+                <Icon of={Rocket} size={15} /> Publish
+              </button>
+            </Show>
+            <button type="button" class="btn" onClick={() => setSheet('share')}>
+              <Icon of={Share2} size={15} /> Share
+            </button>
+            <button
+              type="button"
+              class="btn main"
+              title="Give the design to your coding agent"
+              onClick={() => setSheet('build')}
+            >
+              <Icon of={Hammer} size={15} /> Build
+            </button>
+          </Show>
+        </div>
+      </header>
+
+      <aside class="left">
+        <nav class="tabs" aria-label="Left side">
+          <button type="button" aria-pressed={left() === 'chat' ? 'true' : 'false'} onClick={() => setLeft('chat')}>
+            <Icon of={MessagesSquare} size={15} /> Agent
+          </button>
+          <button type="button" aria-pressed={left() === 'layers' ? 'true' : 'false'} onClick={() => setLeft('layers')}>
+            <Icon of={LayersIcon} size={15} /> Layers
+          </button>
+          <button
+            type="button"
+            aria-pressed={left() === 'library' ? 'true' : 'false'}
+            onClick={() => setLeft('library')}
+          >
+            <Icon of={LibraryBig} size={15} /> Library
+          </button>
+          <button
+            type="button"
+            class="push"
+            aria-label="Close the panels"
+            title={`Close the panels (${keys('Ctrl \\')})`}
+            onClick={() => setPanels(false)}
+          >
+            <Icon of={PanelLeft} size={15} />
+          </button>
+        </nav>
+        <Switch>
+          <Match when={left() === 'chat'}>
+            <Chat s={s} toLibrary={() => showLeft('library')} />
+          </Match>
+          <Match when={left() === 'layers'}>
+            <Layers s={s} />
+          </Match>
+          <Match when={left() === 'library'}>
+            <Library s={s} toAgent={startWithAgent} />
+          </Match>
+        </Switch>
+      </aside>
+
+      <Pages s={s} />
+      <main
+        class="middle"
+        onContextMenu={(e) => {
+          if (isField(e.target)) return
+          e.preventDefault()
+          if (s.picked.now.length > 0) openMenu(e.clientX, e.clientY, nodeMenu(s))
+        }}
+      >
+        <Board
+          s={s}
+          fresh={fresh()}
+          onNote={setFresh}
+          closeNote={() => setFresh(undefined)}
+          openRemark={showThread}
+          play={playFrom}
+          save={exports}
+        />
+        <Show when={leader()}>
+          {(v) => (
+            <div class="following" style={{ '--its': colorOf(v().name) }}>
+              <p>
+                You follow {v().name}
+                <button type="button" onClick={() => s.follow('')}>
+                  Stop
+                </button>
+              </p>
+            </div>
+          )}
+        </Show>
+        <Show when={!panels()}>
+          <button
+            type="button"
+            class="btn icon open-panels"
+            aria-label="Open the panels"
+            onClick={() => setPanels(true)}
+          >
+            <Icon of={PanelLeft} />
+          </button>
+        </Show>
+        <Show when={s.layers.see().length === 0 && s.may && s.tool.see() === 'move'}>
+          <div class="blank">
+            <h2>What would you like to make?</h2>
+            <div class="row">
+              <Show
+                when={s.opened.models.length > 0}
+                fallback={
+                  <a class="btn main" href={s.stays ? `/w/${s.opened.card.workspace}/models` : props.join}>
+                    <Icon of={MessagesSquare} size={15} /> Connect a model
+                  </a>
+                }
+              >
+                <button type="button" class="btn main" onClick={startWithAgent}>
+                  <Icon of={MessagesSquare} size={15} /> Ask an agent
+                </button>
+              </Show>
+              <button type="button" class="btn" onClick={() => s.tool.set('frame')}>
+                <Icon of={Frame} size={15} /> Draw a frame <kbd>F</kbd>
+              </button>
+            </div>
+            <p class="hint">Or paste HTML or an image.</p>
+          </div>
+        </Show>
+      </main>
+
+      <aside class="right">
+        <nav class="tabs" aria-label="Right side">
+          <button
+            type="button"
+            aria-pressed={right() === 'design' ? 'true' : 'false'}
+            onClick={() => setRight('design')}
+          >
+            <Icon of={SlidersHorizontal} size={15} /> Design
+          </button>
+          <button
+            type="button"
+            aria-pressed={right() === 'values' ? 'true' : 'false'}
+            onClick={() => setRight('values')}
+          >
+            <Icon of={SwatchBook} size={15} /> Values
+          </button>
+          <Show when={s.stays}>
+            <button
+              type="button"
+              aria-pressed={right() === 'comments' ? 'true' : 'false'}
+              onClick={() => setRight('comments')}
+            >
+              <Icon of={MessageCircle} size={15} /> Comments
+            </button>
+          </Show>
+        </nav>
+        <fieldset class="scroll" disabled={!s.may && right() !== 'comments'}>
+          <Switch>
+            <Match when={right() === 'design'}>
+              <Inspector s={s} />
+            </Match>
+            <Match when={right() === 'values'}>
+              <Values s={s} />
+            </Match>
+            <Match when={right() === 'comments'}>
+              <Remarks s={s} open={thread()} show={setThread} />
+            </Match>
+          </Switch>
+        </fieldset>
+      </aside>
+
+      <nav class="drawer" aria-label="Panels">
+        <For each={drawer.filter((d) => s.stays || d.text !== 'Comments')}>
+          {(d) => (
+            <button
+              type="button"
+              aria-pressed={panels() && d.on() ? 'true' : 'false'}
+              onClick={() => {
+                if (panels() && d.on()) setPanels(false)
+                else {
+                  d.open()
+                  setPanels(true)
+                }
+              }}
+            >
+              <Icon of={d.icon} size={16} /> {d.text}
+            </button>
+          )}
+        </For>
+      </nav>
+
+      <Show when={playing()} keyed>
+        {(p) => (
+          <Play
+            s={s}
+            first={p.first}
+            close={() => {
+              setPlaying(undefined)
+              s.canvas.stage.focus()
+            }}
+          />
+        )}
+      </Show>
+      <Show when={s.choosing.see()} keyed>
+        {(c) => (
+          <Show
+            when={c.compare}
+            fallback={
+              <OptionsSheet
+                s={s}
+                id={c.id}
+                toChat={() => {
+                  setPanels(true)
+                  showLeft('chat')
+                }}
+                close={() => s.choosing.set(undefined)}
+              />
+            }
+          >
+            <Compare
+              s={s}
+              id={c.id}
+              more={() => s.choosing.set({ id: optionsOf(s.layers.now, c.id)[0]?.id ?? c.id, compare: false })}
+              close={() => s.choosing.set(undefined)}
+            />
+          </Show>
+        )}
+      </Show>
+      <Show when={sheet() === 'build'}>
+        <BuildSheet s={s} close={() => setSheet('')} />
+      </Show>
+      <Show when={sheet() === 'export'}>
+        <ExportSheet s={s} close={() => setSheet('')} />
+      </Show>
+      <Show when={sheet() === 'share'}>
+        <ShareSheet s={s} close={() => setSheet('')} />
+      </Show>
+      <Show when={sheet() === 'versions'}>
+        <Versions
+          s={s}
+          close={() => setSheet('')}
+          open={(id) => {
+            setSheet('')
+            go(`/d/${id}`)
+          }}
+        />
+      </Show>
+      <Show when={sheet() === 'help'}>
+        <Help close={() => setSheet('')} />
+      </Show>
+    </div>
+  )
+}

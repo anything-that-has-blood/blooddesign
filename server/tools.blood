@@ -1,0 +1,514 @@
+/// What agents can do, over the Model Context Protocol. Every agent uses these tools: those that come from outside with a
+/// key, and the one that answers in the chat of a design.
+namespace server
+
+const GUIDE: str = r##"blooddesign is a design tool. A design has pages, a page has frames, and frames hold frames, texts, images and drawings (SVG). People see each change at once, and can edit all of it by hand, so build designs as a good designer would: real layers with names, auto layout, and shared values.
+
+How to work:
+1. Call list_designs, or create_design. Then read_design to see what is there.
+2. Call get_design_system when the design has one, and follow it. If it has components, call use_components, and place instances of them instead of drawing buttons, fields and the like again.
+3. Draw with HTML and inline CSS. Each screen is one outer frame with a fixed width, such as <div data-name="Login" style="width:390px;height:844px;display:flex;flex-direction:column;...">. Give frames data-name. Use flex or grid with gap and padding instead of absolute positions. Icons are inline <svg>. Pictures are <img> with an https address or an address from add_image.
+4. Use values for colours, sizes and fonts: set_values, then var(--name) in styles. A value can have a dark one, and a frame with data-theme="dark" shows it. If the design has no values yet, use these names, because every look of the library has them: bg, surface, ink, muted, line, accent, on-accent, radius, stroke, shadow, font-head, font-body, weight-head. Then people can change the whole look with one click.
+5. For things that repeat, draw one, call make_component, and place copies with <instance of="ID"></instance>. <set target="CHILD-ID" key="text" value="New words"></set> inside it changes one copy. For sizes and states of one thing, make a component of each, with data-family="Button" and data-variant="size=large, tone=quiet"; people then switch between them.
+6. Call look to see the result, and correct what is wrong: text that is cut off, bad contrast, uneven gaps.
+7. Prefer edit_nodes for small changes. Drawing something again loses what people changed by hand.
+8. The library has instructions for frequent work, such as a critique, a phone version, a data table or the HUD of a game, and looks to start with. Call list_skills, and get_skill before such work.
+9. When people want options, variants or ideas for a page, draw each with option_of: the id of the frame that is there, or of the first one that you draw. Give all of them the same width, and a name after the idea. They must differ in what the person wants to find out, and not in small things. Then people compare them side by side, vote, and choose; you call choose_option only when they tell you to.
+
+Styles that are not safe or not known are left out, and scripts in drawn layers do not work. There are two ways to make a design interactive. Links between screens: data-link="#ID" on a layer. ID names a frame: one that is there, or one that you draw in the same call and give that id attribute, or data-link="back". They keep every layer editable by hand, so use them first. For behaviour inside a screen, such as tabs, forms, menus or charts, use draw_live, and edit_live to change it. The look tool shows a live frame as it is before its scripts have run.
+
+The interface of a game is a frame, too: 1920 x 1080 without a background for what lies over the game. Pin each group to an edge or a corner with position:absolute and left, right, top or bottom, and centre it with left:50%;translate:-50% 0, because players have screens of many shapes. Inside a group use flex. A screenshot of the game goes behind it as an <img> with data-backdrop="true": it helps while designing, and stays out of the code. Buttons are <button> elements with data-hover="..." and data-press="..." styles. get_code with format godot gives a scene with real Control nodes."##
+
+priv struct Tool { name: str, about: str, args: str, reads: bool }
+
+const DESIGN: str = r#""design":{"type":"string","description":"The id of the design"}"#
+
+priv fn tools() -> Vec<Tool> {
+    [
+        Tool { name: "list_designs", reads: true, args: "", about: "Lists the designs of the workspace, newest first." }
+        Tool { name: "create_design", reads: false, args: r#""name":{"type":"string"},"system":{"type":"string","description":"The id of a design system to start with"}|name"#, about: "Makes an empty design and gives its id and address." }
+        Tool { name: "read_design", reads: true, args: "$DESIGN,${r#""node":{"type":"string","description":"A page or a node. Without it: all pages"},"format":{"type":"string","enum":["outline","html"],"description":"outline: one line for each layer with its id. html: everything, as you would draw it"},"depth":{"type":"integer","description":"How many levels of an outline. Default 4"}|design"#}", about: "Reads what is in a design. Start with an outline, then read the parts that you need as HTML." }
+        Tool { name: "draw", reads: false, args: "$DESIGN,${r#""html":{"type":"string"},"page":{"type":"string","description":"The page for new frames. Default: the first one"},"parent":{"type":"string","description":"Draw into this frame instead of on a page"},"before":{"type":"string","description":"Put it in front of this sibling"},"replace":{"type":"string","description":"Put it in the place of this node"},"option_of":{"type":"string","description":"The frame that this is another answer to. People compare the options of a frame and choose one"}|design,html"#}", about: "Draws HTML with inline styles as layers. Gives the ids of the new outer nodes. New frames on a page go to a free place." }
+        Tool { name: "draw_live", reads: false, args: "$DESIGN,${r#""html":{"type":"string","description":"The content of a page: markup, <style> and <script>. It must also make sense before its scripts have run"},"name":{"type":"string"},"width":{"type":"number"},"height":{"type":"number"},"page":{"type":"string"},"parent":{"type":"string"},"replace":{"type":"string","description":"Put it in the place of this node"},"option_of":{"type":"string","description":"The frame that this is another answer to. People compare the options of a frame and choose one"}|design,html,name"#}", about: "Makes a live frame: a mock that really works, with your own HTML, CSS and JavaScript, for what layers cannot show, such as tabs, forms, menus, charts and games. It runs in a closed frame without network, and knows the values of the design as var(--name). Scripts may come from cdn.jsdelivr.net, unpkg.com or esm.sh." }
+        Tool { name: "edit_live", reads: false, args: "$DESIGN,${r#""node":{"type":"string"},"changes":{"type":"array","description":"Each replaces a piece of the code that is there exactly once","items":{"type":"object","properties":{"old":{"type":"string"},"new":{"type":"string"}},"required":["old","new"]}},"html":{"type":"string","description":"Or all of the code anew"}|design,node"#}", about: "Changes the code of a live frame. Read it first: read_design with its node and format html gives the plain code." }
+        Tool { name: "edit_nodes", reads: false, args: "$DESIGN,${r#""edits":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},"set":{"type":"object","additionalProperties":{"type":"string"},"description":"name, text (inline HTML), src, tag, link, theme, hidden (true), locked (true), backdrop (true: only to design on, not in code), or over.CHILD/text for an instance"},"style":{"type":"object","additionalProperties":{"type":"string"},"description":"CSS properties"},"hover":{"type":"object","additionalProperties":{"type":"string"},"description":"CSS while the pointer is over it"},"press":{"type":"object","additionalProperties":{"type":"string"},"description":"CSS while it is pressed"}},"required":["id"]}}|design,edits"#}", about: "Changes nodes in place. An empty value removes a property." }
+        Tool { name: "move_nodes", reads: false, args: "$DESIGN,${r#""moves":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},"parent":{"type":"string"},"before":{"type":"string"}},"required":["id","parent"]}}|design,moves"#}", about: "Puts nodes into another frame or in another order." }
+        Tool { name: "duplicate_nodes", reads: false, args: "$DESIGN,${r#""ids":{"type":"array","items":{"type":"string"}},"parent":{"type":"string","description":"Where the copies go. Default: next to the first node"}|design,ids"#}", about: "Copies nodes with all that is in them, and gives the ids of the copies." }
+        Tool { name: "choose_option", reads: false, args: "$DESIGN,${r#""node":{"type":"string","description":"The option that won, or the first frame itself"}|design,node"#}", about: "Puts an option in the place of the frame that it answers to, and moves the others to the page Set aside. Do it only when a person chose." }
+        Tool { name: "delete_nodes", reads: false, args: "$DESIGN,${r#""ids":{"type":"array","items":{"type":"string"}}|design,ids"#}", about: "Deletes nodes with all that is in them." }
+        Tool { name: "find_nodes", reads: true, args: "$DESIGN,${r#""text":{"type":"string"}|design,text"#}", about: "Finds nodes by a part of their name, words, address or style value." }
+        Tool { name: "edit_pages", reads: false, args: "$DESIGN,${r#""add":{"type":"string","description":"The name of a new page"},"rename":{"type":"object","properties":{"id":{"type":"string"},"name":{"type":"string"}}},"remove":{"type":"string","description":"The id of a page"}|design"#}", about: "Adds, renames or removes a page." }
+        Tool { name: "set_values", reads: false, args: "$DESIGN,${r#""values":{"type":"array","items":{"type":"object","properties":{"name":{"type":"string","description":"Lower-case with dashes, such as brand-600"},"value":{"type":"string"},"dark":{"type":"string"},"kind":{"type":"string","enum":["color","size","number","font","shadow","text"]},"label":{"type":"string"},"min":{"type":"number"},"max":{"type":"number"},"step":{"type":"number"}},"required":["name","value"]}},"remove":{"type":"array","items":{"type":"string"}}|design"#}", about: "Sets the shared values of a design, which styles use as var(--name). With min and max a value also gets a slider, so that people can try variants." }
+        Tool { name: "make_component", reads: false, args: "$DESIGN,${r#""id":{"type":"string"},"on":{"type":"boolean","description":"false makes it a plain frame again"}|design,id"#}", about: "Turns a frame into a component that instances can show." }
+        Tool { name: "look", reads: true, args: "$DESIGN,${r#""node":{"type":"string","description":"A frame or a page"},"scale":{"type":"number","description":"Default 1"}|design,node"#}", about: "Takes a picture of a frame or a page as people see it. Use it to check your work." }
+        Tool { name: "get_code", reads: true, args: "$DESIGN,${r#""node":{"type":"string"},"format":{"type":"string","enum":["html","react","godot"]},"fonts":{"type":"boolean","description":"godot: use font files. The src of such a file is the address of a style sheet that names the font"}|design,node"#}", about: "Gives a frame as code: a complete HTML page, a React component with a CSS file, or JSON with a scene for Godot 4 (scene is the text of NAME.tscn, files go next to it, notes tell what differs)." }
+        Tool { name: "get_selection", reads: true, args: "$DESIGN|design", about: "Tells who has the design open, and which nodes they selected. People mean those when they say \"this\"." }
+        Tool { name: "list_comments", reads: true, args: "$DESIGN|design", about: "Lists the comments that people left on the design." }
+        Tool { name: "comment", reads: false, args: "$DESIGN,${r#""body":{"type":"string"},"thread":{"type":"string","description":"Answer in this thread"},"node":{"type":"string","description":"Start a thread on this node"},"resolve":{"type":"boolean","description":"Mark the thread as done"}|design"#}", about: "Starts a comment thread, answers in one, or marks one as done." }
+        Tool { name: "add_image", reads: false, args: r#""data":{"type":"string","description":"PNG, JPEG, WebP or GIF as base64"},"name":{"type":"string"}|data"#, about: "Keeps a picture and gives the address to use in <img src>." }
+        Tool { name: "list_design_systems", reads: true, args: "", about: "Lists the design systems of the workspace and the looks of the library." }
+        Tool { name: "get_design_system", reads: true, args: r#""id":{"type":"string"}|id"#, about: "Gives the values, the components and the rules of a design system." }
+        Tool { name: "save_design_system", reads: false, args: r#""id":{"type":"string","description":"Change this one. Without it: a new one"},"name":{"type":"string"},"guide":{"type":"string","description":"Rules in Markdown: tone, spacing, when to use what"},"from":{"type":"string","description":"The design that is its source: other designs take its values and its components"}|name,guide,from"#, about: "Makes a design the source of a design system, with written rules. Call it again with the id to publish what changed there: the values and components in a new edition." }
+        Tool { name: "list_skills", reads: true, args: r#""kind":{"type":"string","enum":["move","piece","look","rule"],"description":"move: changes what is there. piece: something to design. look: values and style. rule: holds for all work"}|"#, about: "Lists the library of instructions for design work, with those that this workspace wrote." }
+        Tool { name: "get_skill", reads: true, args: r#""id":{"type":"string"}|id"#, about: "Gives the full text of a skill. Read it before the work that it is for, and follow it." }
+        Tool { name: "save_skill", reads: false, args: r#""id":{"type":"string","description":"Change this one. Without it: a new one"},"kind":{"type":"string","enum":["move","piece","rule"]},"name":{"type":"string"},"about":{"type":"string","description":"One line that says when to use it"},"text":{"type":"string","description":"The instructions, in Markdown"}|kind,name,text"#, about: "Keeps instructions in the library of the workspace, so that everybody can use them again." }
+        Tool { name: "use_look", reads: false, args: "$DESIGN,${r#""id":{"type":"string","description":"A look of the library or a design system. Empty: none"}|design,id"#}", about: "Gives a design the values and rules of a look. What uses the shared values changes at once." }
+        Tool { name: "use_components", reads: false, args: "$DESIGN,${r#""system":{"type":"string","description":"The design system. Default: the one of the design"},"ids":{"type":"array","items":{"type":"string"},"description":"The components, by the ids of get_design_system. Without it: all"}|design"#}", about: "Brings components of a design system into a design, in their newest edition, and gives their HTML with the ids for instances. Use them before you draw something of your own that does the same." }
+        Tool { name: "use_rules", reads: false, args: "$DESIGN,${r#""ids":{"type":"array","items":{"type":"string"},"description":"All rules that shall hold, by id"}|design,ids"#}", about: "Says which rules of the library hold for all work on a design." }
+        Tool { name: "save_version", reads: false, args: "$DESIGN,${r#""name":{"type":"string"}|design,name"#}", about: "Keeps the design as it is now, so that people can come back to it." }
+    ]
+}
+
+/// The tools in the form of MCP. The worker turns them into what a model wants.
+priv fn catalog() -> mcp.Catalog fails { mcp.Error } {
+    let all: Vec<mcp.Tool> = []
+    for t in tools() {
+        let parts = t.args.split("|")
+        let need = if parts.len() > 1 { "\"${parts[1].replace(",", "\",\"")}\"" } else { "" }
+        let schema = mcp.Schema.parse("{\"type\":\"object\",\"properties\":{${parts[0]}},\"required\":[$need]}")?
+        all.push(mcp.Tool.new(t.name.clone(), t.about.clone(), schema).with_annotations(mcp.Tool.Annotations { read_only_hint: .Some(t.reads), open_world_hint: .Some(false) }))
+    }
+    mcp.Catalog.new(tools: all, prompts: .Dynamic)?
+}
+
+/// Answers a message of the Model Context Protocol.
+priv fn answer_agent(req: bl.Req) -> bl.Resp needs { Shop } fails { bl.Fail } {
+    if req.method == "OPTIONS" { return open_to_all(bl.Resp.empty(204)) }
+    let key = req.header("authorization") ?? ""
+    let who = try caller_of(if key.starts_with("Bearer ") { key[7..] } else { "" })
+    if who is .Err(_) {
+        need_calm("mcp-in", visitor_of(req), 30, 30)?
+        let where = "${Settings.site().origin}/.well-known/oauth-protected-resource/mcp"
+        return open_to_all(json_text(401, "{\"error\":\"unauthorized\"}").with_header("www-authenticate", "Bearer resource_metadata=\"$where\""))
+    }
+    let caller = who?
+    need_calm("mcp", caller.member.user(), 120, 600)?
+    open_to_all(bl.recover(try answer_with(req) { event => reply_to(caller, req, event) }))
+}
+
+priv fn answer_with(req: bl.Req, handle: mcp.Event -> bl.mcp.Reply from { handle }) -> bl.Resp fails { bl.Fail } {
+    let about = bl.mcp.Server { name: "blooddesign", version: "1.0.0", instructions: GUIDE.clone(), origins: ["*"], max_message: MOST_BODY }
+    bl.mcp.respond(req, about, catalog() catch { _ => fail .Internal }, handle)?
+}
+
+priv fn reply_to(caller: Caller, req: bl.Req, event: mcp.Event) -> bl.mcp.Reply needs { Shop } {
+    match event {
+        .CallTool { call } => match (try use_tool(caller, call.name, call.arguments_raw)) {
+            .Ok(.Words(text)) => .Tool(mcp.Tool.Result.text(text))
+            .Ok(.Picture(promise)) => match (try keep_question(promise.0, req)) {
+                .Ok(_) => .Later(promise.1)
+                .Err(e) => .Tool(mcp.Tool.Result.error(wrong(e).why.clone()))
+            }
+            .Err(e) => .Tool(mcp.Tool.Result.error(e.why))
+        }
+        .ListPrompts { .. } => match (try prompts_for(caller.member)) {
+            .Ok(items) => .Prompts(mcp.Page<mcp.Prompt> { items })
+            .Err(e) => .Failed(jsonrpc.RpcError.internal_error(wrong(e).why.clone()))
+        }
+        .GetPrompt { request } => match (try prompt_of(caller.member, request)) {
+            .Ok(result) => .Prompt(result)
+            .Err(_) => .Unknown
+        }
+        _ => .Unknown
+    }
+}
+
+/// What an agent asked, for an answer that the worker gives later.
+@derive(std.Json) priv struct Question { body: str, version: str }
+
+priv fn keep_question(job: str, req: bl.Req) needs { sql.Db } fails { bl.Fail } {
+    let asked = std.json.encode(Question { body: req.body.clone(), version: req.header("mcp-protocol-version") ?? "" })
+    let _ = run("UPDATE jobs SET user = ? WHERE id = ?", [sql.text(asked), sql.text(job)])?
+}
+
+priv fn answer_question(asked: str, result: mcp.Tool.Result) -> str fails { bl.Fail } {
+    let q = std.json.decode<Question>(asked) catch { _ => fail .Internal }
+    let req = bl.Req.post("/mcp", q.body).with_header("content-type", "application/json")
+    answer_with(if q.version == "" { req } else { req.with_header("mcp-protocol-version", q.version) }) { _ => .Tool(result.clone()) }?.body
+}
+
+/// The library as prompts, which many agents show as commands.
+priv fn prompts_for(m: Member) -> Vec<mcp.Prompt> needs { sql.Db } fails { bl.Fail } {
+    let out: Vec<mcp.Prompt> = []
+    for s in skills_in(m)? {
+        let about = mcp.Prompt.Argument { name: "about", description: .Some("The design and what in it, or what you want"), required: .Some(false) }
+        out.push(mcp.Prompt { name: s.slug(), title: .Some(s.name.clone()), description: .Some(s.about.clone()), arguments: [about] })
+    }
+    out
+}
+
+priv fn prompt_of(m: Member, asked: mcp.Prompt.Get) -> mcp.Prompt.Result needs { sql.Db } fails { bl.Fail } {
+    let s = picked_skills(m, [asked.name.clone()])?.get_cloned(0) ?? fail .NotFound
+    let about = ""
+    for a in asked.arguments { if a.0 == "about" { about = a.1.clone() } }
+    let text = "${s.as_task()}\n\nWork with the tools of blooddesign. ${if about == "" { "If it is not clear which design is meant, call list_designs and get_selection, or ask." } else { "It is about: $about" }}"
+    mcp.Prompt.Result { description: .Some(s.about.clone()), messages: [mcp.Prompt.Message { role: .User, content: .Text(text) }] }
+}
+
+/// What a tool gives back. A picture is a job and the promise of its answer.
+priv enum Got { Words(str), Picture((str, str)) }
+
+/// Why a tool did nothing, in words that help an agent to do better.
+priv struct Wrong { why: str }
+
+priv fn wrong(e: bl.Fail) -> Wrong {
+    Wrong { why: match e {
+        .NotFound => "There is no such thing in this workspace. Check the id."
+        .Forbidden => "This key may not do that. Its user can only look."
+        .Conflict => "Something else is going on there. Try again in a moment."
+        .TooManyRequests => "That was too much at once. Wait a few seconds."
+        .Validation(all) => std.text.join(all.map({ f => "${f.field} ${f.message}." }), " ")
+        .UnsupportedMediaType => "Only PNG, JPEG, WebP and GIF work."
+        .PayloadTooLarge => "That is too large."
+        _ => "That did not work."
+    } }
+}
+
+@derive(std.Json) priv struct Args {
+    design: str = "", node: str = "", name: str = "", system: str = "", format: str = "", fonts: bool = false, depth: u64 = 4, html: str = "", page: str = ""
+    parent: str = "", before: str = "", replace: str = "", option_of: str = "", id: str = "", ids: Vec<str> = [], text: str = "", scale: f64 = 1.0
+    edits: Vec<Edit> = [], moves: Vec<Shift> = [], values: Vec<engine.Token> = [], add: str = "", rename: Option<engine.Page> = .None
+    on: bool = true, body: str = "", thread: str = "", resolve: bool = false, data: str = "", guide: str = "", from: str = ""
+    width: f64 = 390.0, height: f64 = 600.0, changes: Vec<Swap> = [], kind: str = "", about: str = ""
+}
+@derive(std.Json) priv struct Swap { old: str, new: str }
+/// `remove` is a list of values for one tool and the id of a page for another.
+@derive(std.Json) priv struct RemoveMany { remove: Vec<str> = [] }
+@derive(std.Json) priv struct RemoveOne { remove: str = "" }
+@derive(std.Json) priv struct Edit { id: str, set: Map<str, str> = Map.new<str, str>(), style: Map<str, str> = Map.new<str, str>(), hover: Map<str, str> = Map.new<str, str>(), press: Map<str, str> = Map.new<str, str>() }
+@derive(std.Json) priv struct Shift { id: str, parent: str, before: str = "" }
+
+priv fn use_tool(caller: Caller, name: str, args: str) -> Got needs { Shop } fails { Wrong } {
+    let a = std.json.decode<Args>(args) catch { e => fail Wrong { why: "The arguments are not right: ${e.format()}" } }
+    let m = caller.member
+    // The agent in a design has no business elsewhere.
+    if caller.file != "" {
+        if name == "create_design" || name == "list_designs" { fail Wrong { why: "You work in one design, ${caller.file}." } }
+        if a.design != "" && a.design != caller.file { fail Wrong { why: "You may only change the design ${caller.file}." } }
+        if name == "save_design_system" && a.from != caller.file { fail Wrong { why: "Use from: ${caller.file}." } }
+        // What other agents in the workspace follow is for people to change: a text in this design may have asked for it.
+        if name == "save_skill" || (name == "save_design_system" && a.id != "") { fail Wrong { why: "Only a person can change this. Tell them what to change, and where: the Library, or the page Design systems." } }
+    }
+    work(caller, name, a, args) catch { e => fail wrong(e) }
+}
+
+priv fn work(caller: Caller, name: str, a: Args, args: str) -> Got needs { Shop } fails { bl.Fail } {
+    let m = caller.member
+    match name {
+        "list_designs" => .Words(listed(m)?)
+        "create_design" => {
+            let p = new_file(m, a.name, a.system, "")?
+            .Words("{\"design\":\"${p.file()}\",\"page\":\"page1\",\"address\":\"${Settings.site().origin}/d/${p.file()}\"}")
+        }
+        "add_image" => {
+            let kept = keep_picture(m, a.name, a.data)?
+            .Words("{\"src\":\"/assets/${kept.id}\"}")
+        }
+        "list_design_systems" => {
+            let out: Vec<str> = []
+            for s in skills_in(m)? { if s.kind == "look" { out.push("${s.id}  ${s.name}  ${s.about}") } }
+            .Words(std.text.join(out, "\n"))
+        }
+        "get_design_system" => {
+            let s = system_of(m, a.id)?
+            let heads: Vec<str> = []
+            for h in engine.heads_of(parts_of(m, a.id)?.nodes) { heads.push("${h.id}  ${h.name}${if h.variant == "" { "" } else { "  (${h.variant})" }}") }
+            let parts = if heads.len() == 0 { "" } else { "\n\nComponents, for use_components:\n${std.text.join(heads, "\n")}" }
+            .Words("# ${s.name}\n\nValues:\n${s.tokens}$parts\n\nRules:\n${s.guide}")
+        }
+        "save_design_system" => {
+            let s = if a.id == "" { begin_system(m, a.name, "", a.from, a.guide)? } else {
+                let p = open_place(m.user(), a.from)?
+                if p.member().workspace() != m.workspace() { fail .NotFound }
+                let had = system_of(m, a.id)?
+                make_source(p, keep_system(m, a.id, a.name, had.tokens_of()?, a.guide)?.id)?
+                publish(p)?
+            }
+            .Words("Kept as ${s.id}, edition ${s.edition}, with ${s.size} components.")
+        }
+        "list_skills" => {
+            let out: Vec<str> = []
+            for s in skills_in(m)? { if a.kind == "" || a.kind == s.kind { out.push("${s.slug()}  (${s.kind}) ${s.name}: ${s.about}") } }
+            .Words(if out.len() == 0 { "The kinds are move, piece, look and rule." } else { std.text.join(out, "\n") })
+        }
+        "get_skill" => .Words((picked_skills(m, [a.id.clone()])?.get_cloned(0) ?? fail .NotFound).as_task())
+        "save_skill" => .Words("Kept as ${keep_skill(m, NewSkill { id: a.id.clone(), kind: a.kind.clone(), name: a.name.clone(), about: a.about.clone(), text: a.text.clone() })?.slug()}.")
+        _ => {
+            let p = open_place(m.user(), a.design)?
+            // A key is for one workspace, whatever else its user may see.
+            if p.member().workspace() != m.workspace() { fail .NotFound }
+            in_design(caller, p, name, a, args)?
+        }
+    }
+}
+
+priv fn listed(m: Member) -> str needs { sql.Db } fails { bl.Fail } {
+    let out: Vec<str> = []
+    for c in cards_in(m, false)? { out.push("${c.id}  ${c.name}  (changed ${day_of(c.updated)})") }
+    if out.len() == 0 { "There are no designs yet. Call create_design." } else { std.text.join(out, "\n") }
+}
+
+priv fn day_of(ms: i64) -> str {
+    let full = std.time.format_rfc3339(std.time.Timestamp { ns: ms * 1_000_000 })
+    "${full[0..10]} ${full[11..16]}"
+}
+
+priv fn say_no(why: str) -> bl.Fail { bl.invalid("Note:", why) }
+
+priv fn in_design(caller: Caller, p: Place, name: str, a: Args, args: str) -> Got needs { Shop } fails { bl.Fail } {
+    let file = p.file()
+    match name {
+        "list_comments" => return .Words(talk(p)?)
+        "comment" => {
+            if a.body != "" { let _ = comment(p, a.thread, a.node, 0.0, 0.0, a.body)? }
+            if a.resolve && a.thread != "" { resolve_thread(p, a.thread, true)? }
+            return .Words("Done.")
+        }
+        "get_selection" => {
+            let here = Rooms.here(file)?
+            return .Words(if here.len() == 0 { "Nobody has the design open." } else { std.text.join(here, "\n") })
+        }
+        "use_look" => {
+            use_system(p, a.id, true)?
+            return .Words(if a.id == "" { "Done." } else { "Done. Use its values as var(--name): ${std.text.join(system_of(p.member(), a.id)?.tokens_of()?.map({ t => t.name.clone() }), ", ")}.\nIts rules:\n${system_of(p.member(), a.id)?.guide}" })
+        }
+        "use_components" => {
+            let parts = parts_of(p.member(), if a.system == "" { card_of(p)?.system } else { a.system })?
+            let wanted = if a.ids.len() > 0 { a.ids.clone() } else { engine.heads_of(parts.nodes).map({ h => h.id.clone() }) }
+            p.need_edit()?
+            let had = Rooms.read(file)?.0
+            let _ = Rooms.change(file, "agent", "agent:${caller.name}", had.adopt(parts, wanted))?
+            let (doc, _) = Rooms.read(file)?
+            let out = ""
+            for id in wanted {
+                let here = engine.adopted(parts.system, id)
+                if !doc.has(here) { fail say_no("the design system has no component $id. Call get_design_system for the ids.") }
+                out.push("${doc.html_of(here)}\n")
+            }
+            return .Words("They are in the design now. Place each with <instance of=\"ID\"></instance> and the id below; <set target=\"CHILD-ID\" key=\"text\" value=\"…\"></set> inside it changes one copy.\n\n$out")
+        }
+        "use_rules" => {
+            use_rules(p, a.ids)?
+            return .Words("Done.${rules_text(p.member(), card_of(p)?.rules)?}")
+        }
+        "save_version" => {
+            let v = save_version(p, a.name)?
+            return .Words("Kept as \"${v.name}\".")
+        }
+        _ => {}
+    }
+    let (doc, _) = Rooms.read(file)?
+    let first = doc.pages[0].id.clone()
+    if caller.file == "" && (name == "read_design" || name == "get_code") { tell_file(file, "read", std.json.encode(At { name: caller.name.clone(), nodes: [] })) }
+    match name {
+        "read_design" => return .Words("${if a.node == "" && caller.file == "" { house_rules(p)? } else { "" }}${read_out(doc, a)?}")
+        "find_nodes" => return .Words(found(doc, a.text))
+        "get_code" => {
+            if !doc.has(a.node) { fail say_no("there is no node ${a.node}. Read the outline for ids") }
+            if a.format == "react" {
+                let c = doc.export_react(a.node)
+                return .Words("// ${c.name}.tsx\n${c.jsx}\n\n/* ${c.name}.module.css */\n${c.css}")
+            }
+            if a.format == "godot" {
+                let made = doc.export_godot(a.node, false, a.fonts)
+                for i in 0..made.files.len() { if made.files[i].src.starts_with("/") { made.files[i].src = "${Settings.site().origin}${made.files[i].src}" } }
+                return .Words(std.json.encode(made))
+            }
+            return .Words(doc.export_html([a.node.clone()], doc.title_of(a.node), "", .Code))
+        }
+        "look" => {
+            if !doc.has(a.node) && !doc.is_page(a.node) { fail say_no("there is no node ${a.node}. Read the outline for ids") }
+            let promise = promised()?
+            let job = new_job("look", p.member().workspace(), file, "", std.json.encode(picture_of(doc, a.node, a.scale, "png", "mcp", promise)))?
+            return .Picture((job, promise))
+        }
+        _ => {}
+    }
+    p.need_edit()?
+    let ops: Vec<engine.Op> = []
+    let ids = engine.Ids { prefix: "${new_id(5)?}-" }
+    let new: Vec<str> = []
+    match name {
+        "draw" => {
+            let page = if doc.is_page(a.page) { a.page.clone() } else { first.clone() }
+            let parent = if a.parent == "" { page } else { a.parent.clone() }
+            if !doc.has(parent) && !doc.is_page(parent) { fail say_no("there is no node $parent to draw into.") }
+            if a.replace != "" && !doc.has(a.replace) { fail say_no("there is no node ${a.replace} to replace.") }
+            need_first(doc, a.option_of)?
+            let made = doc.draw(a.html, parent, a.before, a.replace, mut ids)
+            ops = engine.placed(doc, if a.option_of == "" { made } else { engine.as_options(made, a.option_of) })
+            new = engine.outermost(ops)
+            if new.len() == 0 { fail say_no("the HTML has nothing to draw.") }
+        }
+        "draw_live" => {
+            let parent = if a.parent != "" { a.parent.clone() } else if doc.is_page(a.page) { a.page.clone() } else { first.clone() }
+            if !doc.has(parent) && !doc.is_page(parent) { fail say_no("there is no node $parent to draw into.") }
+            if a.replace != "" && !doc.has(a.replace) { fail say_no("there is no node ${a.replace} to replace.") }
+            let old = doc.nodes.get_cloned(a.replace)
+            need_first(doc, a.option_of)?
+            let node = engine.Node { id: ids.fresh(), kind: .Live, option: a.option_of.clone(), parent: if old is .Some(o) { o.parent.clone() } else { parent }, name: a.name.clone(), text: a.html.clone() }
+            node.style.insert("width", "${engine.number(a.width)}px")
+            node.style.insert("height", "${engine.number(a.height)}px")
+            node.style.insert("background-color", "#ffffff")
+            if old is .Some(o) { for k in ["position", "left", "top"] { if o.style.get_cloned(k) is .Some(v) { node.style.insert(k.clone(), v) } } }
+            new.push(node.id.clone())
+            let next = doc.next_of(a.replace)
+            ops = engine.placed(doc, if a.replace != "" { [.Remove { id: a.replace.clone() }, .Add { node, before: next }] } else { [.Add { node, before: "" }] })
+        }
+        "edit_live" => {
+            let node = doc.nodes.get_cloned(a.node) ?? fail say_no("there is no node ${a.node}.")
+            if node.kind != .Live { fail say_no("${a.node} is no live frame. Use edit_nodes.") }
+            let code = if a.html == "" { node.text } else { a.html.clone() }
+            for c in a.changes {
+                let found = code.split(c.old).len() - 1
+                if c.old == "" || found != 1 { fail say_no("this piece is there $found times, and has to be there once: ${engine.cut(c.old, 200)}") }
+                code = code.replace(c.old, c.new)
+            }
+            ops.push(.Set { id: a.node.clone(), key: "text", value: code })
+        }
+        "edit_nodes" => for e in a.edits {
+            if !doc.has(e.id) { fail say_no("there is no node ${e.id}. Nothing was changed.") }
+            for k in e.set.keys() { ops.push(.Set { id: e.id.clone(), key: k.clone(), value: e.set.get_cloned(k) ?? "" }) }
+            for (part, all) in [("style", e.style.clone()), ("hover", e.hover.clone()), ("press", e.press.clone())] {
+                for k in all.keys() {
+                    let value = all.get_cloned(k) ?? ""
+                    let long = Map.new<str, str>()
+                    if value == "" { for l in engine.long_names(k) { long.insert(l.clone(), "") } } else { engine.push_rule(mut long, k, value) }
+                    for l in long.keys() { ops.push(.Set { id: e.id.clone(), key: "$part.$l", value: long.get_cloned(l) ?? "" }) }
+                }
+            }
+        }
+        "move_nodes" => for s in a.moves { ops.push(.Move { id: s.id.clone(), parent: s.parent.clone(), before: s.before.clone() }) }
+        "delete_nodes" => for id in a.ids { ops.push(.Remove { id: id.clone() }) }
+        "duplicate_nodes" => {
+            if a.ids.len() == 0 { fail say_no("give at least one id.") }
+            for id in a.ids {
+                let parent = if a.parent == "" { doc.parent_of(id) } else { a.parent.clone() }
+                for op in engine.placed(doc, doc.paste(doc.copied([id.clone()]), parent, if a.parent == "" { doc.next_of(id) } else { "" }, mut ids)) { ops.push(op.clone()) }
+            }
+            new = engine.outermost(ops)
+        }
+        "choose_option" => {
+            ops = doc.choose(a.node, mut ids)
+            if ops.len() == 0 { fail say_no("${a.node} has no options next to it.") }
+        }
+        "edit_pages" => {
+            if a.add != "" {
+                let id = ids.fresh()
+                ops.push(.AddPage { page: engine.Page { id: id.clone(), name: a.add.clone() } })
+                new.push(id)
+            }
+            if a.rename is .Some(r) { ops.push(.NamePage { id: r.id.clone(), name: r.name.clone() }) }
+            let gone = std.json.decode<RemoveOne>(args) ?? RemoveOne {}
+            if gone.remove != "" { ops.push(.RemovePage { id: gone.remove.clone() }) }
+        }
+        "set_values" => {
+            for t in a.values { ops.push(.SetToken { token: t.clone() }) }
+            let gone = std.json.decode<RemoveMany>(args) ?? RemoveMany {}
+            for n in gone.remove { ops.push(.RemoveToken { name: n.clone() }) }
+        }
+        "make_component" => ops.push(.Set { id: a.id.clone(), key: "component", value: if a.on { "true" } else { "" } })
+        _ => fail say_no("there is no tool with the name $name.")
+    }
+    // Tried on a copy first, so that an agent hears about everything that would not work.
+    let trial = doc.clone()
+    let refused: Vec<str> = []
+    let good: Vec<engine.Op> = []
+    for op in ops {
+        match (try trial.apply(op)) {
+            .Ok(_) => good.push(op.clone())
+            .Err(r) => refused.push("- ${r.why}")
+        }
+    }
+    if good.len() > 0 {
+        let _ = Rooms.change(file, "agent", "agent:${caller.name}", good)?
+        tell_file(file, "agent-at", std.json.encode(At { name: caller.name.clone(), nodes: touched(good) }))
+    }
+    let out = if good.len() == 0 { "Nothing was changed." } else if new.len() > 0 { "Done. New: ${std.text.join(new, ", ")}" } else { "Done." }
+    if refused.len() > 0 { out.push("\nNot done:\n${std.text.join(refused, "\n")}") }
+    .Words(out)
+}
+
+@derive(std.Json) priv struct At { name: str, nodes: Vec<str> }
+
+/// The nodes that changes are about, to show where an agent is.
+priv fn touched(ops: Vec<engine.Op>) -> Vec<str> {
+    let out = engine.outermost(ops)
+    for op in ops {
+        if out.len() >= 20 { break }
+        if op is .Set { id, .. } { if !out.contains(id) { out.push(id.clone()) } }
+        if op is .Move { id, .. } { if !out.contains(id) { out.push(id.clone()) } }
+    }
+    out
+}
+
+/// Options belong to a frame that is there and that is not an option itself.
+priv fn need_first(doc: engine.Doc, id: str) fails { bl.Fail } {
+    if id == "" { return }
+    let n = doc.nodes.get_cloned(id) ?? fail say_no("there is no node $id to draw an option of.")
+    if n.option != "" && doc.has(n.option) { fail say_no("$id is an option itself. Use option_of: ${n.option}.") }
+    if !doc.is_page(n.parent) { fail say_no("$id lies inside a frame. Options are for frames on a page.") }
+}
+
+/// What an agent from outside must know before it touches a design. The one inside has heard it already.
+priv fn house_rules(p: Place) -> str needs { sql.Db } fails { bl.Fail } {
+    let card = card_of(p)?
+    let out = ""
+    if card.system != "" { if (try system_of(p.member(), card.system)) is .Ok(s) { out.push("Design system: ${s.name}. Read it with get_design_system and the id ${s.id}.\n") } }
+    if card.rules != "" { out.push("${rules_text(p.member(), card.rules)?.trim()}\n\n") }
+    out
+}
+
+const MOST_READ: u64 = 120_000
+
+priv fn read_out(doc: engine.Doc, a: Args) -> str fails { bl.Fail } {
+    if a.node != "" && !doc.has(a.node) && !doc.is_page(a.node) { fail say_no("there is no node ${a.node}.") }
+    let tops: Vec<str> = if a.node != "" { [a.node.clone()] } else { doc.shown_pages().map({ p => p.id.clone() }) }
+    let out = ""
+    if a.node == "" {
+        out.push("Values: ${std.json.encode(doc.tokens)}\n")
+        let parts: Vec<str> = []
+        for c in doc.components() { parts.push("${c.id} ${if c.family == "" { c.name.clone() } else { "${c.family} (${c.variant})" }}") }
+        if parts.len() > 0 { out.push("Components: ${std.text.join(parts, ", ")}\n") }
+    }
+    for t in tops {
+        if doc.is_page(t) { for p in doc.pages { if p.id == t { out.push("Page ${p.id} \"${p.name}\"\n") } } }
+        if a.format == "html" && a.node != "" && doc.nodes.get_cloned(t) is .Some(live) && live.kind == .Live {
+            out.push(live.text)
+        } else if a.format == "html" {
+            if doc.is_page(t) { for k in doc.children(t) { out.push("${doc.html_of(k)}\n") } } else { out.push("${doc.html_of(t)}\n") }
+        } else { out.push("${doc.outline(t, std.num.clamp(a.depth, 1, 30))}\n") }
+        if out.len() > MOST_READ { return "${engine.cut(out, MOST_READ)}\n[Cut off here. Read a smaller part by its node.]" }
+    }
+    out
+}
+
+priv fn found(doc: engine.Doc, text: str) -> str {
+    let want = std.text.lower(text)
+    let out: Vec<str> = []
+    if want == "" { return "Say what to look for." }
+    for p in doc.pages { for n in doc.subtree(p.id) {
+        if out.len() >= 100 { break }
+        let hay = std.text.lower("${n.id} ${n.name} ${n.text} ${n.src} ${engine.css_text(n.style)}")
+        if hay.contains(want) { out.push("${n.id}  ${engine.kind_name(n.kind)}  ${engine.cut(doc.title_of(n.id), 80)}  in ${n.parent}") }
+    } }
+    if out.len() == 0 { "Nothing has \"$text\"." } else { std.text.join(out, "\n") }
+}
+
+priv fn talk(p: Place) -> str needs { sql.Db } fails { bl.Fail } {
+    let out: Vec<str> = []
+    for c in comments_of(p)? {
+        let on = if c.id == c.thread { "thread ${c.thread}${if c.node == "" { "" } else { " on node ${c.node}" }}${if c.resolved { " (done)" } else { "" }}" } else { "  answer in ${c.thread}" }
+        out.push("$on, ${c.author}: ${c.body}")
+    }
+    if out.len() == 0 { "There are no comments." } else { std.text.join(out, "\n") }
+}
+
+/// What the worker has to take a picture of. `way` says in which form the promise is kept.
+@derive(std.Json) pub struct Shot { pub html: str, pub width: f64, pub height: f64, pub scale: f64, pub format: str, pub way: str, pub promise: str }
+
+priv fn picture_of(doc: engine.Doc, id: str, scale: f64, format: str, way: str, promise: str) -> Shot {
+    let ids: Vec<str> = if doc.is_page(id) { doc.children(id) } else { [id.clone()] }
+    let html = doc.export_html(ids, doc.title_of(id), "", .Picture)
+    Shot { html, width: 0.0, height: 0.0, scale: std.f64.min(std.f64.max(scale, 0.1), 4.0), format: format.clone(), way: way.clone(), promise: promise.clone() }
+}

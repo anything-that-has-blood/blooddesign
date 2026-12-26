@@ -1,0 +1,186 @@
+/// The models that a workspace may use, the keys with which agents come in, and the work that waits for the worker.
+namespace server
+
+// ── Models ──
+
+/// How to talk to a model: `anthropic` for the Messages API, `openai` for chat completions, which nearly everyone else speaks.
+@derive(std.Json)
+pub struct Model { pub id: str, pub kind: str, pub name: str, pub address: str, pub model: str, pub vision: bool, pub ours: bool }
+
+@derive(sql.Row) priv struct ModelRow { id: str, workspace: str, kind: str, name: str, address: str, key: str, model: str, vision: bool }
+
+/// The model that the service pays for, with its key.
+priv fn house() -> Option<(Model, str)> needs { Settings } {
+    let p = Settings.site().house_model.split("|")
+    if p.len() != 6 { return .None }
+    .Some((Model { id: "house", kind: p[0].clone(), name: p[1].clone(), address: p[2].clone(), model: p[4].clone(), vision: p[5] == "vision", ours: true }, p[3].clone()))
+}
+
+pub fn models_in(m: Member) -> Vec<Model> needs { sql.Db, Settings } fails { bl.Fail } {
+    let out: Vec<Model> = []
+    if house() is .Some(h) { out.push(h.0.clone()) }
+    for r in rows<ModelRow>("SELECT * FROM models WHERE workspace = ? ORDER BY at", [sql.text(m.workspace())])? {
+        out.push(Model { id: r.id.clone(), kind: r.kind.clone(), name: r.name.clone(), address: r.address.clone(), model: r.model.clone(), vision: r.vision, ours: false })
+    }
+    out
+}
+
+@derive(std.Json)
+pub struct NewModel { pub kind: str, pub name: str, pub address: str, pub key: str = "", pub model: str, pub vision: bool = true }
+
+pub fn add_model(m: Member, n: NewModel) -> str needs { sql.Db, Settings, std.sys.Random, std.sys.Clock } fails { bl.Fail } {
+    m.need(.Admin)?
+    if n.kind != "anthropic" && n.kind != "openai" { fail bl.invalid("kind", "is anthropic or openai") }
+    let address = without_end(n.address.trim(), "/")
+    let good = address.starts_with("https://") || (Settings.site().local_models && address.starts_with("http://"))
+    if !good || address.len() > 300 || address.contains(" ") || address.contains("@") { fail bl.invalid("address", "starts with https://") }
+    if n.model.trim() == "" || n.model.len() > 200 { fail bl.invalid("model", "is the name of a model") }
+    if n.key.len() > 1000 || n.key.contains("\n") { fail bl.invalid("key", "is not a key") }
+    if count("SELECT count(*) FROM models WHERE workspace = ?", [sql.text(m.workspace())])? >= 50 { fail .Conflict }
+    let id = new_id(12)?
+    let _ = run("INSERT INTO models (id, workspace, kind, name, address, key, model, vision, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", [sql.text(id), sql.text(m.workspace()), sql.text(n.kind), sql.text(tidy(n.name, n.model)), sql.text(address), sql.text(seal(n.key.trim(), m.workspace())?), sql.text(n.model.trim()), sql.bool(n.vision), sql.int(now_ms())])?
+    id
+}
+
+pub fn delete_model(m: Member, id: str) needs { sql.Db } fails { bl.Fail } {
+    m.need(.Admin)?
+    let _ = run("DELETE FROM models WHERE workspace = ? AND id = ?", [sql.text(m.workspace()), sql.text(id)])?
+}
+
+/// A model with its key, for the worker.
+priv fn model_with_key(workspace: str, id: str) -> (Model, str) needs { sql.Db, Settings } fails { bl.Fail } {
+    if id == "house" { return house() ?? fail .NotFound }
+    let r = row<ModelRow>("SELECT * FROM models WHERE workspace = ? AND id = ?", [sql.text(workspace), sql.text(id)])?
+    (Model { id: r.id.clone(), kind: r.kind.clone(), name: r.name.clone(), address: r.address.clone(), model: r.model.clone(), vision: r.vision, ours: false }, unseal(r.key, workspace)?)
+}
+
+// ── Keys ──
+
+@derive(std.Json, sql.Row)
+pub struct Key { pub id: str, pub kind: str, pub name: str, pub created: i64, pub used: i64 }
+
+/// Somebody or something that showed a key: always for one user in one workspace, and for a job in one design only.
+pub struct Caller { pub member: Member, pub file: str, pub name: str, pub kind: str }
+
+pub fn keys_of(m: Member) -> Vec<Key> needs { sql.Db } fails { bl.Fail } {
+    rows<Key>("SELECT id, kind, name, created, used FROM keys WHERE workspace = ? AND user = ? AND kind IN ('api', 'oauth') ORDER BY created DESC", [sql.text(m.workspace()), sql.text(m.user())])?
+}
+
+/// Makes a key and gives its secret, which nobody can see again. `days` of 0 means that it does not end.
+priv fn new_key(m: Member, kind: str, name: str, file: str, client: str, ms: i64) -> str needs { sql.Db, std.sys.Random, std.sys.Clock } fails { bl.Fail } {
+    let secret = new_secret("dy_")?
+    let now = now_ms()
+    let _ = run("INSERT INTO keys (id, workspace, user, kind, name, secret, file, client, created, expires) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", [sql.text(new_id(12)?), sql.text(m.workspace()), sql.text(m.user()), sql.text(kind), sql.text(tidy(name, "Agent")), sql.text(hash_of(secret)), sql.text(file), sql.text(client), sql.int(now), sql.int(if ms == 0 { 0 } else { now + ms })])?
+    secret
+}
+
+pub fn new_api_key(m: Member, name: str) -> str needs { sql.Db, std.sys.Random, std.sys.Clock } fails { bl.Fail } {
+    if keys_of(m)?.len() >= 50 { fail .Conflict }
+    new_key(m, "api", name, "", "", 0)?
+}
+
+/// Takes a key back. With an app's key goes the one that renews it.
+pub fn delete_key(m: Member, id: str) needs { sql.Db } fails { bl.Fail } {
+    let _ = run("DELETE FROM keys WHERE workspace = ?1 AND user = ?2 AND (id = ?3 OR (kind = 'refresh' AND client <> '' AND client = (SELECT client FROM keys WHERE id = ?3)))", [sql.text(m.workspace()), sql.text(m.user()), sql.text(id)])?
+}
+
+@derive(sql.Row) priv struct KeyRow { id: str, workspace: str, user: str, kind: str, name: str, file: str, used: i64, expires: i64 }
+
+/// Who shows this key. Somebody who left the workspace is let in no more.
+pub fn caller_of(secret: str) -> Caller needs { sql.Db, std.sys.Clock } fails { bl.Fail } {
+    if !secret.starts_with("dy_") { fail .Unauthorized }
+    let k = maybe<KeyRow>("SELECT id, workspace, user, kind, name, file, used, expires FROM keys WHERE secret = ? AND kind <> 'refresh'", [sql.text(hash_of(secret))])? ?? fail .Unauthorized
+    let now = now_ms()
+    if k.expires > 0 && k.expires < now { fail .Unauthorized }
+    if now - k.used > 60_000 { let _ = run("UPDATE keys SET used = ? WHERE id = ?", [sql.int(now), sql.text(k.id)])? }
+    let member = enter(k.user, k.workspace) catch { _ => fail .Unauthorized }
+    Caller { member, file: k.file.clone(), name: k.name.clone(), kind: k.kind.clone() }
+}
+
+// ── The conversation in a design ──
+
+@derive(std.Json, sql.Row)
+pub struct Message { pub id: str, pub role: str, pub author: str, pub parts: str, pub at: i64 }
+
+pub fn messages_of(p: Place) -> Vec<Message> needs { sql.Db } fails { bl.Fail } {
+    let out = rows<Message>("SELECT * FROM (SELECT m.id, m.role, coalesce(u.name, m.author) AS author, m.parts, m.at FROM messages m LEFT JOIN users u ON u.id = m.author WHERE m.file = ? ORDER BY m.at DESC LIMIT 200) ORDER BY at", [sql.text(p.file())])?
+    out
+}
+
+pub fn clear_messages(p: Place) needs { sql.Db } fails { bl.Fail } {
+    p.need(.Editor)?
+    let _ = run("DELETE FROM messages WHERE file = ?", [sql.text(p.file())])?
+}
+
+priv fn add_message(file: str, role: str, author: str, parts: str) needs { sql.Db, std.sys.Random, std.sys.Clock } fails { bl.Fail } {
+    let _ = run("INSERT INTO messages (id, file, role, author, parts, at) VALUES (?, ?, ?, ?, ?, ?)", [sql.text(new_id(12)?), sql.text(file), sql.text(role), sql.text(author), sql.text(parts), sql.int(now_ms())])?
+}
+
+// ── Work for the worker ──
+
+@derive(std.Json, sql.Row)
+pub struct Job { pub id: str, pub kind: str, pub workspace: str, pub file: str, pub user: str, pub state: str, pub input: str, pub answer: str }
+
+const JOB: str = "SELECT id, kind, workspace, file, user, state, input, answer FROM jobs"
+
+priv fn new_job(kind: str, workspace: str, file: str, user: str, input: str) -> str needs { sql.Db, std.sys.Random, std.sys.Clock } fails { bl.Fail } {
+    let id = new_id(14)?
+    let now = sql.int(now_ms())
+    let _ = run("INSERT INTO jobs (id, kind, workspace, file, user, input, at, beat) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", [sql.text(id), sql.text(kind), sql.text(workspace), sql.text(file), sql.text(user), sql.text(input), now.clone(), now])?
+    id
+}
+
+/// The run that is going on in a design.
+pub fn run_in(p: Place) -> Option<Job> needs { sql.Db } fails { bl.Fail } {
+    maybe<Job>("$JOB WHERE file = ? AND kind = 'chat' AND state IN ('waiting', 'running') ORDER BY at LIMIT 1", [sql.text(p.file())])?
+}
+
+@derive(std.Json)
+pub struct Ask { pub text: str, pub model: str, pub page: str = "", pub selection: Vec<str> = [], pub skills: Vec<str> = [] }
+
+/// Gives the agent in a design something to do.
+pub fn ask(p: Place, a: Ask) -> str needs { sql.Db, Settings, Rooms, bl.Live, std.sys.Random, std.sys.Clock } fails { bl.Fail } {
+    p.need_edit()?
+    let words = a.text.trim()
+    let with = picked_skills(p.member(), a.skills)?
+    if (words == "" && with.len() == 0) || words.len() > 20_000 { fail bl.invalid("text", "needs between 1 and 20000 characters") }
+    if run_in(p)?.is_some() { fail .Conflict }
+    let workspace = p.member().workspace()
+    let (model, _) = model_with_key(workspace, a.model)?
+    if model.ours { need_run(workspace)? }
+    let names = std.text.join(with.map({ s => s.name.clone() }), ", ")
+    let _ = save_version(p, "Before: ${engine.cut(if words == "" { names } else { words }, 60)}")?
+    let parts = with.map({ s => Part { t: "skill", v: s.name.clone() } })
+    if words != "" { parts.push(Part { t: "text", v: words.clone() }) }
+    add_message(p.file(), "user", p.member().user(), std.json.encode(parts))?
+    // It counts now, not when a worker takes it, so that nobody asks for many at once.
+    if model.ours { count_run(workspace, true, 0, 0)? }
+    let job = new_job("chat", workspace, p.file(), p.member().user(), std.json.encode(a))?
+    tell_file(p.file(), "agent", std.json.encode(Say { job: job.clone(), t: "start", v: words.clone() }))
+    job
+}
+
+/// A piece of what an agent says or does.
+@derive(std.Json) pub struct Part { pub t: str, pub v: str }
+@derive(std.Json) pub struct Say { pub job: str, pub t: str, pub v: str = "" }
+
+pub fn stop_run(p: Place) needs { sql.Db, bl.Live, std.sys.Random, std.sys.Clock } fails { bl.Fail } {
+    p.need(.Editor)?
+    let .Some(j) = run_in(p)? else { return }
+    finish_run(j, "Stopped.")?
+}
+
+/// Ends a run and keeps what was said in it. The key that it had ends too.
+priv fn finish_run(j: Job, trouble: str) needs { sql.Db, bl.Live, std.sys.Random, std.sys.Clock } fails { bl.Fail } {
+    let n = run("UPDATE jobs SET state = 'done' WHERE id = ? AND state <> 'done'", [sql.text(j.id)])?
+    let _ = run("DELETE FROM keys WHERE kind = 'job' AND client = ?", [sql.text(j.id)])?
+    if n == 0 { return }
+    let said = row<Job>("$JOB WHERE id = ?", [sql.text(j.id)])?.answer
+    let parts = without_end(said, ",")
+    if trouble != "" {
+        if parts != "" { parts.push(",") }
+        parts.push(std.json.encode(Part { t: "trouble", v: trouble.clone() }))
+    }
+    add_message(j.file, "agent", "agent", "[$parts]")?
+    tell_file(j.file, "agent", std.json.encode(Say { job: j.id.clone(), t: "end" }))
+}

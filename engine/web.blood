@@ -1,0 +1,227 @@
+/// What the page calls. Every call takes and gives JSON: `dy_call` does the work and says how long the answer is, and
+/// `dy_answer` copies it out.
+namespace engine
+
+priv struct Desk { session: Option<Session>, answer: str }
+
+@derive(std.Json) priv struct OpenArgs { doc: str, seq: u64, me: str }
+@derive(std.Json) priv struct ChangeArgs { ops: Vec<Op>, group: str = "" }
+@derive(std.Json) priv struct RemoteArgs { seq: u64, tag: str = "", ops: Vec<Op> }
+@derive(std.Json) priv struct IdArgs { id: str = "", ids: Vec<str> = [] }
+@derive(std.Json) priv struct CopiesArgs { id: str, count: u64 }
+@derive(std.Json) priv struct AdoptArgs { parts: Parts, ids: Vec<str> }
+@derive(std.Json) priv struct SwapArgs { id: str, to: str }
+@derive(std.Json) priv struct PasteArgs { nodes: Vec<Node>, parent: str, before: str = "" }
+@derive(std.Json) priv struct ImportArgs { html: str, parent: str, before: str = "", instead: str = "" }
+@derive(std.Json) priv struct GodotArgs { id: str, dark: bool }
+@derive(std.Json) priv struct ExportArgs { ids: Vec<str>, title: str = "", theme: str = "", use: str = "" }
+
+/// A node with what the inspector has to know about its surroundings.
+@derive(std.Json)
+priv struct Seen {
+    node: Node
+    look: Map<str, str>
+    /// The style of the frame that it is in, or nothing on a page.
+    parent: Option<Map<str, str>>
+    title: str
+    /// For a node inside an instance, the node of the component that it shows.
+    inside: str = ""
+}
+
+@derive(std.Json)
+priv struct About { pages: Vec<Page>, tokens: Vec<Token>, components: Vec<Part>, page: str, can_undo: bool, can_redo: bool }
+
+@export("dy_new")
+pub fn dy_new() -> u64 { std.hot.box_new<Desk>(Desk { session: .None, answer: "" }) }
+
+@export("dy_call")
+pub fn dy_call(desk: u64, method: [u8], args: [u8]) -> u32 {
+    let name = std.text.from_utf8_lossy(method)
+    let text = std.text.from_utf8_lossy(args)
+    let long = std.hot.try_with_box_mut<Desk, u32>(desk) { mut d =>
+        let r = try d.call(name, text)
+        d.answer = match move r {
+            .Ok(a) => a
+            .Err(e) => "{\"error\":${std.json.encode(e.format())}}"
+        }
+        d.answer.len().to_u32()
+    }
+    long ?? 0
+}
+
+@export("dy_answer")
+pub fn dy_answer(desk: u64, mut out: [u8]) {
+    let answer = std.hot.try_with_box_mut<Desk, str>(desk) { mut d => std.mem.take(mut d.answer) } ?? ""
+    if answer.len() <= out.len() { let _ = std.slice.copy_from(mut out, answer) }
+}
+
+priv fn Desk.call(mut d: Desk, name: str, text: str) -> str fails { std.json.Bad } {
+    if name == "open" {
+        let a = std.json.decode<OpenArgs>(text)?
+        d.session = .Some(Session.open(Doc.load(a.doc)?, a.seq, a.me))
+        return "true"
+    }
+    let s = std.mem.take(mut d.session) ?? return "null"
+    let r = try s.answer(name, text)
+    d.session = .Some(move s)
+    match move r { .Ok(v) => v, .Err(e) => fail e }
+}
+
+priv fn Session.answer(mut s: Session, name: str, text: str) -> str fails { std.json.Bad } {
+    match name {
+        "change" => {
+            let a = std.json.decode<ChangeArgs>(text)?
+            s.change(a.ops, a.group)
+            "true"
+        }
+        "send" => std.json.encode(s.send())
+        "last" => std.json.encode(s.last())
+        "remote" => {
+            let a = std.json.decode<RemoteArgs>(text)?
+            std.json.encode(s.remote(a.seq, a.tag, a.ops))
+        }
+        "reload" => {
+            let a = std.json.decode<OpenArgs>(text)?
+            s.reload(Doc.load(a.doc)?, a.seq)
+            "true"
+        }
+        "undo" => std.json.encode(s.step(false))
+        "redo" => std.json.encode(s.step(true))
+        "picture" => std.json.encode(s.picture())
+        "mount" => std.json.encode(s.mount(std.json.decode<IdArgs>(text)?.id))
+        "layers" => std.json.encode(s.layers())
+        "screens" => std.json.encode(s.screens())
+        "about" => std.json.encode(s.about())
+        "seen" => std.json.encode(s.seen(std.json.decode<IdArgs>(text)?.id))
+        "copy" => std.json.encode(s.doc.copied(std.json.decode<IdArgs>(text)?.ids))
+        "paste" => {
+            let a = std.json.decode<PasteArgs>(text)?
+            let ops = s.doc.paste(a.nodes, a.parent, a.before, mut s.ids)
+            s.add(ops)
+        }
+        "detach" => {
+            let ops = s.doc.detach(std.json.decode<IdArgs>(text)?.id, mut s.ids)
+            s.add(ops)
+        }
+        "options" => {
+            let a = std.json.decode<CopiesArgs>(text)?
+            let ops = s.doc.copy_options(a.id, a.count, mut s.ids)
+            s.add(ops)
+        }
+        "choose" => {
+            let ops = s.doc.choose(std.json.decode<IdArgs>(text)?.id, mut s.ids)
+            s.change(ops, "")
+            std.json.encode(ops.len() > 0)
+        }
+        "adopt" => {
+            let a = std.json.decode<AdoptArgs>(text)?
+            let ops = s.doc.adopt(a.parts, a.ids)
+            s.change(ops, "")
+            std.json.encode(a.ids.map({ id => adopted(a.parts.system, id) }))
+        }
+        "renew" => {
+            let ops = s.doc.renew(std.json.decode<Parts>(text)?)
+            s.change(ops, "")
+            "true"
+        }
+        "swap" => {
+            let a = std.json.decode<SwapArgs>(text)?
+            let ops = s.doc.swap(a.id, a.to)
+            s.change(ops, "")
+            "true"
+        }
+        "import" => {
+            let a = std.json.decode<ImportArgs>(text)?
+            let ops = s.doc.draw(a.html, a.parent, a.before, a.instead, mut s.ids)
+            s.add(ops)
+        }
+        "html" => {
+            let a = std.json.decode<ExportArgs>(text)?
+            std.json.encode(s.doc.export_html(a.ids, a.title, a.theme, match a.use { "play" => .Play, "picture" => .Picture, _ => .Code }))
+        }
+        "react" => std.json.encode(s.doc.export_react(std.json.decode<IdArgs>(text)?.id))
+        "godot" => {
+            let a = std.json.decode<GodotArgs>(text)?
+            std.json.encode(s.doc.export_godot(a.id, a.dark, false))
+        }
+        "save" => std.json.encode(s.doc.save())
+        _ => "null"
+    }
+}
+
+/// Makes changes that add nodes, and gives the ids of the outermost ones.
+priv fn Session.add(mut s: Session, ops: Vec<Op>) -> str {
+    s.change(ops, "")
+    std.json.encode(outermost(ops))
+}
+
+pub fn outermost(ops: Vec<Op>) -> Vec<str> {
+    let all = Set.new<str>()
+    let out: Vec<str> = []
+    for op in ops {
+        if op is .Add { node, .. } {
+            let _ = all.insert(node.id.clone())
+            if !all.contains(node.parent) { out.push(node.id.clone()) }
+        }
+    }
+    out
+}
+
+/// The changes that draw HTML into `parent`, or in the place of the node `instead`.
+pub fn Doc.draw(d: Doc, html: str, parent: str, before: str, instead: str, mut ids: Ids) -> Vec<Op> {
+    let out: Vec<Op> = []
+    let home = parent.clone()
+    let next = before.clone()
+    if instead != "" && d.has(instead) {
+        home = d.parent_of(instead)
+        next = d.next_of(instead)
+    }
+    let nodes = d.import(html, home, instead, mut ids)
+    if nodes.len() == 0 { return out }
+    if instead != "" && d.has(instead) {
+        // On a page the new one goes where the old one was.
+        if d.is_page(home) && d.nodes.get_cloned(instead) is .Some(old) {
+            for k in ["left", "top"] { if old.style.get_cloned(k) is .Some(v) { nodes[0].style.insert(k.clone(), v) } }
+        }
+        out.push(.Remove { id: instead.clone() })
+    }
+    for n in move nodes {
+        let root = n.parent == home
+        out.push(.Add { node: move n, before: if root { next.clone() } else { "" } })
+    }
+    out
+}
+
+priv fn Session.about(s: Session) -> About {
+    About {
+        pages: s.doc.shown_pages(), tokens: s.doc.tokens.clone(), components: s.doc.components(), page: s.page.clone()
+        can_undo: s.undo.len() > 0, can_redo: s.redo.len() > 0
+    }
+}
+
+/// `id` may be that of a node inside an instance, such as `inst/child`.
+priv fn Session.seen(s: Session, id: str) -> Option<Seen> {
+    let parts = id.split("/")
+    let inst = s.doc.nodes.get_cloned(parts[0]) ?? return .None
+    if parts.len() == 1 {
+        let parent: Option<Map<str, str>> = if s.doc.nodes.get_cloned(inst.parent) is .Some(p) { .Some(s.doc.look_of(p)) } else { .None }
+        let look = s.doc.look_of(inst)
+        return .Some(Seen { title: s.doc.title_of(id), look, parent, node: inst })
+    }
+    let child = parts[1].clone()
+    if !s.doc.has(child) { return .None }
+    let n = s.doc.with_over(child, inst)
+    let holder = s.doc.with_over(n.parent, inst)
+    let look = s.doc.look_of(n)
+    .Some(Seen { title: s.doc.title_of(child), look, parent: .Some(s.doc.look_of(holder)), node: n, inside: child })
+}
+
+test "the page calls through one door" {
+    let desk = Desk { session: .None, answer: "" }
+    let doc = std.json.encode(r##"{"pages":[{"id":"page1","name":"One"}],"nodes":[{"id":"n1","parent":"page1"},{"id":"n2","parent":"n1","kind":"text","text":"one"}]}"##)
+    let _ = desk.call("open", "{\"doc\":$doc,\"seq\":4,\"me\":\"a\"}")?
+    let _ = desk.call("change", r#"{"ops":[{"op":"set","id":"n2","key":"text","value":"two"}],"group":""}"#)?
+    std.test.assert_eq("tx", desk.call("send", "")?, r#"{"tag":"a-1","ops":[{"op":"set","id":"n2","key":"text","value":"two"}]}"#)
+    assert desk.call("picture", "")?.contains("\"html\":\"two\"")
+    assert desk.call("import", r#"{"html":"<b>x</b>","parent":"n1"}"#)? == r#"["a1"]"#
+}

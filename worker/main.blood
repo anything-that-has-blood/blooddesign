@@ -1,0 +1,151 @@
+/// Takes jobs from the server and does them, one at a time. Start several to do several.
+///
+///   worker chat       runs agents in designs
+///   worker quick      takes pictures, sends mail, and talks to Stripe
+///
+/// The environment has SERVER, WORKER_KEY, CHROME (host and port of its debugger), and the keys that deploy/start.sh lists.
+namespace worker
+
+/// The way back to the server.
+pub service Home {
+    /// Posts JSON, and gives the answer with its status. A status of 0 means that there was none.
+    fn post(path: str, body: str, key: str) -> (u16, str) from {}
+    /// Opens an empty page in the browser beside us and gives its id.
+    fn fresh_page() -> str from {}
+}
+
+pub layer Home.At(move address: str, move worker_key: str, move chrome: str): Home needs { http.Client } {
+    fn post(path: str, body: str, key: str) -> (u16, str) {
+        try {
+            let req = http.ClientRequest.post("$address$path").with_json_body(body).with_timeout(http.ClientTimeout { headers_ms: 100_000, total_ms: 120_000, idle_ms: 100_000 }).with_max_response_bytes(64_000_000)
+            req = req.with_header("x-worker-key", worker_key)?
+            if key != "" { req = req.with_bearer(key)? }
+            let r = http.Client.execute(req)?
+            (r.status, r.text()?)
+        } catch { _ => (0, "") }
+    }
+    fn fresh_page() -> str {
+        try { text(http.Client.execute(http.ClientRequest.new(.Put, "http://$chrome/json/new?about:blank"))?.text()?, "id") } catch { _ => "" }
+    }
+}
+
+@derive(std.Json) pub struct Job { pub id: str, pub kind: str, pub input: str }
+@derive(std.Json) priv struct Done { job: str, answer: str = "", trouble: str = "", tokens_in: i64 = 0, tokens_out: i64 = 0 }
+
+/// Why a job did not work, in words for the person who waits for it.
+pub struct Trouble { pub why: str }
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup } {
+        let mode = std.os.args().get_cloned(0) ?? ""
+        let kinds = match mode { "chat" => "[\"chat\"]", "quick" => "[\"look\",\"mail\",\"stripe\"]", _ => {
+            std.sys.Stdio.eprintln("usage: worker chat | quick")
+            return 2
+        } }
+        let near = http.ClientReactorConfig { allow_http: true, allow_private_ips: true, idle_pool_timeout_ms: 2000 }
+        // Addresses of models come from the people who use the service. They must not lead into the network that it runs in.
+        let far = http.ClientReactorConfig { allow_http: setting("LOCAL_MODELS") == "1", allow_private_ips: setting("LOCAL_MODELS") == "1", idle_pool_timeout_ms: 2000 }
+        provide { http.Client.Reactor(near) } {
+            provide { Home.At(setting("SERVER"), setting("WORKER_KEY"), setting("CHROME")) } {
+                provide { http.Client.Reactor(http.ClientReactorConfig {}) } {
+                    provide { Outside.Web } {
+                        provide { http.Client.Reactor(far) } { work(kinds) }
+                    }
+                }
+            }
+        }
+        0
+    }
+}
+
+priv fn setting(name: str) -> str needs { std.sys.Env } { std.sys.Env.var(name) ?? "" }
+
+/// Where a service is. Tests put another one in its place.
+priv fn address_of(name: str, usual: str) -> str needs { std.sys.Env } { std.sys.Env.var_non_empty(name) ?? usual.clone() }
+
+priv fn wait(ms: i64) needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.millis(ms)) }
+
+pub bundle Tools = { Home, http.Client, std.sys.Env, std.sys.Stdio, Web }
+
+priv fn work(kinds: str) needs { Tools } {
+    while true {
+        let (status, body) = Home.post("/internal/claim", "{\"kinds\":$kinds}", "")
+        if status != 200 {
+            // The server may just start.
+            wait(if status == 204 { 250 } else { 1000 })
+            continue
+        }
+        let job = std.json.decode<Job>(body) ?? continue
+        let done = Done { job: job.id.clone() }
+        let r = try do_job(job, mut done)
+        match move r {
+            .Ok(answer) => done.answer = answer
+            .Err(e) => {
+                std.sys.Stdio.eprintln("${job.kind} ${job.id}: ${e.why}")
+                done.trouble = e.why.clone()
+            }
+        }
+        for _ in 0..5 {
+            if Home.post("/internal/done", std.json.encode(done), "").0 != 0 { break }
+            wait(1000)
+        }
+    }
+}
+
+priv fn do_job(job: Job, mut done: Done) -> str needs { Tools } fails { Trouble } {
+    match job.kind {
+        "chat" => {
+            let (a, b) = run_agent(job.id, job.input)?
+            done.tokens_in = a
+            done.tokens_out = b
+            ""
+        }
+        "look" => take_picture(job.input)?
+        "mail" => send_mail(job.input)?
+        "stripe" => ask_stripe(job.input)?
+        _ => ""
+    }
+}
+
+// ── Mail and money ──
+
+@derive(std.Json) priv struct Mail { to: str, subject: str, text: str }
+@derive(std.Json) priv struct Outgoing { from: str, to: Vec<str>, subject: str, text: str }
+
+priv fn send_mail(input: str) -> str needs { http.Client, std.sys.Env, std.sys.Stdio } fails { Trouble } {
+    let m = std.json.decode<Mail>(input) catch { _ => fail Trouble { why: "This is not a mail." } }
+    let key = setting("RESEND_KEY")
+    if key == "" {
+        // Only whoever runs the service reads this.
+        std.sys.Stdio.eprintln("No mail is set up. To ${m.to}: ${m.subject}\n${m.text}")
+        return ""
+    }
+    let out = Outgoing { from: setting("MAIL_FROM"), to: [m.to.clone()], subject: m.subject.clone(), text: m.text.clone() }
+    let r = send(http.ClientRequest.post("${address_of("RESEND_API", "https://api.resend.com")}/emails").with_json(out), key)?
+    if !r.is_ok() { fail Trouble { why: "The mail was not taken (${r.status})." } }
+    ""
+}
+
+@derive(std.Json) priv struct StripeCall { path: str, form: Vec<Entry> }
+@derive(std.Json) priv struct Entry { k: str, v: str }
+@derive(std.Json) priv struct Page { id: str, url: Option<str> }
+
+priv fn ask_stripe(input: str) -> str needs { http.Client, std.sys.Env } fails { Trouble } {
+    let c = std.json.decode<StripeCall>(input) catch { _ => fail Trouble { why: "This is not a payment." } }
+    let form = ""
+    for e in c.form {
+        if form != "" { form.push("&") }
+        std.enc.push_percent(mut form, e.k, .Form)
+        form.push("=")
+        std.enc.push_percent(mut form, e.v, .Form)
+    }
+    let req = http.ClientRequest.post("${address_of("STRIPE_API", "https://api.stripe.com")}${c.path}").with_text_body(form).with_header("content-type", "application/x-www-form-urlencoded") catch { _ => fail Trouble { why: "The payment page did not open." } }
+    let r = send(req, setting("STRIPE_KEY"))?
+    let page = r.json<Page>() catch { _ => fail Trouble { why: "The payment page did not open (${r.status})." } }
+    std.json.encode(page)
+}
+
+priv fn send(move req: http.ClientRequest, key: str) -> http.ClientResponse needs { http.Client } fails { Trouble } {
+    let ready = req.with_bearer(key) catch { _ => fail Trouble { why: "The key cannot be used." } }
+    http.Client.execute(ready) catch { _ => fail Trouble { why: "The other service did not answer." } }
+}

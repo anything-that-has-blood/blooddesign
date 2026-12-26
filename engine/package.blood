@@ -1,0 +1,5 @@
+/// The design document: nodes, changes, styles, and HTML in and out. It runs in the server and, as WebAssembly, in the browser.
+Package {
+    name: "engine"
+    ffi: Ffi { symbols: ["dy_*"] }
+}

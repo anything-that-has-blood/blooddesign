@@ -1,0 +1,129 @@
+/// Design systems: values, written rules, and components for all designs of a workspace. One is made in a design, its
+/// source, and gets a new edition each time that somebody publishes that.
+namespace server
+
+@derive(std.Json, sql.Row)
+pub struct System {
+    pub id: str, pub name: str, pub tokens: str, pub guide: str, pub updated: i64
+    /// The design in which it is made, if that is still there.
+    pub file: str
+    pub edition: i64
+    /// How many components it has.
+    pub size: i64
+}
+
+const SYSTEM: str = "SELECT id, name, tokens, guide, updated, coalesce((SELECT f.id FROM files f WHERE f.id = systems.file AND f.trashed = 0), '') AS file, edition, size FROM systems"
+
+pub fn System.tokens_of(s: System) -> Vec<engine.Token> fails { bl.Fail } { std.json.decode<Vec<engine.Token>>(s.tokens) catch { _ => fail .Internal } }
+
+pub fn systems_in(m: Member) -> Vec<System> needs { sql.Db } fails { bl.Fail } {
+    rows<System>("$SYSTEM WHERE workspace = ? ORDER BY name", [sql.text(m.workspace())])?
+}
+
+/// The looks of the library are design systems, too.
+pub fn system_of(m: Member, id: str) -> System needs { sql.Db } fails { bl.Fail } {
+    for l in looks() { if l.id == id { return System { id: id.clone(), name: l.name.clone(), tokens: std.json.encode(l.values), guide: l.text.clone(), updated: 0, file: "", edition: 0, size: 0 } } }
+    own_system(m, id)?
+}
+
+priv fn own_system(m: Member, id: str) -> System needs { sql.Db } fails { bl.Fail } {
+    row<System>("$SYSTEM WHERE workspace = ? AND id = ?", [sql.text(m.workspace()), sql.text(id)])?
+}
+
+const MOST_GUIDE: u64 = 40_000
+const MOST_PARTS: u64 = 4_000_000
+
+/// Keeps a design system: the values of `tokens`, and in `guide` the words that every agent reads before it draws.
+pub fn keep_system(m: Member, id: str, name: str, tokens: Vec<engine.Token>, guide: str) -> System needs { sql.Db, std.sys.Random, std.sys.Clock } fails { bl.Fail } {
+    m.need(.Editor)?
+    if guide.len() > MOST_GUIDE { fail bl.invalid("guide", "is too long") }
+    let clean = engine.Doc.empty()
+    for t in tokens { let _ = clean.apply_all([.SetToken { token: t.clone() }]) }
+    let key = if id == "" { new_id(12)? } else { own_system(m, id)?.id }
+    let _ = run("INSERT INTO systems (id, workspace, name, tokens, guide, updated) VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT (id) DO UPDATE SET name = ?3, tokens = ?4, guide = ?5, updated = ?6", [sql.text(key), sql.text(m.workspace()), sql.text(tidy(name, "Design system")), sql.text(std.json.encode(clean.tokens)), sql.text(guide), sql.int(now_ms())])?
+    system_of(m, key)?
+}
+
+/// Begins a design system in the design `from`, or in a new one with a look and a first set of components.
+pub fn begin_system(m: Member, name: str, look: str, from: str, guide: str) -> System needs { sql.Db, Rooms, bl.Live, std.sys.Random, std.sys.Clock } fails { bl.Fail } {
+    m.need(.Editor)?
+    let p = if from != "" { source_place(m, from)? } else {
+        let made = new_file(m, tidy(name, "Design system"), if look == "" { "workbench" } else { look }, "")?
+        let (doc, _) = Rooms.read(made.file())?
+        let ids = engine.Ids { prefix: "${new_id(5)?}-" }
+        let _ = Rooms.change(made.file(), "system", m.user(), kit(doc, tidy(name, "Design system"), mut ids))?
+        made
+    }
+    if card_of(p)?.source != "" { fail bl.invalid("from", "is the source of another design system already") }
+    let rules = if guide != "" { guide.clone() } else if from == "" { system_of(m, if look == "" { "workbench" } else { look })?.guide } else { "" }
+    let s = keep_system(m, "", name, [], rules)?
+    make_source(p, s.id)?
+    publish(p)?
+}
+
+/// A design of this workspace that may become the source of a design system.
+priv fn source_place(m: Member, file: str) -> Place needs { sql.Db } fails { bl.Fail } {
+    let p = open_place(m.user(), file)?
+    if p.member().workspace() != m.workspace() { fail .NotFound }
+    p.need_edit()?
+    p
+}
+
+/// Says in which design a design system is made from now on.
+pub fn make_source(p: Place, id: str) needs { sql.Db } fails { bl.Fail } {
+    p.need_edit()?
+    let had = card_of(p)?.source
+    if had != "" && had != id { fail bl.invalid("from", "is the source of another design system already") }
+    let _ = run("UPDATE systems SET file = ? WHERE workspace = ? AND id = ?", [sql.text(p.file()), sql.text(p.member().workspace()), sql.text(id)])?
+    let _ = run("UPDATE files SET system = ? WHERE id = ?", [sql.text(id), sql.text(p.file())])?
+}
+
+/// Gives the values and components of a source to everybody, as a new edition. Designs take it when somebody there
+/// says so.
+pub fn publish(p: Place) -> System needs { sql.Db, Rooms, bl.Live, std.sys.Clock } fails { bl.Fail } {
+    p.need_edit()?
+    let id = card_of(p)?.source
+    if id == "" { fail .NotFound }
+    let (doc, _) = Rooms.read(p.file())?
+    let nodes = doc.for_publishing()
+    let parts = std.json.encode(nodes)
+    if parts.len() > MOST_PARTS { fail bl.invalid("components", "are too large to publish") }
+    let _ = run("UPDATE systems SET tokens = ?, parts = ?, size = ?, edition = edition + 1, updated = ? WHERE id = ?", [sql.text(std.json.encode(doc.tokens)), sql.text(parts), sql.int(engine.heads_of(nodes).len().to_i64()), sql.int(now_ms()), sql.text(id)])?
+    let s = own_system(p.member(), id)?
+    for f in rows<FileId>("SELECT id FROM files WHERE workspace = ? AND id <> ? AND trashed = 0 ORDER BY updated DESC LIMIT 300", [sql.text(p.member().workspace()), sql.text(p.file())])? {
+        tell_file(f.id, "system", std.json.encode(Edition { id: id.clone(), edition: s.edition }))
+    }
+    tell_card(p)?
+    s
+}
+
+@derive(sql.Row) priv struct FileId { id: str }
+@derive(std.Json) priv struct Edition { id: str, edition: i64 }
+@derive(sql.Row) priv struct PartsRow { parts: str }
+
+/// What designs take from a design system.
+pub fn parts_of(m: Member, id: str) -> engine.Parts needs { sql.Db } fails { bl.Fail } {
+    let s = system_of(m, id)?
+    let nodes: Vec<engine.Node> = if s.edition == 0 { [] } else {
+        std.json.decode<Vec<engine.Node>>(row<PartsRow>("SELECT parts FROM systems WHERE workspace = ? AND id = ?", [sql.text(m.workspace()), sql.text(id)])?.parts) catch { _ => fail .Internal }
+    }
+    engine.Parts { system: s.id.clone(), edition: s.edition, tokens: s.tokens_of()?, nodes }
+}
+
+pub fn delete_system(m: Member, id: str) needs { sql.Db } fails { bl.Fail } {
+    m.need(.Editor)?
+    let _ = run("DELETE FROM systems WHERE workspace = ? AND id = ?", [sql.text(m.workspace()), sql.text(id)])?
+    let _ = run("UPDATE files SET system = '' WHERE workspace = ? AND system = ?", [sql.text(m.workspace()), sql.text(id)])?
+}
+
+/// Gives a design the rules of a design system, and its values.
+pub fn use_system(p: Place, id: str, values: bool) needs { sql.Db, Rooms, bl.Live } fails { bl.Fail } {
+    p.need_edit()?
+    if id != "" {
+        let ops: Vec<engine.Op> = []
+        for t in system_of(p.member(), id)?.tokens_of()? { ops.push(.SetToken { token: t.clone() }) }
+        if values { let _ = Rooms.change(p.file(), "system", p.member().user(), ops)? }
+    }
+    let _ = run("UPDATE files SET system = ? WHERE id = ?", [sql.text(id), sql.text(p.file())])?
+    tell_card(p)?
+}

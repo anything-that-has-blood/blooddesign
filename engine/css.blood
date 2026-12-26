@@ -1,0 +1,242 @@
+/// Styles are CSS, so that people, agents and exported code all speak of the same thing. Only known properties with
+/// harmless values get into a design, because its styles are written into pages that others open.
+namespace engine
+
+const KNOWN: str = " position left top right bottom z-index width height min-width min-height max-width max-height aspect-ratio display flex-direction flex-wrap flex-grow flex-shrink flex-basis justify-content align-items align-content align-self justify-self justify-items place-items order gap row-gap column-gap grid-template-columns grid-template-rows grid-auto-flow grid-auto-rows grid-auto-columns grid-column grid-row padding-top padding-right padding-bottom padding-left margin-top margin-right margin-bottom margin-left background background-color background-image background-size background-position background-repeat background-clip -webkit-background-clip -webkit-text-fill-color border-width border-style border-color border-top border-right border-bottom border-left border-radius border-top-left-radius border-top-right-radius border-bottom-left-radius border-bottom-right-radius outline outline-offset box-shadow opacity overflow overflow-x overflow-y color font-family font-size font-weight font-style font-variant-numeric font-feature-settings line-height letter-spacing text-align text-transform text-decoration text-shadow text-wrap text-overflow text-indent vertical-align white-space word-break overflow-wrap columns column-count object-fit object-position transform transform-origin rotate scale translate filter backdrop-filter -webkit-backdrop-filter mix-blend-mode clip-path mask-image -webkit-mask-image isolation transition cursor fill stroke stroke-width -webkit-line-clamp -webkit-box-orient writing-mode "
+
+pub fn is_known(name: str) -> bool { name != "" && !name.contains(" ") && KNOWN.contains(" $name ") }
+
+/// The value without outer spaces, or nothing if it could reach out of its declaration or load something from a place that is not allowed.
+pub fn clean_value(value: str) -> Option<str> {
+    let v = value.replace("\n", " ").trim().clone()
+    if v.ends_with("!important") { v = v[0..v.len() - 10].trim().clone() }
+    if v.len() > 4000 { return .None }
+    let b: [u8] = v
+    let open: u64 = 0
+    let quote: u8 = 0
+    for c in b {
+        if c < 32 || c == ';' || c == '{' || c == '}' || c == '<' || c == '>' || c == '\\' { return .None }
+        if quote != 0 {
+            if c == quote { quote = 0 }
+            continue
+        }
+        if c == '"' || c == '\'' { quote = c }
+        if c == '(' { open += 1 }
+        if c == ')' {
+            if open == 0 { return .None }
+            open -= 1
+        }
+    }
+    if open != 0 || quote != 0 || v.contains("/*") { return .None }
+    let low = std.text.lower(v)
+    if low.contains("expression(") || low.contains("javascript:") || low.contains("image-set(") || low.contains("@import") { return .None }
+    if low.contains("url(") && !urls_are_good(v, low) { return .None }
+    .Some(v)
+}
+
+priv fn urls_are_good(v: str, low: str) -> bool {
+    let at: u64 = 0
+    loop {
+        let i = low.find_from("url(", at) ?? break
+        let end = v.find_from(")", i) ?? return false
+        let inner = v[i + 4..end].trim().clone()
+        if inner.starts_with("\"") || inner.starts_with("'") { inner = inner[1..inner.len() - 1].clone() }
+        if clean_src(inner) == "" { return false }
+        at = end
+    }
+    true
+}
+
+/// The address of a picture: one of ours, one with its data in it, or one on the web.
+pub fn clean_src(src: str) -> str {
+    let s = src.trim().clone()
+    let b: [u8] = s
+    for c in b { if c <= 32 || c == '"' || c == '\'' || c == '<' || c == '>' || c == '\\' || c == '(' || c == ')' { return "" } }
+    let picture = s.starts_with("data:image/png;base64,") || s.starts_with("data:image/jpeg;base64,") || s.starts_with("data:image/webp;base64,") || s.starts_with("data:image/gif;base64,")
+    if (picture && s.len() < 200_000) || (s.len() < 2000 && (s.starts_with("/assets/") || s.starts_with("https://"))) { s } else { "" }
+}
+
+pub fn clean_link(link: str) -> str {
+    let s = link.trim().clone()
+    if s == "back" || (s.starts_with("#") && is_id(s[1..])) { return s }
+    if s.starts_with("https://") || s.starts_with("mailto:") { return clean_href(s) }
+    ""
+}
+
+priv fn clean_href(s: str) -> str {
+    let b: [u8] = s
+    for c in b { if c <= 32 || c == '"' || c == '\'' || c == '<' || c == '>' || c == '\\' { return "" } }
+    if s.len() < 2000 { s.clone() } else { "" }
+}
+
+const TAGS: str = " div section header footer main nav article aside figure figcaption form fieldset ul ol li dl dt dd button a label input textarea select table thead tbody tr td th h1 h2 h3 h4 h5 h6 p span blockquote pre code small time address "
+
+pub fn clean_tag(tag: str) -> str {
+    let t = std.text.lower(tag)
+    if t != "" && t != "div" && !t.contains(" ") && TAGS.contains(" $t ") { t } else { "" }
+}
+
+/// Adds a declaration, with shorthands written out, so that each panel of the editor finds its value in one place.
+pub fn push_rule(mut out: Map<str, str>, name: str, value: str) {
+    let n = std.text.lower(name.trim())
+    let v = clean_value(value) ?? return
+    if v == "" { return }
+    match n {
+        "padding" | "margin" => push_sides(mut out, n, v)
+        "inset" => {
+            let s = sides(v)
+            out.insert("top", s[0].clone())
+            out.insert("right", s[1].clone())
+            out.insert("bottom", s[2].clone())
+            out.insert("left", s[3].clone())
+        }
+        "padding-inline" | "padding-block" | "margin-inline" | "margin-block" => {
+            let parts = words(v)
+            let last = parts[parts.len() - 1].clone()
+            let head = n[0..n.find("-") ?? 0].clone()
+            let (a, b) = if n.ends_with("inline") { ("left", "right") } else { ("top", "bottom") }
+            out.insert("$head-$a", parts[0].clone())
+            out.insert("$head-$b", last)
+        }
+        "border" => push_border(mut out, v)
+        "flex" => push_flex(mut out, v)
+        "flex-flow" => for w in words(v) { out.insert(if w.contains("wrap") { "flex-wrap" } else { "flex-direction" }, w.clone()) }
+        "background" => if is_plain_color(v) { out.insert("background-color", v) } else { out.insert("background", v) }
+        "position" => out.insert("position", if v == "fixed" { "absolute" } else if v == "sticky" || v == "static" { "relative" } else { v })
+        "word-wrap" => out.insert("overflow-wrap", v)
+        "-webkit-backdrop-filter" => out.insert("backdrop-filter", v)
+        _ => if is_known(n) { out.insert(n, v) }
+    }
+}
+
+/// The names that a shorthand stands for, or the name itself.
+pub fn long_names(name: str) -> Vec<str> {
+    match name {
+        "padding" | "margin" => ["$name-top", "$name-right", "$name-bottom", "$name-left"]
+        "inset" => ["top", "right", "bottom", "left"]
+        "border" => ["border-width", "border-style", "border-color"]
+        "flex" => ["flex-grow", "flex-shrink", "flex-basis"]
+        "background" => ["background", "background-color"]
+        _ => if is_known(name) { [name.clone()] } else { [] }
+    }
+}
+
+priv fn push_sides(mut out: Map<str, str>, name: str, v: str) {
+    let s = sides(v)
+    out.insert("$name-top", s[0].clone())
+    out.insert("$name-right", s[1].clone())
+    out.insert("$name-bottom", s[2].clone())
+    out.insert("$name-left", s[3].clone())
+}
+
+/// Top, right, bottom and left of one to four values.
+priv fn sides(v: str) -> Vec<str> {
+    let w = words(v)
+    let a = w[0].clone()
+    let b = if w.len() > 1 { w[1].clone() } else { a.clone() }
+    let c = if w.len() > 2 { w[2].clone() } else { a.clone() }
+    let d = if w.len() > 3 { w[3].clone() } else { b.clone() }
+    [a, b, c, d]
+}
+
+/// Splits at spaces that are not inside brackets. There is always at least one part.
+pub fn words(v: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let b: [u8] = v
+    let depth: u64 = 0
+    let from: u64 = 0
+    for i in 0..b.len() {
+        if b[i] == '(' { depth += 1 }
+        if b[i] == ')' && depth > 0 { depth -= 1 }
+        if b[i] == ' ' && depth == 0 {
+            if i > from { out.push(v[from..i].clone()) }
+            from = i + 1
+        }
+    }
+    if from < v.len() { out.push(v[from..].clone()) }
+    if out.len() == 0 { out.push("") }
+    out
+}
+
+priv fn is_width(w: str) -> bool {
+    let c = w.byte(0)
+    (c >= '0' && c <= '9') || c == '.' || w == "thin" || w == "medium" || w == "thick" || w.starts_with("calc(")
+}
+
+priv fn push_border(mut out: Map<str, str>, v: str) {
+    if v == "none" || v == "0" {
+        out.insert("border-width", "0")
+        out.insert("border-style", "none")
+        return
+    }
+    let all = words(v)
+    let plain = all.any({ w => is_width(w) })
+    for w in all {
+        match w {
+            "solid" | "dashed" | "dotted" | "double" | "none" => out.insert("border-style", w.clone())
+            _ => {
+                // A value does not say what it is, but people write the width before the style.
+                let width = is_width(w) || (w.starts_with("var(") && !plain && !out.contains("border-style") && all.len() > 2)
+                out.insert(if width { "border-width" } else { "border-color" }, w.clone())
+            }
+        }
+    }
+    if !out.contains("border-style") { out.insert("border-style", "solid") }
+    if !out.contains("border-width") { out.insert("border-width", "1px") }
+}
+
+priv fn push_flex(mut out: Map<str, str>, v: str) {
+    let w = words(v)
+    let (grow, shrink, basis) = match v {
+        "none" => ("0", "0", "auto")
+        "auto" => ("1", "1", "auto")
+        "initial" => ("0", "1", "auto")
+        _ => if w.len() == 3 { (w[0].clone(), w[1].clone(), w[2].clone()) } else if w.len() == 2 { (w[0].clone(), w[1].clone(), "0px") } else { (w[0].clone(), "1", "0px") }
+    }
+    out.insert("flex-grow", grow)
+    out.insert("flex-shrink", shrink)
+    out.insert("flex-basis", basis)
+}
+
+/// Whether a background is only a color, and not a gradient or a picture.
+priv fn is_plain_color(v: str) -> bool {
+    if v.contains("gradient(") || v.contains("url(") { return false }
+    words(v).len() == 1 && v != "none"
+}
+
+/// The declarations of a style, as CSS text.
+pub fn css_text(rules: Map<str, str>) -> str {
+    let out: str = ""
+    for k in rules.keys_view() {
+        out.push(k)
+        out.push(":")
+        if rules.get_view(k) is .Some(v) { out.push(v) }
+        out.push(";")
+    }
+    out
+}
+
+/// Declarations from CSS text, one after the other.
+pub fn push_css(mut out: Map<str, str>, text: str) {
+    let b: [u8] = text
+    let depth: u64 = 0
+    let quote: u8 = 0
+    let from: u64 = 0
+    for i in 0..b.len() + 1 {
+        let c: u8 = if i < b.len() { b[i] } else { ';' }
+        if quote != 0 && i < b.len() {
+            if c == quote { quote = 0 }
+            continue
+        }
+        if c == '"' || c == '\'' { quote = c }
+        if c == '(' { depth += 1 }
+        if c == ')' && depth > 0 { depth -= 1 }
+        if c == ';' && (depth == 0 || i == b.len()) {
+            if (try std.text.split_once(text[from..i], ":")) is .Ok(p) {
+                let name = p.before.trim().clone()
+                if name.starts_with("-webkit-line") || !name.starts_with("--") { push_rule(mut out, name, p.after) }
+            }
+            from = i + 1
+        }
+    }
+}

@@ -1,0 +1,333 @@
+/// Works on designs from a terminal. Each command calls one tool of the MCP server.
+namespace cli
+
+const HELP: str = r##"blooddesign: work on designs from a terminal
+
+  blooddesign login ADDRESS           Connect to a server, such as https://blooddesign.example.com
+  blooddesign list                    List the designs
+  blooddesign new NAME                Make a design
+  blooddesign read DESIGN [NODE]      Show what is in it; --html gives the HTML
+  blooddesign draw DESIGN [FILE]      Draw HTML; without a file it reads what is piped in
+  blooddesign live DESIGN NAME [FILE] Make a live frame from HTML with scripts
+  blooddesign look DESIGN [NODE]      Save a picture; -o FILE names it
+  blooddesign code DESIGN [NODE]      Give a frame as HTML; --react gives a React component,
+                                    --godot a scene for Godot 4, which -o FOLDER saves with its pictures
+  blooddesign skills [KIND]           List the library: move, piece, look or rule
+  blooddesign skill NAME              Show a skill; -o FOLDER saves it as FOLDER/NAME/SKILL.md for coding agents
+  blooddesign tools                   List all tools
+  blooddesign call TOOL [JSON]        Call any tool
+  blooddesign mcp                     Show how to connect coding agents
+  blooddesign logout                  Forget the key
+
+DESIGN is the address of a design, with or without ?node=, or its id.
+BLOODDESIGN_ADDRESS and BLOODDESIGN_KEY replace the login, for scripts."##
+
+/// Why a command did not work, in words for the person at the terminal.
+priv struct Trouble { why: str }
+
+@derive(std.Json) priv struct Login { address: str = "", key: str = "" }
+priv struct Spot { design: str, node: str }
+/// The answer of a tool: words, or a picture as base64.
+priv struct Got { words: str = "", picture: str = "" }
+
+priv bundle Shell = { http.Client, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Tty }
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup } {
+        let config = http.ClientReactorConfig { allow_http: true, allow_private_ips: true, idle_pool_timeout_ms: 2000 }
+        provide { http.Client.Reactor(config) } {
+            let done = try run(std.os.args())
+            match move done {
+                .Ok(_) => 0
+                .Err(e) => {
+                    std.sys.Stdio.eprintln(e.why)
+                    1
+                }
+            }
+        }
+    }
+}
+
+priv fn run(args: Vec<str>) needs { Shell } fails { Trouble } {
+    let words: Vec<str> = []
+    let flags = Map.new<str, str>()
+    let i = 0
+    while i < args.len() {
+        let a = args[i].clone()
+        i += 1
+        if a == "-o" {
+            flags.insert("out", args.get_cloned(i) ?? "")
+            i += 1
+        } else if a.starts_with("--") { flags.insert(a[2..].clone(), "on") } else { words.push(a) }
+    }
+    let command = words.get_cloned(0) ?? "help"
+    let first = words.get_cloned(1) ?? ""
+    let second = words.get_cloned(2) ?? ""
+    match command {
+        "login" => return login(first)?
+        "logout" => {
+            let _ = try std.sys.Fs.remove(login_file())
+            return say("You are logged out. The key itself still works until you take it back on the page.")
+        }
+        "help" => return say(HELP)
+        _ => {}
+    }
+    if flags.contains("help") { return say(HELP) }
+    match command {
+        "list" => say(tool("list_designs", "{}")?.words)
+        "new" => {
+            if first == "" { fail Trouble { why: "Give the design a name: blooddesign new NAME" } }
+            say(field(tool("create_design", "{\"name\":${std.json.encode(first)}}")?.words, "address"))
+        }
+        "read" => {
+            let at = spot(first, second)?
+            let format = if flags.contains("html") { "html" } else { "outline" }
+            say(tool("read_design", "{${at.json()},\"format\":\"$format\"}")?.words)
+        }
+        "draw" => {
+            let at = spot(first, "")?
+            say(tool("draw", "{\"design\":\"${at.design}\",\"html\":${std.json.encode(input(second)?)}}")?.words)
+        }
+        "live" => {
+            let at = spot(first, "")?
+            if second == "" { fail Trouble { why: "Give the live frame a name: blooddesign live DESIGN NAME [FILE]" } }
+            let html = input(words.get_cloned(3) ?? "")?
+            say(tool("draw_live", "{\"design\":\"${at.design}\",\"name\":${std.json.encode(second)},\"html\":${std.json.encode(html)}}")?.words)
+        }
+        "look" => {
+            let at = with_node(spot(first, second)?)?
+            let got = tool("look", "{${at.json()}}")?
+            if got.picture == "" { fail Trouble { why: got.words.clone() } }
+            let bytes = std.enc.base64_decode_vec(got.picture, .Standard) catch { _ => fail Trouble { why: "The picture did not arrive whole." } }
+            let out = flags.get_cloned("out") ?? "${at.design}-${at.node}.png"
+            std.sys.Fs.write(out, bytes) catch { _ => fail Trouble { why: "$out could not be written." } }
+            say(out)
+        }
+        "code" => {
+            let at = with_node(spot(first, second)?)?
+            if flags.contains("godot") { return godot(at, flags.get_cloned("out") ?? ".")? }
+            let format = if flags.contains("react") { "react" } else { "html" }
+            say(tool("get_code", "{${at.json()},\"format\":\"$format\"}")?.words)
+        }
+        "skills" => say(tool("list_skills", "{\"kind\":${std.json.encode(first)}}")?.words)
+        "skill" => {
+            if first == "" { fail Trouble { why: "Say which one: blooddesign skill NAME. blooddesign skills lists them." } }
+            let text = tool("get_skill", "{\"id\":${std.json.encode(first)}}")?.words
+            let .Some(folder) = flags.get_cloned("out") else { return say(text) }
+            let about = ""
+            for line in tool("list_skills", "{}")?.words.split("\n") { if line.starts_with("$first  (") { about = line.split(") ").get_cloned(1) ?? "" } }
+            let file = "$folder/$first/SKILL.md"
+            save(file, bytes_of("---\nname: $first\ndescription: ${std.json.encode("Design with blooddesign. $about")}\n---\n\n$text\n"))?
+            say(file)
+        }
+        "tools" => {
+            for t in std.json.decode<Vec<Tool>>(raw(raw(ask("tools/list", "{}")?, "result"), "tools")) catch { _ => fail Trouble { why: "The list of tools could not be read." } } { say("${t.name}\n    ${t.description}") }
+        }
+        "call" => {
+            if first == "" { fail Trouble { why: "Say which tool: blooddesign call TOOL [JSON]. blooddesign tools lists them." } }
+            let got = tool(first, if second == "" { "{}" } else { second })?
+            say(if got.picture != "" { got.picture } else { got.words })
+        }
+        "mcp" => {
+            let at = saved()?.address
+            say("Claude Code:  claude mcp add --transport http blooddesign $at/mcp\nCodex:        codex mcp add blooddesign --url $at/mcp\nOthers:       { \"mcpServers\": { \"blooddesign\": { \"url\": \"$at/mcp\" } } }")
+        }
+        _ => fail Trouble { why: "There is no command $command. Run blooddesign help." }
+    }
+}
+
+@derive(std.Json) priv struct File { path: str, text: str = "", src: str = "" }
+@derive(std.Json) priv struct Scene { name: str, scene: str, files: Vec<File> = [], notes: Vec<str> = [] }
+
+/// Saves a scene and what belongs to it, and tells what looks different in the game.
+priv fn godot(at: Spot, folder: str) needs { Shell } fails { Trouble } {
+    let made = scene(at, true)?
+    for i in 0..made.files.len() {
+        if !made.files[i].path.ends_with(".ttf") { continue }
+        let sheet = (picture(made.files[i].src) ?? []).to_str() ?? ""
+        let address = (sheet.split("url(").get_cloned(1) ?? "").split(")")[0].clone()
+        if !address.starts_with("https://") {
+            std.sys.Stdio.eprintln("Note: The font files could not be found, so the scene uses the fonts of the computer.")
+            made = scene(at, false)?
+            break
+        }
+        made.files[i].src = address
+    }
+    for f in made.files {
+        let bytes = if f.src == "" { bytes_of(f.text) } else { picture(f.src)? }
+        let path = f.path.clone()
+        if !path.ends_with(".ttf") && !path.ends_with(".svg") {
+            // Godot goes by the ending, and an address does not always tell what it leads to.
+            let steps = path.split(".")
+            path = "${path[0..path.len() - steps[steps.len() - 1].len()]}${kind_of(bytes)}"
+            made.scene = made.scene.replace("path=\"${f.path}\"", "path=\"$path\"")
+        }
+        save("$folder/$path", bytes)?
+        say("$folder/$path")
+    }
+    save("$folder/${made.name}.tscn", bytes_of(made.scene))?
+    say("$folder/${made.name}.tscn")
+    for n in made.notes { std.sys.Stdio.eprintln("Note: $n") }
+}
+
+priv fn kind_of(bytes: Vec<u8>) -> str {
+    if bytes.len() < 12 { return "png" }
+    if bytes[0] == 255 && bytes[1] == 216 { return "jpg" }
+    if bytes[0] == 'R' && bytes[8] == 'W' { return "webp" }
+    if bytes[0] == '<' { "svg" } else { "png" }
+}
+
+priv fn scene(at: Spot, fonts: bool) -> Scene needs { Shell } fails { Trouble } {
+    let words = tool("get_code", "{${at.json()},\"format\":\"godot\",\"fonts\":$fonts}")?.words
+    std.json.decode<Scene>(words) catch { _ => fail Trouble { why: "The scene did not arrive whole." } }
+}
+
+priv fn bytes_of(text: str) -> Vec<u8> {
+    let bytes: Vec<u8> = []
+    bytes.push_str_range(text, 0, text.len())
+    bytes
+}
+
+priv fn save(file: str, bytes: Vec<u8>) needs { std.sys.Fs } fails { Trouble } {
+    let steps = file.split("/")
+    let folder = file[0..file.len() - steps[steps.len() - 1].len() - 1].clone()
+    try {
+        std.sys.Fs.make_dir_all(folder)?
+        std.sys.Fs.write(file, bytes)?
+    } catch { _ => fail Trouble { why: "$file could not be written." } }
+}
+
+/// A picture from its address, which may hold the picture itself.
+priv fn picture(src: str) -> Vec<u8> needs { http.Client } fails { Trouble } {
+    if src.starts_with("data:") {
+        return std.enc.base64_decode_vec(src.split(";base64,").get_cloned(1) ?? "", .Standard) catch { _ => fail Trouble { why: "A picture in the design is broken." } }
+    }
+    try {
+        let r = http.execute_with_redirects(http.ClientRequest.get(src).with_max_response_bytes(64_000_000), http.RedirectConfig {})?
+        if r.status != 200 { fail Trouble { why: "$src answered with status ${r.status}." } }
+        r.body.clone()
+    } catch {
+        Trouble { why } => fail Trouble { why }
+        _ => fail Trouble { why: "$src did not answer." }
+    }
+}
+
+@derive(std.Json) priv struct Tool { name: str, description: str }
+
+priv fn say(text: str) needs { std.sys.Stdio } { let _ = try std.sys.Stdio.write_out_or_broken_pipe("$text\n") }
+
+/// What a file holds, or what is piped in.
+priv fn input(file: str) -> str needs { std.sys.Fs, std.sys.Stdio } fails { Trouble } {
+    if file != "" && file != "-" { return std.sys.Fs.read_text(file) catch { _ => fail Trouble { why: "$file could not be read." } } }
+    if std.sys.Stdio.is_tty(0) { fail Trouble { why: "Name a file with HTML, or pipe it in." } }
+    let bytes = std.sys.Stdio.read_all_bytes(8_000_000) catch { _ => fail Trouble { why: "What was piped in could not be read." } }
+    bytes.to_str() catch { _ => fail Trouble { why: "What was piped in is not text." } }
+}
+
+/// A design and a node of it, from an address such as https://…/d/abc?node=n1 or from ids.
+priv fn spot(design: str, node: str) -> Spot fails { Trouble } {
+    if design == "" { fail Trouble { why: "Say which design. blooddesign list shows them." } }
+    let halves = design.split("?node=")
+    let steps = halves[0].split("/")
+    Spot { design: steps[steps.len() - 1].clone(), node: if node != "" { node.clone() } else { halves.get_cloned(1) ?? "" } }
+}
+
+priv fn Spot.json(at: Spot) -> str {
+    let design = "\"design\":${std.json.encode(at.design)}"
+    if at.node == "" { design } else { "$design,\"node\":${std.json.encode(at.node)}" }
+}
+
+/// Without a node it means the first page.
+priv fn with_node(at: Spot) -> Spot needs { Shell } fails { Trouble } {
+    if at.node != "" { return at.clone() }
+    let outline = tool("read_design", "{${at.json()},\"depth\":1}")?.words
+    for line in outline.split("\n") {
+        if line.starts_with("Page ") { return Spot { design: at.design.clone(), node: line.split(" ")[1].clone() } }
+    }
+    fail Trouble { why: "Say which frame. blooddesign read ${at.design} shows them." }
+}
+
+// ── The server ──
+
+priv fn login_file() -> str needs { std.sys.Env } {
+    let home = std.sys.Env.var_non_empty("XDG_CONFIG_HOME") ?? "${std.sys.Env.var("HOME") ?? "."}/.config"
+    "$home/blooddesign/login.json"
+}
+
+priv fn saved() -> Login needs { std.sys.Env, std.sys.Fs } fails { Trouble } {
+    let kept = std.json.decode<Login>(std.sys.Fs.read_text(login_file()) catch { _ => "{}" }) ?? Login {}
+    if std.sys.Env.var_non_empty("BLOODDESIGN_ADDRESS") is .Some(a) { kept.address = clean_address(a) }
+    if std.sys.Env.var_non_empty("BLOODDESIGN_KEY") is .Some(k) { kept.key = k }
+    if kept.address == "" || kept.key == "" { fail Trouble { why: "You are not logged in. Run: blooddesign login ADDRESS" } }
+    kept
+}
+
+priv fn clean_address(text: str) -> str {
+    let parts = text.trim().split("/")
+    if parts.len() < 3 { "https://${text.trim()}" } else { "${parts[0]}//${parts[2]}" }
+}
+
+priv fn login(address: str) needs { Shell } fails { Trouble } {
+    if address == "" { fail Trouble { why: "Say where: blooddesign login https://blooddesign.example.com" } }
+    let at = clean_address(address)
+    let key = std.sys.Env.var("BLOODDESIGN_KEY") ?? ""
+    if key == "" {
+        say("Open $at, go to “MCP and keys”, and make a key.")
+        let typed = std.sys.Tty.prompt_no_echo("Paste the key here (it stays hidden): ", 400) catch { _ => fail Trouble { why: "There is no terminal to type the key in. Set BLOODDESIGN_KEY." } }
+        key = (typed.to_str() ?? "").trim().clone()
+    }
+    let who = Login { address: at.clone(), key }
+    let answer = post(who, "tools/call", "{\"name\":\"list_designs\",\"arguments\":{}}")?
+    if raw(answer, "result") == "" { fail Trouble { why: "$at did not take this key." } }
+    let file = login_file()
+    let folder = file[0..file.len() - "/login.json".len()].clone()
+    try {
+        std.sys.Fs.make_dir_all(folder)?
+        // A file that is not there yet can be read by nobody else: see std.sys.Fs.write.
+        if std.sys.Fs.exists(file)? { std.sys.Fs.remove(file)? }
+        let text = std.json.encode(who)
+        let bytes: Vec<u8> = []
+        bytes.push_str_range(text, 0, text.len())
+        std.sys.Fs.write(file, bytes)?
+    } catch { _ => fail Trouble { why: "$file could not be written." } }
+    say("You are logged in.")
+}
+
+priv fn post(who: Login, method: str, params: str) -> str needs { http.Client } fails { Trouble } {
+    let body = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"$method\",\"params\":$params}"
+    let (status, text) = try {
+        let req = http.ClientRequest.post("${who.address}/mcp").with_json_body(body).with_timeout(http.ClientTimeout { headers_ms: 60_000, total_ms: 90_000, idle_ms: 60_000 }).with_max_response_bytes(64_000_000)
+        let r = http.Client.execute(req.with_bearer(who.key)?)?
+        (r.status, r.text()?)
+    } catch { _ => fail Trouble { why: "${who.address} did not answer." } }
+    if status == 401 { fail Trouble { why: "The key does not work any more. Run: blooddesign login ${who.address}" } }
+    if status != 200 { fail Trouble { why: "${who.address} answered with status $status." } }
+    text
+}
+
+priv fn ask(method: str, params: str) -> str needs { Shell } fails { Trouble } { post(saved()?, method, params)? }
+
+priv fn tool(name: str, args: str) -> Got needs { Shell } fails { Trouble } {
+    let result = raw(ask("tools/call", "{\"name\":${std.json.encode(name)},\"arguments\":$args}")?, "result")
+    let first = try { std.text.from_utf8_lossy(std.json.Cursor.new(result).field("content")?.index(0)?.raw()?) } catch { _ => fail Trouble { why: "There is no tool $name, or its arguments are not JSON." } }
+    if field(first, "type") == "image" { return Got { picture: field(first, "data") } }
+    if raw(result, "isError") == "true" { fail Trouble { why: field(first, "text") } }
+    Got { words: field(first, "text") }
+}
+
+priv fn raw(json: str, name: str) -> str {
+    try { match std.json.Cursor.new(json).get_field(name)? { .Some(c) => std.text.from_utf8_lossy(c.raw()?), .None => "" } } catch { _ => "" }
+}
+priv fn field(json: str, name: str) -> str { std.json.decode<str>(raw(json, name)) ?? "" }
+
+test "a design is meant by its address or its id" {
+    let full = spot("https://yard.test/d/abc?node=n1", "")?
+    assert full.design == "abc" && full.node == "n1"
+    assert spot("abc", "n2")?.json() == "\"design\":\"abc\",\"node\":\"n2\""
+    assert spot("https://yard.test/d/abc", "")?.json() == "\"design\":\"abc\""
+}
+
+test "an address needs no more than its host" {
+    assert clean_address("yard.test") == "https://yard.test"
+    assert clean_address("http://localhost:8080/w/abc") == "http://localhost:8080"
+}

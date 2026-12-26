@@ -1,0 +1,73 @@
+# Checks each change and tries the finished image. From `main`, the image goes to ghcr.io.
+name: Checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      BLOOD_VERSION: 0.0.23
+      INSTALLER_SHA256: efcfc001edd1fe2ca77705a0efbed7b780ce7efc7516ed6d64ec13699e1c6fc3
+      ARCHIVE_SHA256: 22bc7b4896607dfc0d69dab91db54416b94367b81646e77d12054f682866ec9a
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - name: Install Blood
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSLO --retry 6 --retry-all-errors "https://github.com/anomalyco/blood/raw/v$BLOOD_VERSION/tools/install/install.sh"
+          echo "$INSTALLER_SHA256  install.sh" | sha256sum -c -
+          for again in 1 2 3; do sh install.sh --version "$BLOOD_VERSION" && break || sleep 10; done
+          test "$(cat "$HOME/.blood/toolchains/v$BLOOD_VERSION/.archive-sha256")" = "$ARCHIVE_SHA256"
+
+      # The clang that comes with this Ubuntu is too old for what Blood writes for WebAssembly.
+      - name: Install clang 19
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends clang-19 lld-19
+          echo "/usr/lib/llvm-19/bin" >> "$GITHUB_PATH"
+
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 26.15.1
+
+      - run: sh tools/check.sh
+      - run: sh tools/build.sh
+      - run: node tools/try/money.mjs
+
+      - name: Try the image
+        run: |
+          docker build -t blooddesign release
+          docker run -d --name blooddesign -p 8080:8080 -e SIGNUP_ALLOW='*' -e LOCAL_MODELS=1 blooddesign
+          trap 'docker logs blooddesign | tail -50' ERR
+          for i in $(seq 1 30); do curl -fsS http://127.0.0.1:8080/health && break; sleep 1; done
+          # Nothing in it goes on as root, and the data belongs to who uses it.
+          docker top blooddesign -eo user:12,pid,args
+          test "$(docker exec blooddesign stat -c %U /app/data/designyard.db /app/data/secret | sort -u)" = app
+          test "$(docker exec blooddesign sh -c 'stat -c %U /proc/1')" = app
+          node tools/try/model.mjs 9444 0.0.0.0 &
+          export MODEL=http://172.17.0.1:9444
+          node tools/try/whole.mjs
+          (cd tools/try && npm ci --no-audit --no-fund)
+          SERVER=http://localhost:8080 node tools/try/page.mjs
+
+      - name: Publish the image
+        if: github.ref == 'refs/heads/main'
+        run: |
+          image="ghcr.io/$GITHUB_REPOSITORY"
+          echo "${{ github.token }}" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          for tag in latest "$GITHUB_SHA"; do docker tag blooddesign "$image:$tag" && docker push "$image:$tag"; done

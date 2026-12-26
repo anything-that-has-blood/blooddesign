@@ -1,0 +1,59 @@
+/// Nodes that become new nodes: copies, pasted ones, and what is left of an instance that is no longer one.
+namespace engine
+
+/// Nodes with everything below them, as text for the clipboard. Those inside others of the list come along only once.
+pub fn Doc.copied(d: Doc, ids: Vec<str>) -> Vec<Node> {
+    let out: Vec<Node> = []
+    for id in ids {
+        let inside = false
+        for other in ids { inside = inside || (other != id && d.is_in(id, other)) }
+        if !inside { for n in d.subtree(id) { out.push(n.clone()) } }
+    }
+    out
+}
+
+/// The changes that put copied nodes into `parent`, with new ids. Nodes that hold or show each other still do.
+pub fn Doc.paste(d: Doc, nodes: Vec<Node>, parent: str, before: str, mut ids: Ids) -> Vec<Op> {
+    let names = Map.new<str, str>()
+    for n in nodes {
+        let id = ids.fresh()
+        while d.has(id) { id = ids.fresh() }
+        names.insert(n.id.clone(), id)
+    }
+    let out: Vec<Op> = []
+    for n in nodes {
+        let fresh = n.clone()
+        fresh.id = names.get_cloned(n.id) ?? ""
+        let root = names.get_cloned(n.parent) is .None
+        fresh.parent = names.get_cloned(n.parent) ?? parent.clone()
+        if names.get_cloned(n.of) is .Some(of) { fresh.of = of }
+        fresh.option = names.get_cloned(n.option) ?? (if d.has(n.option) { n.option.clone() } else { "" })
+        if n.link.starts_with("#") && names.get_cloned(n.link[1..].clone()) is .Some(to) { fresh.link = "#$to" }
+        let over = Map.new<str, str>()
+        for k in n.over.keys_view() {
+            let p = std.text.split_once(k, "/") ?? continue
+            over.insert("${names.get_cloned(p.before.clone()) ?? p.before.clone()}/${p.after}", n.over.get_cloned(k) ?? "")
+        }
+        fresh.over = move over
+        out.push(.Add { node: move fresh, before: if root { before.clone() } else { "" } })
+    }
+    out
+}
+
+/// The changes that turn an instance into frames of its own.
+pub fn Doc.detach(d: Doc, id: str, mut ids: Ids) -> Vec<Op> {
+    let inst = d.nodes.get_cloned(id) ?? return []
+    if inst.kind != .Instance || !d.has(inst.of) { return [] }
+    let nodes: Vec<Node> = []
+    for n in d.subtree(inst.of) { nodes.push(d.with_over(n.id, inst)) }
+    if nodes.len() == 0 { return [] }
+    nodes[0].style = d.look_of(inst)
+    nodes[0].component = false
+    nodes[0].link = inst.link.clone()
+    nodes[0].hidden = inst.hidden
+    nodes[0].parent = ""
+    if inst.name != "" { nodes[0].name = inst.name.clone() }
+    let out = d.paste(nodes, inst.parent, id, mut ids)
+    out.push(.Remove { id: id.clone() })
+    out
+}

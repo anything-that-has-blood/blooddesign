@@ -1,0 +1,239 @@
+/// How a design looks: as elements for the canvas, as HTML with its ids for agents, and as an outline to find one's way.
+namespace engine
+
+/// What the canvas has to change. JavaScript carries it out without knowing anything about designs.
+@derive(std.Json)
+pub struct Patch {
+    pub id: str
+    @std.Json(omit_empty: true) pub parent: str = ""
+    /// The sibling in front of which it is.
+    @std.Json(omit_empty: true) pub before: str = ""
+    @std.Json(omit_empty: true) pub css: str = ""
+    @std.Json(omit_empty: true) pub kind: str = ""
+    @std.Json(omit_empty: true) pub html: Option<str> = .None
+    @std.Json(omit_empty: true) pub src: str = ""
+    @std.Json(omit_empty: true) pub theme: str = ""
+    pub gone: bool = false
+}
+
+pub fn kind_name(k: Kind) -> str {
+    match k {
+        .Frame => "frame"
+        .Text => "text"
+        .Image => "image"
+        .Svg => "svg"
+        .Instance => "instance"
+        .Live => "live"
+    }
+}
+
+/// The declarations with which a node is drawn.
+pub fn Doc.css_of(d: Doc, n: Node) -> str {
+    let s = d.look_of(n)
+    let out = css_text(s)
+    if !s.contains("position") { out.push("position:relative;") }
+    if n.hidden { out.push("display:none;") }
+    if n.locked { out.push("pointer-events:none;") }
+    out
+}
+
+/// The style of a node. An instance has that of its component, except where it is and what it changes.
+pub fn Doc.look_of(d: Doc, n: Node) -> Map<str, str> {
+    if n.kind != .Instance { return n.style.clone() }
+    let main = d.nodes.get_view(n.of) ?? return n.style.clone()
+    let out = main.style.clone()
+    for k in ["position", "left", "top", "right", "bottom"] { let _ = out.shift_remove(k) }
+    for k in n.style.keys_view() { out.insert(k.clone(), n.style.get_cloned(k) ?? "") }
+    out
+}
+
+pub fn Doc.patch_of(d: Doc, id: str) -> Patch {
+    let n = d.nodes.get_view(id) ?? return Patch { id: id.clone(), gone: true }
+    let html: Option<str> = match n.kind {
+        .Text | .Svg => .Some(n.text.clone())
+        .Instance => .Some(d.inside_of(n.to_owned()))
+        .Live => .Some(d.live_doc(n.text))
+        _ => .None
+    }
+    Patch {
+        id: id.clone()
+        parent: n.parent.clone()
+        before: d.next_of(id)
+        css: d.css_of(n.to_owned())
+        kind: kind_name(n.kind)
+        src: n.src.clone()
+        theme: n.theme.clone()
+        html
+    }
+}
+
+/// What an instance shows: the children of its component, with what the instance changes. Their ids begin with that of the instance.
+priv fn Doc.inside_of(d: Doc, n: Node) -> str {
+    let out: str = ""
+    let main = d.nodes.get_view(n.of) ?? return out
+    if main.kind == .Frame && !d.is_in(n.id, n.of) {
+        let left = MOST_SHOWN
+        d.push_inside(n.of, n, n.id, 0, mut left, mut out)
+    }
+    out
+}
+
+priv fn Doc.push_inside(d: Doc, id: str, inst: Node, path: str, depth: u64, mut left: u64, mut out: str) {
+    if depth > 24 { return }
+    for kid in d.children(id) {
+        if left == 0 || out.len() > MOST_WRITTEN { return }
+        left -= 1
+        let n = d.with_over(kid, inst)
+        let full = "$path/$kid"
+        let css = escape_attr(d.css_of(n))
+        let theme = if n.theme == "" { "" } else { " data-theme=\"${n.theme}\"" }
+        if n.kind == .Image {
+            out.push("<img data-id=\"$full\" class=\"n\" style=\"$css\" src=\"${escape_attr(n.src)}\" draggable=\"false\">")
+            continue
+        }
+        let doc = if n.kind == .Live { " data-doc=\"${escape_attr(d.live_doc(n.text))}\"" } else { "" }
+        out.push("<div data-id=\"$full\" class=\"n\" style=\"$css\"$theme$doc>")
+        match n.kind {
+            .Live => {}
+            .Text | .Svg => out.push(n.text)
+            .Instance => if !d.is_in(n.id, n.of) { d.push_inside(n.of, n, full, depth + 1, mut left, mut out) }
+            _ => d.push_inside(kid, inst, path, depth + 1, mut left, mut out)
+        }
+        out.push("</div>")
+    }
+}
+
+/// The page that runs in a live frame: its code, after the values and the fonts of the design.
+pub fn Doc.live_doc(d: Doc, code: str) -> str {
+    let fonts = d.fonts_link()
+    let link = if fonts == "" { "" } else { "<link rel=\"stylesheet\" href=\"https://fonts.googleapis.com/css?family=$fonts&amp;display=swap\">" }
+    "<!doctype html><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">$link<style>*,*::before,*::after{box-sizing:border-box}body{margin:0;font-family:Inter,system-ui,sans-serif}${d.tokens_css(":root")}</style>$code"
+}
+
+/// A node of a component as an instance shows it.
+pub fn Doc.with_over(d: Doc, id: str, inst: Node) -> Node {
+    let n = d.nodes.get_cloned(id) ?? Node { id: id.clone(), parent: "" }
+    let head = "$id/"
+    for k in inst.over.keys_view() {
+        if !k.starts_with(head) { continue }
+        let v = inst.over.get_cloned(k) ?? ""
+        let what = k[head.len()..].clone()
+        match what {
+            "text" => n.text = v
+            "src" => n.src = v
+            "hidden" => n.hidden = v == "true"
+            _ => if what.starts_with("style.") { n.style.insert(what[6..].clone(), v) }
+        }
+    }
+    n
+}
+
+/// The tokens as custom properties, for light and for dark.
+pub fn Doc.tokens_css(d: Doc, scope: str) -> str {
+    let light: str = ""
+    let dark: str = ""
+    for t in d.tokens {
+        light.push("--${t.name}:${t.value};")
+        if t.dark != "" { dark.push("--${t.name}:${t.dark};") }
+    }
+    let out = "$scope,$scope [data-theme=\"light\"]{$light}"
+    if dark != "" { out.push("$scope[data-theme=\"dark\"],$scope [data-theme=\"dark\"]{$light$dark}") }
+    out
+}
+
+// ── For agents ──
+
+/// A node as HTML that `import` reads back, with ids.
+pub fn Doc.html_of(d: Doc, id: str) -> str {
+    let out: str = ""
+    d.push_html(id, 0, mut out)
+    out
+}
+
+priv fn Doc.push_html(d: Doc, id: str, depth: u64, mut out: str) {
+    let n = d.nodes.get_cloned(id) ?? return
+    let pad = std.text.repeat("  ", depth)
+    let tag = match n.kind {
+        .Image => "img"
+        .Svg => "svg"
+        .Instance => "instance"
+        .Live => "iframe"
+        _ => if n.tag == "" { "div" } else { n.tag.clone() }
+    }
+    let head = " data-id=\"$id\""
+    if n.name != "" { head.push(" data-name=\"${escape_attr(n.name)}\"") }
+    if n.of != "" { head.push(" of=\"${n.of}\"") }
+    if n.src != "" { head.push(" src=\"${escape_attr(if n.src.starts_with("data:") { "data:…" } else { n.src.clone() })}\"") }
+    if n.component { head.push(" data-component=\"true\"") }
+    if n.family != "" { head.push(" data-family=\"${escape_attr(n.family)}\"") }
+    if n.variant != "" { head.push(" data-variant=\"${escape_attr(n.variant)}\"") }
+    if n.hidden { head.push(" data-hidden=\"true\"") }
+    if n.backdrop { head.push(" data-backdrop=\"true\"") }
+    if n.theme != "" { head.push(" data-theme=\"${n.theme}\"") }
+    if n.link != "" { head.push(" data-link=\"${escape_attr(n.link)}\"") }
+    if n.style.len() > 0 { head.push(" style=\"${escape_attr(css_text(n.style))}\"") }
+    if n.hover.len() > 0 { head.push(" data-hover=\"${escape_attr(css_text(n.hover))}\"") }
+    if n.press.len() > 0 { head.push(" data-press=\"${escape_attr(css_text(n.press))}\"") }
+    match n.kind {
+        .Image => out.push("$pad<img$head>\n")
+        .Live => out.push("$pad<iframe$head srcdoc=\"${escape_attr(n.text)}\"></iframe>\n")
+        .Svg => {
+            let svg = n.text.replace("<svg", "<svg$head")
+            out.push("$pad$svg\n")
+        }
+        .Text => out.push("$pad<$tag$head>${n.text}</$tag>\n")
+        .Instance => {
+            out.push("$pad<instance$head>")
+            for k in n.over.keys_view() {
+                let p = std.text.split_once(k, "/") ?? continue
+                out.push("<set target=\"${p.before}\" key=\"${p.after}\" value=\"${escape_attr(n.over.get_cloned(k) ?? "")}\"></set>")
+            }
+            out.push("</instance>\n")
+        }
+        .Frame => {
+            let kids = d.children(id)
+            if kids.len() == 0 {
+                out.push("$pad<$tag$head></$tag>\n")
+                return
+            }
+            out.push("$pad<$tag$head>\n")
+            for kid in kids { d.push_html(kid, depth + 1, mut out) }
+            out.push("$pad</$tag>\n")
+        }
+    }
+}
+
+/// The nodes as lines, each below its parent, for as many levels as wanted.
+pub fn Doc.outline(d: Doc, id: str, levels: u64) -> str {
+    let out: str = ""
+    if d.is_page(id) { for kid in d.children(id) { d.push_line(kid, 0, levels, mut out) } } else { d.push_line(id, 0, levels, mut out) }
+    out
+}
+
+priv fn Doc.push_line(d: Doc, id: str, depth: u64, levels: u64, mut out: str) {
+    let n = d.nodes.get_view(id) ?? return
+    out.push("${std.text.repeat("  ", depth)}- ${kind_name(n.kind)} $id")
+    if n.name != "" { out.push(" \"${n.name}\"") }
+    let s = n.style.clone()
+    if depth == 0 { out.push(" at ${s.get_cloned("left") ?? "?"},${s.get_cloned("top") ?? "?"}") }
+    let w = s.get_cloned("width") ?? ""
+    let h = s.get_cloned("height") ?? ""
+    if w != "" || h != "" { out.push(" ${if w == "" { "auto" } else { w }} x ${if h == "" { "auto" } else { h }}") }
+    if s.get_cloned("display") is .Some(show) { out.push(" $show ${s.get_cloned("flex-direction") ?? ""}") }
+    if n.component { out.push(" component") }
+    if n.family != "" { out.push(" of the family \"${n.family}\" with ${n.variant}") }
+    if n.option != "" { out.push(" option of ${n.option}") }
+    if n.of != "" { out.push(" of ${n.of}") }
+    if n.hidden { out.push(" hidden") }
+    if n.backdrop { out.push(" backdrop") }
+    if n.link != "" { out.push(" link=${n.link}") }
+    if n.kind == .Text { out.push(": ${cut(plain(n.text), 80)}") }
+    if n.kind == .Live { out.push(" ${n.text.len()} bytes of code") }
+    out.push("\n")
+    let kids = d.children(id)
+    if depth + 1 >= levels && kids.len() > 0 {
+        out.push("${std.text.repeat("  ", depth + 1)}… ${kids.len()} inside\n")
+        return
+    }
+    for kid in kids { d.push_line(kid, depth + 1, levels, mut out) }
+}

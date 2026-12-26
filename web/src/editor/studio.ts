@@ -1,0 +1,622 @@
+import {
+  type Card,
+  get,
+  type Job,
+  type Message,
+  type Opened,
+  type Part,
+  post,
+  postLast,
+  Refused,
+  type Remark,
+  type Skill,
+  type Vote,
+} from '../api'
+import { colorOf, tell, tellWhy } from '../ui'
+import { around, type Box, Canvas, type Line, type View } from './canvas'
+import { type Cell, cell } from './cell'
+import { type About, type Engine, type Layer, type Op, openEngine, type Style } from './engine'
+
+export type Tool = 'move' | 'hand' | 'frame' | 'box' | 'oval' | 'text' | 'note'
+export type Visitor = {
+  visit: string
+  name: string
+  x: number
+  y: number
+  picked: string[]
+  page: string
+  /** The part of the page that they see. */
+  view: Box
+  /** The visit that they follow. */
+  follows: string
+  seen: number
+}
+export type Saving = 'saved' | 'saving' | 'offline'
+type Here = Omit<Visitor, 'visit' | 'seen'>
+type Change = { seq: number; tag: string; author: string; ops: Op[] }
+type Said = { job: string; t: 'start' | 'text' | 'tool' | 'miss' | 'trouble' | 'end'; v: string }
+
+/** How long the live line may say nothing before the page goes on without it. */
+const SILENT_MS = 1200
+const nothing: About = { pages: [], tokens: [], components: [], page: '', can_undo: false, can_redo: false }
+const chance = () => `v${crypto.getRandomValues(new Uint32Array(2)).reduce((all, n) => all + n.toString(36), '')}`
+
+/** A design that is open: its engine, its canvas, and the line to the server. Without `file` it only shows `opened`. */
+export class Studio {
+  readonly canvas = new Canvas()
+  readonly picked = cell<string[]>([])
+  readonly hover = cell('')
+  readonly tool = cell<Tool>('move')
+  readonly zoom = cell(1)
+  /** Counts the pictures: whoever shows something of the design asks again when it moves. */
+  readonly beat = cell(0)
+  readonly layers = cell<Layer[]>([])
+  readonly about = cell<About>(nothing)
+  readonly saving = cell<Saving>('saved')
+  readonly visitors = cell<Visitor[]>([])
+  /** The agent from outside that last read the design during this visit. */
+  readonly reader = cell('')
+  /** The visit whose view this one goes along with. */
+  readonly following = cell('')
+  readonly remarks = cell<Remark[]>([])
+  readonly votes = cell<Vote[]>([])
+  /** Counts up when a design system that this design uses has a new edition. */
+  readonly edition = cell(0)
+  /** The frame whose options somebody makes or compares. */
+  readonly choosing = cell<{ id: string; compare: boolean } | undefined>(undefined)
+  readonly messages = cell<Message[]>([])
+  readonly live = cell<{ job: string; parts: Part[] } | null>(null)
+  readonly dark = cell(false)
+  readonly shelf = cell<Skill[]>([])
+  /** The skills for the next message to the agent, and what is written of it. */
+  readonly chosen = cell<string[]>([])
+  readonly draft: Cell<string>
+  readonly card: Cell<Card>
+  /** The styles that a gesture gives something before it ends. */
+  readonly trial = cell<Style>({})
+  readonly may: boolean
+  marquee: Box | undefined
+  home = ''
+  lines: Line[] = []
+  /** While something is dragged, the handles would only be in the way. */
+  busy = false
+  /** Where the pointer was last, for things that come by keyboard. */
+  lastPointer: () => { clientX: number; clientY: number } = () => ({ clientX: 0, clientY: 0 })
+  private agent: string[] = []
+  private rest = 0
+  private dirty = false
+  private viewed = true
+  private asked = 0
+  private count = 0
+  /** The name of the changes that are on their way. */
+  private due = ''
+  private timer = 0
+  private stream: EventSource | undefined
+  private again = 0
+  private at = { x: 0, y: 0 }
+  private told = 0
+  private goal: View | undefined
+  private saidView: View | undefined
+  private pulse = 0
+  private readonly views = new Map<string, { x: number; y: number; z: number }>()
+
+  private constructor(
+    readonly file: string,
+    readonly opened: Opened,
+    readonly engine: Engine,
+    /** The name of this visit. Its changes and its new nodes begin with it. */
+    readonly visit: string,
+  ) {
+    this.may = opened.role !== 'viewer'
+    this.card = cell(opened.card)
+    const task = `task ${file}`
+    this.draft = cell(sessionStorage.getItem(task) ?? '')
+    sessionStorage.removeItem(task)
+  }
+
+  static async open(file: string): Promise<Studio> {
+    const early: Change[] = []
+    const stream = new EventSource(`/api/files/${file}/events`)
+    const keep = (e: MessageEvent<string>) => early.push(JSON.parse(e.data))
+    stream.addEventListener('change', keep)
+    await new Promise<void>((done) => {
+      stream.addEventListener('open', () => done(), { once: true })
+      stream.addEventListener('error', () => done(), { once: true })
+      setTimeout(done, SILENT_MS)
+    })
+    try {
+      const opened = await get<Opened>(`/files/${file}`)
+      const studio = await Studio.show(file, opened)
+      stream.removeEventListener('change', keep)
+      studio.listen(stream)
+      for (const change of early) studio.take(change)
+      return studio
+    } catch (error) {
+      stream.close()
+      throw error
+    }
+  }
+
+  static async show(file: string, opened: Opened): Promise<Studio> {
+    const visit = chance()
+    const studio = new Studio(file, opened, await openEngine(opened.doc, opened.seq, visit), visit)
+    studio.turnTo('')
+    return studio
+  }
+
+  /** Whether changes go to the server. If not, `keep` gets the design some time after each change. */
+  get stays() {
+    return this.file !== ''
+  }
+  keep: ((doc: string) => void) | undefined
+
+  end() {
+    this.leave()
+    removeEventListener('pagehide', this.leave)
+    removeEventListener('pageshow', this.back)
+    removeEventListener('beforeunload', this.hold)
+    clearTimeout(this.again)
+    this.stream?.close()
+    clearInterval(this.pulse)
+    this.canvas.end()
+  }
+
+  fresh(): string {
+    this.count += 1
+    return `${this.visit}n${this.count}`
+  }
+
+  // ── Drawing ──
+
+  /** Asks for a new frame. Whatever happens before it is drawn together. */
+  readonly draw = () => {
+    if (this.asked) return
+    this.asked = requestAnimationFrame(() => {
+      this.asked = 0
+      this.drawNow()
+    })
+  }
+
+  /** Draws the changes at once, so that what was only moved on the screen does not jump back for a moment. */
+  drawNow() {
+    const { canvas } = this
+    if (this.dirty) {
+      this.dirty = false
+      const p = this.engine('picture', null)
+      canvas.apply(p.patches)
+      if (p.tokens != null) canvas.paint(p.tokens)
+      if (p.fonts) canvas.useFonts(p.fonts)
+      if (p.tree) this.readTree()
+      else if (p.tokens != null || !this.about.now.can_undo || this.about.now.can_redo)
+        this.about.set(this.engine('about', null))
+      this.beat.set(this.beat.now + 1)
+    }
+    canvas.draw({
+      picked: this.picked.now,
+      hover: this.hover.now,
+      handles: this.may && !this.busy && canvas.typing === '',
+      marquee: this.marquee,
+      home: this.home,
+      lines: this.lines,
+      agent: this.agent,
+      others: this.visitors.now
+        .filter((v) => v.page === this.about.now.page)
+        .flatMap((v) => v.picked.map((id) => ({ id, colour: colorOf(v.name) })))
+        .slice(0, 100),
+    })
+    this.zoom.set(canvas.view.z)
+    if (canvas.view !== this.saidView) {
+      this.saidView = canvas.view
+      this.sayHere()
+    }
+  }
+
+  private readTree() {
+    this.layers.set(this.engine('layers', null))
+    this.about.set(this.engine('about', null))
+    const { canvas } = this
+    const kept = this.picked.now.filter((id) => canvas.el(id))
+    if (kept.length !== this.picked.now.length) this.picked.set(kept)
+  }
+
+  turnTo(page: string) {
+    const { canvas } = this
+    if (page !== this.leader?.page) this.follow('')
+    if (this.about.now.page) this.views.set(this.about.now.page, canvas.view)
+    canvas.mount(this.engine('mount', { id: page }))
+    this.picked.set([])
+    this.hover.set('')
+    this.dirty = true
+    const now = this.engine('about', null).page
+    const view = this.views.get(now)
+    if (view) canvas.look(view)
+    this.viewed = view !== undefined
+    if (canvas.stage.isConnected) this.settle()
+    this.draw()
+  }
+
+  /** Shows the whole page the first time that it is seen. */
+  settle() {
+    this.drawNow()
+    if (!this.viewed) {
+      this.viewed = true
+      const all = this.canvas.boxesOf(this.canvas.tops().map((el) => el.dataset.id ?? ''))
+      if (all.length > 0) this.canvas.fit(around(all.slice(0, 6)))
+      else this.canvas.look({ x: 80, y: 80, z: 1 })
+    }
+    this.draw()
+  }
+
+  setDark(on: boolean) {
+    this.dark.set(on)
+    if (on) this.canvas.world.dataset.theme = 'dark'
+    else delete this.canvas.world.dataset.theme
+    this.canvas.turnLive()
+  }
+
+  pick(ids: string[]) {
+    if (ids.length === this.picked.now.length && ids.every((id, i) => id === this.picked.now[i])) return
+    this.picked.set(ids)
+    this.sayHere()
+    this.draw()
+  }
+
+  point(id: string) {
+    if (id === this.hover.now) return
+    this.hover.set(id)
+    this.draw()
+  }
+
+  // ── Changes ──
+
+  change(ops: Op[], group = '') {
+    if (!this.may || ops.length === 0) return
+    this.engine('change', { ops, group })
+    this.changed()
+  }
+
+  changed() {
+    this.dirty = true
+    this.draw()
+    this.saving.set('saving')
+    if (!this.timer) this.timer = window.setTimeout(() => this.send(), 70)
+  }
+
+  /** Sets one value of nodes. One inside an instance changes only what that instance shows. */
+  set(key: string, value: string, group = '', ids = this.picked.now) {
+    this.change(
+      ids.map((id) => setOp(id, key, value)),
+      group && `${group} ${key}`,
+    )
+  }
+
+  step(back: boolean) {
+    if (!this.may || !this.engine(back ? 'undo' : 'redo', null)) return
+    this.changed()
+  }
+
+  /** Sends the next changes, unless the last ones are still on their way: the engine gives nothing then. */
+  private async send() {
+    clearTimeout(this.timer)
+    this.timer = 0
+    const tx = this.file ? this.engine('send', null) : null
+    if (!tx) {
+      this.keep?.(this.engine('save', null))
+      if (!this.due) this.saving.set('saved')
+      return
+    }
+    this.due = tx.tag
+    try {
+      const { seq } = await post<{ seq: number }>(`/files/${this.file}/changes`, tx)
+      // The live line brings changes back in their order. When it is silent, the answer has to do.
+      setTimeout(() => {
+        if (this.due === tx.tag) this.take({ ...tx, seq, author: '' })
+      }, SILENT_MS)
+    } catch (error) {
+      if (error instanceof Refused && error.status !== 0 && error.status !== 429 && error.status < 500) {
+        tellWhy(error)
+        setTimeout(() => location.reload(), 1500)
+        return
+      }
+      this.saving.set('offline')
+      setTimeout(() => this.reload(), 2000)
+    }
+  }
+
+  /** Waits until the server has every change. */
+  async settled() {
+    for (let i = 0; i < 200 && this.saving.now !== 'saved'; i++) await new Promise((done) => setTimeout(done, 50))
+    if (this.saving.now !== 'saved') throw new Error('The last changes are not saved yet. Try again in a moment.')
+  }
+
+  /** A page that comes back from memory has lost its live line, and what it sent last. */
+  private readonly back = (e: PageTransitionEvent) => {
+    if (e.persisted) location.reload()
+  }
+
+  /** Asks before the page closes with changes that cannot be sent. */
+  private readonly hold = (e: BeforeUnloadEvent) => {
+    if (this.saving.now === 'offline' && this.may) e.preventDefault()
+  }
+
+  private readonly leave = () => {
+    this.flush()
+    if (this.file) postLast(`/files/${this.file}/here`, { visit: this.visit, about: '' })
+  }
+
+  /** What the server may not have yet goes with the last breath of the page, also the words that are being typed. */
+  private flush() {
+    if (!this.file || !this.may) return
+    if (this.canvas.typing && document.activeElement instanceof HTMLElement) document.activeElement.blur()
+    const tx = this.engine('last', null)
+    if (tx) postLast(`/files/${this.file}/changes`, tx)
+  }
+
+  private take(change: Change) {
+    const own = change.tag.startsWith(this.visit)
+    if (!this.engine('remote', change)) {
+      this.reload()
+      return
+    }
+    if (change.ops.length > 0 && !own) {
+      this.dirty = true
+      this.draw()
+    }
+    if (own) {
+      this.due = ''
+      this.send()
+    }
+  }
+
+  private async reload() {
+    const { page } = this.about.now
+    try {
+      const { doc, seq } = await get<Opened>(`/files/${this.file}`)
+      this.engine('reload', { doc, seq, me: this.visit })
+      const kept = this.picked.now
+      this.turnTo(page)
+      this.pick(kept.filter((id) => this.canvas.el(id)))
+      this.due = ''
+      this.send()
+    } catch (error) {
+      // Who may not see it any more hears so from the page itself.
+      if (error instanceof Refused && (error.status === 401 || error.status === 404)) {
+        this.saving.set('saved')
+        location.reload()
+        return
+      }
+      this.saving.set('offline')
+      setTimeout(() => this.reload(), 4000)
+    }
+  }
+
+  // ── Others ──
+
+  private listen(stream: EventSource) {
+    addEventListener('pagehide', this.leave)
+    addEventListener('pageshow', this.back)
+    addEventListener('beforeunload', this.hold)
+    this.hearFrom(stream)
+    this.pulse = window.setInterval(() => {
+      this.sayHere(true)
+      const now = Date.now()
+      this.visitors.set(this.visitors.now.filter((v) => now - v.seen < 50_000))
+      if (!this.leader) this.follow('')
+    }, 20_000)
+    this.sayHere(true)
+    this.readChat()
+    this.readRemarks()
+    this.readVotes()
+  }
+
+  private hearFrom(stream: EventSource) {
+    this.stream = stream
+    const on = <T>(name: string, then: (it: T) => void) =>
+      stream.addEventListener(name, (e: MessageEvent<string>) => then(JSON.parse(e.data)))
+    on<Change>('change', (c) => this.take(c))
+    on('reload', () => this.reload())
+    on<{ visit: string; about: string }>('here', (h) => this.meet(h.visit, h.about))
+    on<Said>('agent', (s) => this.hear(s))
+    on<{ name: string; nodes: string[] }>('agent-at', ({ nodes }) => {
+      this.agent = nodes.slice(0, 40)
+      this.draw()
+      clearTimeout(this.rest)
+      this.rest = window.setTimeout(() => {
+        this.agent = []
+        this.draw()
+      }, 5000)
+    })
+    on<{ name: string }>('read', ({ name }) => this.reader.set(name))
+    on<Card>('card', (card) => this.card.set(card))
+    on('comments', () => this.readRemarks())
+    on('votes', () => this.readVotes())
+    on<{ id: string }>('system', ({ id }) => {
+      this.edition.set(this.edition.now + 1)
+      if (this.card.now.system === id || this.about.now.components.some((c) => c.origin.startsWith(`${id}/`)))
+        tell('Its design system has a new edition. Take it in the Library, under Components.')
+    })
+    on('moved', () => this.openAgain())
+    // A browser tries again by itself only when the line broke, not when it was refused.
+    const closed = () => {
+      if (stream.readyState === EventSource.CLOSED) this.again = window.setTimeout(() => this.openAgain(), 3000)
+    }
+    stream.addEventListener('error', () => {
+      this.saving.set('offline')
+      closed()
+    })
+    closed()
+    stream.addEventListener('open', () => {
+      this.reload()
+      this.readChat()
+      this.readRemarks()
+      this.readVotes()
+    })
+  }
+
+  private openAgain() {
+    clearTimeout(this.again)
+    this.stream?.close()
+    this.reload()
+    this.hearFrom(new EventSource(`/api/files/${this.file}/events`))
+  }
+
+  private meet(visit: string, about: string) {
+    if (visit === this.visit) return
+    const others = this.visitors.now.filter((v) => v.visit !== visit)
+    if (about === '') {
+      this.visitors.set(others)
+      if (visit === this.following.now) this.follow('')
+      this.draw()
+      return
+    }
+    if (others.length === this.visitors.now.length) this.sayHere(true)
+    const here: Here = JSON.parse(about)
+    const before = this.visitors.now.find((v) => v.visit === visit)
+    const now = { visit, ...here, seen: Date.now() }
+    this.visitors.set(before ? this.visitors.now.map((v) => (v === before ? now : v)) : [...others, now])
+    if (visit === this.following.now) this.goAlong(now)
+    if (before?.page !== here.page || before.picked.join() !== here.picked.join()) this.draw()
+  }
+
+  private get leader() {
+    return this.visitors.now.find((v) => v.visit === this.following.now)
+  }
+
+  /** Goes along with what somebody sees, until one moves the view oneself. */
+  follow(visit: string) {
+    if (visit === this.following.now) return
+    const who = this.visitors.now.find((v) => v.visit === visit)
+    if (who?.follows === this.visit) {
+      tell(`${who.name} follows you already.`)
+      return
+    }
+    this.following.set(who ? visit : '')
+    this.goal = undefined
+    if (who) this.goAlong(who)
+    this.sayHere()
+  }
+
+  private goAlong(who: Visitor) {
+    if (who.page !== this.about.now.page) {
+      this.turnTo(who.page)
+      this.goal = undefined
+    }
+    const still = this.goal === undefined
+    this.goal = this.canvas.viewOf(who.view)
+    if (still) this.glide()
+  }
+
+  /** Comes nearer to the goal with each picture, so that a few messages a second look like one movement. */
+  private readonly glide = () => {
+    const { goal, canvas } = this
+    if (!goal) return
+    const { x, y, z } = canvas.view
+    const part = matchMedia('(prefers-reduced-motion: reduce)').matches ? 1 : 0.22
+    const near = Math.abs(goal.x - x) + Math.abs(goal.y - y) < 0.5 && Math.abs(goal.z / z - 1) < 0.001
+    canvas.look(near ? goal : { x: x + (goal.x - x) * part, y: y + (goal.y - y) * part, z: z + (goal.z - z) * part })
+    if (near) this.goal = undefined
+    else requestAnimationFrame(this.glide)
+    this.draw()
+  }
+
+  /** Tells the others where one is, at most some times a second. */
+  sayHere(always = false, at = this.at) {
+    this.at = at
+    if (!this.file) return
+    if (!always && this.visitors.now.length === 0 && this.told > 0 && Date.now() - this.told < 3000) return
+    if (this.told > Date.now()) return
+    this.told = Date.now() + 90
+    setTimeout(() => {
+      this.told = Date.now()
+      const here: Here = {
+        name: this.opened.me.name,
+        x: Math.round(this.at.x),
+        y: Math.round(this.at.y),
+        picked: this.picked.now.slice(0, 40),
+        page: this.about.now.page,
+        // Whoever follows shows the others what they see, not how it fits into their own window.
+        view: this.leader?.view ?? this.canvas.seen,
+        follows: this.following.now,
+      }
+      this.tellHere(JSON.stringify(here))
+    }, 90)
+  }
+
+  private tellHere(about: string) {
+    post(`/files/${this.file}/here`, { visit: this.visit, about }).catch(() => undefined)
+  }
+
+  readRemarks() {
+    if (this.file) get<Remark[]>(`/files/${this.file}/comments`).then((all) => this.remarks.set(all), tellWhy)
+  }
+
+  readVotes() {
+    if (this.file) get<Vote[]>(`/files/${this.file}/votes`).then((all) => this.votes.set(all), tellWhy)
+  }
+
+  vote(node: string, on: boolean) {
+    post(`/files/${this.file}/votes`, { node, on }).catch(tellWhy)
+  }
+
+  // ── The agent ──
+
+  async readChat() {
+    const chat = await get<{ messages: Message[]; run: Job | null }>(`/files/${this.file}/chat`).catch(() => undefined)
+    if (!chat) return
+    this.messages.set(chat.messages)
+    this.live.set(chat.run && { job: chat.run.id, parts: joined(partsOf(chat.run.answer)) })
+  }
+
+  async ask(text: string, model: string) {
+    await post(`/files/${this.file}/chat`, {
+      text,
+      model,
+      page: this.about.now.page,
+      selection: this.picked.now,
+      skills: this.chosen.now,
+    })
+  }
+
+  private hear(said: Said) {
+    if (said.t === 'start') {
+      this.live.set({ job: said.job, parts: [] })
+      this.readChat()
+      return
+    }
+    if (said.t === 'end') {
+      this.agent = []
+      this.draw()
+      this.readChat()
+      return
+    }
+    const live = this.live.now
+    if (live) this.live.set({ job: live.job, parts: joined([...live.parts, { t: said.t, v: said.v }]) })
+  }
+}
+
+/** The parts of a message. That of a run that goes on ends with a comma. */
+export const partsOf = (text: string): Part[] => {
+  const list = text.trim()
+  if (list === '') return []
+  try {
+    return JSON.parse(list.startsWith('[') ? list : `[${list.replace(/,$/, '')}]`)
+  } catch {
+    tell('A part of the chat could not be read.')
+    return []
+  }
+}
+
+export const joined = (parts: Part[]): Part[] => {
+  const out: Part[] = []
+  for (const part of parts) {
+    const last = out.at(-1)
+    if (last?.t === 'text' && part.t === 'text') out[out.length - 1] = { t: 'text', v: last.v + part.v }
+    else out.push(part)
+  }
+  return out
+}
+
+export const setOp = (id: string, key: string, value: string): Op => {
+  const [inst = '', child] = id.split('/')
+  return child ? { op: 'set', id: inst, key: `over.${child}/${key}`, value } : { op: 'set', id, key, value }
+}

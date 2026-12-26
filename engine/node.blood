@@ -1,0 +1,221 @@
+/// What a design is made of: pages that hold frames, and frames that hold frames, texts, pictures and instances.
+namespace engine
+
+@derive(Copy, Eq, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum Kind { Frame, Text, Image, Svg, Instance, Live }
+
+@derive(std.Json)
+pub struct Node {
+    pub id: str
+    pub kind: Kind = .Frame
+    @std.Json(omit_empty: true) pub name: str = ""
+    /// The node or the page that holds it.
+    pub parent: str
+    /// The HTML element that it becomes in exported code. Empty means `div`.
+    @std.Json(omit_empty: true) pub tag: str = ""
+    /// The words of a text as inline HTML, which `clean_inline` made safe. For a drawing, its SVG.
+    /// For a live frame, its code: HTML with styles and scripts, which only ever runs in a closed frame of its own.
+    @std.Json(omit_empty: true) pub text: str = ""
+    /// The address of a picture.
+    @std.Json(omit_empty: true) pub src: str = ""
+    /// Where a click leads in a prototype: `#id` of a frame, `back`, or a web address.
+    @std.Json(omit_empty: true) pub link: str = ""
+    /// The component that an instance shows.
+    @std.Json(omit_empty: true) pub of: str = ""
+    /// CSS properties. Only what `clean_rule` lets through gets here.
+    @std.Json(omit_empty: true) pub style: Map<str, str> = Map.new<str, str>()
+    @std.Json(omit_empty: true) pub hover: Map<str, str> = Map.new<str, str>()
+    @std.Json(omit_empty: true) pub press: Map<str, str> = Map.new<str, str>()
+    /// What an instance changes in its component: `child-id/key` and the value.
+    @std.Json(omit_empty: true) pub over: Map<str, str> = Map.new<str, str>()
+    /// The components of one family have the same `family`, and `variant` tells them apart: `size=large, tone=quiet`.
+    @std.Json(omit_empty: true) pub family: str = ""
+    @std.Json(omit_empty: true) pub variant: str = ""
+    /// The design system that a component came from, as `SYSTEM/EDITION`.
+    @std.Json(omit_empty: true) pub origin: str = ""
+    /// The frame that this one is another answer to, for people who choose between them.
+    @std.Json(omit_empty: true) pub option: str = ""
+    /// `light` or `dark`, for a frame that does not follow the page.
+    @std.Json(omit_empty: true) pub theme: str = ""
+    pub hidden: bool = false
+    pub locked: bool = false
+    pub component: bool = false
+    /// Only there to design on, such as a screenshot of a game behind its menu. Exported code leaves it out.
+    pub backdrop: bool = false
+}
+
+@derive(std.Json)
+pub struct Page { pub id: str, pub name: str }
+
+/// A named value that styles use as `var(--name)`. With `max` above `min` it also is a slider.
+@derive(std.Json)
+pub struct Token {
+    pub name: str
+    pub value: str
+    @std.Json(omit_empty: true) pub dark: str = ""
+    /// color, size, number, font, shadow or text.
+    pub kind: str = "color"
+    @std.Json(omit_empty: true) pub label: str = ""
+    pub min: f64 = 0.0
+    pub max: f64 = 0.0
+    pub step: f64 = 1.0
+}
+
+pub struct Doc {
+    pub pages: Vec<Page>
+    pub tokens: Vec<Token>
+    pub nodes: Map<str, Node>
+    /// The children of each page and node, from back to front.
+    pub kids: Map<str, Vec<str>>
+}
+
+/// The form in which a design is kept: its nodes from the root down, each after its parent and its earlier siblings.
+@derive(std.Json)
+pub struct Saved {
+    pub v: u64 = 1
+    pub pages: Vec<Page>
+    pub tokens: Vec<Token> = []
+    pub nodes: Vec<Node> = []
+}
+
+pub const MOST_NODES: u64 = 20_000
+const MOST_DEPTH: u64 = 64
+/// The page for components that came from design systems. People see them in the library and not among the pages.
+pub const STORE: str = "store"
+/// How much is written for one design. Components in components can stand for far more than the design holds.
+const MOST_SHOWN: u64 = 20_000
+const MOST_WRITTEN: u64 = 24_000_000
+/// How many bytes of code a live frame holds.
+pub const MOST_CODE: u64 = 400_000
+
+pub fn Doc.empty() -> Doc { Doc.from_saved(Saved { pages: [Page { id: "page1", name: "Page 1" }] }) }
+
+pub fn Doc.from_saved(move s: Saved) -> Doc {
+    let d = Doc { pages: [], tokens: [], nodes: Map.new<str, Node>(), kids: Map.new<str, Vec<str>>() }
+    for p in s.pages { let _ = try d.apply(.AddPage { page: p.clone(), before: "" }) }
+    for t in s.tokens { let _ = try d.apply(.SetToken { token: t.clone() }) }
+    for n in s.nodes { let _ = try d.apply(.Add { node: n.clone(), before: "" }) }
+    d
+}
+
+pub fn Doc.load(text: str) -> Doc fails { std.json.Bad } { Doc.from_saved(std.json.decode<Saved>(text)?) }
+
+pub fn Doc.save(d: Doc) -> str {
+    let s = Saved { pages: d.pages.clone(), tokens: d.tokens.clone() }
+    for p in d.pages { d.collect(p.id, mut s.nodes) }
+    std.json.encode(s)
+}
+
+/// Adds everything below `id`, parents first.
+pub fn Doc.collect(d: Doc, id: str, mut out: Vec<Node>) {
+    for kid in d.children(id) {
+        if d.nodes.get_view(kid) is .Some(n) { out.push(n.to_owned()) }
+        d.collect(kid, mut out)
+    }
+}
+
+/// A node and everything below it.
+pub fn Doc.subtree(d: Doc, id: str) -> Vec<Node> {
+    let out: Vec<Node> = []
+    if d.nodes.get_view(id) is .Some(n) { out.push(n.to_owned()) }
+    d.collect(id, mut out)
+    out
+}
+
+pub fn Doc.children(d: Doc, id: str) -> Vec<str> { d.kids.get_cloned(id) ?? [] }
+
+/// The pages among which people work.
+pub fn Doc.shown_pages(d: Doc) -> Vec<Page> { d.pages.filter({ p => p.id != STORE }) }
+
+pub fn Doc.has(d: Doc, id: str) -> bool { d.nodes.contains(id) }
+
+pub fn Doc.is_page(d: Doc, id: str) -> bool {
+    for p in d.pages { if p.id == id { return true } }
+    false
+}
+
+pub fn Doc.parent_of(d: Doc, id: str) -> str { if d.nodes.get_view(id) is .Some(n) { n.parent.clone() } else { "" } }
+
+/// The page that a node is on, or an empty text.
+pub fn Doc.page_of(d: Doc, id: str) -> str {
+    let at = id.clone()
+    for _ in 0..MOST_DEPTH + 2 {
+        if d.is_page(at) { return at }
+        at = d.parent_of(at)
+        if at == "" { return "" }
+    }
+    ""
+}
+
+/// The sibling in front of which a node is, or an empty text for the last one.
+pub fn Doc.next_of(d: Doc, id: str) -> str {
+    let kids = d.kids.get_view(d.parent_of(id)) ?? return ""
+    for i in 0..kids.len() {
+        if kids[i] == id { return if i + 1 < kids.len() { kids[i + 1].clone() } else { "" } }
+    }
+    ""
+}
+
+/// Whether `id` is `top` or below it.
+pub fn Doc.is_in(d: Doc, id: str, top: str) -> bool {
+    let at = id.clone()
+    for _ in 0..MOST_DEPTH + 2 {
+        if at == top { return true }
+        at = d.parent_of(at)
+        if at == "" { return false }
+    }
+    false
+}
+
+/// Whether one comes from `top` to `goal` by what is in it and by the components that its instances show.
+pub fn Doc.leads(d: Doc, top: str, goal: str) -> bool {
+    let seen = Set.new<str>()
+    let next: Vec<str> = [top.clone()]
+    while next.len() > 0 {
+        let id = next.pop() ?? ""
+        if id == goal { return true }
+        if !seen.insert(id.clone()) { continue }
+        for kid in d.children(id) { next.push(kid.clone()) }
+        if d.nodes.get_view(id) is .Some(n) { if n.of != "" { next.push(n.of.clone()) } }
+    }
+    false
+}
+
+pub fn Doc.depth_of(d: Doc, id: str) -> u64 {
+    let at = d.parent_of(id)
+    let depth: u64 = 0
+    while at != "" && depth <= MOST_DEPTH {
+        depth += 1
+        at = d.parent_of(at)
+    }
+    depth
+}
+
+/// The name that people see: the one it was given, or what it is.
+pub fn Doc.title_of(d: Doc, id: str) -> str {
+    let n = d.nodes.get_view(id) ?? return id.clone()
+    if n.name != "" { return n.name.clone() }
+    match n.kind {
+        .Text => cut(plain(n.text), 40)
+        .Image => "Image"
+        .Svg => "Drawing"
+        .Live => "Live frame"
+        .Instance => match d.nodes.get_view(n.of) { .Some(main) => if main.kind == .Instance { "Instance" } else { d.title_of(n.of) }, .None => "Instance" }
+        .Frame => if n.tag.len() < 3 { "Frame" } else { "${std.text.upper(n.tag[0..1])}${n.tag[1..]}" }
+    }
+}
+
+/// At most `most` bytes of a text, and never half a letter.
+pub fn cut(text: str, most: u64) -> str {
+    if text.len() <= most { text.clone() } else { "${text[0..text.floor_char_boundary(most)]}…" }
+}
+
+pub fn is_id(text: str) -> bool {
+    if text.len() == 0 || text.len() > 40 { return false }
+    let b: [u8] = text
+    for c in b { if !is_word(c) { return false } }
+    true
+}
+
+priv fn is_word(c: u8) -> bool { (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' }

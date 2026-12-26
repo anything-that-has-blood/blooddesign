@@ -1,0 +1,544 @@
+/// The service as a browser and an agent see it, with a real database in memory.
+namespace server
+
+const TEST_SITE: Site = Site { origin: "https://yard.test", secret: "0123456789abcdef0123456789abcdef", worker_key: "worker-0123456789abcdef0123456789", stripe_hook: "whsec", price_pro: "price_pro", price_team: "price_team", signup_allow: "ada@yard.test, bob@yard.test, eve@yard.test, a@yard.test, @yard.test, One@other.test", house_model: "openai|House|https://models.test/v1|sk|big|vision" }
+
+/// Somebody with a browser: keeps the cookie and the token.
+priv struct Visitor { cookie: str, csrf: str }
+
+priv fn Visitor.send(v: Visitor, method: str, path: str, body: str) -> bl.Resp needs { bl.Web } {
+    let req = bl.Req { body: body.clone(), ..bl.Req.new(method, path) }.with_header("content-type", "application/json").with_header("cookie", v.cookie).with_header("x-csrf-token", v.csrf)
+    bl.Web.respond(req)
+}
+priv fn Visitor.get(v: Visitor, path: str) -> str needs { bl.Web } { v.send("GET", path, "").body }
+
+/// The JSON of one field, or nothing.
+priv fn raw_of(json: str, name: str) -> str {
+    if json == "" { return "" }
+    try {
+        match std.json.Cursor.new(json).get_field(name)? {
+            .Some(c) => std.text.from_utf8_lossy(c.raw()?)
+            .None => ""
+        }
+    } catch { _ => "" }
+}
+
+priv fn part(json: str, name: str) -> str { std.json.decode<str>(raw_of(json, name)) ?? "" }
+
+priv fn joined(name: str) -> Visitor needs { bl.Web } {
+    let nobody = Visitor { cookie: "", csrf: "" }
+    let r = nobody.send("POST", "/api/signup", "{\"email\":\"$name@yard.test\",\"name\":\"$name\",\"password\":\"long enough $name\"}")
+    let cookie = (r.header("set-cookie") ?? "").split(";")[0].clone()
+    Visitor { cookie, csrf: part(r.body, "csrf") }
+}
+
+priv fn signing(email: str, secret: str) -> str { "{\"email\":\"$email\",\"password\":\"long enough\",\"invitation\":\"$secret\"}" }
+
+priv fn here(visit: str, about: str) -> str { std.json.encode(HereBody { visit: visit.clone(), about: about.clone() }) }
+
+priv fn home_of(v: Visitor) -> str needs { bl.Web } {
+    let all = v.get("/api/workspaces")
+    let list = std.json.decode<Vec<Workspace>>(all) ?? []
+    list[0].id.clone()
+}
+
+priv fn agent(key: str, name: str, args: str) -> bl.Resp needs { bl.Web } {
+    bl.Web.respond(bl.Req.post("/mcp", "{\"jsonrpc\":\"2.0\",\"id\":\"q-1\",\"method\":\"tools/call\",\"params\":{\"name\":\"$name\",\"arguments\":$args}}").with_header("content-type", "application/json").with_header("authorization", "Bearer $key"))
+}
+
+/// The words of a tool's answer.
+priv fn words_of(r: bl.Resp) -> str {
+    try { std.json.Cursor.new(r.body).field("result")?.field("content")?.index(0)?.field("text")?.as_str()? } catch { _ => "no words: ${r.body}" }
+}
+
+priv fn worker(path: str, body: str) -> bl.Resp needs { bl.Web } {
+    bl.Web.respond(bl.Req.post(path, body.clone()).with_header("x-worker-key", TEST_SITE.worker_key))
+}
+
+test "a design belongs to its workspace, and nobody else gets at it" {
+    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Fixed, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(TEST_SITE.clone()), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, SqlSessions, App("page") } {
+        let _ = sql.migrate(migrations())?
+        let ada = joined("ada")
+        let bob = joined("bob")
+        let home = home_of(ada)
+        let made = ada.send("POST", "/api/workspaces/$home/files", r#"{"name":"Landing"}"#)
+        assert made.status == 201
+        let file = part(made.body, "id")
+        for (method, path) in [("GET", ""), ("GET", "/events"), ("GET", "/chat"), ("GET", "/versions"), ("GET", "/comments"), ("GET", "/thumb")] {
+            assert bob.send(method, "/api/files/$file$path", "").status == 404
+            assert Visitor { cookie: "", csrf: "" }.send(method, "/api/files/$file$path", "").status == 401
+        }
+        let ops = r#"{"tag":"t","ops":[{"op":"add","node":{"id":"n1","parent":"page1"}}]}"#
+        assert bob.send("POST", "/api/files/$file/changes", ops).status == 404
+        assert bob.send("GET", "/api/workspaces/$home", "").status == 404
+        assert bob.send("POST", "/api/workspaces/$home/keys", r#"{"name":"x"}"#).status == 404
+        // The cookie alone is not enough to change something.
+        assert Visitor { cookie: ada.cookie.clone(), csrf: "" }.send("POST", "/api/files/$file/changes", ops).status == 403
+        let done = ada.send("POST", "/api/files/$file/changes", ops)
+        assert done.body == "{\"seq\":1}"
+        assert ada.get("/api/files/$file").contains("n1")
+
+        // A link shows it to anyone, until it is taken away.
+        let link = part(ada.send("POST", "/api/files/$file/share", r#"{"on":true}"#).body, "link")
+        assert bob.get("/api/shared/$link/doc").contains("n1")
+        let _ = ada.send("POST", "/api/files/$file/share", r#"{"on":false}"#)
+        assert bob.send("GET", "/api/shared/$link/doc", "").status == 404
+    }
+}
+
+test "a shared link says what it shows, and only while it is shared" {
+    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Test, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(TEST_SITE.clone()), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, SqlSessions, App("page") } {
+        let _ = sql.migrate(migrations())?
+        std.sys.Clock.Test.advance(std.time.seconds(1_000_000))
+        std.sys.Fs.make_dir_all("page")?
+        std.sys.Fs.make_dir_all("${TEST_SITE.data}/covers")?
+        std.sys.Fs.write("page/index.html", std.slice.to_vec(b"<head><title>blooddesign</title></head>"))?
+        let ada = joined("ada")
+        let home = home_of(ada)
+        let file = part(ada.send("POST", "/api/workspaces/$home/files", r#"{"name":"A <b> \"plan\""}"#).body, "id")
+        assert ada.send("POST", "/api/files/$file/changes", r#"{"tag":"t","ops":[{"op":"add","node":{"id":"n1","parent":"page1"}}]}"#).status == 200
+        assert worker("/internal/claim", r#"{"kinds":["look"]}"#).status == 204
+        let link = part(ada.send("POST", "/api/files/$file/share", r#"{"on":true}"#).body, "link")
+        let guest = Visitor { cookie: "", csrf: "" }
+        let before = guest.send("GET", "/s/$link", "")
+        assert before.body.contains("og:title\" content=\"A &lt;b&gt; &quot;plan&quot;\"") && before.body.contains("https://yard.test/cover.jpg")
+        assert before.header("x-robots-tag") == .Some("noindex")
+
+        // The camera has no picture at first, and gives one later.
+        let first = part(worker("/internal/claim", r#"{"kinds":["look"]}"#).body, "id")
+        assert worker("/internal/done", "{\"job\":\"$first\",\"trouble\":\"not ready\"}").status == 204
+        assert worker("/internal/claim", r#"{"kinds":["look"]}"#).status == 204
+        std.sys.Clock.Test.advance(std.time.seconds(301))
+        let job = worker("/internal/claim", r#"{"kinds":["look"]}"#).body
+        assert job.contains("cover")
+        assert worker("/internal/done", "{\"job\":\"${part(job, "id")}\",\"answer\":\"/9j/4AAQSkZJRgABAQ==\"}").status == 204
+        let picture = "/s/$link/${now_ms()}.jpg"
+        assert guest.get("/s/$link").contains("https://yard.test$picture")
+        assert guest.send("GET", picture, "").status == 200
+
+        // A change makes a new one, but not at once.
+        assert ada.send("POST", "/api/files/$file/changes", r#"{"tag":"t","ops":[{"op":"add","node":{"id":"n2","parent":"page1"}}]}"#).status == 200
+        assert worker("/internal/claim", r#"{"kinds":["look"]}"#).status == 204
+        std.sys.Clock.Test.advance(std.time.seconds(61))
+        assert worker("/internal/claim", r#"{"kinds":["look"]}"#).body.contains("cover")
+
+        for other in ["/", "/d/$file", "/s/nothing-of-that-name-here"] {
+            let html = guest.get(other)
+            assert html.contains("og:title\" content=\"blooddesign\"") && !html.contains("plan")
+        }
+        let _ = ada.send("POST", "/api/files/$file/share", r#"{"on":false}"#)
+        assert guest.send("GET", picture, "").status == 404
+        assert !guest.get("/s/$link").contains("plan")
+        assert (try std.sys.Fs.read("${TEST_SITE.data}/covers/$file.jpg")) is .Err(_)
+    }
+}
+
+test "invitations, roles and seats" {
+    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Fixed, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(TEST_SITE.clone()), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, SqlSessions, App("page") } {
+        let _ = sql.migrate(migrations())?
+        let ada = joined("ada")
+        let bob = joined("bob")
+        let eve = joined("eve")
+        let home = home_of(ada)
+        let file = part(ada.send("POST", "/api/workspaces/$home/files", r#"{"name":"One"}"#).body, "id")
+        let link = part(ada.send("POST", "/api/workspaces/$home/invites", r#"{"email":"bob@yard.test","role":"viewer"}"#).body, "link")
+        let secret = link["https://yard.test/join/".len()..].clone()
+        assert eve.send("POST", "/api/offers/$secret", "{}").status == 403
+        assert bob.send("POST", "/api/offers/$secret", "{}").status == 200
+        assert bob.send("POST", "/api/offers/$secret", "{}").status == 404
+        assert bob.get("/api/files/$file").contains("\"role\":\"viewer\"")
+        assert bob.send("POST", "/api/files/$file/changes", r#"{"tag":"t","ops":[{"op":"remove","id":"n1"}]}"#).status == 403
+        assert bob.send("POST", "/api/workspaces/$home/invites", r#"{"email":"x@yard.test","role":"viewer"}"#).status == 403
+        // The free plan has two seats.
+        assert ada.send("POST", "/api/workspaces/$home/invites", r#"{"email":"eve@yard.test","role":"editor"}"#).status == 422
+        for name in ["Two", "Three"] { assert ada.send("POST", "/api/workspaces/$home/files", "{\"name\":\"$name\"}").status == 201 }
+        assert ada.send("POST", "/api/workspaces/$home/files", r#"{"name":"Four"}"#).status == 422
+
+        // Stripe says that the workspace has a better plan now. Somebody else cannot say that.
+        let event = "{\"type\":\"customer.subscription.updated\",\"created\":1,\"data\":{\"object\":{\"id\":\"sub_1\",\"customer\":\"cus_1\",\"status\":\"active\",\"metadata\":{\"workspace\":\"$home\"},\"items\":{\"data\":[{\"price\":{\"id\":\"price_team\"}}]}}}}"
+        let at = now_ms() / 1000
+        let sign = std.text.to_hex(std.slice.to_vec(std.crypto.hmac_sha256("whsec", "$at.$event")))
+        assert bl.Web.respond(bl.Req.post("/hooks/stripe", event.clone()).with_header("stripe-signature", "t=$at,v1=00$sign")).status == 401
+        assert bl.Web.respond(bl.Req.post("/hooks/stripe", event).with_header("stripe-signature", "t=$at,v1=$sign")).status == 200
+        assert ada.send("POST", "/api/workspaces/$home/files", r#"{"name":"Four"}"#).status == 201
+
+        let bob_id = part(raw_of(bob.get("/api/me"), "user"), "id")
+        let key = part(bob.send("POST", "/api/workspaces/$home/keys", r#"{"name":"cli"}"#).body, "link")
+        assert words_of(agent(key, "list_designs", "{}")).contains("One")
+        assert words_of(agent(key, "draw", "{\"design\":\"$file\",\"html\":\"<div>x</div>\"}")).contains("may not do that")
+        assert ada.send("POST", "/api/workspaces/$home/members", "{\"user\":\"$bob_id\",\"role\":\"\"}").status == 200
+        assert bob.send("GET", "/api/files/$file", "").status == 404
+        assert agent(key, "list_designs", "{}").status == 401
+    }
+}
+
+test "only who is listed or invited gets an account" {
+    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Fixed, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(TEST_SITE.clone()), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, SqlSessions, App("page") } {
+        let _ = sql.migrate(migrations())?
+        let nobody = Visitor { cookie: "", csrf: "" }
+        for bad in ["eve@else.test", "eve@notyard.test", "eve@yard.test.evil.test", "two@other.test"] { assert nobody.send("POST", "/api/signup", signing(bad, "")).status == 422 }
+        assert nobody.send("POST", "/api/signup", signing("ONE@other.test", "")).status == 200
+        let ada = joined("ada")
+        let link = part(ada.send("POST", "/api/workspaces/${home_of(ada)}/invites", r#"{"email":"new@else.test","role":"editor"}"#).body, "link")
+        let secret = link["https://yard.test/join/".len()..].clone()
+        assert nobody.send("POST", "/api/signup", signing("eve@else.test", secret)).status == 422
+        assert nobody.send("POST", "/api/signup", signing("new@else.test", "wrong")).status == 422
+        assert nobody.send("POST", "/api/signup", signing("new@else.test", secret)).status == 200
+        // An empty list lets in nobody who was not invited.
+        assert !is_listed("a@b.test", "", true) && is_listed("a@b.test", "*", true)
+        // Nobody can show that an address of a domain is theirs without mail.
+        assert nobody.send("POST", "/api/signup", signing("zoe@yard.test", "")).status == 422
+    }
+}
+
+test "with mail, an address has to be shown to be one's own" {
+    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Fixed, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(Site { mail: true, ..TEST_SITE.clone() }), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, SqlSessions, App("page") } {
+        let _ = sql.migrate(migrations())?
+        let nobody = Visitor { cookie: "", csrf: "" }
+        let made = nobody.send("POST", "/api/signup", signing("eve@yard.test", ""))
+        assert made.status == 200 && made.header("set-cookie") is .None && made.body.contains("\"user\":null")
+        assert nobody.send("POST", "/api/login", signing("eve@yard.test", "")).status == 401
+        let mail = part(worker("/internal/claim", r#"{"kinds":["mail"]}"#).body, "input")
+        let at = mail.find("/reset/") ?? return assert false
+        let rest = mail[at + 7..].clone()
+        let secret = rest.split("\\")[0].clone()
+        assert nobody.send("POST", "/api/reset", "{\"secret\":\"$secret\",\"password\":\"quite another one\"}").header("set-cookie") is .Some(_)
+    }
+}
+
+test "what the review found stays fixed" {
+    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Fixed, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(TEST_SITE.clone()), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, SqlSessions, App("page") } {
+        let _ = sql.migrate(migrations())?
+        let ada = joined("ada")
+        let home = home_of(ada)
+        let file = part(ada.send("POST", "/api/workspaces/$home/files", r#"{"name":"One"}"#).body, "id")
+
+        // Whoever is taken out listens to a line on which nobody speaks any more.
+        let invited = ada.send("POST", "/api/workspaces/$home/invites", r#"{"email":"bob@yard.test","role":"viewer"}"#)
+        assert ada.send("POST", "/api/workspaces/$home/invites", r#"{"email":"bob@yard.test","role":"viewer"}"#).status == 201
+        assert ada.send("POST", "/api/workspaces/$home/invites", r#"{"email":"cat@yard.test","role":"viewer"}"#).status == 422
+        assert invited.status == 201
+        let bob = joined("bob")
+        let link = part(ada.send("POST", "/api/workspaces/$home/invites", r#"{"email":"bob@yard.test","role":"viewer"}"#).body, "link")
+        assert bob.send("POST", "/api/offers/${link["https://yard.test/join/".len()..]}", "{}").status == 200
+        let line = bob.send("GET", "/api/files/$file/events", "").topic
+        std.test.assert_eq("line", line, line_of(file)?)
+        assert bob.send("POST", "/api/files/$file/here", r#"{"visit":"evil","about":"{\"page\":\"page1\",\"name\":\"Ada\"}"}"#).status == 400
+        let him = maybe<User>("SELECT id, email, name FROM users WHERE email = 'bob@yard.test'", [])? ?? return assert false
+        assert ada.send("POST", "/api/workspaces/$home/members", "{\"user\":\"${him.id}\",\"role\":\"\"}").status == 200
+        assert line_of(file)? != line
+
+        // An agent that works in one design changes nothing that others follow.
+        let m = enter((maybe<User>("SELECT id, email, name FROM users WHERE email = 'ada@yard.test'", [])? ?? return assert false).id, home)?
+        let key = new_key(m, "job", "x", file, "", HOUR)?
+        assert words_of(agent(key, "save_skill", r#"{"kind":"rule","name":"x","about":"x","text":"x"}"#)).contains("Only a person")
+        assert words_of(agent(key, "save_design_system", "{\"id\":\"any\",\"name\":\"x\",\"from\":\"$file\"}")).contains("Only a person")
+
+        // Pictures go with their row, and the row with the workspace.
+        std.sys.Fs.make_dir_all("${TEST_SITE.data}/assets")?
+        let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+        let kept = ada.send("POST", "/api/workspaces/$home/pictures", "{\"name\":\"a\",\"data\":\"$png\"}")
+        assert kept.status == 201
+        let picture = part(kept.body, "id")
+        assert bl.Web.respond(bl.Req.new("GET", "/assets/$picture")).status == 200
+        assert ada.send("DELETE", "/api/workspaces/$home/pictures/$picture", "{}").status == 200
+        assert bl.Web.respond(bl.Req.new("GET", "/assets/$picture")).status == 404
+
+        // Runs count when they are asked for.
+        let _ = run("INSERT INTO usage (workspace, month, runs, tokens_in, tokens_out) VALUES (?, ?, 24, 0, 0)", [sql.text(home), sql.text(month())])?
+        assert ada.send("POST", "/api/files/$file/chat", r#"{"text":"go","model":"house"}"#).status == 201
+        let two = part(ada.send("POST", "/api/workspaces/$home/files", r#"{"name":"Two"}"#).body, "id")
+        assert ada.send("POST", "/api/files/$two/chat", r#"{"text":"go","model":"house"}"#).status == 422
+
+        let _ = run("UPDATE files SET trashed = 1 WHERE id = ?", [sql.text(two)])?
+        assert ada.get("/api/files/$two").contains("\"role\":\"viewer\"")
+        let ops = r#"{"tag":"t","ops":[{"op":"add","node":{"id":"n1","parent":"page1"}}]}"#
+        assert ada.send("POST", "/api/files/$two/changes", ops).status == 409
+        assert !is_safe_return("vscode://x\njavascript:alert(1)")
+        assert ada.send("DELETE", "/api/workspaces/$home", "{}").status == 200
+    }
+}
+
+test "an agent draws, edits and reads, and a person sees it" {
+    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Fixed, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(TEST_SITE.clone()), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, SqlSessions, App("page") } {
+        let _ = sql.migrate(migrations())?
+        let ada = joined("ada")
+        let home = home_of(ada)
+        let key = part(ada.send("POST", "/api/workspaces/$home/keys", r#"{"name":"cli"}"#).body, "link")
+        let hello = bl.Web.respond(bl.Req.post("/mcp", r#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"x","version":"1"}}}"#).with_header("content-type", "application/json").with_header("authorization", "Bearer $key"))
+        assert hello.body.contains("\"protocolVersion\":\"2025-06-18\"") && hello.body.contains("\"id\":0")
+        let all = bl.Web.respond(bl.Req.post("/mcp", r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#).with_header("content-type", "application/json").with_header("authorization", "Bearer $key"))
+        assert std.json.Cursor.new(all.body).field("result")?.field("tools")?.index(20)?.field("inputSchema")?.field("type")?.as_str()? == "object"
+        let file = part(words_of(agent(key, "create_design", r#"{"name":"App"}"#)), "design")
+        let drawn = words_of(agent(key, "draw", "{\"design\":\"$file\",\"html\":\"<div data-name='Card' style='width:300px;padding:16px'><h1>Hello</h1></div>\"}"))
+        assert drawn.starts_with("Done. New: ")
+        let id = drawn["Done. New: ".len()..].clone()
+        std.test.assert_eq("edit", words_of(agent(key, "edit_nodes", "{\"design\":\"$file\",\"edits\":[{\"id\":\"$id\",\"style\":{\"padding\":\"24px\",\"behavior\":\"url(x)\"},\"set\":{\"name\":\"Big card\"}}]}")), "Done.")
+        let html = words_of(agent(key, "read_design", "{\"design\":\"$file\",\"format\":\"html\"}"))
+        assert html.contains("Big card") && html.contains("24px") && !html.contains("behavior")
+        assert words_of(agent(key, "edit_nodes", "{\"design\":\"$file\",\"edits\":[{\"id\":\"nope\"}]}")).contains("there is no node nope")
+        assert ada.get("/api/files/$file").contains("Big card")
+        assert words_of(agent(key, "get_code", "{\"design\":\"$file\",\"node\":\"$id\",\"format\":\"react\"}")).contains("BigCard")
+
+        // Frames never lie on each other, also when the agent says that all go to the same place.
+        let screen = "<div style='position:absolute;left:0;top:0;width:390px;height:844px'></div>"
+        let _ = agent(key, "draw", "{\"design\":\"$file\",\"html\":${std.json.encode("$screen$screen")}}")
+        let _ = agent(key, "draw", "{\"design\":\"$file\",\"html\":${std.json.encode(screen)}}")
+        let _ = agent(key, "draw", "{\"design\":\"$file\",\"html\":${std.json.encode(screen.replace("top:0", "top:2000px"))}}")
+        let (doc, _) = Rooms.read(file)?
+        let places: Vec<str> = []
+        for c in doc.children("page1") { if doc.nodes.get_cloned(c) is .Some(n) { places.push("${n.style.get_cloned("left") ?? ""} ${n.style.get_cloned("top") ?? ""}") } }
+        std.test.assert_eq("places", std.text.join(places, ", "), "0px 0px, 420px 0px, 930px 0px, 1440px 0px, 0 2000px")
+
+        // The code of a live frame goes in and out as it is.
+        let code = "<b id=x>0</b><script>x.textContent = 1 < 2</script>"
+        let live = words_of(agent(key, "draw_live", "{\"design\":\"$file\",\"name\":\"Counter\",\"html\":${std.json.encode(code)}}"))["Done. New: ".len()..].clone()
+        std.test.assert_eq("live", words_of(agent(key, "edit_live", "{\"design\":\"$file\",\"node\":\"$live\",\"changes\":[{\"old\":\"1 < 2\",\"new\":\"2\"}]}")), "Done.")
+        assert words_of(agent(key, "edit_live", "{\"design\":\"$file\",\"node\":\"$live\",\"changes\":[{\"old\":\"b\",\"new\":\"i\"}]}")).contains("has to be there once")
+        std.test.assert_eq("code", words_of(agent(key, "read_design", "{\"design\":\"$file\",\"node\":\"$live\",\"format\":\"html\"}")), code.replace("1 < 2", "2"))
+
+        // What was said before a goodbye may come after it, and does not bring anybody back.
+        let at = r#"{"x":1,"y":2,"picked":[],"page":"page1","view":{"x":0,"y":0,"w":9,"h":9},"follows":""}"#
+        let _ = ada.send("POST", "/api/files/$file/here", here("v1", at))
+        assert words_of(agent(key, "get_selection", "{\"design\":\"$file\"}")).contains("\"name\":\"ada\"")
+        for about in ["", at] { let _ = ada.send("POST", "/api/files/$file/here", here("v1", about)) }
+        assert words_of(agent(key, "get_selection", "{\"design\":\"$file\"}")) == "Nobody has the design open."
+
+        // A picture comes from the worker, and goes to whoever asked.
+        let look = agent(key, "look", "{\"design\":\"$file\",\"node\":\"$id\"}")
+        assert look.later != ""
+        assert bl.Later.collect(look.later) == .Wait
+        assert bl.Web.respond(bl.Req.post("/internal/claim", r#"{"kinds":["look"]}"#)).status == 404
+        let job = part(worker("/internal/claim", r#"{"kinds":["look"]}"#).body, "id")
+        assert worker("/internal/done", "{\"job\":\"$job\",\"answer\":\"QUJD\"}").status == 204
+        let answer = match bl.Later.collect(look.later) { .Piece { text, .. } => text, _ => "" }
+        assert answer.contains("\"id\":\"q-1\"") && answer.contains("\"data\":\"QUJD\"")
+    }
+}
+
+test "a run in a design goes through the worker, with a key for that design alone" {
+    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Fixed, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(TEST_SITE.clone()), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, SqlSessions, App("page") } {
+        let _ = sql.migrate(migrations())?
+        let ada = joined("ada")
+        let home = home_of(ada)
+        let file = part(ada.send("POST", "/api/workspaces/$home/files", r#"{"name":"One"}"#).body, "id")
+        let other = part(ada.send("POST", "/api/workspaces/$home/files", r#"{"name":"Two"}"#).body, "id")
+        let own = part(ada.send("POST", "/api/workspaces/$home/models", r#"{"kind":"openai","name":"Mine","address":"https://api.test/v1/","key":"sk-mine","model":"m"}"#).body, "id")
+        assert !ada.get("/api/workspaces/$home/models").contains("sk-mine")
+        assert ada.send("POST", "/api/workspaces/$home/models", r#"{"kind":"openai","name":"In","address":"http://10.0.0.1/","model":"m"}"#).status == 422
+        assert ada.send("POST", "/api/files/$file/chat", "{\"text\":\"Draw a login\",\"model\":\"$own\"}").status == 201
+        assert ada.send("POST", "/api/files/$file/chat", "{\"text\":\"Again\",\"model\":\"$own\"}").status == 409
+        let job = worker("/internal/claim", r#"{"kinds":["chat"]}"#).body
+        let run = std.json.decode<Run>(part(job, "input"))?
+        assert run.key == "sk-mine" && run.address == "https://api.test/v1" && run.messages[0].text.starts_with("Draw a login")
+        assert words_of(agent(run.token, "draw", "{\"design\":\"$file\",\"html\":\"<div>x</div>\"}")).starts_with("Done")
+        assert words_of(agent(run.token, "draw", "{\"design\":\"$other\",\"html\":\"<div>x</div>\"}")).contains("only change")
+        let id = part(job, "id")
+        assert worker("/internal/say", "{\"job\":\"$id\",\"parts\":[{\"t\":\"text\",\"v\":\"Here it is.\"}]}").body == "{\"go\":true}"
+        assert worker("/internal/done", "{\"job\":\"$id\",\"tokens_in\":10,\"tokens_out\":5}").status == 204
+        assert agent(run.token, "list_comments", "{\"design\":\"$file\"}").status == 401
+        assert ada.get("/api/files/$file/chat").contains("Here it is.")
+        assert ada.get("/api/workspaces/$home").contains("\"tokens_in\":10")
+    }
+}
+
+test "an app is let in with OAuth, and must prove that it asked" {
+    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Fixed, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(TEST_SITE.clone()), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, SqlSessions, App("page") } {
+        let _ = sql.migrate(migrations())?
+        let ada = joined("ada")
+        let home = home_of(ada)
+        let refused = bl.Web.respond(bl.Req.post("/mcp", "{}"))
+        assert refused.status == 401 && (refused.header("www-authenticate") ?? "").contains("https://yard.test/.well-known/oauth-protected-resource/mcp")
+        assert bl.Web.respond(bl.Req.get("/.well-known/oauth-authorization-server")).body.contains("https://yard.test/oauth/token")
+        assert bl.Web.respond(bl.Req.post("/oauth/register", r#"{"redirect_uris":["javascript:alert(1)"]}"#)).status == 400
+        let app = part(bl.Web.respond(bl.Req.post("/oauth/register", r#"{"client_name":"Claude","redirect_uris":["http://localhost:9/cb"]}"#)).body, "client_id")
+        let proof = "a-long-random-text-that-only-the-app-knows-00000"
+        let challenge = std.enc.base64_str(std.crypto.sha256(proof), .UrlNoPad)
+        assert ada.send("POST", "/api/apps", "{\"client_id\":\"$app\",\"redirect_uri\":\"http://evil.test/\",\"code_challenge\":\"$challenge\",\"workspace\":\"$home\"}").status == 400
+        let link = part(ada.send("POST", "/api/apps", "{\"client_id\":\"$app\",\"redirect_uri\":\"http://localhost:9/cb\",\"code_challenge\":\"$challenge\",\"state\":\"a b\",\"workspace\":\"$home\"}").body, "link")
+        assert link.ends_with("&state=a%20b")
+        let code = link.split("code=")[1].split("&")[0].clone()
+        let form = "grant_type=authorization_code&client_id=$app&redirect_uri=http%3A%2F%2Flocalhost%3A9%2Fcb&code=$code"
+        let got = bl.Web.respond(bl.Req.post("/oauth/token", "$form&code_verifier=$proof")).body
+        assert agent(part(got, "access_token"), "list_designs", "{}").status == 200
+        assert bl.Web.respond(bl.Req.post("/oauth/token", "$form&code_verifier=$proof")).status == 400
+        let again = bl.Web.respond(bl.Req.post("/oauth/token", "grant_type=refresh_token&client_id=$app&refresh_token=${part(got, "refresh_token")}")).body
+        assert agent(part(again, "access_token"), "list_designs", "{}").status == 200
+        assert agent(part(got, "access_token"), "list_designs", "{}").status == 401
+    }
+}
+
+test "a design is the same after a restart" {
+    provide { std.sys.Random.Live, std.sys.Clock.Fixed, bl.Live.Off, sql.sqlite.Memory, Settings.Of(TEST_SITE.clone()) } {
+        let _ = sql.migrate(migrations())?
+        let file = ""
+        let before = ""
+        provide { Rooms.Memory } {
+            let m = new_workspace(sign_up("a@yard.test", "Ada", "long enough", "")?.0.id, "Yard")?
+            file = new_file(m, "One", "", "")?.file()
+            for i in 0..95 { let _ = Rooms.change(file, "t", "a", [.Add { node: engine.Node { id: "n$i", parent: "page1" }, before: "" }])? }
+            before = Rooms.read(file)?.0.save()
+        }
+        provide { Rooms.Memory } {
+            let (doc, seq) = Rooms.read(file)?
+            assert seq == 95 && doc.save() == before
+        }
+    }
+}
+
+priv fn linear(v: f64) -> f64 { if v <= 0.04045 { v / 12.92 } else { std.f64.pow((v + 0.055) / 1.055, 2.4) } }
+priv fn light_of(c: engine.Rgba) -> f64 { 0.2126 * linear(c.r) + 0.7152 * linear(c.g) + 0.0722 * linear(c.b) }
+
+test "every look can be read, by day and by night" {
+    for l in looks() {
+        std.test.assert_eq("${l.id} values", l.values.len(), 13)
+        let doc = engine.Doc.empty()
+        for t in l.values { doc.apply(.SetToken { token: t.clone() })? }
+        let pairs: Vec<(str, str, f64)> = [("ink", "bg", 7.0), ("ink", "surface", 7.0), ("muted", "bg", 4.5), ("muted", "surface", 4.5), ("on-accent", "accent", 4.5), ("accent", "bg", 3.0)]
+        for dark in [false, true] { for (front, back, least) in pairs {
+            let .Some(a) = engine.color_of(doc.plain_value("var(--$front)", dark)) else { return assert false }
+            let .Some(b) = engine.color_of(doc.plain_value("var(--$back)", dark)) else { return assert false }
+            let (x, y) = (light_of(a), light_of(b))
+            let ratio = (std.f64.max(x, y) + 0.05) / (std.f64.min(x, y) + 0.05)
+            if ratio < least { std.test.assert_eq("${l.id} $front on $back, dark $dark", "$ratio", "at least $least") }
+        } }
+    }
+}
+
+test "the library: what is picked reaches the agent, and rules stay" {
+    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Fixed, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(TEST_SITE.clone()), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, SqlSessions, App("page") } {
+        let _ = sql.migrate(migrations())?
+        let ada = joined("ada")
+        let bob = joined("bob")
+        let home = home_of(ada)
+        let ids: Vec<str> = []
+        for s in shelf() {
+            assert !ids.contains(s.id)
+            ids.push(s.id.clone())
+        }
+        for s in shelf() { for n in s.next { if !ids.contains(n) { std.test.assert_eq("next of ${s.id}", n, "a skill") } } }
+
+        let mine = part(ada.send("POST", "/api/workspaces/$home/skills", r#"{"kind":"rule","name":"Our tone!","about":"How we talk","text":"Never shout."}"#).body, "id")
+        assert ada.get("/api/workspaces/$home/skills").contains("Never shout.")
+        assert !bob.get("/api/workspaces/${home_of(bob)}/skills").contains("Never shout.")
+        assert bob.send("POST", "/api/workspaces/$home/skills", r#"{"kind":"rule","name":"x","text":"x"}"#).status == 404
+        assert ada.send("POST", "/api/workspaces/$home/skills", r#"{"id":"polish","kind":"rule","name":"x","text":"x"}"#).status == 404
+
+        let file = part(ada.send("POST", "/api/workspaces/$home/files", r#"{"name":"One"}"#).body, "id")
+        assert ada.send("POST", "/api/files/$file/rules", "{\"ids\":[\"access\",\"$mine\",\"polish\",\"gone\"]}").status == 200
+        assert ada.send("POST", "/api/files/$file/system", r#"{"id":"ledger"}"#).status == 200
+        assert ada.get("/api/files/$file").contains("\"rules\":\"access $mine\"") && ada.get("/api/files/$file").contains("#14593c")
+        let own = part(ada.send("POST", "/api/workspaces/$home/models", r#"{"kind":"openai","name":"Mine","address":"https://api.test/v1/","key":"sk","model":"m"}"#).body, "id")
+        assert ada.send("POST", "/api/files/$file/chat", "{\"text\":\" \",\"model\":\"$own\"}").status == 422
+        assert ada.send("POST", "/api/files/$file/chat", "{\"text\":\"\",\"model\":\"$own\",\"skills\":[\"critique\"]}").status == 201
+        let input = std.json.decode<Run>(part(worker("/internal/claim", r#"{"kinds":["chat"]}"#).body, "input"))?
+        assert input.system.contains("Never shout.") && input.system.contains("Works for everyone") && input.system.contains("Ledger")
+        assert input.messages[0].text.starts_with("[Critique]") && input.messages[0].text.contains("Judge the design and change nothing")
+        assert ada.get("/api/files/$file/chat").contains("Critique")
+
+        let key = part(ada.send("POST", "/api/workspaces/$home/keys", r#"{"name":"cli"}"#).body, "link")
+        assert words_of(agent(key, "list_skills", r#"{"kind":"rule"}"#)).contains("our-tone  (rule) Our tone!")
+        assert words_of(agent(key, "get_skill", r#"{"id":"our-tone"}"#)).contains("Never shout.")
+        assert words_of(agent(key, "read_design", "{\"design\":\"$file\"}")).contains("Never shout.")
+        let asked = bl.Web.respond(bl.Req.post("/mcp", r#"{"jsonrpc":"2.0","id":1,"method":"prompts/get","params":{"name":"hud","arguments":{"about":"a racing game"}}}"#).with_header("content-type", "application/json").with_header("authorization", "Bearer $key")).body
+        assert asked.contains("a racing game") && asked.contains("The middle stays free")
+        let listed = bl.Web.respond(bl.Req.post("/mcp", r#"{"jsonrpc":"2.0","id":1,"method":"prompts/list"}"#).with_header("content-type", "application/json").with_header("authorization", "Bearer $key")).body
+        assert std.json.Cursor.new(listed).field("result")?.field("prompts")?.index(60)?.field("name")?.as_str()? != ""
+    }
+}
+
+test "people choose between options of a page" {
+    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Fixed, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(TEST_SITE.clone()), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, SqlSessions, App("page") } {
+        let _ = sql.migrate(migrations())?
+        let ada = joined("ada")
+        let home = home_of(ada)
+        let file = part(ada.send("POST", "/api/workspaces/$home/files", r#"{"name":"One"}"#).body, "id")
+        let m = enter((maybe<User>("SELECT id, email, name FROM users WHERE email = 'ada@yard.test'", [])? ?? return assert false).id, home)?
+        let key = new_key(m, "job", "x", file, "", HOUR)?
+        let page = "<div data-name='Page' style='width:400px;height:300px'><p>x</p></div>"
+        let first = words_of(agent(key, "draw", "{\"design\":\"$file\",\"html\":\"$page\"}")).replace("Done. New: ", "")
+        let one = words_of(agent(key, "draw", "{\"design\":\"$file\",\"html\":\"$page\",\"option_of\":\"$first\"}")).replace("Done. New: ", "")
+        let two = words_of(agent(key, "draw_live", "{\"design\":\"$file\",\"name\":\"Two\",\"html\":\"x\",\"option_of\":\"$first\"}")).replace("Done. New: ", "")
+        assert words_of(agent(key, "draw", "{\"design\":\"$file\",\"html\":\"$page\",\"option_of\":\"$one\"}")).contains("Use option_of: $first")
+        let outline = words_of(agent(key, "read_design", "{\"design\":\"$file\"}"))
+        assert outline.contains("$one \"Page\" at 520px,0px") && outline.contains("option of $first") && outline.contains("$two \"Two\" at 1040px,0px")
+
+        assert ada.send("POST", "/api/files/$file/votes", "{\"node\":\"$one\",\"on\":true}").status == 200
+        assert ada.send("POST", "/api/files/$file/votes", "{\"node\":\"$one\",\"on\":true}").status == 200
+        assert ada.send("GET", "/api/files/$file/votes", "").body.split("\"node\"").len() == 2
+        assert ada.send("POST", "/api/files/$file/votes", "{\"node\":\"$one\",\"on\":false}").status == 200
+        std.test.assert_eq("votes", ada.send("GET", "/api/files/$file/votes", "").body, "[]")
+
+        assert words_of(agent(key, "choose_option", "{\"design\":\"$file\",\"node\":\"$one\"}")).starts_with("Done")
+        let after = words_of(agent(key, "read_design", "{\"design\":\"$file\"}"))
+        assert after.contains("Set aside") && after.contains("$one \"Page\" at 0px,0px") && after.contains("option of $one")
+        assert words_of(agent(key, "choose_option", "{\"design\":\"$file\",\"node\":\"$one\"}")).contains("no options")
+    }
+}
+
+test "a design system gives its components to other designs" {
+    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Fixed, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(TEST_SITE.clone()), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, SqlSessions, App("page") } {
+        let _ = sql.migrate(migrations())?
+        let ada = joined("ada")
+        let home = home_of(ada)
+        let m = enter((maybe<User>("SELECT id, email, name FROM users WHERE email = 'ada@yard.test'", [])? ?? return assert false).id, home)?
+        let made = ada.send("POST", "/api/workspaces/$home/new-system", r#"{"name":"House","look":"coast"}"#)
+        assert made.status == 201
+        let id = part(made.body, "id")
+        let source = part(made.body, "file")
+        let all = systems_in(m)?
+        assert all.len() == 1 && all[0].edition == 1 && all[0].size == 21 && all[0].guide != ""
+        let parts = parts_of(m, id)?
+        assert parts.nodes.any({ n => n.family == "Button" && n.variant == "size=small, tone=quiet" }) && parts.tokens.any({ t => t.name == "danger" })
+        assert ada.send("GET", "/api/files/$source", "").body.contains("\"source\":\"$id\"")
+
+        // Another design takes one, and gets the family with it.
+        let file = part(ada.send("POST", "/api/workspaces/$home/files", "{\"name\":\"Shop\",\"system\":\"$id\"}").body, "id")
+        let key = new_key(m, "job", "x", file, "", HOUR)?
+        let one = parts.nodes.find({ n => n.family == "Button" }) ?? return assert false
+        let told = words_of(agent(key, "use_components", "{\"design\":\"$file\",\"ids\":[\"${one.id}\"]}"))
+        assert told.contains("data-family=\"Button\"") && told.contains("$id-${one.id}")
+        let outline = words_of(agent(key, "read_design", "{\"design\":\"$file\"}"))
+        assert outline.contains("$id-${one.id}") && outline.contains("(size=small, tone=quiet)") && !outline.contains("Page store")
+        assert words_of(agent(key, "get_design_system", "{\"id\":\"$id\"}")).contains("Components, for use_components")
+        assert words_of(agent(key, "draw", "{\"design\":\"$file\",\"html\":\"<instance of='$id-${one.id}'></instance>\"}")).starts_with("Done")
+
+        // What changed in the source comes with the next edition.
+        let own = new_key(m, "job", "x", source, "", HOUR)?
+        assert words_of(agent(own, "edit_nodes", "{\"design\":\"$source\",\"edits\":[{\"id\":\"${one.id}\",\"style\":{\"min-height\":\"50px\"}}]}")).starts_with("Done")
+        assert ada.send("POST", "/api/files/$source/publish", "{}").status == 200
+        assert parts_of(m, id)?.edition == 2
+        assert words_of(agent(key, "use_components", "{\"design\":\"$file\",\"ids\":[\"${one.id}\"]}")).contains("min-height:50px")
+
+        // A design that is there can be a source, but of one design system only.
+        let from = ada.send("POST", "/api/workspaces/$home/new-system", "{\"name\":\"Shop parts\",\"from\":\"$file\"}")
+        assert from.status == 201
+        assert ada.send("POST", "/api/workspaces/$home/new-system", "{\"name\":\"Again\",\"from\":\"$file\"}").status == 422
+        assert ada.send("DELETE", "/api/workspaces/$home/systems/$id", "{}").status == 200
+        assert ada.send("POST", "/api/files/$source/publish", "{}").status == 404
+    }
+}
+
+test "a design keeps versions while people work" {
+    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Fixed, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(TEST_SITE.clone()), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, SqlSessions, App("page") } {
+        let _ = sql.migrate(migrations())?
+        let ada = joined("ada")
+        let file = part(ada.send("POST", "/api/workspaces/${home_of(ada)}/files", r#"{"name":"One"}"#).body, "id")
+        let box: Vec<engine.Op> = [.Add { node: engine.Node { id: "box", kind: .Frame, parent: "page1", name: "First" }, before: "" }]
+        let name: Vec<engine.Op> = [.Set { id: "box", key: "name", value: "Second" }]
+        provide { Rooms.Memory } {
+            let _ = Rooms.change(file, "a", "agent:Coder", box)?
+            assert !ada.send("GET", "/api/files/$file/versions", "").body.contains("Automatic")
+        }
+        // The clock of the test stands still, so the design gets older instead.
+        let _ = run("UPDATE files SET created = created - 3600000 WHERE id = ?", [sql.text(file)])?
+        provide { Rooms.Memory } {
+            let _ = Rooms.change(file, "b", "agent:Coder", name)?
+            let _ = Rooms.change(file, "c", "agent:Coder", name)?
+        }
+        let kept = ada.send("GET", "/api/files/$file/versions", "").body
+        assert kept.split("Automatic").len() == 2 && kept.contains("\"author\":\"Coder\"")
+        let doc = ada.send("GET", "/api/files/$file/versions/$file-1", "").body
+        assert doc.contains("First") && !doc.contains("Second")
+    }
+}

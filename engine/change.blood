@@ -1,0 +1,401 @@
+/// Changes to a design. People, agents and the undo command all make the same ones, and each knows how to take itself back.
+namespace engine
+
+@derive(std.Json)
+@std.Json(tag: "op", rename_all: "snake_case")
+pub enum Op {
+    Add { node: Node, before: str = "" }
+    /// One value of a node: `name`, `text`, `style.color`, `hover.color`, `press.color`, `over.child/style.color` and so on. An empty value takes it away.
+    Set { id: str, key: str, value: str }
+    /// Puts a node in front of a sibling, or last.
+    Move { id: str, parent: str, before: str = "" }
+    Remove { id: str }
+    AddPage { page: Page, before: str = "" }
+    NamePage { id: str, name: str }
+    RemovePage { id: str }
+    SetToken { token: Token }
+    RemoveToken { name: str }
+    /// Gives a token another name, also where it is used.
+    RenameToken { name: str, to: str }
+}
+
+/// Why a change was not made.
+pub struct Refused { pub why: str }
+
+/// Makes one change, and gives the changes that take it back, in the order in which to make them.
+pub fn Doc.apply(mut d: Doc, op: Op) -> Vec<Op> fails { Refused } {
+    match op {
+        .Add { node, before } => d.add(node, before)?
+        .Set { id, key, value } => d.set(id, key, value)?
+        .Move { id, parent, before } => d.move_to(id, parent, before)?
+        .Remove { id } => d.remove(id)?
+        .AddPage { page, before } => d.add_page(page, before)?
+        .NamePage { id, name } => d.name_page(id, name)?
+        .RemovePage { id } => d.remove_page(id)?
+        .SetToken { token } => d.set_token(token)?
+        .RemoveToken { name } => d.remove_token(name)?
+        .RenameToken { name, to } => d.rename_token(name, to)?
+    }
+}
+
+/// Makes the changes that can be made and leaves the others out: somebody else may have removed what they are about.
+pub fn Doc.apply_all(mut d: Doc, ops: Vec<Op>) -> Vec<Op> {
+    let back: Vec<Vec<Op>> = []
+    for op in ops {
+        if (try d.apply(op)) is .Ok(undo) { back.push(undo.clone()) }
+    }
+    let out: Vec<Op> = []
+    while back.len() > 0 {
+        let undo = back.pop() ?? []
+        for op in undo { out.push(op.clone()) }
+    }
+    out
+}
+
+priv fn Doc.add(mut d: Doc, node: Node, before: str) -> Vec<Op> fails { Refused } {
+    if !is_id(node.id) { fail Refused { why: "\"${node.id}\" cannot be an id" } }
+    if d.has(node.id) || d.is_page(node.id) { fail Refused { why: "there is a node ${node.id} already" } }
+    if d.nodes.len() >= MOST_NODES { fail Refused { why: "a design holds at most $MOST_NODES nodes" } }
+    d.need_place(node.parent)?
+    if d.depth_of(node.parent) >= MOST_DEPTH { fail Refused { why: "frames are nested too deeply" } }
+    if node.of != "" && (node.of == node.id || d.leads(node.of, node.parent) || d.leads(node.of, node.id)) { fail Refused { why: "a component cannot show itself" } }
+    let clean = clean_node(node)
+    let id = clean.id.clone()
+    d.insert_kid(clean.parent, id, before)
+    d.nodes.insert(id.clone(), move clean)
+    [.Remove { id }]
+}
+
+priv fn clean_node(n: Node) -> Node {
+    let style = Map.new<str, str>()
+    for k in n.style.keys_view() { push_rule(mut style, k, n.style.get_cloned(k) ?? "") }
+    let hover = Map.new<str, str>()
+    for k in n.hover.keys_view() { push_rule(mut hover, k, n.hover.get_cloned(k) ?? "") }
+    let press = Map.new<str, str>()
+    for k in n.press.keys_view() { push_rule(mut press, k, n.press.get_cloned(k) ?? "") }
+    let over = Map.new<str, str>()
+    for k in n.over.keys_view() {
+        if clean_over(k, n.over.get_cloned(k) ?? "") is .Some(v) { over.insert(k.clone(), v.clone()) }
+    }
+    Node {
+        name: cut_line(n.name)
+        option: if is_id(n.option) { n.option.clone() } else { "" }
+        family: cut_line(n.family)
+        variant: tidy_variant(n.variant)
+        origin: cut_line(n.origin)
+        tag: clean_tag(n.tag)
+        text: clean_text(n.kind, n.text)
+        src: clean_src(n.src)
+        link: clean_link(n.link)
+        of: if is_id(n.of) { n.of.clone() } else { "" }
+        theme: clean_theme(n.theme)
+        style, hover, press, over
+        ..n.clone()
+    }
+}
+
+priv fn clean_text(kind: Kind, text: str) -> str {
+    match kind {
+        .Text => clean_inline(text)
+        .Svg => clean_svg(text)
+        .Live => if text.len() > MOST_CODE { "" } else { text.clone() }
+        _ => ""
+    }
+}
+
+/// `size=large, tone=quiet`, each property once and in the order of their names.
+pub fn tidy_variant(text: str) -> str {
+    let all = Map.new<str, str>()
+    for part in cut_line(text).split(",") { if (try std.text.split_once(part, "=")) is .Ok(p) { if p.before.trim() != "" && p.after.trim() != "" { all.insert(p.before.trim().clone(), p.after.trim().clone()) } } }
+    let names = all.keys()
+    names.sort()
+    std.text.join(names.map({ k => "$k=${all.get_cloned(k) ?? ""}" }), ", ")
+}
+
+priv fn clean_theme(text: str) -> str { if text == "light" || text == "dark" { text.clone() } else { "" } }
+
+priv fn cut_line(text: str) -> str {
+    let one = text.replace("\n", " ").trim().clone()
+    one[0..one.floor_char_boundary(std.num.min(one.len(), 120))].clone()
+}
+
+priv fn Doc.need_place(d: Doc, id: str) fails { Refused } {
+    if d.is_page(id) { return }
+    let n = d.nodes.get_view(id) ?? fail Refused { why: "there is no node $id to put it in" }
+    if n.kind != .Frame { fail Refused { why: "only a frame holds other nodes, and $id is none" } }
+}
+
+priv fn Doc.insert_kid(mut d: Doc, parent: str, id: str, before: str) {
+    let kids = d.kids.remove(parent) ?? []
+    let at = kids.len()
+    for i in 0..kids.len() { if before != "" && kids[i] == before { at = i } }
+    let out: Vec<str> = Vec.with_capacity<str>(kids.len() + 1)
+    for i in 0..kids.len() {
+        if i == at { out.push(id.clone()) }
+        out.push(kids[i].clone())
+    }
+    if at == kids.len() { out.push(id.clone()) }
+    d.kids.insert(parent.clone(), move out)
+}
+
+priv fn Doc.drop_kid(mut d: Doc, parent: str, id: str) {
+    let kids = d.kids.remove(parent) ?? return
+    kids.retain { k => k != id }
+    if kids.len() > 0 { d.kids.insert(parent.clone(), move kids) }
+}
+
+priv fn Doc.set(mut d: Doc, id: str, key: str, value: str) -> Vec<Op> fails { Refused } {
+    if key == "of" {
+        let there = d.nodes.get_view(value) ?? fail Refused { why: "there is no component $value" }
+        if !there.component || d.leads(value, id) { fail Refused { why: "$value cannot be shown here" } }
+    }
+    let n = d.nodes.remove(id) ?? fail Refused { why: "there is no node $id" }
+    let r = try n.set(key, value)
+    d.nodes.insert(id.clone(), move n)
+    match move r {
+        .Ok(before) => {
+            let out: Vec<Op> = []
+            for b in before { out.push(.Set { id: id.clone(), key: b.0.clone(), value: b.1.clone() }) }
+            out
+        }
+        .Err(e) => fail e
+    }
+}
+
+/// Sets one value, and gives the keys and values that were there before.
+priv fn Node.set(mut n: Node, key: str, value: str) -> Vec<(str, str)> fails { Refused } {
+    if key.starts_with("style.") { return change_rules(mut n.style, "style.", key[6..].clone(), value)? }
+    if key.starts_with("hover.") { return change_rules(mut n.hover, "hover.", key[6..].clone(), value)? }
+    if key.starts_with("press.") { return change_rules(mut n.press, "press.", key[6..].clone(), value)? }
+    if key.starts_with("over.") {
+        let part = key[5..].clone()
+        let old = n.over.get_cloned(part) ?? ""
+        if value == "" { let _ = n.over.shift_remove(part) } else {
+            n.over.insert(part.clone(), clean_over(part, value) ?? fail Refused { why: "$part cannot be \"${cut(value, 80)}\"" })
+        }
+        return [(key.clone(), old)]
+    }
+    let old = n.get(key) ?? fail Refused { why: "a node has no \"$key\"" }
+    match key {
+        "name" => n.name = cut_line(value)
+        "tag" => n.tag = clean_tag(value)
+        "text" => n.text = clean_text(n.kind, value)
+        "src" => n.src = clean_src(value)
+        "link" => n.link = clean_link(value)
+        "theme" => n.theme = clean_theme(value)
+        "hidden" => n.hidden = value == "true"
+        "locked" => n.locked = value == "true"
+        "component" => n.component = value == "true"
+        "of" => n.of = value.clone()
+        "option" => n.option = if is_id(value) { value.clone() } else { "" }
+        "family" => n.family = cut_line(value)
+        "variant" => n.variant = tidy_variant(value)
+        "backdrop" => n.backdrop = value == "true"
+        _ => {}
+    }
+    [(key.clone(), old)]
+}
+
+/// One value of a node by its key, as `Set` names it.
+pub fn Node.get(n: Node, key: str) -> Option<str> {
+    if key.starts_with("style.") { return .Some(n.style.get_cloned(key[6..].clone()) ?? "") }
+    if key.starts_with("hover.") { return .Some(n.hover.get_cloned(key[6..].clone()) ?? "") }
+    if key.starts_with("press.") { return .Some(n.press.get_cloned(key[6..].clone()) ?? "") }
+    if key.starts_with("over.") { return .Some(n.over.get_cloned(key[5..].clone()) ?? "") }
+    match key {
+        "name" => .Some(n.name.clone())
+        "tag" => .Some(n.tag.clone())
+        "text" => .Some(n.text.clone())
+        "src" => .Some(n.src.clone())
+        "link" => .Some(n.link.clone())
+        "theme" => .Some(n.theme.clone())
+        "hidden" => .Some(flag(n.hidden))
+        "locked" => .Some(flag(n.locked))
+        "component" => .Some(flag(n.component))
+        "option" => .Some(n.option.clone())
+        "family" => .Some(n.family.clone())
+        "variant" => .Some(n.variant.clone())
+        "of" => .Some(n.of.clone())
+        "backdrop" => .Some(flag(n.backdrop))
+        _ => .None
+    }
+}
+
+priv fn flag(on: bool) -> str { if on { "true" } else { "" } }
+
+priv fn change_rules(mut rules: Map<str, str>, head: str, name: str, value: str) -> Vec<(str, str)> fails { Refused } {
+    let fresh = Map.new<str, str>()
+    push_rule(mut fresh, name, value)
+    let names: Vec<str> = if value == "" { long_names(name) } else { fresh.keys() }
+    if names.len() == 0 { fail Refused { why: "$name cannot be \"${cut(value, 80)}\"" } }
+    let before: Vec<(str, str)> = []
+    for k in names {
+        before.push(("$head$k", rules.get_cloned(k) ?? ""))
+        if fresh.get_cloned(k) is .Some(v) { rules.insert(k.clone(), v.clone()) } else { let _ = rules.shift_remove(k) }
+    }
+    before
+}
+
+/// What an instance may change in its component. The key is the id of a node there, a slash, and a key as `Set` takes it.
+priv fn clean_over(key: str, value: str) -> Option<str> {
+    let parts = std.text.split_once(key, "/") ?? return .None
+    if !is_id(parts.before) { return .None }
+    let what = parts.after.clone()
+    if what.starts_with("style.") {
+        let rules = Map.new<str, str>()
+        push_rule(mut rules, what[6..], value)
+        return rules.get_cloned(what[6..].clone())
+    }
+    match what {
+        "text" => .Some(clean_inline(value))
+        "src" => .Some(clean_src(value))
+        "hidden" => .Some(if value == "true" { "true" } else { "false" })
+        _ => .None
+    }
+}
+
+priv fn Doc.move_to(mut d: Doc, id: str, parent: str, before: str) -> Vec<Op> fails { Refused } {
+    if !d.has(id) { fail Refused { why: "there is no node $id" } }
+    d.need_place(parent)?
+    if d.is_in(parent, id) { fail Refused { why: "$id cannot go into itself" } }
+    if d.leads(id, parent) { fail Refused { why: "a component cannot show itself" } }
+    let from = d.parent_of(id)
+    let next = d.next_of(id)
+    if before == id { return [] }
+    d.drop_kid(from, id)
+    d.insert_kid(parent, id, before)
+    let n = d.nodes.remove(id) ?? fail Refused { why: "there is no node $id" }
+    n.parent = parent.clone()
+    d.nodes.insert(id.clone(), move n)
+    [.Move { id: id.clone(), parent: from, before: next }]
+}
+
+priv fn Doc.remove(mut d: Doc, id: str) -> Vec<Op> fails { Refused } {
+    if !d.has(id) { fail Refused { why: "there is no node $id" } }
+    let next = d.next_of(id)
+    let all = d.subtree(id)
+    d.drop_kid(d.parent_of(id), id)
+    let back: Vec<Op> = []
+    for n in move all {
+        let _ = d.nodes.remove(n.id)
+        let _ = d.kids.remove(n.id)
+        let before = if n.id == id { next.clone() } else { "" }
+        back.push(.Add { node: move n, before })
+    }
+    back
+}
+
+priv fn Doc.add_page(mut d: Doc, page: Page, before: str) -> Vec<Op> fails { Refused } {
+    if !is_id(page.id) || d.has(page.id) || d.is_page(page.id) { fail Refused { why: "\"${page.id}\" cannot be the id of a new page" } }
+    if d.pages.len() >= 100 { fail Refused { why: "a design has at most 100 pages" } }
+    let out: Vec<Page> = []
+    let fresh = Page { id: page.id.clone(), name: cut_line(page.name) }
+    let done = false
+    for p in d.pages {
+        if before != "" && p.id == before {
+            out.push(fresh.clone())
+            done = true
+        }
+        out.push(p.clone())
+    }
+    if !done { out.push(move fresh) }
+    d.pages = move out
+    [.RemovePage { id: page.id.clone() }]
+}
+
+priv fn Doc.name_page(mut d: Doc, id: str, name: str) -> Vec<Op> fails { Refused } {
+    for i in 0..d.pages.len() {
+        if d.pages[i].id == id {
+            let old = d.pages[i].name.clone()
+            d.pages[i].name = cut_line(name)
+            return [.NamePage { id: id.clone(), name: old }]
+        }
+    }
+    fail Refused { why: "there is no page $id" }
+}
+
+priv fn Doc.remove_page(mut d: Doc, id: str) -> Vec<Op> fails { Refused } {
+    if !d.is_page(id) { fail Refused { why: "there is no page $id" } }
+    if id != STORE && !d.pages.any({ p => p.id != id && p.id != STORE }) { fail Refused { why: "a design needs a page" } }
+    let back: Vec<Op> = []
+    for i in 0..d.pages.len() {
+        if d.pages[i].id == id {
+            let before = if i + 1 < d.pages.len() { d.pages[i + 1].id.clone() } else { "" }
+            back.push(.AddPage { page: d.pages[i].clone(), before })
+        }
+    }
+    let all: Vec<Node> = []
+    d.collect(id, mut all)
+    let _ = d.kids.remove(id)
+    for n in move all {
+        let _ = d.nodes.remove(n.id)
+        let _ = d.kids.remove(n.id)
+        back.push(.Add { node: move n, before: "" })
+    }
+    d.pages.retain { p => p.id != id }
+    back
+}
+
+priv fn Doc.set_token(mut d: Doc, token: Token) -> Vec<Op> fails { Refused } {
+    let value = clean_value(token.value) ?? fail Refused { why: "--${token.name} cannot be \"${cut(token.value, 80)}\"" }
+    if !is_id(token.name) || value == "" { fail Refused { why: "a token needs a name such as brand-soft, and a value" } }
+    let fresh = Token { value, dark: clean_value(token.dark) ?? "", label: cut_line(token.label), kind: clean_kind(token.kind), ..token.clone() }
+    for i in 0..d.tokens.len() {
+        if d.tokens[i].name == token.name {
+            let old = d.tokens[i].clone()
+            d.tokens[i] = move fresh
+            return [.SetToken { token: old }]
+        }
+    }
+    if d.tokens.len() >= 400 { fail Refused { why: "a design has at most 400 tokens" } }
+    d.tokens.push(move fresh)
+    [.RemoveToken { name: token.name.clone() }]
+}
+
+priv fn clean_kind(kind: str) -> str {
+    match kind {
+        "size" | "number" | "font" | "shadow" | "text" => kind.clone()
+        _ => "color"
+    }
+}
+
+priv fn Doc.remove_token(mut d: Doc, name: str) -> Vec<Op> fails { Refused } {
+    for t in d.tokens {
+        if t.name == name {
+            let old = t.clone()
+            d.tokens.retain { t => t.name != name }
+            return [.SetToken { token: old }]
+        }
+    }
+    fail Refused { why: "there is no token $name" }
+}
+
+priv fn Doc.rename_token(mut d: Doc, name: str, to: str) -> Vec<Op> fails { Refused } {
+    if !is_id(to) { fail Refused { why: "a token needs a name such as brand-soft" } }
+    let found = false
+    for t in d.tokens {
+        if t.name == to { fail Refused { why: "there is a token $to already" } }
+        if t.name == name { found = true }
+    }
+    if !found { fail Refused { why: "there is no token $name" } }
+    for i in 0..d.tokens.len() {
+        if d.tokens[i].name == name { d.tokens[i].name = to.clone() }
+        d.tokens[i].value = renamed(d.tokens[i].value, name, to)
+        d.tokens[i].dark = renamed(d.tokens[i].dark, name, to)
+    }
+    for id in d.nodes.keys() {
+        let n = d.nodes.remove(id) ?? continue
+        for k in n.style.keys() { n.style.insert(k.clone(), renamed(n.style.get_cloned(k) ?? "", name, to)) }
+        for k in n.hover.keys() { n.hover.insert(k.clone(), renamed(n.hover.get_cloned(k) ?? "", name, to)) }
+        for k in n.press.keys() { n.press.insert(k.clone(), renamed(n.press.get_cloned(k) ?? "", name, to)) }
+        for k in n.over.keys() { n.over.insert(k.clone(), renamed(n.over.get_cloned(k) ?? "", name, to)) }
+        n.text = renamed(n.text, name, to)
+        d.nodes.insert(id.clone(), move n)
+    }
+    [.RenameToken { name: to.clone(), to: name.clone() }]
+}
+
+priv fn renamed(text: str, name: str, to: str) -> str {
+    if !text.contains("var(--$name") { return text.clone() }
+    text.replace("var(--$name)", "var(--$to)").replace("var(--$name,", "var(--$to,")
+}

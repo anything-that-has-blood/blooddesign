@@ -1,0 +1,96 @@
+import { Play as PlayIcon } from 'lucide'
+import { createEffect, createSignal, onSettled, Show } from 'solid-js'
+import { get, type Opened, why } from '../api'
+import { showAll } from '../editor/commands'
+import { Board } from '../editor/Editor'
+import { Pages } from '../editor/Pages'
+import { Play } from '../editor/Play'
+import { Studio } from '../editor/studio'
+import { Icon } from '../ui'
+
+/** A design that somebody shared by a link: to look at and to play, without an account. */
+export function Shared(props: { link: string }) {
+  const [studio, setStudio] = createSignal<Studio>()
+  const [trouble, setTrouble] = createSignal('')
+  const [playing, setPlaying] = createSignal(false)
+  onSettled(() => {
+    let open: Studio | undefined
+    const load = async () => {
+      const { name, doc } = await get<{ name: string; doc: string }>(`/shared/${props.link}/doc`)
+      const opened: Opened = {
+        card: {
+          id: '',
+          workspace: '',
+          name,
+          system: '',
+          rules: '',
+          share: '',
+          created: 0,
+          updated: 0,
+          trashed: 0,
+          source: '',
+        },
+        role: 'viewer',
+        doc,
+        seq: 0,
+        run: null,
+        models: [],
+        me: { id: '', email: '', name: '' },
+      }
+      const asked = new URLSearchParams(location.search)
+      open = await Studio.show('', opened)
+      const page = open.engine('about', null).pages.find((p) => p.id === asked.get('page'))
+      if (page) open.turnTo(page.id)
+      document.title = name
+      setStudio(open)
+      if (asked.has('play')) requestAnimationFrame(() => setPlaying(true))
+    }
+    load().catch((error) => setTrouble(why(error)))
+    return () => open?.end()
+  })
+  /** The address names the page that is open, so that it can be sent on. */
+  createEffect(
+    () => studio()?.about.see(),
+    (about) => {
+      if (!about?.page) return
+      const to = new URL(location.href)
+      if (about.page === about.pages[0]?.id) to.searchParams.delete('page')
+      else to.searchParams.set('page', about.page)
+      if (to.href !== location.href) history.replaceState(history.state, '', to)
+    },
+  )
+  return (
+    <Show
+      when={studio()}
+      keyed
+      fallback={<div class="wait">{trouble() ? <p>{trouble()}</p> : <p>Opening the design</p>}</div>}
+    >
+      {(s) => (
+        <div class="bench bare">
+          <header class="top">
+            <div class="row">
+              <img src="/icon.svg" alt="" width="20" height="20" />
+              <strong>{s.opened.card.name}</strong>
+            </div>
+            <span />
+            <div class="row end">
+              <button type="button" class="btn plain small" onClick={() => showAll(s)}>
+                Show everything
+              </button>
+              <button type="button" class="btn main" onClick={() => setPlaying(true)}>
+                <Icon of={PlayIcon} size={15} /> Play
+              </button>
+            </div>
+          </header>
+          <Pages s={s} />
+          <main class="middle">
+            <Board s={s} onNote={() => undefined} closeNote={() => undefined} openRemark={() => undefined} />
+          </main>
+          <Show when={playing()}>
+            <Play s={s} first="" close={() => setPlaying(false)} />
+          </Show>
+        </div>
+      )}
+    </Show>
+  )
+}

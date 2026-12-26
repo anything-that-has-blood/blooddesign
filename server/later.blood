@@ -1,0 +1,8 @@
+/// Answers that a job gives later, while whoever asked waits.
+namespace server
+
+const PATIENCE_MS: u64 = 90_000
+
+priv fn later(id: str) -> bl.Resp { bl.Resp.later(id, "application/json") }
+
+priv fn promised() -> str needs { bl.Later } fails { bl.Fail } { bl.Later.promise("{\"error\":\"This took too long.\"}", PATIENCE_MS)? }

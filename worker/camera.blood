@@ -1,0 +1,209 @@
+/// Takes pictures of designs with a headless Chrome, over its debugging connection.
+namespace worker
+
+const MB: u64 = 1_048_576
+
+@derive(std.Json) priv struct Shot { html: str, scale: f64, format: str, way: str }
+
+/// Gets pictures and fonts from the open web for the browser, which reaches nothing but the server on its own. What it connects to
+/// is the address that it checked, so a name cannot lead into the network of the server after the check.
+pub service Outside {
+    fn get(asked: [Asked]) -> Vec<Option<Found>>
+}
+
+pub struct Asked { priv id: str, priv url: str, priv agent: str, priv accept: str }
+pub struct Found { priv status: u16, priv headers: Vec<Header>, priv body: Vec<u8> }
+@derive(std.Json) priv struct Header { name: str, value: str }
+
+pub layer Outside.Web: Outside needs { http.Client } {
+    fn get(asked: [Asked]) -> Vec<Option<Found>> {
+        let limits = http.ClientTimeout { connect_ms: 5000, headers_ms: 7000, total_ms: 7000, idle_ms: 5000 }
+        let reqs: Vec<http.ClientRequest> = []
+        for a in asked {
+            let plain = http.ClientRequest.get(a.url).with_timeout(limits).with_max_response_bytes(24 * MB)
+            reqs.push(plain.clone().with_header("user-agent", a.agent)?.with_header("accept", a.accept)? catch { _ => plain })
+        }
+        let all: Vec<Option<Found>> = []
+        for r in http.Client.execute_all(reqs, 8) { all.push(match r { .Ok(answer) => .Some(found(answer)), .Err(_) => .None }) }
+        all
+    }
+}
+
+priv fn found(r: http.ClientResponse) -> Found {
+    let headers: Vec<Header> = []
+    for name in ["content-type", "location", "access-control-allow-origin"] {
+        if r.header(name) is .Some(value) { headers.push(Header { name: name.clone(), value }) }
+    }
+    Found { status: r.status, headers, body: r.body.clone() }
+}
+
+/// One connection to a page. Chrome asks before each request that the page makes, and `answer` decides. What is outside waits until
+/// `fence`, a command without a use, comes back: then all that Chrome asked for together is there, and is fetched together.
+priv linear struct Line { conn: http.WsConn, id: u64 = 0, until: u64, server: str, waiting: Vec<Asked> = [], fence: u64 = 0 }
+
+pub bundle Web = { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, http.HostLookup, Outside }
+
+priv fn Line.open(url: str, until: u64, server: str) -> Line needs { Web } fails { Trouble } {
+    let config = http.WsDialConfig { allow_insecure: true, allow_private_ips: true, client: http.WsClientConfig { max_frame_bytes: 128 * MB, max_message_bytes: 128 * MB } }
+    let conn = http.WsConn.connect_with_roots(url, [], .None, config, tls.TrustStore.new()) catch { _ => fail Trouble { why: "The camera is not ready. Try again in a moment." } }
+    Line { conn: move conn, until, server: server.clone() }
+}
+
+priv fn Line.close(move l: Line) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let Line { conn, id: _, until: _, server: _, waiting: _, fence: _ } = move l
+    conn.abort()
+}
+
+priv fn Line.send(mut l: Line, method: str, params: str) -> u64 needs { Web } fails { Trouble } {
+    l.id += 1
+    l.conn.send_text("{\"id\":${l.id},\"method\":\"$method\",\"params\":$params}", l.until) catch { _ => fail Trouble { why: "The camera stopped at $method." } }
+    l.id
+}
+
+/// Sends a command and waits for its result, a JSON text.
+priv fn Line.cmd(mut l: Line, method: str, params: str) -> str needs { Web } fails { Trouble } {
+    let want = l.send(method, params)?
+    loop {
+        let event = l.conn.next_event(l.until) catch { _ => fail Trouble { why: "The picture took too long." } }
+        match move event {
+            .None => fail Trouble { why: "The camera stopped at $method." }
+            .Some(.Message(.Text(m))) => {
+                let c = std.json.Cursor.new(m)
+                let id = c.u64_or("id", 0) ?? 0
+                if id == want {
+                    if raw(m, "error") != "" { fail Trouble { why: "The camera refused $method." } }
+                    return raw(m, "result")
+                }
+                if id != 0 && id == l.fence { l.fetch()? }
+                if id == 0 && text(m, "method") == "Fetch.requestPaused" { l.answer(raw(m, "params"))? }
+            }
+            .Some(_) => ()
+        }
+    }
+}
+
+/// Lets a request of the page go to the server, keeps one to the open web for `fetch`, and refuses all others.
+priv fn Line.answer(mut l: Line, paused: str) needs { Web } fails { Trouble } {
+    let request = raw(paused, "request")
+    let (id, url) = (text(paused, "requestId"), text(request, "url"))
+    if !is_allowed(url, l.server) || text(request, "method") != "GET" { return l.refuse(id)? }
+    if !url.starts_with("https://") {
+        let _ = l.send("Fetch.continueRequest", "{\"requestId\":${std.json.encode(id)}}")?
+        return
+    }
+    let headers = raw(request, "headers")
+    l.waiting.push(Asked { id, url, agent: text(headers, "User-Agent"), accept: text(headers, "Accept") })
+    if l.fence == 0 { l.fence = l.send("Page.getNavigationHistory", "{}")? }
+}
+
+priv fn Line.refuse(mut l: Line, id: str) needs { Web } fails { Trouble } {
+    let _ = l.send("Fetch.failRequest", "{\"requestId\":${std.json.encode(id)},\"errorReason\":\"BlockedByClient\"}")?
+}
+
+/// Gets what waits. Where an answer leads somewhere else, Chrome asks again, and that address is checked like the first.
+priv fn Line.fetch(mut l: Line) needs { Web } fails { Trouble } {
+    let asked = std.mem.take(mut l.waiting)
+    l.fence = 0
+    let all = Outside.get(asked)
+    for i in 0..asked.len() {
+        match all[i] {
+            .None => l.refuse(asked[i].id)?
+            .Some(g) => {
+                let _ = l.send("Fetch.fulfillRequest", "{\"requestId\":${std.json.encode(asked[i].id)},\"responseCode\":${g.status},\"responseHeaders\":${std.json.encode(g.headers)},\"body\":\"${std.enc.base64_str(g.body, .Standard)}\"}")?
+            }
+        }
+    }
+}
+
+priv fn host_of(url: str) -> str {
+    let address = url["https://".len()..].clone()
+    std.text.lower(address.split("/")[0].split("?")[0])
+}
+
+/// Pictures and fonts from the open web, and uploaded pictures. Nothing else in the network of the server.
+priv fn is_allowed(url: str, server: str) -> bool {
+    if url.starts_with("data:") || url.starts_with("about:") { return true }
+    if url.starts_with("$server/assets/") { return !url.contains("..") }
+    if !url.starts_with("https://") { return false }
+    let host = host_of(url)
+    if host.contains("@") || host.contains(":") || host.contains("[") || !host.contains(".") { return false }
+    for end in [".local", ".internal", ".lan", ".home", ".localhost", ".arpa"] { if host.ends_with(end) { return false } }
+    // An address in numbers, in any of its forms.
+    let last = host.split(".")[host.split(".").len() - 1]
+    last != "" && !(last.byte(0) >= '0' && last.byte(0) <= '9')
+}
+
+priv fn raw(json: str, name: str) -> str {
+    try { match std.json.Cursor.new(json).get_field(name)? { .Some(c) => std.text.from_utf8_lossy(c.raw()?), .None => "" } } catch { _ => "" }
+}
+priv fn text(json: str, name: str) -> str { std.json.decode<str>(raw(json, name)) ?? "" }
+
+@derive(std.Json) priv struct Size { w: f64, h: f64 }
+
+const SETTLE: str = "Promise.race([Promise.all([...document.querySelectorAll('link[rel=stylesheet]')].map(l=>l.sheet?0:new Promise(r=>{l.onload=l.onerror=r}))).then(()=>document.body.offsetHeight).then(()=>Promise.all([document.fonts.ready,...[...document.images].map(i=>i.decode().catch(()=>0))])),new Promise(r=>setTimeout(r,8000))]).then(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>{const b=document.body.getBoundingClientRect();r(JSON.stringify({w:Math.ceil(b.width),h:Math.ceil(b.height)}))}))))"
+
+/// Puts as many frames as can still be read on a card of 1200 x 630. What is too tall is cut off at the bottom.
+const ARRANGE: str = "(()=>{const b=document.body,wide=e=>e.getBoundingClientRect().width;let w=0,full=false;[...b.children].forEach((e,i)=>{const n=w+(i?48:0)+wide(e);full=full||(i>0&&n>1800);if(full)e.style.display='none';else w=n});const r=b.getBoundingClientRect(),s=Math.min(1104/r.width,Math.max(1,Math.min(2,534/r.height)));document.documentElement.style.cssText='background:#e6eae8;width:1200px;height:630px;overflow:hidden';b.style.position='absolute';b.style.transformOrigin='0 0';b.style.left=(1200-r.width*s)/2+'px';b.style.top=Math.max(48,(630-r.height*s)/2)+'px';b.style.transform='scale('+s+')'})()"
+
+/// Gives a PNG or a PDF as base64, or a JPEG for the cover of a link.
+priv fn take_picture(input: str) -> str needs { Home, std.sys.Env, Web } fails { Trouble } {
+    let shot = std.json.decode<Shot>(input) catch { _ => fail Trouble { why: "There is nothing to take a picture of." } }
+    let chrome = setting("CHROME")
+    let until = std.sys.Clock.now() + 45_000_000_000
+    let server = setting("SERVER")
+    let page = Line.open("ws://$chrome/devtools/page/${Home.fresh_page()}", until, server)?
+    let done = try page.expose(shot, server)
+    let _ = try page.send("Page.close", "{}")
+    page.close()
+    match move done { .Ok(v) => v, .Err(e) => fail e }
+}
+
+priv fn Line.expose(mut l: Line, shot: Shot, server: str) -> str needs { Web } fails { Trouble } {
+    let _ = l.cmd("Fetch.enable", "{\"patterns\":[{\"urlPattern\":\"*\"}]}")?
+    let _ = l.cmd("Page.enable", "{}")?
+    let _ = l.cmd("Emulation.setDeviceMetricsOverride", "{\"width\":1440,\"height\":900,\"deviceScaleFactor\":1,\"mobile\":false}")?
+    if shot.way != "mcp" { let _ = l.cmd("Emulation.setDefaultBackgroundColorOverride", "{\"color\":{\"r\":0,\"g\":0,\"b\":0,\"a\":0}}")? }
+    let frame = text(raw(raw(l.cmd("Page.getFrameTree", "{}")?, "frameTree"), "frame"), "id")
+    let head = "<head>\n<base href=\"$server/\"><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; img-src * data:; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com data:\"><style>html body{margin:0;width:max-content;min-width:0;min-height:0;display:flex;gap:48px;align-items:flex-start}</style>"
+    let html = shot.html.replace("<head>", head)
+    let _ = l.cmd("Page.setDocumentContent", "{\"frameId\":${std.json.encode(frame)},\"html\":${std.json.encode(html)}}")?
+    let settled = l.cmd("Runtime.evaluate", "{\"expression\":${std.json.encode(SETTLE)},\"awaitPromise\":true,\"returnByValue\":true}")?
+    let size = std.json.decode<Size>(text(raw(settled, "result"), "value")) catch { _ => fail Trouble { why: "The picture did not settle." } }
+    if size.w < 1.0 || size.h < 1.0 { fail Trouble { why: "There is nothing to see there: it has no size." } }
+    if shot.way == "cover" {
+        let _ = l.cmd("Runtime.evaluate", "{\"expression\":${std.json.encode(ARRANGE)}}")?
+        return text(l.cmd("Page.captureScreenshot", "{\"format\":\"jpeg\",\"quality\":84,\"clip\":{\"x\":0,\"y\":0,\"width\":1200,\"height\":630,\"scale\":1}}")?, "data")
+    }
+    if shot.format == "pdf" {
+        let paper = "{\"printBackground\":true,\"paperWidth\":${size.w / 96.0},\"paperHeight\":${size.h / 96.0 + 0.02},\"marginTop\":0,\"marginBottom\":0,\"marginLeft\":0,\"marginRight\":0,\"pageRanges\":\"1\"}"
+        return text(l.cmd("Page.printToPDF", paper)?, "data")
+    }
+    // Agents pay for each pixel, and Chrome takes no picture that is too large.
+    let most = if shot.way == "mcp" { 1568.0 } else { 16_000.0 }
+    let scale = std.f64.min(shot.scale, most / std.f64.max(size.w, size.h))
+    let clip = "{\"format\":\"png\",\"captureBeyondViewport\":true,\"clip\":{\"x\":0,\"y\":0,\"width\":${size.w},\"height\":${size.h},\"scale\":$scale}}"
+    text(l.cmd("Page.captureScreenshot", clip)?, "data")
+}
+
+test "the camera asks for nothing inside the network" {
+    let home = "http://127.0.0.1:8080"
+    for good in ["https://images.unsplash.com/a.jpg", "https://fonts.gstatic.com/s/x.woff2", "$home/assets/abc.png", "data:image/png;base64,AA"] { assert is_allowed(good, home) }
+    for bad in ["http://example.com/a.png", "$home/internal/claim", "$home/assets/../internal", "https://127.0.0.1/", "https://10.0.0.1/x", "https://0x7f.1/", "https://router/", "https://nas.local/x", "https://a@b.com/", "https://x.com:8443/", "https://[::1]/", "file:///etc/passwd"] {
+        std.test.assert_eq(bad, is_allowed(bad, home), false)
+    }
+}
+
+/// Every name leads to the computer itself, as when somebody changes where a name leads after a check.
+priv layer Inside: http.HostLookup { fn resolve(host: str) -> Vec<str> { ["127.0.0.1"] } }
+
+test "a name that leads into the network is not fetched" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Inside } {
+        provide { http.Client.Reactor(http.ClientReactorConfig {}) } {
+            let refused = try http.Client.execute(http.ClientRequest.get("https://pictures.example.com/a.png"))
+            match refused {
+                .Err(.Request { kind, .. }) => assert "$kind".contains("private")
+                _ => assert false
+            }
+        }
+    }
+}

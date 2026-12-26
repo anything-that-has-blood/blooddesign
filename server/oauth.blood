@@ -1,0 +1,106 @@
+/// OAuth 2.1 for agents, so that an app such as Claude or ChatGPT can be let in with a click instead of a key. Apps register
+/// themselves, and must prove with PKCE that they are the one who asked.
+namespace server
+
+@derive(std.Json) priv struct NewClient { client_name: str = "", redirect_uris: Vec<str> }
+@derive(std.Json, sql.Row) pub struct Client { pub id: str, pub name: str, pub redirects: str }
+
+const HOUR: i64 = 3_600_000
+
+priv fn is_safe_return(uri: str) -> bool {
+    let letters: [u8] = uri
+    for c in letters { if c < '!' || c > '~' { return false } }
+    if uri.len() > 500 || uri.contains("#") || uri.contains("\\") { return false }
+    if uri.starts_with("https://") || uri.starts_with("http://127.0.0.1:") || uri.starts_with("http://localhost:") || uri.starts_with("http://127.0.0.1/") || uri.starts_with("http://localhost/") { return true }
+    // Apps on a computer have an address of their own, such as cursor://.
+    let scheme = std.text.lower(uri.split(":")[0])
+    uri.contains("://") && !" http javascript data file blob vbscript about ftp ".contains(" $scheme ")
+}
+
+pub fn register_client(req: bl.Req) -> bl.Resp needs { sql.Db, std.sys.Random, std.sys.Clock } fails { bl.Fail } {
+    let n = std.json.decode<NewClient>(req.body) catch { _ => return oauth_error("invalid_client_metadata") }
+    if n.redirect_uris.len() == 0 || n.redirect_uris.len() > 10 { return oauth_error("invalid_redirect_uri") }
+    for u in n.redirect_uris { if !is_safe_return(u) { return oauth_error("invalid_redirect_uri") } }
+    let _ = run("DELETE FROM clients WHERE created < ? AND id NOT IN (SELECT client FROM keys)", [sql.int(now_ms() - 90 * DAY)])?
+    let id = new_id(20)?
+    let name = tidy(n.client_name, "An app")
+    let _ = run("INSERT INTO clients (id, name, redirects, created) VALUES (?, ?, ?, ?)", [sql.text(id), sql.text(name), sql.text(std.text.join(n.redirect_uris, "\n")), sql.int(now_ms())])?
+    let uris = std.json.encode(n.redirect_uris)
+    json_text(201, "{\"client_id\":${std.json.encode(id)},\"client_name\":${std.json.encode(name)},\"redirect_uris\":$uris,\"token_endpoint_auth_method\":\"none\",\"grant_types\":[\"authorization_code\",\"refresh_token\"],\"response_types\":[\"code\"]}")
+}
+
+pub fn client_of(id: str) -> Client needs { sql.Db } fails { bl.Fail } { row<Client>("SELECT id, name, redirects FROM clients WHERE id = ?", [sql.text(id)])? }
+
+@derive(std.Json) pub struct Approval { pub client_id: str, pub redirect_uri: str, pub code_challenge: str, pub state: str = "", pub workspace: str }
+
+/// A user lets an app into a workspace. Gives the address to go back to.
+pub fn approve(user: str, a: Approval) -> str needs { sql.Db, std.sys.Random, std.sys.Clock } fails { bl.Fail } {
+    let c = client_of(a.client_id)?
+    if !c.redirects.split("\n").contains(a.redirect_uri) { fail .BadRequest }
+    if a.code_challenge.len() < 40 || a.code_challenge.len() > 128 { fail .BadRequest }
+    let m = enter(user, a.workspace)?
+    let code = new_secret("")?
+    let _ = run("DELETE FROM grants WHERE expires < ?", [sql.int(now_ms())])?
+    let _ = run("INSERT INTO grants (secret, client, workspace, user, redirect, challenge, expires) VALUES (?, ?, ?, ?, ?, ?, ?)", [sql.text(hash_of(code)), sql.text(c.id), sql.text(m.workspace()), sql.text(m.user()), sql.text(a.redirect_uri), sql.text(a.code_challenge), sql.int(now_ms() + 300_000)])?
+    let out = "${a.redirect_uri}${if a.redirect_uri.contains("?") { "&" } else { "?" }}code=$code"
+    if a.state != "" {
+        out.push("&state=")
+        std.enc.push_percent(mut out, a.state, .Component)
+    }
+    out
+}
+
+@derive(sql.Row) priv struct GrantRow { client: str, workspace: str, user: str, redirect: str, challenge: str, expires: i64 }
+@derive(sql.Row) priv struct RefreshRow { id: str, workspace: str, user: str, name: str, client: str, expires: i64 }
+
+pub fn token(req: bl.Req) -> bl.Resp needs { sql.Db, std.sys.Random, std.sys.Clock } fails { bl.Fail } {
+    let form = bl.Req.new("GET", "/?${req.body}")
+    let kind = form.query("grant_type") ?? ""
+    if kind == "authorization_code" {
+        let secret = hash_of(form.query("code") ?? "")
+        let g = maybe<GrantRow>("SELECT client, workspace, user, redirect, challenge, expires FROM grants WHERE secret = ?", [sql.text(secret)])? ?? return oauth_error("invalid_grant")
+        // A code is good for one try.
+        let _ = run("DELETE FROM grants WHERE secret = ?", [sql.text(secret)])?
+        let proof = std.enc.base64_str(std.crypto.sha256(form.query("code_verifier") ?? ""), .UrlNoPad)
+        if g.expires < now_ms() || g.client != (form.query("client_id") ?? "") || g.redirect != (form.query("redirect_uri") ?? "") || !std.crypto.ct_eq(proof, g.challenge) { return oauth_error("invalid_grant") }
+        let m = enter(g.user, g.workspace) catch { _ => return oauth_error("invalid_grant") }
+        return tokens(m, client_of(g.client)?)?
+    }
+    if kind == "refresh_token" {
+        let secret = hash_of(form.query("refresh_token") ?? "")
+        let k = maybe<RefreshRow>("SELECT id, workspace, user, name, client, expires FROM keys WHERE secret = ? AND kind = 'refresh'", [sql.text(secret)])? ?? return oauth_error("invalid_grant")
+        if k.expires < now_ms() || k.client != (form.query("client_id") ?? "") { return oauth_error("invalid_grant") }
+        let m = enter(k.user, k.workspace) catch { _ => return oauth_error("invalid_grant") }
+        let _ = run("DELETE FROM keys WHERE id = ?", [sql.text(k.id)])?
+        return tokens(m, client_of(k.client)?)?
+    }
+    oauth_error("unsupported_grant_type")
+}
+
+priv fn tokens(m: Member, c: Client) -> bl.Resp needs { sql.Db, std.sys.Random, std.sys.Clock } fails { bl.Fail } {
+    let _ = run("DELETE FROM keys WHERE kind = 'oauth' AND workspace = ? AND user = ? AND client = ?", [sql.text(m.workspace()), sql.text(m.user()), sql.text(c.id)])?
+    let access = new_key(m, "oauth", c.name, "", c.id, 8 * HOUR)?
+    let refresh = new_key(m, "refresh", c.name, "", c.id, 60 * DAY)?
+    json_text(200, "{\"access_token\":\"$access\",\"token_type\":\"Bearer\",\"expires_in\":${8 * HOUR / 1000},\"refresh_token\":\"$refresh\",\"scope\":\"design\"}")
+}
+
+priv fn oauth_error(what: str) -> bl.Resp { json_text(400, "{\"error\":\"$what\"}") }
+
+priv fn json_text(status: u16, move body: str) -> bl.Resp { bl.Resp.text(status, body).with_header("content-type", "application/json").with_header("cache-control", "no-store") }
+
+/// Where an app finds out how to get in.
+priv fn well_known(path: str) -> Option<bl.Resp> needs { Settings } {
+    let home = Settings.site().origin
+    if path.starts_with("/.well-known/oauth-protected-resource") {
+        return .Some(open_to_all(json_text(200, "{\"resource\":\"$home/mcp\",\"authorization_servers\":[\"$home\"],\"scopes_supported\":[\"design\"],\"bearer_methods_supported\":[\"header\"],\"resource_name\":\"blooddesign\"}")))
+    }
+    if path.starts_with("/.well-known/oauth-authorization-server") || path == "/.well-known/openid-configuration" {
+        return .Some(open_to_all(json_text(200, "{\"issuer\":\"$home\",\"authorization_endpoint\":\"$home/authorize\",\"token_endpoint\":\"$home/oauth/token\",\"registration_endpoint\":\"$home/oauth/register\",\"scopes_supported\":[\"design\"],\"response_types_supported\":[\"code\"],\"grant_types_supported\":[\"authorization_code\",\"refresh_token\"],\"token_endpoint_auth_methods_supported\":[\"none\"],\"code_challenge_methods_supported\":[\"S256\"]}")))
+    }
+    .None
+}
+
+/// Agents that run in a page of another site may ask too. They bring no cookies, only a key.
+priv fn open_to_all(move r: bl.Resp) -> bl.Resp {
+    r.with_header("access-control-allow-origin", "*").with_header("access-control-allow-headers", "authorization, content-type, mcp-protocol-version, mcp-session-id").with_header("access-control-allow-methods", "GET, POST, OPTIONS").with_header("access-control-expose-headers", "www-authenticate")
+}

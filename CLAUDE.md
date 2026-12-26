@@ -1,0 +1,53 @@
+# blooddesign: notes for contributors
+
+Run `sh tools/check.sh` before a push. The CI runs it again, then tries the finished image with `tools/try/whole.mjs` and, in a
+browser, with `tools/try/page.mjs`. From `main` it publishes the image to `ghcr.io/anything-that-has-blood/blooddesign`.
+
+| To do this | Run this |
+|---|---|
+| Run it here | `sh tools/dev.sh`, then http://localhost:5180 (`--no-page` leaves out Vite) |
+| Check and test all | `sh tools/check.sh` |
+| A model without a key | `node tools/try/model.mjs`, then add `http://127.0.0.1:9444/v1` as a custom model |
+| Payments and mail, with stand-ins | `node tools/try/money.mjs` (takes `bin/`) |
+| Use the page as people do | `(cd tools/try && npm ci)`, then `SERVER=http://localhost:5180 node tools/try/page.mjs` |
+
+## How it fits together
+
+- `engine/` holds a design as nodes, pages and values. All that changes it is an `Op`. The server and the page (as
+  WebAssembly) run the same code, so a change shows at once and both sides come to the same result.
+- `Session` is the engine in a page: it keeps what is not confirmed, puts the changes of others under one's own, and undoes
+  only one's own steps. Steps with the same `group` are undone together.
+- `server/rooms.blood` keeps open designs in memory. `Rooms.change` is the only way to change one: it writes the change,
+  applies it and tells everyone over server-sent events.
+- `Member` and `Place` are the only ways to a workspace and a design, and only `enter` and `open_place` make them. A new
+  function takes one of them instead of an id. What belongs to somebody else is `.NotFound`.
+- `worker/` is another process. It takes jobs from `/internal/claim`: `chat` runs a model with the tools of the MCP server,
+  `look` takes a picture with Chromium. It has no database. Chromium reaches no address outside: `camera.blood` gets pictures and
+  fonts for it, through a client that refuses private addresses.
+- `server/tools.blood` has the tools for agents. The agent in the page uses the same ones, with a key for one design.
+- `web/src/editor/canvas.ts` draws and measures, `studio.ts` holds what is open, `gestures.ts` and `keys.ts` listen, and
+  `commands.ts` does things. The engine decides which elements change; the page does not compare anything.
+
+## Rules
+
+- **The canvas stays fast.** Moving the view changes two transforms. No Solid component for a node, no measuring while
+  something moves, and one drawing for each frame (`s.draw()`).
+- Values that commands and components share are a `cell`: `.now` for commands, `.see()` in components.
+- HTML from people and agents goes through `engine/import.blood`, which keeps only what it knows. Never put it in the page
+  another way. Live frames run in a closed frame, see `live.ts` and `LIVE_POLICY`.
+- Everything a browser may load is in `POLICY` in `server/main.blood`.
+- New tables and columns are a new entry in `server/schema.blood`. Never change one that was released.
+- Looks share the names of their values. A test checks that each can be read in light and dark.
+- Dependencies have exact versions.
+- The names `designyard.db`, `designyard` and `designyard-seal` in `server/` come from the first name of the project. A change makes
+  the kept designs, logins and model keys of each running server unreadable.
+
+## Blood
+
+`. tools/env.sh` puts the right version on the path. `blood guide` and `blood show NAME` explain the language and the library.
+
+- There is no `+` for texts: use `"$a ${b.c}"` or `out.push(..)`.
+- A slice or a view that is kept needs `.clone()`. A parameter that is changed is `mut p: T`, and the call says `mut x`.
+- Text with `"` is easiest as `r#"..."#`; nothing is filled in there.
+- `match (try f()) { .Ok(x) => .., .Err(e) => .. }` handles a failure, `f() ?? other` replaces it, and `f()?` passes it on.
+- Bloodline runs one handler at a time, so nothing in a handler may wait. Slow work is a job, and its answer a `Later`.

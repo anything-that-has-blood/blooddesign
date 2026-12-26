@@ -1,0 +1,194 @@
+/// What CSS values mean in numbers, for code that is not CSS.
+namespace engine
+
+@derive(Copy, Eq)
+pub struct Rgba { pub r: f64, pub g: f64, pub b: f64, pub a: f64 = 1.0 }
+
+/// A length as a part of the room that there is, and pixels.
+@derive(Copy, Eq)
+pub struct Length { pub part: f64 = 0.0, pub px: f64 = 0.0 }
+
+/// Puts the values of a design in the place of `var(--name)`.
+pub fn Doc.plain_value(d: Doc, value: str, dark: bool) -> str {
+    let out = value.clone()
+    for _ in 0..16 {
+        let at = out.find("var(") ?? return out
+        let end = closing(out, at + 3)
+        let parts = args(out[at + 4..end])
+        let found: str = if parts.len() > 1 { parts[1].clone() } else { "" }
+        for t in d.tokens { if "--${t.name}" == parts[0] { found = if dark && t.dark != "" { t.dark.clone() } else { t.value.clone() } } }
+        let rest: str = if end < out.len() { out[end + 1..].clone() } else { "" }
+        out = "${out[0..at]}$found$rest"
+    }
+    out
+}
+
+/// Where the bracket that opens at `open` closes, or the end.
+priv fn closing(v: str, open: u64) -> u64 {
+    let b: [u8] = v
+    let depth: u64 = 0
+    for i in open..b.len() {
+        if b[i] == '(' { depth += 1 }
+        if b[i] == ')' && depth > 0 {
+            depth -= 1
+            if depth == 0 { return i }
+        }
+    }
+    v.len()
+}
+
+/// Splits at commas that are not inside brackets.
+pub fn args(v: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let b: [u8] = v
+    let depth: u64 = 0
+    let from: u64 = 0
+    for i in 0..b.len() {
+        if b[i] == '(' { depth += 1 }
+        if b[i] == ')' && depth > 0 { depth -= 1 }
+        if b[i] == ',' && depth == 0 {
+            out.push(v[from..i].trim().clone())
+            from = i + 1
+        }
+    }
+    out.push(v[from..].trim().clone())
+    out
+}
+
+priv fn number_in(v: str) -> f64 {
+    let b: [u8] = v
+    let end = b.len()
+    while end > 0 && !(b[end - 1] >= '0' && b[end - 1] <= '9') { end -= 1 }
+    std.num.parse_f64(v[0..end].clone()) ?? 0.0
+}
+
+/// `50%` as 0.5, and any other number divided by `full`.
+priv fn share(v: str, full: f64) -> f64 { if v.ends_with("%") { number_in(v) / 100.0 } else { number_in(v) / full } }
+
+priv fn between(x: f64, low: f64, high: f64) -> f64 { std.f64.min(std.f64.max(x, low), high) }
+
+pub fn color_of(value: str) -> Option<Rgba> {
+    let v = std.text.lower(value.trim())
+    if v.starts_with("#") { return hex_color(v[1..].clone()) }
+    let open = v.find("(") ?? return named_color(v)
+    let inside = v[open + 1..closing(v, open)].clone()
+    let inner = inside.replace(",", " ").replace("/", " ")
+    let parts = words(inner)
+    if parts.len() < 3 { return .None }
+    let a = if parts.len() > 3 { between(share(parts[3], 1.0), 0.0, 1.0) } else { 1.0 }
+    match v[0..open].clone() {
+        "rgb" | "rgba" => .Some(Rgba { r: share(parts[0], 255.0), g: share(parts[1], 255.0), b: share(parts[2], 255.0), a })
+        "hsl" | "hsla" => .Some(hsl_color(number_in(parts[0]), share(parts[1], 100.0), share(parts[2], 100.0), a))
+        "oklch" => .Some(oklch_color(share(parts[0], 1.0), number_in(parts[1]), number_in(parts[2]), a))
+        _ => .None
+    }
+}
+
+priv fn hex_color(v: str) -> Option<Rgba> {
+    let b: [u8] = v
+    let digits: Vec<f64> = []
+    for c in b {
+        let n: u8 = if c >= '0' && c <= '9' { c - '0' } else if c >= 'a' && c <= 'f' { c - 'a' + 10 } else { return .None }
+        digits.push(n.to_f64())
+    }
+    let parts: Vec<f64> = []
+    if digits.len() == 3 || digits.len() == 4 { for n in digits { parts.push(n * 17.0 / 255.0) } }
+    if digits.len() == 6 || digits.len() == 8 { for i in 0..digits.len() / 2 { parts.push((digits[i * 2] * 16.0 + digits[i * 2 + 1]) / 255.0) } }
+    if parts.len() < 3 { return .None }
+    .Some(Rgba { r: parts[0], g: parts[1], b: parts[2], a: if parts.len() > 3 { parts[3] } else { 1.0 } })
+}
+
+priv fn hsl_color(h: f64, s: f64, l: f64, a: f64) -> Rgba {
+    let turn = h / 30.0
+    let deep = s * std.f64.min(l, 1.0 - l)
+    let at: Vec<f64> = [0.0, 8.0, 4.0]
+    let out: Vec<f64> = []
+    for n in at {
+        let k = n + turn
+        while k >= 12.0 { k -= 12.0 }
+        while k < 0.0 { k += 12.0 }
+        out.push(l - deep * std.f64.max(-1.0, std.f64.min(std.f64.min(k - 3.0, 9.0 - k), 1.0)))
+    }
+    Rgba { r: out[0], g: out[1], b: out[2], a }
+}
+
+priv fn oklch_color(l: f64, c: f64, h: f64, a: f64) -> Rgba {
+    let turn = h * std.f64.PI / 180.0
+    let x = c * std.f64.cos(turn)
+    let y = c * std.f64.sin(turn)
+    let p = l + 0.3963377774 * x + 0.2158037573 * y
+    let q = l - 0.1055613458 * x - 0.0638541728 * y
+    let s = l - 0.0894841775 * x - 1.2914855480 * y
+    let (p3, q3, s3) = (p * p * p, q * q * q, s * s * s)
+    Rgba {
+        r: screen_light(4.0767416621 * p3 - 3.3077115913 * q3 + 0.2309699292 * s3)
+        g: screen_light(0.0 - 1.2684380046 * p3 + 2.6097574011 * q3 - 0.3413193965 * s3)
+        b: screen_light(0.0 - 0.0041960863 * p3 - 0.7034186147 * q3 + 1.7076147010 * s3)
+        a
+    }
+}
+
+priv fn screen_light(x: f64) -> f64 {
+    let y = between(x, 0.0, 1.0)
+    if y <= 0.0031308 { y * 12.92 } else { 1.055 * std.f64.pow(y, 1.0 / 2.4) - 0.055 }
+}
+
+priv fn named_color(v: str) -> Option<Rgba> {
+    let hex = match v {
+        "transparent" => "00000000", "white" => "ffffff", "black" => "000000", "red" => "ff0000", "green" => "008000", "blue" => "0000ff"
+        "yellow" => "ffff00", "orange" => "ffa500", "purple" => "800080", "pink" => "ffc0cb", "gray" | "grey" => "808080", "silver" => "c0c0c0"
+        "gold" => "ffd700", "cyan" | "aqua" => "00ffff", "magenta" | "fuchsia" => "ff00ff", "lime" => "00ff00", "teal" => "008080", "navy" => "000080"
+        "maroon" => "800000", "olive" => "808000", "crimson" => "dc143c", "tomato" => "ff6347", "ivory" => "fffff0", "beige" => "f5f5dc"
+        _ => return .None
+    }
+    hex_color(hex)
+}
+
+pub fn length_of(value: str) -> Option<Length> {
+    let v = std.text.lower(value.trim())
+    if v == "" { return .None }
+    if v.starts_with("calc(") { return .Some(sum_of(words(v[5..closing(v, 4)]))) }
+    if v.starts_with("clamp(") {
+        let parts = args(v[6..closing(v, 5)])
+        return length_of(parts[parts.len() - 1])
+    }
+    if v.starts_with("min(") || v.starts_with("max(") {
+        let best: Option<Length> = .None
+        for part in args(v[4..closing(v, 3)]) {
+            let l = length_of(part) ?? continue
+            if l.part != 0.0 { continue }
+            best = .Some(if best is .Some(b) { if (l.px < b.px) == v.starts_with("min(") { l } else { b } } else { l })
+        }
+        return best
+    }
+    let c = v.byte(0)
+    if !((c >= '0' && c <= '9') || c == '-' || c == '.' || c == '+') { return .None }
+    let n = number_in(v)
+    if v.ends_with("%") { return .Some(Length { part: n / 100.0 }) }
+    if v.ends_with("em") { return .Some(Length { px: n * 16.0 }) }
+    if v.ends_with("px") || n == 0.0 { return .Some(Length { px: n }) }
+    .None
+}
+
+/// What stands in a `calc`, from left to right.
+priv fn sum_of(parts: Vec<str>) -> Length {
+    let sum = Length {}
+    let last = Length {}
+    let sign = "+"
+    for p in parts {
+        if p == "+" || p == "-" || p == "*" || p == "/" {
+            sign = p.clone()
+            continue
+        }
+        if sign == "*" || sign == "/" {
+            let by = if length_of(p) is .Some(l) { l.px } else { number_in(p) }
+            by = if by == 0.0 { number_in(p) } else { by }
+            last = if sign == "*" { Length { part: last.part * by, px: last.px * by } } else if by != 0.0 { Length { part: last.part / by, px: last.px / by } } else { last }
+            continue
+        }
+        sum = Length { part: sum.part + last.part, px: sum.px + last.px }
+        let l = length_of(p) ?? Length { px: number_in(p) }
+        last = if sign == "-" { Length { part: -l.part, px: -l.px } } else { l }
+    }
+    Length { part: sum.part + last.part, px: sum.px + last.px }
+}

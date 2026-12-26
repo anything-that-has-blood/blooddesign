@@ -1,0 +1,409 @@
+/// What the page asks. Every request that changes something needs the token of the session as well as its cookie.
+namespace server
+
+@derive(Copy)
+priv enum Route {
+    Me, SignUp, LogIn, LogOut, Forgot, Reset, Rename, Password
+    Workspaces, NewWorkspace, Workspace, RenameWorkspace, DeleteWorkspace, ChangeRole, Invite, DropInvite, Offer, Accept
+    Files, NewFile, File, RenameFile, Trash, Restore, DeleteFile, Share, Events, Change, Here, Thumb
+    Versions, SaveVersion, VersionDoc, GoBack
+    Comments, Comment, Resolve, DeleteComment, Votes, Vote
+    Chat, Ask, Stop, ClearChat
+    Export, Pictures, KeepPicture, DeletePicture
+    Systems, KeepSystem, DeleteSystem, UseSystem, NewSystem, Parts, Publish
+    Library, Skills, KeepSkill, DeleteSkill, UseRules
+    Models, AddModel, DeleteModel, Keys, NewKey, DeleteKey
+    Buy, Portal, Client, Approve, Shared, SharedDoc
+}
+
+priv const ROUTES: bl.Router<Route> = bl.Router.new<Route>()
+    .get("/api/me", .Me).post("/api/signup", .SignUp).post("/api/login", .LogIn).post("/api/logout", .LogOut)
+    .post("/api/forgot", .Forgot).post("/api/reset", .Reset).patch("/api/me", .Rename).post("/api/password", .Password)
+    .get("/api/workspaces", .Workspaces).post("/api/workspaces", .NewWorkspace)
+    .get("/api/workspaces/{w}", .Workspace).patch("/api/workspaces/{w}", .RenameWorkspace).delete("/api/workspaces/{w}", .DeleteWorkspace)
+    .post("/api/workspaces/{w}/members", .ChangeRole).post("/api/workspaces/{w}/invites", .Invite).delete("/api/workspaces/{w}/invites/{id}", .DropInvite)
+    .get("/api/offers/{secret}", .Offer).post("/api/offers/{secret}", .Accept)
+    .get("/api/workspaces/{w}/files", .Files).post("/api/workspaces/{w}/files", .NewFile)
+    .get("/api/files/{f}", .File).patch("/api/files/{f}", .RenameFile).post("/api/files/{f}/trash", .Trash).post("/api/files/{f}/restore", .Restore).delete("/api/files/{f}", .DeleteFile)
+    .post("/api/files/{f}/share", .Share).get("/api/files/{f}/events", .Events).post("/api/files/{f}/changes", .Change).post("/api/files/{f}/here", .Here).get("/api/files/{f}/thumb", .Thumb)
+    .get("/api/files/{f}/versions", .Versions).post("/api/files/{f}/versions", .SaveVersion).get("/api/files/{f}/versions/{id}", .VersionDoc).post("/api/files/{f}/versions/{id}", .GoBack)
+    .get("/api/files/{f}/comments", .Comments).post("/api/files/{f}/comments", .Comment).post("/api/files/{f}/comments/{id}/resolve", .Resolve).delete("/api/files/{f}/comments/{id}", .DeleteComment)
+    .get("/api/files/{f}/votes", .Votes).post("/api/files/{f}/votes", .Vote)
+    .get("/api/files/{f}/chat", .Chat).post("/api/files/{f}/chat", .Ask).post("/api/files/{f}/chat/stop", .Stop).delete("/api/files/{f}/chat", .ClearChat)
+    .post("/api/files/{f}/export", .Export).post("/api/files/{f}/system", .UseSystem)
+    .get("/api/workspaces/{w}/pictures", .Pictures).post("/api/workspaces/{w}/pictures", .KeepPicture).delete("/api/workspaces/{w}/pictures/{id}", .DeletePicture)
+    .get("/api/workspaces/{w}/systems", .Systems).post("/api/workspaces/{w}/systems", .KeepSystem).delete("/api/workspaces/{w}/systems/{id}", .DeleteSystem)
+    .post("/api/workspaces/{w}/new-system", .NewSystem).get("/api/workspaces/{w}/systems/{id}/parts", .Parts).post("/api/files/{f}/publish", .Publish)
+    .get("/api/skills", .Library).get("/api/workspaces/{w}/skills", .Skills).post("/api/workspaces/{w}/skills", .KeepSkill).delete("/api/workspaces/{w}/skills/{id}", .DeleteSkill).post("/api/files/{f}/rules", .UseRules)
+    .get("/api/workspaces/{w}/models", .Models).post("/api/workspaces/{w}/models", .AddModel).delete("/api/workspaces/{w}/models/{id}", .DeleteModel)
+    .get("/api/workspaces/{w}/keys", .Keys).post("/api/workspaces/{w}/keys", .NewKey).delete("/api/workspaces/{w}/keys/{id}", .DeleteKey)
+    .post("/api/workspaces/{w}/buy", .Buy).post("/api/workspaces/{w}/portal", .Portal)
+    .get("/api/apps/{id}", .Client).post("/api/apps", .Approve)
+    .get("/api/shared/{link}", .Shared).get("/api/shared/{link}/doc", .SharedDoc)
+
+/// Who asks, as far as limits care. The proxy in front says it; without one it is one for all.
+priv fn visitor_of(req: bl.Req) -> str {
+    bl.ratelimit.visitor_of(req, if req.header("cf-connecting-ip").is_some() { "cf-connecting-ip" } else { "x-forwarded-for" })
+}
+
+@derive(std.Json) priv struct SignUpBody { email: str, name: str = "", password: str, invitation: str = "" }
+@derive(std.Json) priv struct LogInBody { email: str, password: str }
+@derive(std.Json) priv struct ResetBody { secret: str, password: str }
+@derive(std.Json) priv struct PasswordBody { old: str, password: str }
+@derive(std.Json) priv struct NameBody { name: str, system: str = "", from: str = "" }
+@derive(std.Json) priv struct RoleBody { user: str, role: str }
+@derive(std.Json) priv struct InviteBody { email: str, role: str }
+@derive(std.Json) priv struct OnBody { on: bool }
+@derive(std.Json) priv struct ChangeBody { tag: str, ops: Vec<engine.Op> }
+@derive(std.Json) priv struct HereBody { visit: str, about: str }
+/// Where somebody is in a design, what they picked, and what they see of it.
+@derive(std.Json) priv struct Whereabouts { name: str = "", x: f64, y: f64, picked: Vec<str>, page: str, view: Seen, follows: str }
+@derive(std.Json) priv struct Seen { x: f64, y: f64, w: f64, h: f64, turn: f64 = 0.0 }
+@derive(std.Json) priv struct VoteBody { node: str, on: bool }
+@derive(std.Json) priv struct CommentBody { thread: str = "", node: str = "", x: f64 = 0.0, y: f64 = 0.0, body: str }
+@derive(std.Json) priv struct ExportBody { node: str, format: str = "png", scale: f64 = 2.0 }
+@derive(std.Json) priv struct PictureBody { name: str, data: str }
+@derive(std.Json) priv struct SystemBody { id: str = "", name: str, tokens: Vec<engine.Token>, guide: str = "" }
+@derive(std.Json) priv struct NewSystemBody { name: str, look: str = "", from: str = "", guide: str = "" }
+@derive(std.Json) priv struct IdBody { id: str }
+/// Without `values` the page has set them already, so that they can be undone there.
+@derive(std.Json) priv struct UseBody { id: str, values: bool = true }
+@derive(std.Json) priv struct IdsBody { ids: Vec<str> }
+
+@derive(std.Json) priv struct MeAnswer { user: Option<User>, csrf: str, workspaces: Vec<Workspace>, mail: bool, sells: bool, open: bool }
+@derive(std.Json) priv struct WorkspaceAnswer { id: str, role: str, plan: Plan, usage: Usage, people: Vec<Person>, invites: Vec<Invite>, plans: Vec<Plan>, paid: bool }
+@derive(std.Json) priv struct FileAnswer { card: Card, role: str, doc: str, seq: u64, run: Option<Job>, models: Vec<Model>, me: User }
+@derive(std.Json) priv struct ChatAnswer { messages: Vec<Message>, run: Option<Job> }
+@derive(std.Json) priv struct SharedAnswer { name: str, doc: str }
+@derive(std.Json) priv struct IdAnswer { id: str }
+@derive(std.Json) priv struct LinkAnswer { link: str }
+@derive(std.Json) priv struct SeqAnswer { seq: u64 }
+
+priv fn api(req: bl.Req) -> bl.Resp needs { Shop, bl.Sessions } fails { bl.Fail } {
+    let (route, req) = ROUTES.resolve(req)?
+    if !req.is_safe() {
+        // Another website can make a browser send a form, but not JSON.
+        if !(req.header("content-type") ?? "").starts_with("application/json") { fail .UnsupportedMediaType }
+        if req.session.is_some() { bl.require_csrf(req)? }
+    }
+    match route {
+        .Me => return me(req.session)?
+        .SignUp => {
+            need_calm("signup", visitor_of(req), 10, 1)?
+            let b = req.json<SignUpBody>()?
+            let (user, goes_in) = sign_up(b.email, b.name, b.password, b.invitation)?
+            let _ = new_workspace(user.id, "${user.name}'s workspace")?
+            if goes_in { return welcome(user)? }
+            if begin_reset(user.email)? is .Some((_, secret)) { send_link(user, secret, "Your account for blooddesign", "Your account is ready. Choose your password")? }
+            return me(.None)?
+        }
+        .LogIn => {
+            let b = req.json<LogInBody>()?
+            need_calm("login", visitor_of(req), 20, 10)?
+            need_calm("login-email", std.text.lower(b.email.trim()), 10, 5)?
+            return welcome(log_in(b.email, b.password)?)?
+        }
+        .Forgot => {
+            need_calm("forgot", visitor_of(req), 5, 1)?
+            if begin_reset(req.json<EmailBody>()?.email)? is .Some((user, secret)) { send_link(user, secret, "A new password for blooddesign", "Choose a new password")? }
+            return ok()
+        }
+        .Reset => {
+            need_calm("reset", visitor_of(req), 10, 2)?
+            let b = req.json<ResetBody>()?
+            return welcome(end_reset(b.secret, b.password)?)?
+        }
+        .Library => return bl.Resp.json(200, shelf()).with_header("cache-control", "public, max-age=600")
+        .Offer => return bl.Resp.json(200, offer_of(req.param("secret") ?? "")?)
+        .Shared => return bl.Resp.json(200, shared(req.param("link") ?? "")?)
+        .SharedDoc => {
+            let s = shared(req.param("link") ?? "")?
+            return bl.Resp.json(200, SharedAnswer { name: s.name, doc: Rooms.read(s.id)?.0.save() })
+        }
+        _ => {}
+    }
+    let session = bl.require_session(req)?
+    let me = session.data.clone()
+    if req.param("w") is .Some(w) { return in_workspace(route, req, enter(me, w)?)? }
+    if req.param("f") is .Some(f) { return in_file(route, req, open_place(me, f)?)? }
+    match route {
+        .LogOut => {
+            bl.Sessions.destroy(session.id)?
+            end_lines(me)?
+            ok().without_session()
+        }
+        .Rename => {
+            rename_user(me, req.json<NameBody>()?.name)?
+            ok()
+        }
+        .Password => {
+            need_calm("password", me, 5, 2)?
+            let b = req.json<PasswordBody>()?
+            change_password(me, b.old, b.password, session.id)?
+            ok()
+        }
+        .Workspaces => bl.Resp.json(200, workspaces_of(me)?)
+        .NewWorkspace => bl.Resp.json(201, IdAnswer { id: new_workspace(me, req.json<NameBody>()?.name)?.workspace() })
+        .Accept => bl.Resp.json(200, IdAnswer { id: accept(user_of(me)?, req.param("secret") ?? "")?.workspace() })
+        .Client => bl.Resp.json(200, client_of(req.param("id") ?? "")?)
+        .Approve => bl.Resp.json(200, LinkAnswer { link: approve(me, req.json<Approval>()?)? })
+        _ => fail .NotFound
+    }
+}
+
+@derive(std.Json) priv struct EmailBody { email: str }
+
+priv fn ok() -> bl.Resp { json_text(200, "{}") }
+
+priv fn me(session: Option<bl.Session>) -> bl.Resp needs { sql.Db, Settings } fails { bl.Fail } {
+    let site = Settings.site()
+    let answer = MeAnswer { user: .None, csrf: "", workspaces: [], mail: site.mail, sells: site.stripe_key != "", open: is_open(site.signup_allow) }
+    if session is .Some(s) {
+        answer.user = .Some(user_of(s.data)?)
+        answer.csrf = bl.csrf_token(s)
+        answer.workspaces = workspaces_of(s.data)?
+    }
+    bl.Resp.json(200, answer).with_header("cache-control", "no-store")
+}
+
+priv fn welcome(user: User) -> bl.Resp needs { sql.Db, Settings, bl.Sessions } fails { bl.Fail } {
+    let s = bl.Sessions.create(user.id)?
+    let resp = me(.Some(bl.Session { id: s.id.clone(), data: s.data.clone() }))?
+    resp.with_session(s)
+}
+
+@derive(std.Json) priv struct Mail { to: str, subject: str, text: str }
+
+/// Mails a link to choose a password. Without mail it goes to the log, where only whoever runs the service can read it.
+priv fn send_link(user: User, secret: str, subject: str, what: str) needs { Shop } fails { bl.Fail } {
+    let link = "${Settings.site().origin}/reset/$secret"
+    let home = workspaces_of(user.id)?
+    if home.len() == 0 { return }
+    let mail = Mail { to: user.email.clone(), subject: subject.clone(), text: "Hello ${user.name},\n\n$what here within the next hour:\n$link\n\nIf you did not ask for this, you can forget this mail." }
+    let _ = new_job("mail", home[0].id, "", "", std.json.encode(mail))?
+}
+
+priv fn in_workspace(route: Route, req: bl.Req, m: Member) -> bl.Resp needs { Shop } fails { bl.Fail } {
+    let id = req.param("id") ?? ""
+    match route {
+        .Workspace => {
+            let plan = plan_for(m.workspace())?
+            bl.Resp.json(200, WorkspaceAnswer {
+                id: m.workspace(), role: m.role().word(), plan, usage: usage_of(m.workspace())?, people: people_in(m)?, invites: invites_in(m)?
+                plans: [plan_of("free"), plan_of("pro"), plan_of("team")]
+                paid: count("SELECT count(*) FROM workspaces WHERE id = ? AND subscription <> ''", [sql.text(m.workspace())])? > 0
+            })
+        }
+        .RenameWorkspace => {
+            rename_workspace(m, req.json<NameBody>()?.name)?
+            ok()
+        }
+        .DeleteWorkspace => {
+            delete_workspace(m)?
+            ok()
+        }
+        .ChangeRole => {
+            let b = req.json<RoleBody>()?
+            change_role(m, b.user, b.role)?
+            ok()
+        }
+        .Invite => {
+            need_calm("invite", m.user(), 20, 5)?
+            let b = req.json<InviteBody>()?
+            let site = Settings.site()
+            let link = "${site.origin}/join/${invite(m, b.email, b.role)?}"
+            if site.mail {
+                let from = user_of(m.user())?.name
+                let mail = Mail { to: b.email.trim().clone(), subject: "$from invites you to blooddesign", text: "Hello,\n\n$from wants to work on designs with you. Join here:\n$link\n" }
+                let _ = new_job("mail", m.workspace(), "", "", std.json.encode(mail))?
+            }
+            bl.Resp.json(201, LinkAnswer { link })
+        }
+        .DropInvite => {
+            drop_invite(m, id)?
+            ok()
+        }
+        .Files => bl.Resp.json(200, cards_in(m, (req.query("trashed") ?? "") == "1")?)
+        .NewFile => {
+            let b = req.json<NameBody>()?
+            bl.Resp.json(201, card_of(new_file(m, b.name, b.system, b.from)?)?)
+        }
+        .Pictures => bl.Resp.json(200, pictures_in(m)?)
+        .KeepPicture => {
+            need_calm("picture", m.user(), 60, 60)?
+            let b = req.json<PictureBody>()?
+            bl.Resp.json(201, keep_picture(m, b.name, b.data)?)
+        }
+        .DeletePicture => {
+            delete_picture(m, id)?
+            ok()
+        }
+        .Systems => bl.Resp.json(200, systems_in(m)?)
+        .KeepSystem => {
+            let b = req.json<SystemBody>()?
+            bl.Resp.json(200, keep_system(m, b.id, b.name, b.tokens, b.guide)?)
+        }
+        .NewSystem => {
+            let b = req.json<NewSystemBody>()?
+            bl.Resp.json(201, begin_system(m, b.name, b.look, b.from, b.guide)?)
+        }
+        .Parts => bl.Resp.json(200, parts_of(m, id)?)
+        .DeleteSystem => {
+            delete_system(m, id)?
+            ok()
+        }
+        .Skills => bl.Resp.json(200, skills_in(m)?)
+        .KeepSkill => bl.Resp.json(200, keep_skill(m, req.json<NewSkill>()?)?)
+        .DeleteSkill => {
+            delete_skill(m, id)?
+            ok()
+        }
+        .Models => bl.Resp.json(200, models_in(m)?)
+        .AddModel => bl.Resp.json(201, IdAnswer { id: add_model(m, req.json<NewModel>()?)? })
+        .DeleteModel => {
+            delete_model(m, id)?
+            ok()
+        }
+        .Keys => bl.Resp.json(200, keys_of(m)?)
+        .NewKey => bl.Resp.json(201, LinkAnswer { link: new_api_key(m, req.json<NameBody>()?.name)? })
+        .DeleteKey => {
+            delete_key(m, id)?
+            ok()
+        }
+        .Buy => later(buy(m, req.json<IdBody>()?.id)?)
+        .Portal => later(portal(m)?)
+        _ => fail .NotFound
+    }
+}
+
+priv fn in_file(route: Route, req: bl.Req, p: Place) -> bl.Resp needs { Shop } fails { bl.Fail } {
+    let id = req.param("id") ?? ""
+    match route {
+        .File => {
+            let (doc, seq) = Rooms.read(p.file())?
+            bl.Resp.json(200, FileAnswer { card: card_of(p)?, role: p.role().word(), doc: doc.save(), seq, run: run_in(p)?, models: models_in(p.member())?, me: user_of(p.member().user())? })
+        }
+        .RenameFile => {
+            rename_file(p, req.json<NameBody>()?.name)?
+            ok()
+        }
+        .Trash => {
+            trash(p, true)?
+            ok()
+        }
+        .Restore => {
+            trash(p, false)?
+            ok()
+        }
+        .DeleteFile => {
+            delete_file(p)?
+            ok()
+        }
+        .Share => bl.Resp.json(200, LinkAnswer { link: share(p, req.json<OnBody>()?.on)? })
+        .Events => bl.Resp.live(line_of(p.file())?)
+        .Change => {
+            p.need_edit()?
+            need_calm("change", p.member().user(), 200, 1500)?
+            let b = req.json<ChangeBody>()?
+            if b.ops.len() == 0 || b.ops.len() > 25_000 || b.tag.len() > 80 { fail .BadRequest }
+            bl.Resp.json(200, SeqAnswer { seq: Rooms.change(p.file(), b.tag, p.member().user(), b.ops)? })
+        }
+        .Here => {
+            let b = req.json<HereBody>()?
+            if b.visit.len() > 40 || b.about.len() > 4000 { fail .BadRequest }
+            // The others trust what they get, so only what is right goes on, under the name of whoever sent it.
+            let about = if b.about == "" { "" } else {
+                let where = std.json.decode<Whereabouts>(b.about) catch { _ => fail .BadRequest }
+                std.json.encode(Whereabouts { name: user_of(p.member().user())?.name, ..where })
+            }
+            if Rooms.arrive(p.file(), b.visit, about)? { tell_file(p.file(), "here", std.json.encode(HereBody { visit: b.visit.clone(), about })) }
+            ok()
+        }
+        .Thumb => {
+            let (doc, _) = Rooms.read(p.file())?
+            let first = doc.children(doc.pages[0].id)
+            // The page shows it in a window that is 1280 wide.
+            let html = if first.len() == 0 { "" } else { doc.export_html([first[0].clone()], "", "", .Picture).replace("</head>", "<style>body{zoom:${1280.0 / width_of(doc, first[0])}}</style></head>") }
+            bl.Resp.html(200, html).with_header("content-security-policy", "default-src 'none'; img-src 'self' https: data:; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; sandbox; frame-ancestors 'self'").with_header("x-frame-options", "SAMEORIGIN")
+        }
+        .Versions => bl.Resp.json(200, versions_of(p)?)
+        .SaveVersion => bl.Resp.json(201, save_version(p, req.json<NameBody>()?.name)?)
+        .VersionDoc => json_text(200, version_doc(p, id)?)
+        .GoBack => {
+            restore(p, id)?
+            ok()
+        }
+        .Comments => bl.Resp.json(200, comments_of(p)?)
+        .Comment => {
+            need_calm("comment", p.member().user(), 30, 30)?
+            let b = req.json<CommentBody>()?
+            bl.Resp.json(201, comment(p, b.thread, b.node, b.x, b.y, b.body)?)
+        }
+        .Resolve => {
+            resolve_thread(p, id, req.json<OnBody>()?.on)?
+            ok()
+        }
+        .DeleteComment => {
+            delete_comment(p, id)?
+            ok()
+        }
+        .Votes => bl.Resp.json(200, votes_of(p)?)
+        .Vote => {
+            need_calm("vote", p.member().user(), 60, 60)?
+            let b = req.json<VoteBody>()?
+            vote(p, b.node, b.on)?
+            ok()
+        }
+        .Chat => bl.Resp.json(200, ChatAnswer { messages: messages_of(p)?, run: run_in(p)? })
+        .Ask => {
+            need_calm("ask", p.member().user(), 10, 10)?
+            bl.Resp.json(201, IdAnswer { id: ask(p, req.json<Ask>()?)? })
+        }
+        .Stop => {
+            stop_run(p)?
+            ok()
+        }
+        .ClearChat => {
+            clear_messages(p)?
+            ok()
+        }
+        .Export => {
+            need_calm("export", p.member().user(), 60, 60)?
+            let b = req.json<ExportBody>()?
+            let (doc, _) = Rooms.read(p.file())?
+            if !doc.has(b.node) && !doc.is_page(b.node) { fail .NotFound }
+            if b.format != "png" && b.format != "pdf" { fail .BadRequest }
+            let promise = promised()?
+            let _ = new_job("look", p.member().workspace(), p.file(), "", std.json.encode(picture_of(doc, b.node, b.scale, b.format, "web", promise)))?
+            later(promise)
+        }
+        .Publish => bl.Resp.json(200, publish(p)?)
+        .UseSystem => {
+            let b = req.json<UseBody>()?
+            use_system(p, b.id, b.values)?
+            ok()
+        }
+        .UseRules => {
+            use_rules(p, req.json<IdsBody>()?.ids)?
+            ok()
+        }
+        _ => fail .NotFound
+    }
+}
+
+priv fn width_of(doc: engine.Doc, id: str) -> f64 {
+    let n = doc.nodes.get_cloned(id) ?? return 1280.0
+    let text = doc.look_of(n).get_cloned("width") ?? ""
+    if !text.ends_with("px") { return 1280.0 }
+    std.f64.max(std.num.parse_f64(text[0..text.len() - 2]) ?? 1280.0, 100.0)
+}
+
+/// An uploaded picture. Its address cannot be guessed, and what it names never changes.
+priv fn picture(req: bl.Req) -> bl.Resp needs { Settings, std.sys.Fs } fails { bl.Fail } {
+    let name = req.path["/assets/".len()..].clone()
+    let parts = name.split(".")
+    if parts.len() != 2 || !engine.is_id(parts[0]) { fail .NotFound }
+    let kind = match parts[1] { "png" => "image/png", "jpg" => "image/jpeg", "gif" => "image/gif", "webp" => "image/webp", _ => fail .NotFound }
+    let data = std.sys.Fs.read("${Settings.site().data}/assets/$name") catch { _ => fail .NotFound }
+    bl.Resp.bytes(200, data, kind).with_header("cache-control", "public, max-age=31536000, immutable").with_header("access-control-allow-origin", "*")
+}

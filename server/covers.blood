@@ -1,0 +1,99 @@
+/// What a link shows where somebody pastes it, such as in a chat: a title, a few words and a picture.
+namespace server
+
+/// A design that changes gets a new picture after this time, so that many changes make one.
+const COVER_AFTER: i64 = 60_000
+/// When the camera failed, it tries again after so long.
+const COVER_AGAIN: i64 = 5 * 60_000
+const MOST_COVERED: u64 = 4
+
+@derive(sql.Row) priv struct Stale { id: str, workspace: str }
+@derive(sql.Row) priv struct Covered { id: str, name: str, covered: i64 }
+
+/// Remembers that the picture of a shared design is no longer right.
+priv fn age_cover(file: str) needs { sql.Db, std.sys.Clock } fails { bl.Fail } {
+    let _ = run("UPDATE files SET stale = ? WHERE id = ? AND share <> '' AND stale = 0", [sql.int(now_ms()), sql.text(file)])?
+}
+
+/// Asks the worker for the picture of one shared design that has none, or an old one.
+priv fn order_cover() needs { sql.Db, Rooms, Settings, std.sys.Clock, std.sys.Random, std.sys.Fs } fails { bl.Fail } {
+    let .Some(f) = maybe<Stale>("SELECT id, workspace FROM files WHERE stale > 0 AND stale < ? ORDER BY stale LIMIT 1", [sql.int(now_ms() - COVER_AFTER)])? else { return }
+    let _ = run("UPDATE files SET stale = 0 WHERE id = ?", [sql.text(f.id)])?
+    let (doc, _) = Rooms.read(f.id)?
+    let ids = first_frames(doc)
+    if ids.len() == 0 { return drop_cover(f.id)? }
+    let shot = Shot { html: doc.export_html(ids, "", "", .Picture), width: 0.0, height: 0.0, scale: 1.0, format: "jpeg", way: "cover", promise: "" }
+    let _ = new_job("look", f.workspace, f.id, "", std.json.encode(shot))?
+}
+
+/// The first frames of the first page that has any, without the options.
+priv fn first_frames(doc: engine.Doc) -> Vec<str> {
+    for p in doc.shown_pages() {
+        let out: Vec<str> = []
+        for id in doc.children(p.id) {
+            if out.len() < MOST_COVERED && doc.nodes.get_cloned(id) is .Some(n) { if n.option == "" { out.push(id.clone()) } }
+        }
+        if out.len() > 0 { return out }
+    }
+    []
+}
+
+/// Keeps what the camera gave, if the design is still shared.
+priv fn keep_cover(file: str, data: str) needs { sql.Db, Settings, std.sys.Clock, std.sys.Fs } fails { bl.Fail } {
+    let raw = from_base64(data, .Standard) ?? []
+    if kind_of_picture(raw) != .Some("jpg") {
+        let _ = run("UPDATE files SET stale = ? WHERE id = ? AND share <> ''", [sql.int(now_ms() + COVER_AGAIN - COVER_AFTER), sql.text(file)])?
+        return
+    }
+    if count("SELECT count(*) FROM files WHERE id = ? AND share <> ''", [sql.text(file)])? == 0 { return }
+    std.sys.Fs.write(cover_path(file), raw) catch { _ => fail .Internal }
+    let _ = run("UPDATE files SET covered = ? WHERE id = ?", [sql.int(now_ms()), sql.text(file)])?
+}
+
+priv fn cover_path(file: str) -> str needs { Settings } { "${Settings.site().data}/covers/$file.jpg" }
+
+priv fn drop_cover_file(file: str) needs { Settings, std.sys.Fs } { std.sys.Fs.remove(cover_path(file)) ?? () }
+
+priv fn drop_cover(file: str) needs { sql.Db, Settings, std.sys.Fs } fails { bl.Fail } {
+    let _ = run("UPDATE files SET covered = 0 WHERE id = ?", [sql.text(file)])?
+    drop_cover_file(file)
+}
+
+priv fn covered(link: str) -> Covered needs { sql.Db } fails { bl.Fail } {
+    let s = shared(link)?
+    row<Covered>("SELECT id, name, covered FROM files WHERE id = ?", [sql.text(s.id)])?
+}
+
+/// The picture at `/s/LINK/TIME.jpg`. It ends with the link. The time is there because apps keep what an address gave once.
+priv fn cover(path: str) -> bl.Resp needs { sql.Db, Settings, std.sys.Fs } fails { bl.Fail } {
+    let parts = path.split("/")
+    if parts.len() != 4 { fail .NotFound }
+    let data = std.sys.Fs.read(cover_path(covered(parts[2])?.id)) catch { _ => fail .NotFound }
+    bl.Resp.bytes(200, data, "image/jpeg").with_header("cache-control", "public, max-age=3600").with_header("x-robots-tag", "noindex")
+}
+
+/// The page with what other apps want to know about its address. Only a shared link says the name of a design.
+priv fn view(path: str, page: str) -> bl.Resp needs { sql.Db, Settings, std.sys.Fs } fails { bl.Fail } {
+    let raw = std.sys.Fs.read("$page/index.html") catch { _ => fail .NotFound }
+    let html = std.text.from_utf8_lossy(raw)
+    let origin = Settings.site().origin
+    let parts = path.split("/")
+    let is_shared = parts.len() == 3 && parts[1] == "s"
+    let found: Option<Covered> = if is_shared { match (try covered(parts[2])) { .Ok(c) => .Some(c), .Err(_) => .None } } else { .None }
+    let resp = bl.Resp.html(200, match found {
+        .Some(c) => {
+            let picture = if c.covered > 0 { "$path/${c.covered}.jpg" } else { "/cover.jpg" }
+            html.replace("<title>blooddesign</title>", "<title>${engine.escape(c.name)}</title>").replace("</head>", "${about(c.name, "A design to look at and to play. No account is needed.", "$origin$picture")}</head>")
+        }
+        .None => html.replace("</head>", "${about("blooddesign", "A design tool where you and any AI model work on the same canvas.", "$origin/cover.jpg")}</head>")
+    })
+    if parts[1] == "s" { resp.with_header("x-robots-tag", "noindex") } else { resp }
+}
+
+priv fn about(title: str, words: str, picture: str) -> str {
+    let out = "<meta name=\"twitter:card\" content=\"summary_large_image\" />"
+    for (name, value) in [("type", "website"), ("site_name", "blooddesign"), ("title", title.clone()), ("description", words.clone()), ("image", picture.clone()), ("image:width", "1200"), ("image:height", "630")] {
+        out.push("<meta property=\"og:$name\" content=\"${engine.escape_attr(value)}\" />")
+    }
+    out
+}
