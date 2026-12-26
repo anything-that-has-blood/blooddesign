@@ -349,6 +349,24 @@
   overflow-wrap: anywhere;
 }
 
+.last {
+  display: grid;
+  justify-items: center;
+  gap: 14px;
+  padding-top: 72px;
+  text-align: center;
+}
+
+.last h2 {
+  font-size: 28px;
+}
+
+.last p {
+  max-width: 460px;
+  margin-bottom: 6px;
+  color: var(--ink-2);
+}
+
 .prices {
   padding-top: 72px;
 }
@@ -392,6 +410,10 @@
 }
 
 @media (width < 760px) {
+  .landing .wide-only {
+    display: none;
+  }
+
   .wire {
     grid-template-columns: minmax(0, 1fr);
     padding: 20px;

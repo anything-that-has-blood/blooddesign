@@ -59,7 +59,6 @@ const plans = [
 const command = `claude mcp add --transport http ${HANDLE} ${location.origin}/mcp`
 
 export function Landing() {
-  const start = () => (me()?.open ? '/signup' : '/login')
   return (
     <div class="landing">
       <header>
@@ -73,6 +72,9 @@ export function Landing() {
           <a class="btn" href="/login">
             Log in
           </a>
+          <a class="btn main wide-only" href="/try">
+            Try the editor
+          </a>
         </nav>
       </header>
       <section class="hero">
@@ -85,9 +87,11 @@ export function Landing() {
             <a class="btn main large" href="/try">
               Try it without an account
             </a>
-            <a class="btn large" href={start()}>
-              {me()?.open ? 'Sign up' : 'Log in'}
-            </a>
+            <Show when={me()?.open}>
+              <a class="btn large" href="/signup">
+                Sign up
+              </a>
+            </Show>
           </div>
           <Show when={me()?.open === false}>
             <p class="hint">New accounts are by invitation only for now.</p>
@@ -118,6 +122,13 @@ export function Landing() {
             <Icon of={Copy} size={14} /> Copy
           </button>
         </div>
+      </section>
+      <section class="last">
+        <h2>See for yourself</h2>
+        <p>The whole editor opens in your browser with a design to change. No account, and nothing to install.</p>
+        <a class="btn main large" href="/try">
+          Try it without an account
+        </a>
       </section>
       <Show when={me()?.sells}>
         <section class="prices" id="plans">

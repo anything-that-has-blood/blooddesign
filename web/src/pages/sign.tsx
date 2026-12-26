@@ -88,9 +88,6 @@ export function Sign(props: { way: Way; secret?: string }) {
             New accounts are by invitation only for now. Ask somebody with an account to invite you, and open the link
             that you get.
           </p>
-          <a class="btn main large" href="/try">
-            Try it without an account
-          </a>
         </Show>
         <Show when={trouble()}>
           <p class="trouble" role="alert">
@@ -152,6 +149,11 @@ export function Sign(props: { way: Way; secret?: string }) {
           <button class="btn main large" type="button" onClick={() => accept().catch((e) => setTrouble(why(e)))}>
             Join as {me()?.user?.name}
           </button>
+        </Show>
+        <Show when={props.way === 'login' || props.way === 'signup'}>
+          <a class={closed() ? 'btn main large' : 'btn large'} href="/try">
+            Try it without an account
+          </a>
         </Show>
         <p class="hint">
           <Show when={props.way === 'login'}>
