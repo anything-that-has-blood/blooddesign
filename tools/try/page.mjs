@@ -360,6 +360,13 @@ try {
       const shown = await own.locator('.tools > button:visible').evaluateAll((all) => all.map((el) => el.ariaLabel))
       const rest = names.filter((name) => !shown.includes(name))
       if (width === 390 || width === 820 || width === 1080 || width === 1440) await shoot(own, `top-${width}`)
+      if (width < 760 && rest.length > 0) {
+        const hole = await own.evaluate(() => {
+          const last = [...document.querySelectorAll('.tools > button')].filter((el) => el.checkVisibility({ visibilityProperty: true })).at(-1)
+          return document.querySelector('[aria-label="Play"]').getBoundingClientRect().left - last.getBoundingClientRect().right
+        })
+        assert.ok(hole <= 12, `a hole of ${hole} at ${width}`)
+      }
       if (width >= 1400) {
         assert.deepEqual(rest, [])
         continue
@@ -441,6 +448,28 @@ try {
     await until(design, (now) => now === kept, 'the design after undo')
     await phone.locator('.float >> [aria-label="Redo"]').tap()
     await until(design, (now) => now !== kept, 'the design after redo')
+    // A finger that rests opens the menu of what is below it, and moves nothing.
+    const still = await design()
+    const spot = await phone.locator('.world >> text=Hold my seats').boundingBox()
+    const [px, py] = [spot.x + spot.width / 2, spot.y + spot.height / 2]
+    await touch('touchStart', [px, py])
+    await touch('touchMove', [px + 3, py + 2])
+    await phone.locator('.menu >> text=Delete').waitFor()
+    await touch('touchEnd')
+    assert.equal(await design(), still)
+    assert.ok(await phone.evaluate(() => { const r = document.querySelector('.menu').getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight && r.right <= innerWidth }), 'all of the menu is there')
+    await shoot(phone, 'phone-press')
+    await phone.locator('.menu >> text=Delete').tap()
+    await until(design, (now) => now.length < still.length, 'less after deleting')
+    await undo.tap()
+    await until(design, (now) => now === still, 'the design after undoing that')
+    // A finger that moves on opens none.
+    await touch('touchStart', [px, py])
+    for (let i = 1; i <= 5; i++) await touch('touchMove', [px, py + i * 8])
+    await new Promise((done) => setTimeout(done, 700))
+    assert.equal(await phone.locator('.menu').count(), 0)
+    await touch('touchEnd')
+
     // The demo is kept in the browser, until somebody starts it again.
     await phone.waitForFunction(() => localStorage.getItem('try') !== null)
     phone.on('dialog', (asked) => asked.accept())

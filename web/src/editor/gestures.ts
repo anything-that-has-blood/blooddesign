@@ -32,6 +32,9 @@ import { type Studio, setOp } from './studio'
 /** Something that goes on while a button is held down. */
 type Drag = { move: (e: PointerEvent) => void; end: (e: PointerEvent) => void; drop?: () => void }
 
+/** How far a finger may move, in pixels, and still count as one that rests. */
+const SHAKE = 8
+
 const css = (n: number) => `${round(n, 100)}px`
 
 // ── Snapping ──
@@ -174,6 +177,25 @@ export const takeGestures = (s: Studio, onNote: (at: Point, node: string) => voi
       : undefined
   }
 
+  let press = 0
+  let rested: Point = { x: 0, y: 0 }
+  /** A finger that rests on something opens its menu, because it has no second button. */
+  const rest = (e: PointerEvent) => {
+    clearTimeout(press)
+    rested = { x: e.clientX, y: e.clientY }
+    if (s.tool.now !== 'move' || !(e.target instanceof Element) || e.target.closest('.live-note, .handle, .turn'))
+      return
+    const chain = chainAt(e)
+    press = window.setTimeout(() => {
+      if (!drag || canvas.typing) return
+      // What is picked stays so, also when it is many. Something else gets picked, as with a tap.
+      if (chain.some((id) => s.picked.now.includes(id))) stop()
+      else up(e)
+      const { clientX, clientY } = e
+      stage.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX, clientY }))
+    }, 500)
+  }
+
   /** A second finger moves and zooms the view instead of whatever the first one began. */
   const touch = (e: PointerEvent) => {
     if (e.pointerType !== 'touch') return
@@ -183,7 +205,8 @@ export const takeGestures = (s: Studio, onNote: (at: Point, node: string) => voi
         fingers.clear()
         pinch = undefined
         before = s.picked.now
-      }
+        rest(e)
+      } else clearTimeout(press)
       // A third finger does nothing.
       if (fingers.size < 2) fingers.set(e.pointerId, { x: e.clientX, y: e.clientY })
       const at = spread()
@@ -197,6 +220,7 @@ export const takeGestures = (s: Studio, onNote: (at: Point, node: string) => voi
       pinch = { ...at, view: canvas.view }
       stage.setPointerCapture(e.pointerId)
     } else if (e.type === 'pointermove') {
+      if (Math.hypot(rested.x - e.clientX, rested.y - e.clientY) > SHAKE) clearTimeout(press)
       if (fingers.has(e.pointerId)) fingers.set(e.pointerId, { x: e.clientX, y: e.clientY })
       const at = spread()
       if (!pinch) return
@@ -212,6 +236,7 @@ export const takeGestures = (s: Studio, onNote: (at: Point, node: string) => voi
         s.draw()
       }
     } else {
+      clearTimeout(press)
       const known = fingers.delete(e.pointerId)
       if (!pinch) return
       // The finger that is left does nothing until it is lifted, too.
@@ -686,9 +711,10 @@ export const takeGestures = (s: Studio, onNote: (at: Point, node: string) => voi
   /** Waits until the pointer has moved a little before it becomes a drag. */
   const patient = (e: PointerEvent, start: () => Drag, click: () => void): Drag => {
     let real: Drag | undefined
+    const least = e.pointerType === 'touch' ? SHAKE : 3
     return {
       move: (m) => {
-        if (!real && Math.hypot(m.clientX - e.clientX, m.clientY - e.clientY) > 3) real = start()
+        if (!real && Math.hypot(m.clientX - e.clientX, m.clientY - e.clientY) > least) real = start()
         real?.move(m)
       },
       end: (m) => (real ? real.end(m) : click()),
@@ -843,6 +869,7 @@ export const takeGestures = (s: Studio, onNote: (at: Point, node: string) => voi
   addEventListener('keyup', held, true)
   s.lastPointer = () => last
   return () => {
+    clearTimeout(press)
     removeEventListener('keydown', held, true)
     removeEventListener('keyup', held, true)
     for (const type of ['gesturestart', 'gesturechange']) document.removeEventListener(type, trackpad)

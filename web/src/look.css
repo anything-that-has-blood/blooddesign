@@ -282,6 +282,13 @@ textarea::placeholder {
   color: var(--ink-3);
 }
 
+/* Nobody has these keys at hand on a phone. */
+@media (hover: none) and (pointer: coarse) {
+  .menu kbd {
+    display: none;
+  }
+}
+
 .menu hr {
   margin: 5px 0;
   border: 0;
