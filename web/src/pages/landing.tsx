@@ -1,6 +1,7 @@
 import type { IconNode } from 'lucide'
 import { Bot, Cable, Code, Copy, LibraryBig, MousePointer2, Square, Type, Users } from 'lucide'
 import { For, Show } from 'solid-js'
+import { HANDLE, NAME } from '../brand'
 import { me } from '../me'
 import { copyText, Icon } from '../ui'
 import './landing.css'
@@ -55,7 +56,7 @@ const plans = [
   },
 ]
 
-const command = `claude mcp add --transport http blooddesign ${location.origin}/mcp`
+const command = `claude mcp add --transport http ${HANDLE} ${location.origin}/mcp`
 
 export function Landing() {
   const start = () => (me()?.open ? '/signup' : '/login')
@@ -63,7 +64,7 @@ export function Landing() {
     <div class="landing">
       <header>
         <a class="brand" href="/">
-          <img src="/icon.svg" alt="" width="28" height="28" /> blooddesign
+          <img src="/icon.svg" alt="" width="28" height="28" /> {NAME}
         </a>
         <nav>
           <a href="#plans">Plans</a>

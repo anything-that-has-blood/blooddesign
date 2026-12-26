@@ -1,5 +1,6 @@
 import { Check, Copy, Plus, ThumbsUp, X } from 'lucide'
 import { createMemo, createSignal, For, onSettled, Show } from 'solid-js'
+import { NAME } from '../brand'
 import { copyText, Face, Icon, Sheet, tell, tellWhy } from '../ui'
 import type { Layer } from './engine'
 import { type Option, Pick } from './fields'
@@ -89,7 +90,7 @@ export function OptionsSheet(props: { s: Studio; id: string; toChat: () => void;
     }
     if (way() === 'own') {
       copyText(
-        `${task()}\n\nThe design is ${location.origin}/d/${s.file} in blooddesign: use its MCP tools. Draw each option with option_of: ${props.id}.`,
+        `${task()}\n\nThe design is ${location.origin}/d/${s.file} in ${NAME}: use its MCP tools. Draw each option with option_of: ${props.id}.`,
         'Paste it into your agent. The options appear here.',
       )
       props.close()

@@ -542,3 +542,20 @@ test "a design keeps versions while people work" {
         assert doc.contains("First") && !doc.contains("Second")
     }
 }
+
+test "another name and logo take the place of ours" {
+    let site = Site { name: "Paint & Co", brand: "brand", ..TEST_SITE.clone() }
+    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Test, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(site), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, SqlSessions, App("page") } {
+        let _ = sql.migrate(migrations())?
+        for folder in ["page", "brand"] { std.sys.Fs.make_dir_all(folder)? }
+        std.sys.Fs.write("page/index.html", std.slice.to_vec(b"<head><title>blooddesign</title></head>"))?
+        for name in ["icon.svg", "brand.css"] { std.sys.Fs.write("page/$name", std.slice.to_vec(b"ours"))? }
+        std.sys.Fs.write("brand/icon.svg", std.slice.to_vec(b"theirs"))?
+        let guest = Visitor { cookie: "", csrf: "" }
+        let html = guest.get("/")
+        assert html.contains("<title>Paint &amp; Co</title>") && html.contains("og:site_name\" content=\"Paint &amp; Co\"") && !html.contains("blooddesign")
+        std.test.assert_eq("the logo", guest.get("/icon.svg"), "theirs")
+        std.test.assert_eq("the colours", guest.get("/brand.css"), "ours")
+        assert guest.get("/.well-known/oauth-protected-resource/mcp").contains("\"resource_name\":\"Paint & Co\"")
+    }
+}

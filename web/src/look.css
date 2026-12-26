@@ -12,7 +12,8 @@
   --ink-2: #5a5958;
   --ink-3: #676665;
   --edge: #888786;
-  --mat: #b8122c;
+  --deep: #b8122c;
+  --mat: var(--deep);
   --mat-ink: #ffffff;
   --mat-soft: #fde7ea;
   --mat-text: #9c0f25;

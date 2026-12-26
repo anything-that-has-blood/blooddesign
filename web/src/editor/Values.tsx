@@ -1,6 +1,7 @@
 import { Minus, Plus } from 'lucide'
 import { createSignal, For, Match, Show, Switch } from 'solid-js'
 import { get, post, type System } from '../api'
+import { accent } from '../brand'
 import { Icon, menuUnder, tell, tellWhy } from '../ui'
 import { Color } from './color'
 import { px, type Token } from './engine'
@@ -8,7 +9,13 @@ import { Part, Text } from './fields'
 import type { Studio } from './studio'
 
 const kinds: { id: Token['kind']; text: string; first: string }[] = [
-  { id: 'color', text: 'Colours', first: '#b8122c' },
+  {
+    id: 'color',
+    text: 'Colours',
+    get first() {
+      return accent()
+    },
+  },
   { id: 'size', text: 'Sizes', first: '16px' },
   { id: 'number', text: 'Numbers', first: '1' },
   { id: 'font', text: 'Fonts', first: 'Inter' },

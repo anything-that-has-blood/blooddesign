@@ -1,6 +1,7 @@
 import { Check, Copy } from 'lucide'
 import { createEffect, createSignal, Show } from 'solid-js'
 import { ago, get, type Key } from '../api'
+import { NAME } from '../brand'
 import { copyText, Icon, Sheet, tellWhy } from '../ui'
 import { ways } from '../ways'
 import { roots } from './commands'
@@ -44,7 +45,7 @@ const taskFor = (s: Studio, pages: Page[], screens: Screen[], goal: (typeof goal
     'At the end, take a picture of each screen that you built at the same width, compare it with look, and correct what differs.',
   ]
   return [
-    `Build the design “${s.card.now.name}” in this project. It is in blooddesign: use its MCP tools.`,
+    `Build the design “${s.card.now.name}” in this project. It is in ${NAME}: use its MCP tools.`,
     '',
     ...used.flatMap((p) => [
       used.length > 1 ? `Screens on the page “${p.name}”:` : 'Screens:',

@@ -75,24 +75,25 @@ priv fn cover(path: str) -> bl.Resp needs { sql.Db, Settings, std.sys.Fs } fails
 /// The page with what other apps want to know about its address. Only a shared link says the name of a design.
 priv fn view(path: str, page: str) -> bl.Resp needs { sql.Db, Settings, std.sys.Fs } fails { bl.Fail } {
     let raw = std.sys.Fs.read("$page/index.html") catch { _ => fail .NotFound }
-    let html = std.text.from_utf8_lossy(raw)
-    let origin = Settings.site().origin
+    let Site { origin, name, .. } = Settings.site()
+    let shown = engine.escape_attr(name)
+    let html = std.text.from_utf8_lossy(raw).replace("blooddesign", shown)
     let parts = path.split("/")
     let is_shared = parts.len() == 3 && parts[1] == "s"
     let found: Option<Covered> = if is_shared { match (try covered(parts[2])) { .Ok(c) => .Some(c), .Err(_) => .None } } else { .None }
     let resp = bl.Resp.html(200, match found {
         .Some(c) => {
             let picture = if c.covered > 0 { "$path/${c.covered}.jpg" } else { "/cover.jpg" }
-            html.replace("<title>blooddesign</title>", "<title>${engine.escape(c.name)}</title>").replace("</head>", "${about(c.name, "A design to look at and to play. No account is needed.", "$origin$picture")}</head>")
+            html.replace("<title>$shown</title>", "<title>${engine.escape(c.name)}</title>").replace("</head>", "${about(name, c.name, "A design to look at and to play. No account is needed.", "$origin$picture")}</head>")
         }
-        .None => html.replace("</head>", "${about("blooddesign", "A design tool where you and any AI model work on the same canvas.", "$origin/cover.jpg")}</head>")
+        .None => html.replace("</head>", "${about(name, name, "A design tool where you and any AI model work on the same canvas.", "$origin/cover.jpg")}</head>")
     })
     if parts[1] == "s" { resp.with_header("x-robots-tag", "noindex") } else { resp }
 }
 
-priv fn about(title: str, words: str, picture: str) -> str {
+priv fn about(site: str, title: str, words: str, picture: str) -> str {
     let out = "<meta name=\"twitter:card\" content=\"summary_large_image\" />"
-    for (name, value) in [("type", "website"), ("site_name", "blooddesign"), ("title", title.clone()), ("description", words.clone()), ("image", picture.clone()), ("image:width", "1200"), ("image:height", "630")] {
+    for (name, value) in [("type", "website"), ("site_name", site.clone()), ("title", title.clone()), ("description", words.clone()), ("image", picture.clone()), ("image:width", "1200"), ("image:height", "630")] {
         out.push("<meta property=\"og:$name\" content=\"${engine.escape_attr(value)}\" />")
     }
     out

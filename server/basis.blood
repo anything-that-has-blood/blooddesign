@@ -22,6 +22,10 @@ pub struct Site {
     pub signup_allow: str = ""
     /// The folder with the database and the pictures.
     pub data: str = "data"
+    /// What the app is called, for people and agents.
+    pub name: str = "blooddesign"
+    /// A folder whose `icon.svg`, `cover.jpg` and `brand.css` take the place of ours. Empty: none.
+    pub brand: str = ""
 }
 
 pub service Settings { fn site() -> Site from {} }

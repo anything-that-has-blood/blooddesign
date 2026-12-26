@@ -65,7 +65,7 @@ priv fn begin_run(j: Job) -> Run needs { Shop } fails { bl.Fail } {
     let (model, key) = model_with_key(j.workspace, a.model)?
     let card = card_of(p)?
     let (doc, _) = Rooms.read(j.file)?
-    let system = "$GUIDE$PART\n\nThe design is \"${card.name}\" with the id ${j.file}."
+    let system = "${"$GUIDE$PART".replace("blooddesign", Settings.site().name)}\n\nThe design is \"${card.name}\" with the id ${j.file}."
     if card.system != "" { if (try system_of(p.member(), card.system)) is .Ok(s) { system.push("\n\nIts design system is ${s.name}. Follow it:\n${s.guide}") } }
     system.push(rules_text(p.member(), card.rules)?)
     let where = "The page that the person sees: ${a.page}."

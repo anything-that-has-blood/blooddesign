@@ -37,6 +37,7 @@ import {
 } from 'lucide'
 import { createMemo, createSignal, For, Match, Show, Switch } from 'solid-js'
 import { keepPicture } from '../api'
+import { accent } from '../brand'
 import { copyText, Icon, menuUnder, Sheet, tellWhy } from '../ui'
 import { Color } from './color'
 import * as todo from './commands'
@@ -929,7 +930,7 @@ function Gradient(props: { value: string; set: (to: string) => void }) {
           class="btn plain small"
           onClick={() => {
             setOpen(true)
-            props.set('linear-gradient(180deg, #ff4a5e, #b8122c)')
+            props.set(`linear-gradient(180deg, ${accent()}, #1a1918)`)
           }}
         >
           <Icon of={Plus} size={14} /> Gradient
@@ -1121,14 +1122,14 @@ function LinkPart(props: { s: Studio; seen: Seen }) {
           onClick={(e) =>
             menuUnder(e, [
               { text: 'Fill on hover', do: () => s.set('hover.background-color', '#e9f5ef') },
-              { text: 'Text colour on hover', do: () => s.set('hover.color', '#b8122c') },
+              { text: 'Text colour on hover', do: () => s.set('hover.color', accent()) },
               { text: 'Opacity on hover', do: () => s.set('hover.opacity', '0.8') },
               {
                 text: 'Shadow on hover',
                 do: () => s.set('hover.box-shadow', '0px 8px 24px rgba(0,0,0,0.14)'),
               },
               { text: 'Lift on hover', do: () => s.set('hover.translate', '0px -2px') },
-              { text: 'Fill while pressed', line: true, do: () => s.set('press.background-color', '#b8122c') },
+              { text: 'Fill while pressed', line: true, do: () => s.set('press.background-color', accent()) },
               { text: 'Text colour while pressed', do: () => s.set('press.color', '#ffffff') },
               { text: 'Move down while pressed', do: () => s.set('press.translate', '0px 1px') },
             ])

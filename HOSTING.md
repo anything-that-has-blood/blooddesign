@@ -27,6 +27,30 @@ one of these to stay on a version.
 
 An entry with an `@domain` in `SIGNUP_ALLOW` works only when mail is set up.
 
+## Your own name, logo and colours
+
+| Variable | What |
+|---|---|
+| `NAME` | What the app is called on the page, in mails and for agents. The command stays `blooddesign` |
+| `BRAND` | A folder in the container with files that take the place of ours. Each is optional |
+
+| File in `BRAND` | What |
+|---|---|
+| `icon.svg` | The logo |
+| `cover.jpg` | The picture of a shared link, 1200 x 630 |
+| `brand.css` | Colours. It comes after our styles, so it can change all of them |
+
+[`web/src/look.css`](web/src/look.css) has the names of the colours, and `web/src/editor/editor.css` those of the canvas:
+
+```css
+:root { --deep: #14664b; --mat-soft: #dff0e8; --mat-text: #0f5a41; --pick: #1b8a63; }
+:root[data-look="dark"] { --mat: #37a67e; --mat-soft: #183a2d; --mat-text: #79d3b1; --pick: #3cc191; }
+```
+
+```sh
+docker run ... -e NAME=Paintbox -e BRAND=/app/brand -v ./brand:/app/brand:ro ghcr.io/anything-that-has-blood/blooddesign:latest
+```
+
 ## Data
 
 All data is in the volume `/app/data`: the database, the uploaded pictures and `secret`. Keep the volume as a whole. Without

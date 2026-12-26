@@ -1,6 +1,7 @@
 import { Copy, Plus, Trash2 } from 'lucide'
 import { createEffect, createSignal, For, Show } from 'solid-js'
 import { ago, get, type Home, type Key, type Model, type Picture, type Plan, post, type Role, remove } from '../api'
+import { NAME } from '../brand'
 import { me } from '../me'
 import { copyText, Face, Icon, Sheet, tell, tellWhy } from '../ui'
 import { ways } from '../ways'
@@ -327,7 +328,7 @@ export function Agents(props: { home: Home }) {
     <>
       <Head
         title="MCP and keys"
-        about="Agents outside of blooddesign can read, draw and edit your designs. Most of them ask you to log in and need no key."
+        about={`Agents outside of ${NAME} can read, draw and edit your designs. Most of them ask you to log in and need no key.`}
       />
       <ul class="ways">
         <For each={ways}>

@@ -1,5 +1,6 @@
 import { createSignal, onSettled, Show } from 'solid-js'
 import { type Me, post, why } from '../api'
+import { NAME } from '../brand'
 import { me, welcome } from '../me'
 import { go } from '../route'
 import './sign.css'
@@ -76,7 +77,7 @@ export function Sign(props: { way: Way; secret?: string }) {
   return (
     <main class="sign">
       <a class="brand" href="/">
-        <img src="/icon.svg" alt="" width="28" height="28" /> blooddesign
+        <img src="/icon.svg" alt="" width="28" height="28" /> {NAME}
       </a>
       <form class="stack" onSubmit={send}>
         <h1>{offer() ? `Join ${offer()?.name}` : titles[props.way]}</h1>

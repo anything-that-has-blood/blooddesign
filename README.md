@@ -12,7 +12,7 @@ A design tool where you and any AI model work on the same canvas. Ask for a page
 - **Your coding agent too**: Claude Code, Codex and Cursor read and draw designs over MCP.
 - **Together**: live changes, comments, versions, shared links, and options to vote on.
 - **Out again**: HTML, React, PNG, PDF, or a scene for Godot 4 with real `Control` nodes.
-- **On your server**: one container, and all data in one folder.
+- **On your server**: one container, and all data in one folder. [Your own name, logo and colours](HOSTING.md#your-own-name-logo-and-colours) if you like.
 
 ## Run it
 

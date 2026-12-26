@@ -1,5 +1,6 @@
 import { createSignal, For, onSettled, Show } from 'solid-js'
 import { get, post, why } from '../api'
+import { NAME } from '../brand'
 import { me } from '../me'
 import './sign.css'
 
@@ -35,7 +36,7 @@ export function Consent() {
   return (
     <main class="sign">
       <span class="brand">
-        <img src="/icon.svg" alt="" width="28" height="28" /> blooddesign
+        <img src="/icon.svg" alt="" width="28" height="28" /> {NAME}
       </span>
       <div class="stack">
         <h1>{app() ? `Let ${app()} work here?` : 'An app wants to work here'}</h1>

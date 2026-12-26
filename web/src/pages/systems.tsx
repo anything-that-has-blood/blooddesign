@@ -1,6 +1,7 @@
 import { Code, Copy, LayoutTemplate, MessagesSquare, Palette, Plus, Trash2 } from 'lucide'
 import { createEffect, createSignal, For, Match, Show, Switch } from 'solid-js'
 import { ago, type Card, get, type Home, type Model, post, remove, type Skill, type System } from '../api'
+import { NAME } from '../brand'
 import { go } from '../route'
 import { copyText, Icon, Sheet, tellWhy } from '../ui'
 import { Head, run } from './settings'
@@ -143,7 +144,7 @@ const wordsFor = (name: string, about: string) =>
 
 const codeTask = (name: string) =>
   [
-    `Make a design system “${name}” in blooddesign from what this project has. Use the MCP tools of blooddesign.`,
+    `Make a design system “${name}” in ${NAME} from what this project has. Use the MCP tools of ${NAME}.`,
     '',
     '1. Find the colours, fonts, sizes, radii and shadows of this project: theme files, CSS variables, Tailwind configuration. If there is a website only, read its styles.',
     '2. Find its components: buttons, fields, cards, navigation, messages, and the variants of each.',
@@ -275,8 +276,8 @@ function NewSystem(props: { home: Home; close: () => void }) {
               rows="9"
             />
             <p class="hint">
-              Your agent needs a connection to blooddesign first. <a href={`/w/${props.home.id}/agents`}>Connect it</a>,
-              if you did not do so yet.
+              Your agent needs a connection to {NAME} first. <a href={`/w/${props.home.id}/agents`}>Connect it</a>, if
+              you did not do so yet.
             </p>
           </Match>
         </Switch>

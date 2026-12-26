@@ -94,7 +94,7 @@ priv fn api(req: bl.Req) -> bl.Resp needs { Shop, bl.Sessions } fails { bl.Fail 
             let (user, goes_in) = sign_up(b.email, b.name, b.password, b.invitation)?
             let _ = new_workspace(user.id, "${user.name}'s workspace")?
             if goes_in { return welcome(user)? }
-            if begin_reset(user.email)? is .Some((_, secret)) { send_link(user, secret, "Your account for blooddesign", "Your account is ready. Choose your password")? }
+            if begin_reset(user.email)? is .Some((_, secret)) { send_link(user, secret, "Your account for ${Settings.site().name}", "Your account is ready. Choose your password")? }
             return me(.None)?
         }
         .LogIn => {
@@ -105,7 +105,7 @@ priv fn api(req: bl.Req) -> bl.Resp needs { Shop, bl.Sessions } fails { bl.Fail 
         }
         .Forgot => {
             need_calm("forgot", visitor_of(req), 5, 1)?
-            if begin_reset(req.json<EmailBody>()?.email)? is .Some((user, secret)) { send_link(user, secret, "A new password for blooddesign", "Choose a new password")? }
+            if begin_reset(req.json<EmailBody>()?.email)? is .Some((user, secret)) { send_link(user, secret, "A new password for ${Settings.site().name}", "Choose a new password")? }
             return ok()
         }
         .Reset => {
@@ -214,7 +214,7 @@ priv fn in_workspace(route: Route, req: bl.Req, m: Member) -> bl.Resp needs { Sh
             let link = "${site.origin}/join/${invite(m, b.email, b.role)?}"
             if site.mail {
                 let from = user_of(m.user())?.name
-                let mail = Mail { to: b.email.trim().clone(), subject: "$from invites you to blooddesign", text: "Hello,\n\n$from wants to work on designs with you. Join here:\n$link\n" }
+                let mail = Mail { to: b.email.trim().clone(), subject: "$from invites you to ${Settings.site().name}", text: "Hello,\n\n$from wants to work on designs with you. Join here:\n$link\n" }
                 let _ = new_job("mail", m.workspace(), "", "", std.json.encode(mail))?
             }
             bl.Resp.json(201, LinkAnswer { link })

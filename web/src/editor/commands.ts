@@ -1,4 +1,5 @@
 import { keepPicture } from '../api'
+import { accent } from '../brand'
 import { copyText, tell, tellWhy } from '../ui'
 import { around, type Box, bottom, right } from './canvas'
 import { type DesignNode, type Op, px, round, type Style } from './engine'
@@ -261,9 +262,9 @@ const addLive = (s: Studio, code: string, parent: string, before = '') =>
     before,
   )
 
-const START = `<style>
+const start = () => `<style>
   body { display: grid; place-content: center; height: 100vh; gap: 12px; text-align: center }
-  button { padding: 10px 20px; border: 0; border-radius: 8px; background: #b8122c; color: #fff; font: inherit }
+  button { padding: 10px 20px; border: 0; border-radius: 8px; background: ${accent()}; color: #fff; font: inherit }
 </style>
 <p>Pressed <b id="count">0</b> times</p>
 <button>Press</button>
@@ -277,7 +278,7 @@ const START = `<style>
 /** A small mock that works, to begin with. */
 export const startLive = (s: Studio) => {
   const { parent, before } = landing(s)
-  settle(s, [addLive(s, START, parent, before)], parent)
+  settle(s, [addLive(s, start(), parent, before)], parent)
 }
 
 /** Puts a live frame with the same look in the place of what is picked, so that code can make it work. */

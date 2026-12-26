@@ -35,6 +35,7 @@ import {
 } from 'lucide'
 import { createEffect, createMemo, createSignal, For, Match, onSettled, Show, Switch } from 'solid-js'
 import { patch, post, type System, why } from '../api'
+import { NAME } from '../brand'
 import { me } from '../me'
 import { go } from '../route'
 import { type Choice, colorOf, download, Face, Icon, menuUnder, openMenu, tell, tellWhy } from '../ui'
@@ -332,7 +333,7 @@ export function Bench(props: { s: Studio; join?: string }) {
     )
   }
   onSettled(() => {
-    document.title = `${s.opened.card.name} · blooddesign`
+    document.title = `${s.opened.card.name} · ${NAME}`
     const end = takeKeys(s, {
       play,
       pictures: () => files?.click(),
@@ -341,7 +342,7 @@ export function Bench(props: { s: Studio; join?: string }) {
     })
     return () => {
       end()
-      document.title = 'blooddesign'
+      document.title = NAME
     }
   })
 
@@ -349,7 +350,7 @@ export function Bench(props: { s: Studio; join?: string }) {
     if (to === '' || to === name()) return
     patch(`/files/${s.file}`, { name: to }).then(() => {
       setName(to)
-      document.title = `${to} · blooddesign`
+      document.title = `${to} · ${NAME}`
     }, tellWhy)
   }
 

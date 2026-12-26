@@ -84,7 +84,7 @@ priv fn answer(req: bl.Req, page: str) -> bl.Resp needs { Shop, bl.Sessions } fa
 /// The page. Everything that is not a file is one of its views, which it finds by itself.
 priv fn site(req: bl.Req, page: str) -> bl.Resp needs { sql.Db, Settings, std.sys.Fs } fails { bl.Fail } {
     let is_file = req.path.contains(".")
-    let resp = if is_file { bl.serve_file(page, req.path[1..], req)? } else { view(req.path, page)? }
+    let resp = if is_file { bl.serve_file(home_of_file(req.path, page), req.path[1..], req)? } else { view(req.path, page)? }
     if req.path == "/live.html" {
         return resp.with_header("cache-control", "no-cache").with_header("content-security-policy", LIVE_POLICY).with_header("x-frame-options", "SAMEORIGIN")
     }
@@ -93,6 +93,13 @@ priv fn site(req: bl.Req, page: str) -> bl.Resp needs { sql.Db, Settings, std.sy
         .with_header("cache-control", if req.path.starts_with("/built/") { "public, max-age=31536000, immutable" } else { "no-cache" })
         .with_header("content-security-policy", POLICY)
         .with_header("strict-transport-security", "max-age=31536000")
+}
+
+/// The folder of a file of the page: the one in BRAND, when that has it.
+priv fn home_of_file(path: str, page: str) -> str needs { Settings, std.sys.Fs } {
+    let brand = Settings.site().brand
+    let is_ours = path == "/icon.svg" || path == "/cover.jpg" || path == "/brand.css"
+    if is_ours && brand != "" && (std.sys.Fs.exists("$brand$path") ?? false) { brand } else { page.clone() }
 }
 
 pub fn main() -> u8 {
@@ -106,6 +113,7 @@ pub fn main() -> u8 {
             price_pro: setting("STRIPE_PRICE_PRO", ""), price_team: setting("STRIPE_PRICE_TEAM", "")
             mail: setting("RESEND_KEY", "") != "", house_model: setting("HOUSE_MODEL", ""), local_models: setting("LOCAL_MODELS", "") == "1"
             signup_allow: setting("SIGNUP_ALLOW", ""), data: setting("DATA", "data")
+            name: setting("NAME", "blooddesign"), brand: setting("BRAND", "")
         }
         if address.is_none() || port == 0 || port > 65_535 {
             std.sys.Stdio.eprintln("usage: server [ADDRESS] [PORT]")

@@ -86,8 +86,8 @@ priv fn answer_agent(req: bl.Req) -> bl.Resp needs { Shop } fails { bl.Fail } {
     open_to_all(bl.recover(try answer_with(req) { event => reply_to(caller, req, event) }))
 }
 
-priv fn answer_with(req: bl.Req, handle: mcp.Event -> bl.mcp.Reply from { handle }) -> bl.Resp fails { bl.Fail } {
-    let about = bl.mcp.Server { name: "blooddesign", version: "1.0.0", instructions: GUIDE.clone(), origins: ["*"], max_message: MOST_BODY }
+priv fn answer_with(req: bl.Req, handle: mcp.Event -> bl.mcp.Reply from { handle }) -> bl.Resp needs { Settings } fails { bl.Fail } {
+    let about = bl.mcp.Server { name: Settings.site().name, version: "1.0.0", instructions: GUIDE.replace("blooddesign", Settings.site().name), origins: ["*"], max_message: MOST_BODY }
     bl.mcp.respond(req, about, catalog() catch { _ => fail .Internal }, handle)?
 }
 
@@ -121,7 +121,7 @@ priv fn keep_question(job: str, req: bl.Req) needs { sql.Db } fails { bl.Fail } 
     let _ = run("UPDATE jobs SET user = ? WHERE id = ?", [sql.text(asked), sql.text(job)])?
 }
 
-priv fn answer_question(asked: str, result: mcp.Tool.Result) -> str fails { bl.Fail } {
+priv fn answer_question(asked: str, result: mcp.Tool.Result) -> str needs { Settings } fails { bl.Fail } {
     let q = std.json.decode<Question>(asked) catch { _ => fail .Internal }
     let req = bl.Req.post("/mcp", q.body).with_header("content-type", "application/json")
     answer_with(if q.version == "" { req } else { req.with_header("mcp-protocol-version", q.version) }) { _ => .Tool(result.clone()) }?.body
@@ -137,11 +137,11 @@ priv fn prompts_for(m: Member) -> Vec<mcp.Prompt> needs { sql.Db } fails { bl.Fa
     out
 }
 
-priv fn prompt_of(m: Member, asked: mcp.Prompt.Get) -> mcp.Prompt.Result needs { sql.Db } fails { bl.Fail } {
+priv fn prompt_of(m: Member, asked: mcp.Prompt.Get) -> mcp.Prompt.Result needs { Settings, sql.Db } fails { bl.Fail } {
     let s = picked_skills(m, [asked.name.clone()])?.get_cloned(0) ?? fail .NotFound
     let about = ""
     for a in asked.arguments { if a.0 == "about" { about = a.1.clone() } }
-    let text = "${s.as_task()}\n\nWork with the tools of blooddesign. ${if about == "" { "If it is not clear which design is meant, call list_designs and get_selection, or ask." } else { "It is about: $about" }}"
+    let text = "${s.as_task()}\n\nWork with the tools of ${Settings.site().name}. ${if about == "" { "If it is not clear which design is meant, call list_designs and get_selection, or ask." } else { "It is about: $about" }}"
     mcp.Prompt.Result { description: .Some(s.about.clone()), messages: [mcp.Prompt.Message { role: .User, content: .Text(text) }] }
 }
 
