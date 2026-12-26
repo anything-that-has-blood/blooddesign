@@ -198,15 +198,13 @@ export function Sign(props: { way: Way; secret?: string }) {
 
   const Door = (door: { kind: Kind; id: string | undefined }) => (
     <Show when={door.id}>
-      {(id) => (
-        <button
-          class="btn large"
-          type="button"
-          onClick={() => leave(door.kind, id(), after(), offer()?.email).catch((e) => setTrouble(why(e)))}
-        >
-          <Mark of={door.kind} /> Continue with {nameOf(door.kind)}
-        </button>
-      )}
+      <button
+        class="btn large"
+        type="button"
+        onClick={() => leave(door.kind, after(), offer()?.email).catch((e) => setTrouble(why(e)))}
+      >
+        <Mark of={door.kind} /> Continue with {nameOf(door.kind)}
+      </button>
     </Show>
   )
 

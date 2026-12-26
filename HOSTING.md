@@ -24,8 +24,8 @@ one of these to stay on a version.
 | `LOCAL_MODELS=1` | Lets workspaces use models on private addresses, such as Ollama |
 | `CHAT_WORKERS` | How many agents work at once. 2 when it is not set |
 | `RESEND_KEY`, `MAIL_FROM` | Sends mail with [Resend](https://resend.com): links to log in, and invitations |
-| `GOOGLE_ID`, `GOOGLE_SECRET` | Lets people log in with Google |
-| `GITHUB_ID`, `GITHUB_SECRET` | Lets people log in with GitHub |
+| `GOOGLE_ID`, `GOOGLE_SECRET` | Lets people log in with Google. `ORIGIN` must start with `https://`, or be on `http://localhost` |
+| `GITHUB_ID`, `GITHUB_SECRET` | Lets people log in with GitHub, with the same rule for `ORIGIN` |
 | `SECRET` | Seals the kept model keys. Made and kept in the data folder when it is not set |
 
 An entry with an `@domain` in `SIGNUP_ALLOW` works only with a login without a password.

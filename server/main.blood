@@ -132,7 +132,7 @@ pub fn main() -> u8 {
             origin: setting("ORIGIN", "http://localhost:8080"), secret: setting("SECRET", ""), worker_key: setting("WORKER_KEY", "")
             stripe_key: setting("STRIPE_KEY", ""), stripe_hook: setting("STRIPE_WEBHOOK_SECRET", "")
             price_pro: setting("STRIPE_PRICE_PRO", ""), price_team: setting("STRIPE_PRICE_TEAM", "")
-            mail: setting("RESEND_KEY", "") != "", google: setting("GOOGLE_ID", ""), github: setting("GITHUB_ID", ""), house_model: setting("HOUSE_MODEL", ""), local_models: setting("LOCAL_MODELS", "") == "1"
+            mail: setting("RESEND_KEY", "") != "", google: setting("GOOGLE_ID", ""), google_secret: setting("GOOGLE_SECRET", ""), github: setting("GITHUB_ID", ""), github_secret: setting("GITHUB_SECRET", ""), house_model: setting("HOUSE_MODEL", ""), local_models: setting("LOCAL_MODELS", "") == "1"
             signup_allow: setting("SIGNUP_ALLOW", ""), guests: (std.num.parse_u64(setting("GUESTS", "0")) ?? 0).to_i64(), data: setting("DATA", "data")
             name: setting("NAME", "blooddesign"), brand: setting("BRAND", "")
         }
@@ -143,6 +143,11 @@ pub fn main() -> u8 {
         if site.secret.len() < 32 || site.worker_key.len() < 32 {
             std.sys.Stdio.eprintln("server: SECRET and WORKER_KEY need at least 32 characters")
             return 2
+        }
+        if (site.google != "" || site.github != "") && (try site.doors()) is .Err(e) {
+            std.sys.Stdio.eprintln("server: nobody can log in with Google or GitHub: $e")
+            site.google = ""
+            site.github = ""
         }
         try {
             listen(address ?? [127, 0, 0, 1], port.to_u16(), site, setting("PAGE", "web/dist"))?

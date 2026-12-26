@@ -251,13 +251,17 @@ test "the owner of an address takes the account from whoever made it in their na
 }
 
 test "Google and GitHub say who somebody is, and only who may come gets in" {
-    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Fixed, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(Site { github: "hub", ..TEST_SITE.clone() }), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, SqlSessions, App("page") } {
+    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Fixed, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(Site { github: "hub", github_secret: "hub-secret", ..TEST_SITE.clone() }), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, SqlSessions, App("page") } {
         let _ = sql.migrate(migrations())?
         let nobody = Visitor { cookie: "", csrf: "" }
-        assert nobody.send("POST", "/api/social", r#"{"kind":"google","code":"c","verifier":"v"}"#).status == 501
-        assert nobody.send("POST", "/api/social", r#"{"kind":"github","code":"c","verifier":"v"}"#).status == 200
+        assert nobody.send("POST", "/api/leave", r#"{"kind":"google"}"#).status == 404
+        let begun = nobody.send("POST", "/api/leave", r#"{"kind":"github"}"#).body
+        assert part(begun, "url").contains("redirect_uri=https%3A%2F%2Fyard.test%2Fwith%2Fgithub&") && !begun.contains("hub-secret")
+        assert nobody.send("POST", "/api/social", r#"{"kind":"google","key":"k","state":"s","code":"c"}"#).status == 501
+        assert nobody.send("POST", "/api/social", r#"{"kind":"github","key":"k","state":"s","code":"c"}"#).status == 200
         let input = part(worker("/internal/claim", r#"{"kinds":["social"]}"#).body, "input")
-        assert part(input, "back") == "https://yard.test/with/github"
+        let login = raw_of(input, "login")
+        assert part(login, "callback") == "/with/github" && part(login, "key") == "k" && part(input, "state") == "s"
         let zoe = social_answer(Done { job: "", answer: r#"{"email":"Zoe@yard.test","name":"Zoe"}"# })?
         assert nobody.send("POST", "/api/enter", "{\"secret\":\"${part(zoe, "secret")}\"}").body.contains("zoe@yard.test")
         assert part(social_answer(Done { job: "", answer: r#"{"email":"eve@else.test","name":"Eve"}"# })?, "error").contains("invitation")

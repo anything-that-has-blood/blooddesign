@@ -16,7 +16,9 @@ pub struct Site {
     pub mail: bool = false
     /// The ids that Google and GitHub gave the service. Empty: nobody logs in with them.
     pub google: str = ""
+    pub google_secret: str = ""
     pub github: str = ""
+    pub github_secret: str = ""
     /// A model that the service pays for, as `kind|name|address|key|model|vision`.
     pub house_model: str = ""
     /// Whether workspaces may use models on private addresses, such as Ollama on the same computer.
@@ -35,6 +37,14 @@ pub struct Site {
 
 /// Whether people show with a mail, Google or GitHub who they are. Then nobody gets a password.
 pub fn Site.is_passwordless(s: Site) -> bool { s.mail || s.google != "" || s.github != "" }
+
+/// Google and GitHub, as far as they are set up.
+pub fn Site.doors(s: Site) -> bl.auth.Config fails { std.sys.IoError } {
+    let doors: Vec<bl.auth.Provider> = []
+    if s.google != "" { doors.push(bl.auth.google(s.google, std.Redacted.new(s.google_secret.clone()))) }
+    if s.github != "" { doors.push(bl.auth.github(s.github, std.Redacted.new(s.github_secret.clone()))) }
+    bl.auth.config(s.origin, doors)?
+}
 
 pub service Settings { fn site() -> Site from {} }
 

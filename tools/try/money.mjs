@@ -2,7 +2,7 @@
 // Google and GitHub. It starts a server and a worker of its own from bin/, with a new data folder.
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { createHmac } from 'node:crypto'
+import { createHash, createHmac } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
@@ -13,11 +13,12 @@ const home = `http://localhost:${port}`
 const asked = []
 let broken = false
 let google = {}
+let nonce
 const answers = {
-  '/token': () => ({ id_token: `x.${Buffer.from(JSON.stringify({ iss: 'https://accounts.google.com', aud: 'google-id', exp: Date.now() / 1000 + 60 | 0, email: 'eve@yard.test', email_verified: true, name: 'Eve', ...google })).toString('base64url')}.x` }),
+  '/token': () => ({ id_token: `x.${Buffer.from(JSON.stringify({ iss: 'https://accounts.google.com', aud: 'google-id', exp: Date.now() / 1000 + 60 | 0, email: 'eve@yard.test', email_verified: true, name: 'Eve', sub: '1', nonce, ...google })).toString('base64url')}.x` }),
   '/login/oauth/access_token': () => ({ access_token: 'hub-key', scope: 'user:email', token_type: 'bearer' }),
-  '/user': () => ({ login: 'eve', name: null }),
-  '/user/emails': () => [{ email: 'other@yard.test', primary: false, verified: true, visibility: null }, { email: 'eve@yard.test', primary: true, verified: true, visibility: 'public' }],
+  '/user': () => ({ id: 1, login: 'eve', name: null }),
+  '/user/emails?per_page=100': () => [{ email: 'other@yard.test', primary: false, verified: true, visibility: null }, { email: 'eve@yard.test', primary: true, verified: true, visibility: 'public' }],
 }
 const stand = createServer(async (req, res) => {
   const text = Buffer.concat(await Array.fromAsync(req)).toString()
@@ -72,8 +73,13 @@ try {
   assert.deepEqual([mail.key, mail.body.to, mail.body.from], ['Bearer re_test', [email], env.MAIL_FROM])
   const [, link] = mail.body.text.match(new RegExp(`${home}/enter/([a-z0-9]+)\\?next=%2Ftry`))
 
-  const eve = async (kind) => {
-    const got = (await call('POST', '/api/social', { kind, code: 'c 1', verifier: 'v' })).body
+  let challenge
+  const eve = async (kind, state) => {
+    const { url, key } = (await call('POST', '/api/leave', { kind })).body
+    const { searchParams: sent } = new URL(url)
+    nonce = sent.get('nonce')
+    challenge = sent.get('code_challenge')
+    const got = (await call('POST', '/api/social', { kind, key, state: state ?? sent.get('state'), code: 'c 1' })).body
     if (!got.secret) return got.error
     const { body } = await call('POST', '/api/enter', { secret: got.secret })
     cookie = ''
@@ -82,10 +88,13 @@ try {
   const first_eve = await eve('google')
   assert.match(first_eve, / Eve eve@yard\.test$/)
   const { body: form } = asked.find((a) => a.url === '/token')
-  assert.deepEqual(form, { grant_type: 'authorization_code', code: 'c 1', code_verifier: 'v', redirect_uri: `${home}/with/google`, client_id: 'google-id', client_secret: 'google-secret' })
+  const { code_verifier, ...rest } = form
+  assert.equal(createHash('sha256').update(code_verifier).digest('base64url'), challenge)
+  assert.deepEqual(rest, { grant_type: 'authorization_code', code: 'c 1', redirect_uri: `${home}/with/google`, client_id: 'google-id', client_secret: 'google-secret' })
   assert.equal(await eve('github'), first_eve, 'the same address is the same account')
-  assert.equal(asked.find((a) => a.url === '/user/emails').key, 'Bearer hub-key')
-  for (google of [{ aud: 'somebody else' }, { iss: 'https://evil.test' }, { exp: 1 }, { email_verified: false }]) assert.match(await eve('google'), /not for this login|checked/)
+  assert.equal(asked.find((a) => a.url === '/user/emails?per_page=100').key, 'Bearer hub-key')
+  for (google of [{ aud: 'somebody else' }, { iss: 'https://evil.test' }, { exp: 1 }, { nonce: 'of another login' }, { email_verified: false }]) assert.match(await eve('google'), /did not accept|checked/)
+  assert.match(await eve('github', 'of somebody else'), /did not begin/)
   console.log('Google and GitHub let people in, but only with an answer for this server')
 
   const me = await call('POST', '/api/enter', { secret: link })

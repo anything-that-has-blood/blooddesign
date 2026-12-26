@@ -3,7 +3,7 @@ namespace server
 
 @derive(Copy)
 priv enum Route {
-    Me, SignUp, LogIn, LogOut, Forgot, Reset, Link, Social, Enter, Rename, Password
+    Me, SignUp, LogIn, LogOut, Forgot, Reset, Link, Leave, Social, Enter, Rename, Password
     Workspaces, NewWorkspace, Workspace, RenameWorkspace, DeleteWorkspace, ChangeRole, Invite, DropInvite, Offer, Accept
     Files, NewFile, File, RenameFile, Trash, Restore, DeleteFile, Share, Events, Change, Here, Thumb
     Versions, SaveVersion, VersionDoc, GoBack
@@ -19,7 +19,7 @@ priv enum Route {
 
 priv const ROUTES: bl.Router<Route> = bl.Router.new<Route>()
     .get("/api/me", .Me).post("/api/signup", .SignUp).post("/api/login", .LogIn).post("/api/logout", .LogOut)
-    .post("/api/forgot", .Forgot).post("/api/reset", .Reset).post("/api/link", .Link).post("/api/social", .Social).post("/api/enter", .Enter).patch("/api/me", .Rename).post("/api/password", .Password)
+    .post("/api/forgot", .Forgot).post("/api/reset", .Reset).post("/api/link", .Link).post("/api/leave", .Leave).post("/api/social", .Social).post("/api/enter", .Enter).patch("/api/me", .Rename).post("/api/password", .Password)
     .get("/api/workspaces", .Workspaces).post("/api/workspaces", .NewWorkspace)
     .get("/api/workspaces/{w}", .Workspace).patch("/api/workspaces/{w}", .RenameWorkspace).delete("/api/workspaces/{w}", .DeleteWorkspace)
     .post("/api/workspaces/{w}/members", .ChangeRole).post("/api/workspaces/{w}/invites", .Invite).delete("/api/workspaces/{w}/invites/{id}", .DropInvite)
@@ -53,7 +53,9 @@ priv fn visitor_of(req: bl.Req) -> str {
 @derive(std.Json) priv struct LogInBody { email: str, password: str }
 @derive(std.Json) priv struct ResetBody { secret: str, password: str }
 @derive(std.Json) priv struct LinkBody { email: str, name: str = "", next: str = "" }
-@derive(std.Json) priv struct SocialBody { kind: str, code: str, verifier: str }
+@derive(std.Json) priv struct LeaveBody { kind: str }
+@derive(std.Json) priv struct LeaveAnswer { url: str, key: str }
+@derive(std.Json) priv struct SocialBody { kind: str, key: str, state: str, code: str }
 @derive(std.Json) priv struct SecretBody { secret: str }
 @derive(std.Json) priv struct PasswordBody { old: str, password: str }
 @derive(std.Json) priv struct NameBody { name: str, system: str = "", from: str = "" }
@@ -128,13 +130,21 @@ priv fn api(req: bl.Req) -> bl.Resp needs { Shop, bl.Sessions } fails { bl.Fail 
             if begin_enter(b.email, b.name)? is .Some(secret) { send_entry(b.email, secret, b.next)? }
             return ok()
         }
+        .Leave => {
+            need_calm("social", visitor_of(req), 20, 10)?
+            let doors = Settings.site().doors() catch { _ => fail .NotImplemented }
+            let kind = req.json<LeaveBody>()?.kind
+            let login = bl.auth.begin(doors, kind, "/with/$kind")?
+            return bl.Resp.json(200, LeaveAnswer { url: bl.auth.login_url(doors, login)?, key: login.key.clone() })
+        }
         .Social => {
             need_calm("social", visitor_of(req), 20, 10)?
             let b = req.json<SocialBody>()?
             let site = Settings.site()
             if (match b.kind { "google" => site.google, "github" => site.github, _ => "" }) == "" { fail .NotImplemented }
+            let login = bl.auth.Login { provider: b.kind.clone(), callback: "/with/${b.kind}", key: b.key.clone() }
             let id = promised()?
-            let _ = new_job("social", "", "", id, std.json.encode(SocialCall { kind: b.kind.clone(), code: b.code.clone(), verifier: b.verifier.clone(), back: "${site.origin}/with/${b.kind}" }))?
+            let _ = new_job("social", "", "", id, std.json.encode(SocialCall { login, state: b.state.clone(), code: b.code.clone() }))?
             return later(id)
         }
         .Enter => {
@@ -228,7 +238,7 @@ priv fn send_entry(email: str, secret: str, next: str) needs { Shop } fails { bl
 }
 
 /// What the worker needs to ask Google or GitHub who somebody is, and what it finds out.
-@derive(std.Json) priv struct SocialCall { kind: str, code: str, verifier: str, back: str }
+@derive(std.Json) priv struct SocialCall { login: bl.auth.Login, state: str, code: str }
 @derive(std.Json) priv struct Known { email: str, name: str }
 
 priv fn social_answer(d: Done) -> str needs { sql.Db, Settings, std.sys.Random, std.sys.Clock } fails { bl.Fail } {
