@@ -4,6 +4,7 @@ import { NAME } from '../brand'
 import { me, welcome } from '../me'
 import { go } from '../route'
 import { comeBack, isKind, type Kind, leave, nameOf } from '../social'
+import { Papers } from './papers'
 import './sign.css'
 
 type Way = 'login' | 'signup' | 'forgot' | 'reset' | 'join'
@@ -352,6 +353,9 @@ export function Sign(props: { way: Way; secret?: string }) {
           </Show>
         </p>
       </form>
+      <p class="hint papers">
+        <Papers />
+      </p>
     </main>
   )
 }

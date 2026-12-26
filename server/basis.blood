@@ -29,7 +29,7 @@ pub struct Site {
     pub data: str = "data"
     /// What the app is called, for people and agents.
     pub name: str = "blooddesign"
-    /// A folder whose `icon.svg`, `cover.jpg` and `brand.css` take the place of ours. Empty: none.
+    /// A folder whose `icon.svg`, `cover.jpg` and `brand.css` take the place of ours, and whose `privacy.html` and `imprint.html` are at /privacy and /imprint. Empty: none.
     pub brand: str = ""
 }
 

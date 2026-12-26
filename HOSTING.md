@@ -66,6 +66,7 @@ Put a proxy in front that sets `cf-connecting-ip` or `x-forwarded-for` itself. W
 |---|---|
 | `icon.svg` | The logo |
 | `cover.jpg` | The picture of a shared link, 1200 x 630 |
+| `privacy.html`, `imprint.html` | What you do with the data of people, and who you are. They are at `/privacy` and `/imprint`, and the start page and the login link them. Google asks for the first one, and Germany for both |
 | `brand.css` | Colours. It comes after our styles, so it can change all of them |
 
 [`web/src/look.css`](web/src/look.css) has the names of the colours, and `web/src/editor/editor.css` those of the canvas:

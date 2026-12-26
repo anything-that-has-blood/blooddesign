@@ -367,6 +367,14 @@
   color: var(--ink-2);
 }
 
+.landing > footer {
+  display: flex;
+  justify-content: center;
+  gap: 20px;
+  padding-top: 72px;
+  color: var(--ink-2);
+}
+
 .prices {
   padding-top: 72px;
 }

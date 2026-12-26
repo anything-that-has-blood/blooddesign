@@ -5,6 +5,7 @@ import { DEMO, HANDLE, NAME, SOURCE } from '../brand'
 import { me } from '../me'
 import { at } from '../route'
 import { copyText, Icon, LookButton } from '../ui'
+import { Papers } from './papers'
 import './landing.css'
 
 const points: { icon: IconNode; title: string; text: string }[] = [
@@ -158,6 +159,11 @@ export function Landing() {
             </For>
           </ul>
         </section>
+      </Show>
+      <Show when={me()?.papers?.length}>
+        <footer>
+          <Papers />
+        </footer>
       </Show>
     </div>
   )

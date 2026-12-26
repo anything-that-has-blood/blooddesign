@@ -21,6 +21,11 @@
   background: var(--panel);
 }
 
+.sign .papers {
+  display: flex;
+  gap: 20px;
+}
+
 .sign .or {
   display: flex;
   align-items: center;

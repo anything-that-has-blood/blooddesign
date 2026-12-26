@@ -14,6 +14,7 @@ export type Me = {
   github: string
   sells: boolean
   open: boolean
+  papers: ('privacy' | 'imprint')[]
   guests: boolean
 }
 export type Plan = {

@@ -615,6 +615,9 @@ test "another name and logo take the place of ours" {
         assert html.contains("<title>Paint &amp; Co</title>") && html.contains("og:site_name\" content=\"Paint &amp; Co\"") && !html.contains("blooddesign")
         std.test.assert_eq("the logo", guest.get("/icon.svg"), "theirs")
         std.test.assert_eq("the colours", guest.get("/brand.css"), "ours")
+        assert raw_of(guest.get("/api/me"), "papers") == "[]" && guest.get("/imprint") == html
+        std.sys.Fs.write("brand/imprint.html", std.slice.to_vec(b"Paint Street 1"))?
+        assert raw_of(guest.get("/api/me"), "papers") == "[\"imprint\"]" && guest.get("/imprint") == "Paint Street 1"
         assert guest.get("/.well-known/oauth-protected-resource/mcp").contains("\"resource_name\":\"Paint & Co\"")
     }
 }
