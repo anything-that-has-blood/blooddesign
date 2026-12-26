@@ -1,4 +1,16 @@
-import { around, type Box, bottom, clamp, type Handle, isHandle, type Line, type Point, right } from './canvas'
+import {
+  around,
+  type Box,
+  bottom,
+  clamp,
+  clampZoom,
+  type Handle,
+  isHandle,
+  type Line,
+  type Point,
+  right,
+  type View,
+} from './canvas'
 import {
   add,
   duplicate,
@@ -105,6 +117,10 @@ const choose = (s: Studio, chain: string[], deep: boolean): string => {
   return best
 }
 
+/** What Safari on a Mac tells of two fingers on a trackpad. Other browsers send a wheel with Ctrl. */
+const isPinch = (e: Event): e is Event & { scale: number; clientX: number; clientY: number } =>
+  'scale' in e && 'clientX' in e
+
 export const takeGestures = (s: Studio, onNote: (at: Point, node: string) => void): (() => void) => {
   const { canvas } = s
   const { stage } = canvas
@@ -142,13 +158,90 @@ export const takeGestures = (s: Studio, onNote: (at: Point, node: string) => voi
         s.draw()
       },
       end: () => stage.classList.remove('panning'),
+      drop: () => stage.classList.remove('panning'),
     }
+  }
+
+  const fingers = new Map<number, Point>()
+  let pinch: { x: number; y: number; gap: number; view: View } | undefined
+  let before: string[] = []
+
+  /** The middle of the first two fingers, and how far they are from each other. */
+  const spread = () => {
+    const [a, b] = [...fingers.values()]
+    return a && b
+      ? { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, gap: Math.max(10, Math.hypot(a.x - b.x, a.y - b.y)) }
+      : undefined
+  }
+
+  /** A second finger moves and zooms the view instead of whatever the first one began. */
+  const touch = (e: PointerEvent) => {
+    if (e.pointerType !== 'touch') return
+    if (e.type === 'pointerdown') {
+      if (e.isPrimary) {
+        // The end of a touch gets lost when the finger was on something that is gone by then.
+        fingers.clear()
+        pinch = undefined
+        before = s.picked.now
+      }
+      // A third finger does nothing.
+      if (fingers.size < 2) fingers.set(e.pointerId, { x: e.clientX, y: e.clientY })
+      const at = spread()
+      if (!at) return
+      if (!pinch) {
+        stop()
+        s.follow('')
+        s.pick(before)
+      }
+      // Also when one of them was lifted and is back: the view goes on from where it is.
+      pinch = { ...at, view: canvas.view }
+      stage.setPointerCapture(e.pointerId)
+    } else if (e.type === 'pointermove') {
+      if (fingers.has(e.pointerId)) fingers.set(e.pointerId, { x: e.clientX, y: e.clientY })
+      const at = spread()
+      if (!pinch) return
+      if (at) {
+        const { left, top } = canvas.size
+        const z = clampZoom((pinch.view.z * at.gap) / pinch.gap)
+        const k = z / pinch.view.z
+        canvas.look({
+          x: at.x - left - (pinch.x - left - pinch.view.x) * k,
+          y: at.y - top - (pinch.y - top - pinch.view.y) * k,
+          z,
+        })
+        s.draw()
+      }
+    } else {
+      const known = fingers.delete(e.pointerId)
+      if (!pinch) return
+      // The finger that is left does nothing until it is lifted, too.
+      if (known && fingers.size === 0) pinch = undefined
+    }
+    e.stopImmediatePropagation()
+    e.preventDefault()
+  }
+
+  let began = 1
+  /** Two fingers on a trackpad, in Safari. */
+  const trackpad = (e: Event) => {
+    // The page itself stays as it is, also when the fingers are over a panel: its bars would be out of reach.
+    e.preventDefault()
+    if (!isPinch(e) || fingers.size > 0 || !(e.target instanceof Node && stage.contains(e.target))) return
+    if (e.type === 'gesturestart') {
+      began = canvas.view.z
+      s.follow('')
+    }
+    canvas.zoomAt(began * e.scale, e)
+    s.draw()
+  }
+  const keepPage = (e: WheelEvent) => {
+    if (e.ctrlKey) e.preventDefault()
   }
 
   const wheel = (e: WheelEvent) => {
     e.preventDefault()
     s.follow('')
-    const unit = e.deltaMode === 1 ? 20 : 1
+    const unit = e.deltaMode === 1 ? 20 : e.deltaMode === 2 ? innerHeight : 1
     if (e.ctrlKey || e.metaKey) {
       canvas.zoomAt(canvas.view.z * Math.exp(-clamp(e.deltaY * unit, -40, 40) * 0.0095), e)
     } else {
@@ -733,6 +826,10 @@ export const takeGestures = (s: Studio, onNote: (at: Point, node: string) => voi
     if (text && !e.dataTransfer?.files.length) paste(s, text)
   }
 
+  for (const type of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel'] as const)
+    stage.addEventListener(type, touch, true)
+  for (const type of ['gesturestart', 'gesturechange']) document.addEventListener(type, trackpad, { passive: false })
+  document.addEventListener('wheel', keepPage, { passive: false })
   stage.addEventListener('pointerdown', down)
   stage.addEventListener('pointermove', move)
   stage.addEventListener('pointerup', up)
@@ -748,6 +845,8 @@ export const takeGestures = (s: Studio, onNote: (at: Point, node: string) => voi
   return () => {
     removeEventListener('keydown', held, true)
     removeEventListener('keyup', held, true)
+    for (const type of ['gesturestart', 'gesturechange']) document.removeEventListener(type, trackpad)
+    document.removeEventListener('wheel', keepPage)
   }
 }
 

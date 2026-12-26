@@ -705,6 +705,9 @@ export const zoomTo = (s: Studio, z: number, at?: { clientX: number; clientY: nu
   s.canvas.zoomAt(z, at)
   s.draw()
 }
+/** Even steps, so that zooming in and out passes 100% and ends where it began. */
+export const zoomBy = (s: Studio, steps: number) =>
+  zoomTo(s, 1.25 ** (Math.round(Math.log(s.canvas.view.z) / Math.log(1.25)) + steps))
 export const sizeOf = (s: Studio, id: string) => {
   const box = s.canvas.box(id)
   return { w: box?.w ?? 0, h: box?.h ?? 0, x: px(s.canvas.el(id)?.style.left), y: px(s.canvas.el(id)?.style.top) }

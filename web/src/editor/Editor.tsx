@@ -17,10 +17,12 @@ import {
   Maximize,
   MessageCircle,
   MessagesSquare,
+  Minus,
   Moon,
   MousePointer2,
   PanelLeft,
   Play as PlayIcon,
+  Plus,
   Redo2,
   RefreshCw,
   Rocket,
@@ -295,7 +297,7 @@ type Left = 'chat' | 'layers' | 'library'
 type Right = 'design' | 'values' | 'comments'
 
 /** The whole editor. Without an account, `join` leads to one, and what needs a server is not there. */
-export function Bench(props: { s: Studio; join?: string }) {
+export function Bench(props: { s: Studio; join?: string; restart?: () => void }) {
   const { s } = props
   const [front, setFront] = createSignal<'left' | 'right'>('left')
   const [left, setLeft] = createSignal<Left>(s.opened.models.length > 0 ? 'chat' : 'layers')
@@ -429,6 +431,7 @@ export function Bench(props: { s: Studio; join?: string }) {
       ...(s.stays ? [{ text: 'Versions', do: () => setSheet('versions') }] : []),
       { text: 'Export', do: () => exports({ currentTarget }) },
       ...(s.stays ? [{ text: 'Build it', do: () => setSheet('build') }] : []),
+      ...(props.restart ? [{ text: 'Start the demo again', do: props.restart }] : []),
     ])
   }
   /** On a narrow screen one panel is open at a time, and its own tab closes it. */
@@ -505,6 +508,28 @@ export function Bench(props: { s: Studio; join?: string }) {
         }),
       ),
     ])
+  const steps = () => (
+    <>
+      <button
+        type="button"
+        title={`Undo (${keys('Ctrl Z')})`}
+        aria-label="Undo"
+        disabled={!s.about.see().can_undo}
+        onClick={() => s.step(true)}
+      >
+        <Icon of={Undo2} />
+      </button>
+      <button
+        type="button"
+        title={`Redo (${keys('Ctrl Shift Z')})`}
+        aria-label="Redo"
+        disabled={!s.about.see().can_redo}
+        onClick={() => s.step(false)}
+      >
+        <Icon of={Redo2} />
+      </button>
+    </>
+  )
   const showThread = (id: string) => {
     setThread(id)
     showRight('comments')
@@ -567,24 +592,7 @@ export function Bench(props: { s: Studio; join?: string }) {
               </button>
             </Show>
             <i class="gap" />
-            <button
-              type="button"
-              title={`Undo (${keys('Ctrl Z')})`}
-              aria-label="Undo"
-              disabled={!s.about.see().can_undo}
-              onClick={() => s.step(true)}
-            >
-              <Icon of={Undo2} />
-            </button>
-            <button
-              type="button"
-              title={`Redo (${keys('Ctrl Shift Z')})`}
-              aria-label="Redo"
-              disabled={!s.about.see().can_redo}
-              onClick={() => s.step(false)}
-            >
-              <Icon of={Redo2} />
-            </button>
+            <span class="steps">{steps()}</span>
           </Show>
           <input
             ref={files}
@@ -626,6 +634,17 @@ export function Bench(props: { s: Studio; join?: string }) {
           >
             <Icon of={s.dark.see() ? Moon : Sun} />
           </button>
+          <Show when={props.restart}>
+            <button
+              type="button"
+              class="btn plain icon"
+              title="Start the demo again"
+              aria-label="Start the demo again"
+              onClick={() => props.restart?.()}
+            >
+              <Icon of={RotateCcw} />
+            </button>
+          </Show>
           <Show when={s.stays}>
             <button
               type="button"
@@ -772,6 +791,27 @@ export function Bench(props: { s: Studio; join?: string }) {
             <Icon of={PanelLeft} />
           </button>
         </Show>
+        <div class="float">
+          <div role="toolbar" aria-label="Zoom">
+            <button type="button" aria-label="Zoom out" onClick={() => todo.zoomBy(s, -1)}>
+              <Icon of={Minus} />
+            </button>
+            <button type="button" class="percent" aria-label="Zoom" onClick={zooms}>
+              {Math.round(s.zoom.see() * 100)}%
+            </button>
+            <button type="button" aria-label="Zoom in" onClick={() => todo.zoomBy(s, 1)}>
+              <Icon of={Plus} />
+            </button>
+            <button type="button" aria-label="Show everything" onClick={() => todo.showAll(s)}>
+              <Icon of={Maximize} />
+            </button>
+          </div>
+          <Show when={s.may}>
+            <div role="toolbar" aria-label="Steps">
+              {steps()}
+            </div>
+          </Show>
+        </div>
         <Show when={s.layers.see().length === 0 && s.may && s.tool.see() === 'move'}>
           <div class="blank">
             <h2>What would you like to make?</h2>

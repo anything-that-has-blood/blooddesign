@@ -141,7 +141,7 @@ export function Help(props: { close: () => void }) {
   const all: [string, string][] = [
     ['V  H  F  R  O  T  C', 'Move, view, frame, box, oval, text, comment'],
     ['Space and drag', 'Move the view'],
-    ['Ctrl and wheel', 'Zoom'],
+    ['Ctrl and wheel', 'Zoom. Two fingers do it, too'],
     ['Shift 1  Shift 2', 'Show everything, show what is picked'],
     ['Ctrl click', 'Pick the innermost thing'],
     ['Double click', 'Go one deeper, or write in a text'],

@@ -28,8 +28,8 @@ export const takeKeys = (
     if (key === ']') return () => todo.order(s, 'forward')
     if (key === '[') return () => todo.order(s, 'backward')
     if (key === '0') return () => todo.zoomTo(s, 1)
-    if (key === '=' || key === '+') return () => todo.zoomTo(s, canvas.view.z * 1.4)
-    if (key === '-') return () => todo.zoomTo(s, canvas.view.z / 1.4)
+    if (key === '=' || key === '+') return () => todo.zoomBy(s, 1)
+    if (key === '-') return () => todo.zoomBy(s, -1)
     if (key === '\\') return more.panels
     if (key === 'enter') return more.play
     return undefined
@@ -67,8 +67,8 @@ export const takeKeys = (
     if (key === 'delete' || key === 'backspace') return () => todo.remove(s)
     if (key === ']') return () => todo.order(s, 'front')
     if (key === '[') return () => todo.order(s, 'back')
-    if (key === '+' || key === '=') return () => todo.zoomTo(s, canvas.view.z * 1.4)
-    if (key === '-') return () => todo.zoomTo(s, canvas.view.z / 1.4)
+    if (key === '+' || key === '=') return () => todo.zoomBy(s, 1)
+    if (key === '-') return () => todo.zoomBy(s, -1)
     if (key === 'escape')
       return () => {
         if (s.tool.now !== 'move') s.tool.set('move')

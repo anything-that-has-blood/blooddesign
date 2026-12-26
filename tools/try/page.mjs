@@ -37,6 +37,12 @@ const drag = async (page, ...points) => {
   for (const at of rest) await page.mouse.move(...at, { steps: 4 })
   await page.mouse.up()
 }
+/** Opens the demo, and waits until the editor has fitted it into the window. */
+const demo = async (page) => {
+  await page.goto(`${home}/try`)
+  await page.locator('.world >> text=Hold my seats').waitFor()
+  await page.waitForFunction(() => !['', 'scale(1)'].includes(document.querySelector('.world').style.transform.match(/scale.*/)?.[0] ?? ''))
+}
 /** SHOTS names a folder for pictures, to look at. */
 const shoot = async (page, name) => process.env.SHOTS && page.screenshot({ path: `${process.env.SHOTS}/${name}.png` })
 const titles = (page) => page.locator('.line .title').allInnerTexts()
@@ -331,6 +337,102 @@ try {
     await phone.locator('.drawer >> text=Library').tap()
     await phone.locator('.skill').first().waitFor()
     assert.ok(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'the page scrolls sideways')
+  })
+
+  await step('two fingers on a phone, and undo in reach of a thumb', async () => {
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
+    const phone = watch(await context.newPage())
+    await demo(phone)
+    const cdp = await context.newCDPSession(phone)
+    const touch = (type, ...points) =>
+      cdp.send('Input.dispatchTouchEvent', { type, touchPoints: points.map(([x, y, id], i) => ({ x, y, id: id ?? i })) })
+    const look = () =>
+      phone.evaluate(() => {
+        const [x, y, z] = document.querySelector('.world').style.transform.match(/-?[\d.]+/g).map(Number)
+        const { left, top } = document.querySelector('.stage').getBoundingClientRect()
+        return { x: x + left, y: y + top, z, page: visualViewport.scale }
+      })
+    const under = (v, [x, y]) => [(x - v.x) / v.z, (y - v.y) / v.z]
+    const design = () =>
+      phone.evaluate(() => [...document.querySelectorAll('.world [data-id]')].map((n) => n.dataset.id + n.getAttribute('style')).join())
+    /** The same without ids, which are new each time that the demo starts. */
+    const looks = () => phone.evaluate(() => [...document.querySelectorAll('.world [data-id]')].map((n) => n.getAttribute('style')).join())
+    const sample = await looks()
+    const text = await phone.locator('.world >> text=Hold my seats').boundingBox()
+    const [cx, cy] = [text.x + text.width / 2, text.y + text.height / 2]
+
+    // The first finger picks and moves what is there. The second one takes that back, and both zoom.
+    await phone.touchscreen.tap(cx, cy)
+    await phone.touchscreen.tap(cx, cy)
+    const [from, kept] = [await look(), await design()]
+    await touch('touchStart', [cx - 20, cy])
+    for (let i = 1; i <= 5; i++) await touch('touchMove', [cx - 20, cy - i * 6])
+    await touch('touchStart', [cx - 20, cy - 30], [cx + 20, cy - 30])
+    for (let i = 1; i <= 10; i++) await touch('touchMove', [cx - 20 - i * 4, cy - 30 + i * 3], [cx + 20 + i * 4, cy - 30 + i * 3])
+    const near = await until(look, (v) => Math.abs(v.z / from.z - 3) < 0.02, 'three times as large')
+    const [a, b] = [under(from, [cx, cy - 30]), under(near, [cx, cy])]
+    assert.ok(Math.hypot(a[0] - b[0], a[1] - b[1]) < 1, `the place between the fingers stays there: ${a} and ${b}`)
+    assert.equal(near.page, 1, 'the page itself does not zoom')
+    // The finger that is left moves nothing, and when the other one is back somewhere else, nothing jumps.
+    await touch('touchEnd', [cx - 60, cy, 0])
+    await touch('touchMove', [cx + 90, cy + 40, 1])
+    assert.deepEqual(await look(), near)
+    await touch('touchStart', [cx + 90, cy + 40, 1], [cx - 90, cy - 80, 2])
+    await touch('touchMove', [cx + 90, cy + 40, 1], [cx - 89, cy - 80, 2])
+    const again = await until(look, (v) => v.z !== near.z, 'both fingers zoom again')
+    assert.ok(Math.abs(again.z / near.z - 1) < 0.01, 'no jump')
+    await touch('touchEnd')
+    assert.equal(await design(), kept, 'the design is as it was')
+
+    await phone.click('.float >> [aria-label="Zoom out"]')
+    await until(look, (v) => v.z < near.z, 'smaller with the button')
+    await phone.click('.float >> [aria-label="Show everything"]')
+    await until(look, (v) => Math.abs(v.z - from.z) < 0.001, 'all of it')
+
+    const undo = phone.locator('.float >> [aria-label="Undo"]')
+    assert.ok(await undo.isDisabled())
+    await touch('touchStart', [cx, cy])
+    for (let i = 1; i <= 5; i++) await touch('touchMove', [cx, cy - i * 8])
+    await touch('touchEnd')
+    await until(design, (now) => now !== kept, 'one finger still moves things')
+    await undo.tap()
+    await until(design, (now) => now === kept, 'the design after undo')
+    await phone.locator('.float >> [aria-label="Redo"]').tap()
+    await until(design, (now) => now !== kept, 'the design after redo')
+    // The demo is kept in the browser, until somebody starts it again.
+    await phone.waitForFunction(() => localStorage.getItem('try') !== null)
+    phone.on('dialog', (asked) => asked.accept())
+    await phone.click('[aria-label="More"]')
+    await phone.click('.menu >> text=Start the demo again')
+    await until(looks, (now) => now === sample, 'the demo as it was')
+    assert.equal(await phone.evaluate(() => localStorage.getItem('try')), null)
+    assert.ok(await undo.isDisabled())
+    await shoot(phone, 'phone-zoom')
+  })
+
+  await step('the page stays as it is when somebody zooms over a panel', async () => {
+    await demo(page)
+    const held = (type, place, more) =>
+      page.evaluate(
+        ([type, place, more]) => {
+          const e = Object.assign(new Event(type, { bubbles: true, cancelable: true }), more)
+          document.querySelector(place).dispatchEvent(e)
+          return e.defaultPrevented
+        },
+        [type, place, more],
+      )
+    const z = () => page.evaluate(() => Number(document.querySelector('.world').style.transform.match(/scale\(([\d.]+)/)[1]))
+    const before = await z()
+    for (const place of ['.left', '.right', '.top']) {
+      assert.ok(await held('wheel', place, { ctrlKey: true, deltaY: -10 }), `a wheel over ${place}`)
+      assert.ok(await held('gesturechange', place, { scale: 2, clientX: 5, clientY: 5 }), `a trackpad in Safari over ${place}`)
+    }
+    assert.ok(!(await held('wheel', '.left', { deltaY: 10 })), 'panels still scroll')
+    assert.equal(await z(), before)
+    const at = { clientX: 700, clientY: 400 }
+    await held('gesturestart', '.stage', { scale: 1, ...at })
+    await held('gesturechange', '.stage', { scale: 1.5, ...at })
+    await until(z, (now) => Math.abs(now / before - 1.5) < 0.01, 'the canvas in Safari')
   })
   assert.deepEqual(troubles, [])
 } finally {

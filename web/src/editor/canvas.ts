@@ -26,6 +26,7 @@ export const around = (all: Box[]): Box => {
   return { x, y, w: Math.max(...all.map(right)) - x, h: Math.max(...all.map(bottom)) - y, turn: 0 }
 }
 export const clamp = (n: number, low: number, high: number) => Math.max(low, Math.min(high, n))
+export const clampZoom = (z: number) => clamp(z, 0.02, 64)
 
 const make = (name: string, into: Element, tag = 'div'): HTMLElement => {
   const el = document.createElement(tag)
@@ -332,14 +333,14 @@ export class Canvas {
   // ── The view ──
 
   look(view: View) {
-    this.view = { x: view.x, y: view.y, z: clamp(view.z, 0.02, 64) }
+    this.view = { x: view.x, y: view.y, z: clampZoom(view.z) }
   }
 
   zoomAt(z: number, at?: { clientX: number; clientY: number }) {
     const { left, top, width, height } = this.size
     const x = at ? at.clientX - left : width / 2
     const y = at ? at.clientY - top : height / 2
-    const to = clamp(z, 0.02, 64)
+    const to = clampZoom(z)
     const k = to / this.view.z
     this.look({ x: x - (x - this.view.x) * k, y: y - (y - this.view.y) * k, z: to })
   }
@@ -373,7 +374,7 @@ export class Canvas {
   /** The view that shows all of a box, and nothing more than its form needs. */
   viewOf(box: Box): View {
     const { width, height } = this.size
-    const z = clamp(Math.min(width / box.w, height / box.h), 0.02, 64)
+    const z = clampZoom(Math.min(width / box.w, height / box.h))
     return { x: width / 2 - (box.x + box.w / 2) * z, y: height / 2 - (box.y + box.h / 2) * z, z }
   }
 
