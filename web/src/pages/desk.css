@@ -311,11 +311,13 @@ meter {
 @media (width < 760px) {
   .desk {
     grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto 1fr;
   }
 
   .side {
     position: static;
     flex-direction: row;
+    align-items: center;
     height: auto;
     overflow-x: auto;
     border-right: 0;
