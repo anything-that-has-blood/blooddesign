@@ -5,6 +5,7 @@ web/demo/
 bin/
 data/
 web/public/engine.wasm
+web/public/fonts/
 .env
 *.log
 release/

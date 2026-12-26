@@ -1,6 +1,7 @@
 import { ArrowLeft, ArrowRight, X } from 'lucide'
 import { createEffect, createSignal, onSettled, Show } from 'solid-js'
 import { Icon } from '../ui'
+import { placed } from './engine'
 import { type Option, Pick } from './fields'
 import { Runner } from './live'
 import type { Studio } from './studio'
@@ -97,7 +98,7 @@ export function Play(props: { s: Studio; first: string; close: () => void }) {
 
   createEffect(now, (id) => {
     if (!frame || !id) return
-    frame.srcdoc = s.engine('html', { ids: [id], title: 'Play', theme: s.dark.now ? 'dark' : '', use: 'play' })
+    frame.srcdoc = placed(s.engine('html', { ids: [id], title: 'Play', theme: s.dark.now ? 'dark' : '', use: 'play' }))
     fit()
   })
   createEffect(screen, fit)

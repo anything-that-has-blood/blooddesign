@@ -14,7 +14,7 @@ const server = createServer((req, res) => {
   const path = new URL(req.url, 'http://x').pathname
   const name = path.startsWith('/blooddesign/') ? path.slice(13) || 'index.html' : ''
   const found = name && !name.includes('..') && [name, `${name}.html`].find((n) => extname(n) && existsSync(folder + n))
-  res.writeHead(found ? 200 : 404, { 'content-type': kinds[extname(found || '404.html')] ?? 'application/octet-stream' })
+  res.writeHead(found ? 200 : 404, { 'content-type': kinds[extname(found || '404.html')] ?? 'application/octet-stream', 'access-control-allow-origin': '*' })
   res.end(readFileSync(folder + (found || '404.html')))
 })
 if (!process.env.SERVER) await new Promise((done) => server.listen(0, '127.0.0.1', done))

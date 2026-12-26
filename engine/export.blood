@@ -37,6 +37,18 @@ pub fn Doc.fonts_link(d: Doc) -> str {
     out
 }
 
+priv fn google_link(fonts: str) -> str { "<link rel=\"stylesheet\" href=\"https://fonts.googleapis.com/css?family=$fonts&amp;display=swap\">" }
+
+/// A page that people see here gets its fonts from here, so that Google does not hear of it. Code that is taken out asks Google.
+pub fn Doc.with_own_fonts(d: Doc, html: str) -> str {
+    let fonts = d.fonts_link()
+    if fonts == "" { return html.clone() }
+    let own: str = ""
+    for f in fonts.split("%7C") { own.push("<link rel=\"stylesheet\" href=\"/fonts/${f.split(":")[0].replace("+", "-")}.css\">") }
+    let google = google_link(fonts)
+    html.replace(google, own).replace(escape_attr(google), escape_attr(own))
+}
+
 /// The names of the fonts that a design uses and that have to be loaded.
 pub fn Doc.fonts(d: Doc) -> Vec<str> {
     let seen = Set.new<str>()
@@ -155,7 +167,7 @@ pub fn Doc.export_html(d: Doc, ids: Vec<str>, title: str, theme: str, use: Use) 
     let body: str = ""
     for id in ids { if d.nodes.get_cloned(id) is .Some(n) { w.node(d, n, id, .None, 1, true, mut body) } }
     let fonts = d.fonts_link()
-    let link = if fonts == "" { "" } else { "<link rel=\"stylesheet\" href=\"https://fonts.googleapis.com/css?family=$fonts&amp;display=swap\">\n" }
+    let link = if fonts == "" { "" } else { "${google_link(fonts)}\n" }
     let bars = if use == .Play { "html{overflow-x:hidden;scrollbar-width:none}\n" } else { "" }
     let mode = if theme == "dark" { " data-theme=\"dark\"" } else { "" }
     "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>${escape(title)}</title>\n$link<style>\n$RESET\n$bars${d.tokens_css(".dy")}\n${w.css}</style>\n</head>\n<body class=\"dy\"$mode>\n$body</body>\n</html>\n"

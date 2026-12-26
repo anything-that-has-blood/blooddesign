@@ -12,6 +12,8 @@ const browser = await chromium.launch({
 const troubles = []
 const watch = (page) => {
   page.on('pageerror', (error) => troubles.push(error.stack ?? error.message))
+  // The typefaces that we offer come from here.
+  page.on('request', (request) => /google|gstatic/.test(new URL(request.url()).host) && troubles.push(`${request.url()} is asked by ${page.url()}`))
   page.setDefaultTimeout(15_000)
   return page
 }

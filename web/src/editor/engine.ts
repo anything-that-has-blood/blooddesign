@@ -168,11 +168,17 @@ export const openEngine = async (doc: string, seq: number, me: string): Promise<
   return engine
 }
 
-/** The address of the style sheet for some fonts of Google Fonts, asked in the way that gives the weights that there are. */
-export const fontsLink = (names: string[]) =>
-  `https://fonts.googleapis.com/css?family=${names
-    .map((name) => `${name.replaceAll(' ', '+')}:100,200,300,400,500,600,700,800,900,400i,700i`)
-    .join('%7C')}&display=swap`
+/** The style sheet of a typeface. The server has those of the list, and sends on to Google Fonts for others. */
+export const fontLink = (name: string) => {
+  const link = document.createElement('link')
+  link.rel = 'stylesheet'
+  link.href = at(`/fonts/${encodeURIComponent(name.replaceAll(' ', '-'))}.css`)
+  return link
+}
+
+/** The engine does not know in which folder the page is. */
+export const placed = (html: string) =>
+  at('') === '' ? html : html.replaceAll(/(href=(?:"|&quot;|&amp;quot;))\/fonts\//g, `$1${at('/fonts/')}`)
 
 export const px = (value: string | undefined): number => Number.parseFloat(value ?? '') || 0
 export const round = (n: number, steps = 1) => Math.round(n * steps) / steps

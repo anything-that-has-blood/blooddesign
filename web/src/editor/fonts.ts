@@ -66,3 +66,18 @@ export const fonts = [
   'Pacifico',
   'Permanent Marker',
 ]
+
+/** What the ready looks use beside those. The server has these typefaces too. */
+export const moreFonts = [
+  'Alegreya',
+  'Baloo 2',
+  'Cormorant SC',
+  'IBM Plex Sans Condensed',
+  'Jost',
+  'Libre Franklin',
+  'Pixelify Sans',
+  'Press Start 2P',
+  'Rajdhani',
+  'Saira',
+  'Saira Condensed',
+]

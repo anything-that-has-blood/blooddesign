@@ -2,7 +2,7 @@ import { Check, Copy, Plus, ThumbsUp, X } from 'lucide'
 import { createMemo, createSignal, For, onSettled, Show } from 'solid-js'
 import { NAME } from '../brand'
 import { copyText, Face, Icon, Sheet, tell, tellWhy } from '../ui'
-import type { Layer } from './engine'
+import { type Layer, placed } from './engine'
 import { type Option, Pick } from './fields'
 import { Runner } from './live'
 import type { Studio } from './studio'
@@ -181,12 +181,14 @@ function Shown(props: { s: Studio; id: string; close: () => void }) {
   }
   onSettled(() => {
     if (frame)
-      frame.srcdoc = s.engine('html', {
-        ids: [props.id],
-        title: 'Option',
-        theme: s.dark.now ? 'dark' : '',
-        use: 'play',
-      })
+      frame.srcdoc = placed(
+        s.engine('html', {
+          ids: [props.id],
+          title: 'Option',
+          theme: s.dark.now ? 'dark' : '',
+          use: 'play',
+        }),
+      )
     const watch = new ResizeObserver(fit)
     if (room) watch.observe(room)
     return () => {

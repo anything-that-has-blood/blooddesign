@@ -380,8 +380,8 @@ priv fn in_file(route: Route, req: bl.Req, p: Place) -> bl.Resp needs { Shop } f
             let (doc, _) = Rooms.read(p.file())?
             let first = doc.children(doc.pages[0].id)
             // The page shows it in a window that is 1280 wide.
-            let html = if first.len() == 0 { "" } else { doc.export_html([first[0].clone()], "", "", .Picture).replace("</head>", "<style>body{zoom:${1280.0 / width_of(doc, first[0])}}</style></head>") }
-            bl.Resp.html(200, html).with_header("content-security-policy", "default-src 'none'; img-src 'self' https: data:; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; sandbox; frame-ancestors 'self'").with_header("x-frame-options", "SAMEORIGIN")
+            let html = if first.len() == 0 { "" } else { doc.with_own_fonts(doc.export_html([first[0].clone()], "", "", .Picture)).replace("</head>", "<style>body{zoom:${1280.0 / width_of(doc, first[0])}}</style></head>") }
+            bl.Resp.html(200, html).with_header("content-security-policy", "default-src 'none'; img-src 'self' https: data:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; sandbox; frame-ancestors 'self'").with_header("x-frame-options", "SAMEORIGIN")
         }
         .Versions => bl.Resp.json(200, versions_of(p)?)
         .SaveVersion => bl.Resp.json(201, save_version(p, req.json<NameBody>()?.name)?)

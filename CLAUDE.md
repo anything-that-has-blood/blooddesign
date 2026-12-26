@@ -40,6 +40,8 @@ what needs one, and links and files of the start page and the editor go through 
 - Values that commands and components share are a `cell`: `.now` for commands, `.see()` in components.
 - HTML from people and agents goes through `engine/import.blood`, which keeps only what it knows. Never put it in the page
   another way. Live frames run in a closed frame, see `live.ts` and `LIVE_POLICY`.
+- Typefaces come from our own server: `web/fonts.mjs` takes those of `web/src/editor/fonts.ts` from their packages. A look uses only
+  these. The browser of a visitor asks Google only for a name that somebody typed by hand.
 - Everything a browser may load is in `POLICY` in `server/main.blood`.
 - New tables and columns are a new entry in `server/schema.blood`. Never change one that was released.
 - Looks share the names of their values. A test checks that each can be read in light and dark.

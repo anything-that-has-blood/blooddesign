@@ -52,7 +52,7 @@ pub fn Doc.patch_of(d: Doc, id: str) -> Patch {
     let html: Option<str> = match n.kind {
         .Text | .Svg => .Some(n.text.clone())
         .Instance => .Some(d.inside_of(n.to_owned()))
-        .Live => .Some(d.live_doc(n.text))
+        .Live => .Some(d.with_own_fonts(d.live_doc(n.text)))
         _ => .None
     }
     Patch {
@@ -91,7 +91,7 @@ priv fn Doc.push_inside(d: Doc, id: str, inst: Node, path: str, depth: u64, mut 
             out.push("<img data-id=\"$full\" class=\"n\" style=\"$css\" src=\"${escape_attr(n.src)}\" draggable=\"false\">")
             continue
         }
-        let doc = if n.kind == .Live { " data-doc=\"${escape_attr(d.live_doc(n.text))}\"" } else { "" }
+        let doc = if n.kind == .Live { " data-doc=\"${escape_attr(d.with_own_fonts(d.live_doc(n.text)))}\"" } else { "" }
         out.push("<div data-id=\"$full\" class=\"n\" style=\"$css\"$theme$doc>")
         match n.kind {
             .Live => {}
@@ -106,7 +106,7 @@ priv fn Doc.push_inside(d: Doc, id: str, inst: Node, path: str, depth: u64, mut 
 /// The page that runs in a live frame: its code, after the values and the fonts of the design.
 pub fn Doc.live_doc(d: Doc, code: str) -> str {
     let fonts = d.fonts_link()
-    let link = if fonts == "" { "" } else { "<link rel=\"stylesheet\" href=\"https://fonts.googleapis.com/css?family=$fonts&amp;display=swap\">" }
+    let link = if fonts == "" { "" } else { google_link(fonts) }
     "<!doctype html><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">$link<style>*,*::before,*::after{box-sizing:border-box}body{margin:0;font-family:Inter,system-ui,sans-serif}${d.tokens_css(":root")}</style>$code"
 }
 

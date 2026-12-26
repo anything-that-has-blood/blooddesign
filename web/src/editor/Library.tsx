@@ -3,7 +3,7 @@ import { createEffect, createMemo, createSignal, For, Show } from 'solid-js'
 import { post, remove, type Skill } from '../api'
 import { copyText, Icon, menuUnder, Sheet, tell, tellWhy } from '../ui'
 import { Components } from './Components'
-import { fontsLink } from './engine'
+import { fontLink } from './engine'
 import {
   choose,
   dropLook,
@@ -228,13 +228,11 @@ function Entry(props: {
 const firstFont = (value: string) => value.split(',')[0]?.replace(/['"]/g, '').trim() ?? ''
 const asked = new Set<string>()
 const loadFonts = (names: string[]) => {
-  const fresh = names.filter((name) => name !== '' && !asked.has(name))
-  if (fresh.length === 0) return
-  for (const name of fresh) asked.add(name)
-  const link = document.createElement('link')
-  link.rel = 'stylesheet'
-  link.href = fontsLink(fresh)
-  document.head.append(link)
+  for (const name of names) {
+    if (name === '' || asked.has(name)) continue
+    asked.add(name)
+    document.head.append(fontLink(name))
+  }
 }
 
 /** A look as it looks. */

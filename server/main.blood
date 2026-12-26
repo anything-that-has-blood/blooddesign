@@ -12,7 +12,7 @@ const POLICY: str = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; s
 
 /// For the code in live frames, which nobody has checked. It gets an origin of its own, so it reaches no account and no
 /// other design, and it cannot open, send or load anything but pictures, fonts and scripts of the known libraries.
-const LIVE_POLICY: str = "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' https://cdn.jsdelivr.net https://unpkg.com https://esm.sh; style-src 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net https://unpkg.com; font-src data: https://fonts.gstatic.com https://cdn.jsdelivr.net; img-src 'self' https: data: blob:; media-src https: data: blob:; form-action 'none'; base-uri 'none'; frame-ancestors 'self'"
+const LIVE_POLICY: str = "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' https://cdn.jsdelivr.net https://unpkg.com https://esm.sh; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net https://unpkg.com; font-src 'self' data: https://fonts.gstatic.com https://cdn.jsdelivr.net; img-src 'self' https: data: blob:; media-src https: data: blob:; form-action 'none'; base-uri 'none'; frame-ancestors 'self'"
 
 /// Installs the command line tool: `curl -fsSL ORIGIN/install.sh | sh`.
 const INSTALL: str = r##"#!/bin/sh
@@ -83,6 +83,7 @@ priv fn answer(req: bl.Req, page: str) -> bl.Resp needs { Shop, bl.Sessions } fa
 
 /// The page. Everything that is not a file is one of its views, which it finds by itself.
 priv fn site(req: bl.Req, page: str) -> bl.Resp needs { sql.Db, Settings, std.sys.Fs } fails { bl.Fail } {
+    if req.path.starts_with("/fonts/") { return font(req, page)? }
     let is_file = req.path.contains(".")
     let resp = if papers().contains(req.path[1..]) { bl.serve_file(Settings.site().brand, "${req.path[1..]}.html", req)? } else if is_file { bl.serve_file(home_of_file(req.path, page), req.path[1..], req)? } else { view(req.path, page)? }
     if req.path == "/live.html" {
@@ -101,6 +102,18 @@ priv fn papers() -> Vec<str> needs { Settings, std.sys.Fs } {
     let out: Vec<str> = []
     for name in ["privacy", "imprint"] { if brand != "" && (std.sys.Fs.exists("$brand/$name.html") ?? false) { out.push(name.clone()) } }
     out
+}
+
+/// A typeface that we have, or for another name the way to Google Fonts. Frames without an origin of their own read them too.
+priv fn font(req: bl.Req, page: str) -> bl.Resp needs { std.sys.Fs } fails { bl.Fail } {
+    let path = req.path[1..].clone()
+    let name = path["fonts/".len()..].clone()
+    if name.ends_with(".css") && !name.contains("/") && !(std.sys.Fs.exists("$page/$path") ?? false) {
+        let letters: [u8] = name
+        for c in letters { if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '.') { fail .NotFound } }
+        return bl.Resp.empty(302).with_header("location", "https://fonts.googleapis.com/css?family=${without_end(name, ".css").replace("-", "+")}:100,200,300,400,500,600,700,800,900,400i,700i&display=swap").with_header("cache-control", "public, max-age=86400")
+    }
+    bl.serve_file(page, path, req)?.with_header("cache-control", "public, max-age=604800").with_header("access-control-allow-origin", "*")
 }
 
 /// The folder of a file of the page: the one in BRAND, when that has it.

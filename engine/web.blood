@@ -137,7 +137,8 @@ priv fn Session.answer(mut s: Session, name: str, text: str) -> str fails { std.
         }
         "html" => {
             let a = std.json.decode<ExportArgs>(text)?
-            std.json.encode(s.doc.export_html(a.ids, a.title, a.theme, match a.use { "play" => .Play, "picture" => .Picture, _ => .Code }))
+            let html = s.doc.export_html(a.ids, a.title, a.theme, match a.use { "play" => .Play, "picture" => .Picture, _ => .Code })
+            std.json.encode(if a.use == "play" { s.doc.with_own_fonts(html) } else { html })
         }
         "react" => std.json.encode(s.doc.export_react(std.json.decode<IdArgs>(text)?.id))
         "godot" => {

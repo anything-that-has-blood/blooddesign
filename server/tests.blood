@@ -618,6 +618,11 @@ test "another name and logo take the place of ours" {
         assert raw_of(guest.get("/api/me"), "papers") == "[]" && guest.get("/imprint") == html
         std.sys.Fs.write("brand/imprint.html", std.slice.to_vec(b"Paint Street 1"))?
         assert raw_of(guest.get("/api/me"), "papers") == "[\"imprint\"]" && guest.get("/imprint") == "Paint Street 1"
+        std.sys.Fs.make_dir_all("page/fonts")?
+        std.sys.Fs.write("page/fonts/Inter.css", std.slice.to_vec(b"our font"))?
+        std.test.assert_eq("a typeface that we have", guest.get("/fonts/Inter.css"), "our font")
+        assert (guest.send("GET", "/fonts/Some-Other.css", "").header("location") ?? "").starts_with("https://fonts.googleapis.com/css?family=Some+Other:")
+        assert guest.send("GET", "/fonts/a&b.css", "").status == 404 && guest.send("GET", "/fonts/files/no.woff2", "").status == 404
         assert guest.get("/.well-known/oauth-protected-resource/mcp").contains("\"resource_name\":\"Paint & Co\"")
     }
 }

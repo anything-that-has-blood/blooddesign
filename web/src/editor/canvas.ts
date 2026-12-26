@@ -1,4 +1,4 @@
-import { fontsLink, type Patch, px } from './engine'
+import { fontLink, type Patch, placed, px } from './engine'
 import { Runner } from './live'
 
 export type Box = { x: number; y: number; w: number; h: number; turn: number }
@@ -202,9 +202,7 @@ export class Canvas {
   useFonts(names: string[]) {
     for (const name of names) {
       if (this.fonts.has(name)) continue
-      const link = document.createElement('link')
-      link.rel = 'stylesheet'
-      link.href = fontsLink([name])
+      const link = fontLink(name)
       document.head.append(link)
       this.fonts.set(name, link)
     }
@@ -224,7 +222,7 @@ export class Canvas {
       else if (el.dataset.theme) delete el.dataset.theme
       if (el instanceof HTMLImageElement && el.getAttribute('src') !== p.src) el.setAttribute('src', p.src ?? '')
       if (p.kind === 'live') {
-        if (el.dataset.doc !== p.html) el.dataset.doc = p.html ?? ''
+        el.dataset.doc = placed(p.html ?? '')
         this.renew(el)
         this.seer.observe(el)
       } else if (p.html != null && this.typing !== p.id && this.inner.get(p.id) !== p.html) {
