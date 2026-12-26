@@ -8,3 +8,4 @@ web/public/engine.wasm
 *.log
 release/
 .data/
+.beamline/
