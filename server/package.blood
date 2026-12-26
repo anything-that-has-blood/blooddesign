@@ -6,22 +6,22 @@ Package {
         Dep { name: "engine", source: .Path { path: "../engine" } }
         Dep {
             name: "bl"
-            source: .Git { url: "https://github.com/gothammm/bloodline.git", rev: "d6bc20fb783e6678f60f2dbb423de407f3f1b8c0", path: "packages/core" }
+            source: .Git { url: "https://github.com/anything-that-has-blood/bloodline.git", rev: "b7bb8e5a1804960282ce01c0723436b03360c2c7", path: "packages/core" }
             caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio]
         }
         Dep {
             name: "bl.mcp"
-            source: .Git { url: "https://github.com/gothammm/bloodline.git", rev: "d6bc20fb783e6678f60f2dbb423de407f3f1b8c0", path: "packages/mcp" }
+            source: .Git { url: "https://github.com/anything-that-has-blood/bloodline.git", rev: "b7bb8e5a1804960282ce01c0723436b03360c2c7", path: "packages/mcp" }
             caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio]
         }
         Dep {
             name: "bl.ratelimit"
-            source: .Git { url: "https://github.com/gothammm/bloodline.git", rev: "d6bc20fb783e6678f60f2dbb423de407f3f1b8c0", path: "packages/ratelimit" }
+            source: .Git { url: "https://github.com/anything-that-has-blood/bloodline.git", rev: "b7bb8e5a1804960282ce01c0723436b03360c2c7", path: "packages/ratelimit" }
             caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio]
         }
         Dep {
             name: "bl.server"
-            source: .Git { url: "https://github.com/gothammm/bloodline.git", rev: "d6bc20fb783e6678f60f2dbb423de407f3f1b8c0", path: "packages/server" }
+            source: .Git { url: "https://github.com/anything-that-has-blood/bloodline.git", rev: "b7bb8e5a1804960282ce01c0723436b03360c2c7", path: "packages/server" }
             caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
         }
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }

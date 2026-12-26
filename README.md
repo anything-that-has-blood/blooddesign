@@ -34,7 +34,7 @@ their values, so a design that uses these names changes its look at once.
 
 ## Work on it
 
-It is written in [Blood](https://blood-lang.org) on [Bloodline](https://github.com/gothammm/bloodline), with a page in TypeScript and Solid.
+It is written in [Blood](https://blood-lang.org) on [Bloodline](https://github.com/anything-that-has-blood/bloodline), with a page in TypeScript and Solid.
 
 | Folder | What |
 |---|---|

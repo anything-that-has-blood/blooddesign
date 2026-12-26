@@ -2,18 +2,18 @@ Lock {
   deps: [
     LockedDep {
       name: "bl"
-      url: "https://github.com/gothammm/bloodline.git"
+      url: "https://github.com/anything-that-has-blood/bloodline.git"
       version: "0.4.0"
-      commit: "d6bc20fb783e6678f60f2dbb423de407f3f1b8c0"
-      hash: "blake3:5342def1db7fa3de486d506d006b5f666fe0e2c6bdb08a0760d378d83aa05c92"
+      commit: "b7bb8e5a1804960282ce01c0723436b03360c2c7"
+      hash: "blake3:bcc59d63f441494060efcc10858d40c46c3b663a0e0ca2e9838d3c108820d5dd"
       path: "packages/core"
       caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio]
     }
     LockedDep {
       name: "bl.mcp"
-      url: "https://github.com/gothammm/bloodline.git"
+      url: "https://github.com/anything-that-has-blood/bloodline.git"
       version: "0.4.0"
-      commit: "d6bc20fb783e6678f60f2dbb423de407f3f1b8c0"
+      commit: "b7bb8e5a1804960282ce01c0723436b03360c2c7"
       hash: "blake3:5689c15d74ab382a62ed707738f0d34d26ba8fb993e1271369dbd40a65dbd2df"
       path: "packages/mcp"
       deps: ["bl", "jsonrpc", "mcp"]
@@ -21,9 +21,9 @@ Lock {
     }
     LockedDep {
       name: "bl.ratelimit"
-      url: "https://github.com/gothammm/bloodline.git"
+      url: "https://github.com/anything-that-has-blood/bloodline.git"
       version: "0.4.0"
-      commit: "d6bc20fb783e6678f60f2dbb423de407f3f1b8c0"
+      commit: "b7bb8e5a1804960282ce01c0723436b03360c2c7"
       hash: "blake3:db90f5236d56f1aaf8e660fa00dcc98a7cd36555883e10e0778264bee02d6b2a"
       path: "packages/ratelimit"
       deps: ["bl", "ratelimit"]
@@ -31,9 +31,9 @@ Lock {
     }
     LockedDep {
       name: "bl.server"
-      url: "https://github.com/gothammm/bloodline.git"
+      url: "https://github.com/anything-that-has-blood/bloodline.git"
       version: "0.4.0"
-      commit: "d6bc20fb783e6678f60f2dbb423de407f3f1b8c0"
+      commit: "b7bb8e5a1804960282ce01c0723436b03360c2c7"
       hash: "blake3:561eaaff5bf3a3cf5792d1ce4d7be9829711beae6177af98e3c95c8e22c8b90b"
       path: "packages/server"
       deps: ["bl", "http"]
