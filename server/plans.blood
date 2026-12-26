@@ -20,14 +20,17 @@ pub fn plan_of(id: str) -> Plan {
         "team" => Plan { id: "team", name: "Team", files: MANY, people: 50, runs: 2000, versions_days: 3650, asset_bytes: 50_000_000_000 }
         "pro" => Plan { id: "pro", name: "Pro", files: MANY, people: 3, runs: 500, versions_days: 90, asset_bytes: 5_000_000_000 }
         "guest" => Plan { id: "guest", name: "Guest", files: 1, people: 1, runs: 0, versions_days: 1, asset_bytes: 0 }
+        "open" => Plan { id: "open", name: "Open", files: MANY, people: MANY, runs: MANY, versions_days: 3650, asset_bytes: 1_000_000_000_000_000 }
         _ => Plan { id: "free", name: "Free", files: 3, people: 2, runs: 25, versions_days: 7, asset_bytes: 200_000_000 }
     }
 }
 
 @derive(sql.Row) priv struct PlanRow { plan: str }
 
-pub fn plan_for(workspace: str) -> Plan needs { sql.Db } fails { bl.Fail } {
-    plan_of(row<PlanRow>("SELECT plan FROM workspaces WHERE id = ?", [sql.text(workspace)])?.plan)
+/// Where nobody can pay, only guests have limits.
+pub fn plan_for(workspace: str) -> Plan needs { sql.Db, Settings } fails { bl.Fail } {
+    let plan = row<PlanRow>("SELECT plan FROM workspaces WHERE id = ?", [sql.text(workspace)])?.plan
+    plan_of(if plan != "guest" && Settings.site().stripe_key == "" { "open" } else { plan })
 }
 
 @derive(std.Json, sql.Row)
@@ -53,21 +56,21 @@ coalesce((SELECT sum(size) FROM assets WHERE workspace = ?1), 0) AS asset_bytes"
 
 priv fn over(what: str, plan: Plan) -> bl.Fail { bl.invalid("plan", "the ${plan.name} plan has no more $what") }
 
-priv fn need_file(m: Member) needs { sql.Db } fails { bl.Fail } {
+priv fn need_file(m: Member) needs { sql.Db, Settings } fails { bl.Fail } {
     let plan = plan_for(m.workspace())?
     if count("SELECT count(*) FROM files WHERE workspace = ? AND trashed = 0", [sql.text(m.workspace())])? >= plan.files { fail over("designs", plan) }
 }
 
 /// Invitations take a seat too.
 /// Whoever is invited again has one already.
-priv fn need_seat(m: Member, address: str) needs { sql.Db, std.sys.Clock } fails { bl.Fail } {
+priv fn need_seat(m: Member, address: str) needs { sql.Db, Settings, std.sys.Clock } fails { bl.Fail } {
     let plan = plan_for(m.workspace())?
     let w = sql.text(m.workspace())
     let taken = count("SELECT (SELECT count(*) FROM members WHERE workspace = ?1) + (SELECT count(*) FROM invites WHERE workspace = ?1 AND expires > ?2 AND email <> ?3)", [w, sql.int(now_ms()), sql.text(address)])?
     if taken >= plan.people { fail over("seats", plan) }
 }
 
-priv fn need_run(workspace: str) needs { sql.Db, std.sys.Clock } fails { bl.Fail } {
+priv fn need_run(workspace: str) needs { sql.Db, Settings, std.sys.Clock } fails { bl.Fail } {
     let plan = plan_for(workspace)?
     if usage_of(workspace)?.runs >= plan.runs { fail over("runs with our model this month: add your own model, which has no limit", plan) }
 }

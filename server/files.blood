@@ -63,7 +63,7 @@ pub fn cards_in(m: Member, trashed: bool) -> Vec<Card> needs { sql.Db } fails { 
 }
 
 /// A new design, empty or as a copy, with the values of a design system.
-pub fn new_file(m: Member, name: str, system: str, from: str) -> Place needs { sql.Db, Rooms, std.sys.Random, std.sys.Clock } fails { bl.Fail } {
+pub fn new_file(m: Member, name: str, system: str, from: str) -> Place needs { sql.Db, Settings, Rooms, std.sys.Random, std.sys.Clock } fails { bl.Fail } {
     m.need(.Editor)?
     need_file(m)?
     let doc = engine.Doc.empty()
@@ -130,7 +130,7 @@ pub struct Version { pub id: str, pub name: str, pub author: str, pub at: i64 }
 
 const VERSION: str = "SELECT v.id, v.name, coalesce(u.name, v.author) AS author, v.at FROM versions v LEFT JOIN users u ON u.id = v.author"
 
-pub fn versions_of(p: Place) -> Vec<Version> needs { sql.Db, std.sys.Clock } fails { bl.Fail } {
+pub fn versions_of(p: Place) -> Vec<Version> needs { sql.Db, Settings, std.sys.Clock } fails { bl.Fail } {
     let days = plan_for(p.member.workspace())?.versions_days
     rows<Version>("$VERSION WHERE v.file = ? AND v.at > ? ORDER BY v.at DESC LIMIT 200", [sql.text(p.file), sql.int(now_ms() - days * DAY)])?
 }

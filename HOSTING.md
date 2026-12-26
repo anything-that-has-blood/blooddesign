@@ -89,7 +89,7 @@ The container begins as root only to give the volume to the user `app`. Then it 
 
 ## Sell plans
 
-This is optional and off until all four variables are set. Without `STRIPE_KEY` the page shows no plans.
+This is optional and off until all four variables are set. Without `STRIPE_KEY` the page shows no plans, and workspaces have no limits, also for the runs of `HOUSE_MODEL`.
 
 1. In Stripe, make two products with a monthly price, Pro and Team. Their ids are `STRIPE_PRICE_PRO` and `STRIPE_PRICE_TEAM`.
 2. Turn on the customer portal, and let people switch between the two prices and cancel there.

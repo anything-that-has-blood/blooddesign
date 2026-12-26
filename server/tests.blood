@@ -1,7 +1,7 @@
 /// The service as a browser and an agent see it, with a real database in memory.
 namespace server
 
-const TEST_SITE: Site = Site { origin: "https://yard.test", secret: "0123456789abcdef0123456789abcdef", worker_key: "worker-0123456789abcdef0123456789", stripe_hook: "whsec", price_pro: "price_pro", price_team: "price_team", signup_allow: "ada@yard.test, bob@yard.test, eve@yard.test, a@yard.test, @yard.test, One@other.test", house_model: "openai|House|https://models.test/v1|sk|big|vision" }
+const TEST_SITE: Site = Site { origin: "https://yard.test", secret: "0123456789abcdef0123456789abcdef", worker_key: "worker-0123456789abcdef0123456789", stripe_key: "sk_test", stripe_hook: "whsec", price_pro: "price_pro", price_team: "price_team", signup_allow: "ada@yard.test, bob@yard.test, eve@yard.test, a@yard.test, @yard.test, One@other.test", house_model: "openai|House|https://models.test/v1|sk|big|vision" }
 
 /// Somebody with a browser: keeps the cookie and the token.
 priv struct Visitor { cookie: str, csrf: str }
@@ -686,5 +686,17 @@ test "a server that did not ask for guests has none" {
         let nobody = Visitor { cookie: "", csrf: "" }
         assert nobody.get("/api/me").contains("\"guests\":false")
         assert nobody.send("POST", "/api/guests", r#"{"doc":"{\"pages\":[{\"id\":\"page1\",\"name\":\"P\"}]}"}"#).status == 501
+    }
+}
+
+test "where nobody can pay, there are no limits" {
+    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Fixed, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(Site { stripe_key: "", ..TEST_SITE.clone() }), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, SqlSessions, App("page") } {
+        let _ = sql.migrate(migrations())?
+        let ada = joined("ada")
+        let home = home_of(ada)
+        for i in 0..6 {
+            assert ada.send("POST", "/api/workspaces/$home/files", "{\"name\":\"Design $i\"}").status == 201
+            assert ada.send("POST", "/api/workspaces/$home/invites", "{\"email\":\"new$i@else.test\",\"role\":\"admin\"}").status == 201
+        }
     }
 }

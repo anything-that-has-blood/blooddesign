@@ -314,7 +314,7 @@ pub fn invites_in(m: Member) -> Vec<Invite> needs { sql.Db, std.sys.Clock } fail
 }
 
 /// Invites an address, and gives the secret of the link.
-pub fn invite(m: Member, email: str, role: str) -> str needs { sql.Db, std.sys.Random, std.sys.Clock } fails { bl.Fail } {
+pub fn invite(m: Member, email: str, role: str) -> str needs { sql.Db, Settings, std.sys.Random, std.sys.Clock } fails { bl.Fail } {
     m.need(.Admin)?
     let address = tidy_email(email)?
     let to = Role.from_word(role) ?? fail bl.invalid("role", "is not a role")

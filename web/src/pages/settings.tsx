@@ -69,7 +69,11 @@ export function Team(props: { home: Home; load: () => unknown }) {
     <>
       <Head
         title="People"
-        about={`${props.home.usage.people} of ${props.home.plan.people} seats are taken. Invitations take a seat too.`}
+        about={
+          me()?.sells
+            ? `${props.home.usage.people} of ${props.home.plan.people} seats are taken. Invitations take a seat too.`
+            : 'Everybody here works in the same designs.'
+        }
       />
       <Show when={manages()}>
         <form class="row line-form" onSubmit={invite}>
@@ -490,9 +494,12 @@ export function Money(props: { home: Home }) {
             <li>
               <span>{m.name}</span>
               <span class="hint">
-                {m.shown ?? m.is.toLocaleString()} of {m.text}
+                {m.shown ?? m.is.toLocaleString()}
+                {me()?.sells && ` of ${m.text}`}
               </span>
-              <meter min="0" max={m.of} value={m.is} high={m.of * 0.9} aria-label={m.name} />
+              <Show when={me()?.sells}>
+                <meter min="0" max={m.of} value={m.is} high={m.of * 0.9} aria-label={m.name} />
+              </Show>
             </li>
           )}
         </For>

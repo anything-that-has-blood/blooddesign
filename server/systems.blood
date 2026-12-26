@@ -45,7 +45,7 @@ pub fn keep_system(m: Member, id: str, name: str, tokens: Vec<engine.Token>, gui
 }
 
 /// Begins a design system in the design `from`, or in a new one with a look and a first set of components.
-pub fn begin_system(m: Member, name: str, look: str, from: str, guide: str) -> System needs { sql.Db, Rooms, bl.Live, std.sys.Random, std.sys.Clock } fails { bl.Fail } {
+pub fn begin_system(m: Member, name: str, look: str, from: str, guide: str) -> System needs { sql.Db, Settings, Rooms, bl.Live, std.sys.Random, std.sys.Clock } fails { bl.Fail } {
     m.need(.Editor)?
     let p = if from != "" { source_place(m, from)? } else {
         let made = new_file(m, tidy(name, "Design system"), if look == "" { "workbench" } else { look }, "")?
