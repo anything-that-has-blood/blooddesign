@@ -442,6 +442,8 @@ try {
     assert.ok(await undo.isDisabled())
     await touch('touchStart', [cx, cy])
     for (let i = 1; i <= 5; i++) await touch('touchMove', [cx, cy - i * 8])
+    // It stops before it lifts. After a swipe without an end, Chromium on Linux takes the next tap for the stop of a fling.
+    await new Promise((done) => setTimeout(done, 200))
     await touch('touchEnd')
     await until(design, (now) => now !== kept, 'one finger still moves things')
     await undo.tap()
