@@ -9,7 +9,9 @@
 #   WORKER_KEY              what the worker shows to the server. Made at each start when it is not set
 #   HOUSE_MODEL             a model for everyone: kind|name|address|key|model|vision
 #   LOCAL_MODELS=1          lets workspaces use models on private addresses, such as Ollama
-#   RESEND_KEY, MAIL_FROM   sends mail. Without them, a link for a new password goes to the log
+#   RESEND_KEY, MAIL_FROM   sends mail, also links to log in without a password. Without them, a link for a new
+#                           password goes to the log
+#   GOOGLE_ID, GOOGLE_SECRET, GITHUB_ID, GITHUB_SECRET   let people log in with Google and GitHub
 #   CHAT_WORKERS=2          how many agents can work at once
 #   STRIPE_KEY, STRIPE_WEBHOOK_SECRET, STRIPE_PRICE_PRO, STRIPE_PRICE_TEAM   sells plans
 set -euo pipefail
@@ -40,7 +42,7 @@ camera() {
 }
 # The helpers get no more than they need.
 export HOME=/tmp
-(unset SECRET WORKER_KEY STRIPE_KEY STRIPE_WEBHOOK_SECRET RESEND_KEY HOUSE_MODEL; keep camera) &
+(unset SECRET WORKER_KEY STRIPE_KEY STRIPE_WEBHOOK_SECRET RESEND_KEY GOOGLE_SECRET GITHUB_SECRET HOUSE_MODEL; keep camera) &
 (unset SECRET HOUSE_MODEL; keep ./worker quick) &
-for _ in $(seq "${CHAT_WORKERS:-2}"); do (unset SECRET STRIPE_KEY RESEND_KEY HOUSE_MODEL; keep ./worker chat) & done
+for _ in $(seq "${CHAT_WORKERS:-2}"); do (unset SECRET STRIPE_KEY RESEND_KEY GOOGLE_SECRET GITHUB_SECRET HOUSE_MODEL; keep ./worker chat) & done
 exec ./server 0.0.0.0 8080

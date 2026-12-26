@@ -1,5 +1,5 @@
-// Buys, changes and ends a plan, and asks for a new password, with this script in the place of Stripe and Resend. It starts a
-// server and a worker of its own from bin/, with a new data folder.
+// Logs in with a mail, Google and GitHub, and buys, changes and ends a plan, with this script in the place of Stripe, Resend,
+// Google and GitHub. It starts a server and a worker of its own from bin/, with a new data folder.
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { createHmac } from 'node:crypto'
@@ -12,11 +12,19 @@ const [port, far] = [8091, 9455]
 const home = `http://localhost:${port}`
 const asked = []
 let broken = false
+let google = {}
+const answers = {
+  '/token': () => ({ id_token: `x.${Buffer.from(JSON.stringify({ iss: 'https://accounts.google.com', aud: 'google-id', exp: Date.now() / 1000 + 60 | 0, email: 'eve@yard.test', email_verified: true, name: 'Eve', ...google })).toString('base64url')}.x` }),
+  '/login/oauth/access_token': () => ({ access_token: 'hub-key', scope: 'user:email', token_type: 'bearer' }),
+  '/user': () => ({ login: 'eve', name: null }),
+  '/user/emails': () => [{ email: 'other@yard.test', primary: false, verified: true, visibility: null }, { email: 'eve@yard.test', primary: true, verified: true, visibility: 'public' }],
+}
 const stand = createServer(async (req, res) => {
   const text = Buffer.concat(await Array.fromAsync(req)).toString()
   const { url, headers } = req
-  asked.push({ url, key: headers.authorization, body: headers['content-type'].includes('json') ? JSON.parse(text) : Object.fromEntries(new URLSearchParams(text)) })
+  asked.push({ url, key: headers.authorization, body: headers['content-type']?.includes('json') ? JSON.parse(text) : Object.fromEntries(new URLSearchParams(text)) })
   res.writeHead(broken ? 500 : 200, { 'content-type': 'application/json' })
+  if (answers[url]) return res.end(JSON.stringify(answers[url]()))
   res.end(broken ? '{"error":{}}' : JSON.stringify({ id: `${url.includes('checkout') ? 'cs' : 'x'}_${asked.length}`, url: `https://pay.test${url}` }))
 }).listen(far, '127.0.0.1')
 
@@ -24,6 +32,8 @@ const env = {
   PATH: process.env.PATH, ORIGIN: home, DATA: folder, PAGE: 'web/dist', SIGNUP_ALLOW: '*', LOCAL_MODELS: '1',
   SECRET: 's'.repeat(40), WORKER_KEY: 'w'.repeat(40), SERVER: `http://127.0.0.1:${port}`, CHROME: '127.0.0.1:1',
   STRIPE_KEY: 'sk_test', STRIPE_WEBHOOK_SECRET: 'whsec', STRIPE_PRICE_PRO: 'price_pro', STRIPE_PRICE_TEAM: 'price_team', STRIPE_API: `http://127.0.0.1:${far}`,
+  GOOGLE_ID: 'google-id', GOOGLE_SECRET: 'google-secret', GOOGLE_API: `http://127.0.0.1:${far}`,
+  GITHUB_ID: 'hub-id', GITHUB_SECRET: 'hub-secret', GITHUB_LOGIN: `http://127.0.0.1:${far}`, GITHUB_API: `http://127.0.0.1:${far}`,
   RESEND_KEY: 're_test', MAIL_FROM: 'blooddesign <hello@yard.test>', RESEND_API: `http://127.0.0.1:${far}`,
 }
 const bin = process.env.BIN ?? 'bin'
@@ -56,8 +66,32 @@ const tell = async (type, created, object, secret = 'whsec') => {
 try {
   await until(async () => (await fetch(`${home}/health`)).ok, 'the server does not start')
   const email = 'ada@yard.test'
-  const me = await call('POST', '/api/signup', { email, name: 'Ada', password: 'long enough password' })
+  assert.equal((await call('POST', '/api/signup', { email, name: 'Ada', password: 'long enough password' })).status, 501)
+  assert.equal((await call('POST', '/api/link', { email, name: 'Ada', next: '/try' })).status, 200)
+  const mail = await until(() => asked.find((a) => a.url === '/emails'), 'no mail came')
+  assert.deepEqual([mail.key, mail.body.to, mail.body.from], ['Bearer re_test', [email], env.MAIL_FROM])
+  const [, link] = mail.body.text.match(new RegExp(`${home}/enter/([a-z0-9]+)\\?next=%2Ftry`))
+
+  const eve = async (kind) => {
+    const got = (await call('POST', '/api/social', { kind, code: 'c 1', verifier: 'v' })).body
+    if (!got.secret) return got.error
+    const { body } = await call('POST', '/api/enter', { secret: got.secret })
+    cookie = ''
+    return `${body.user.id} ${body.user.name} ${body.user.email}`
+  }
+  const first_eve = await eve('google')
+  assert.match(first_eve, / Eve eve@yard\.test$/)
+  const { body: form } = asked.find((a) => a.url === '/token')
+  assert.deepEqual(form, { grant_type: 'authorization_code', code: 'c 1', code_verifier: 'v', redirect_uri: `${home}/with/google`, client_id: 'google-id', client_secret: 'google-secret' })
+  assert.equal(await eve('github'), first_eve, 'the same address is the same account')
+  assert.equal(asked.find((a) => a.url === '/user/emails').key, 'Bearer hub-key')
+  for (google of [{ aud: 'somebody else' }, { iss: 'https://evil.test' }, { exp: 1 }, { email_verified: false }]) assert.match(await eve('google'), /not for this login|checked/)
+  console.log('Google and GitHub let people in, but only with an answer for this server')
+
+  const me = await call('POST', '/api/enter', { secret: link })
   csrf = me.body.csrf
+  assert.equal((await call('POST', '/api/enter', { secret: link })).status, 404)
+  console.log('a mailed link lets its owner in, once')
   const w = me.body.workspaces[0].id
   assert.equal(me.body.sells, true)
   const plan = async () => (await call('GET', `/api/workspaces/${w}`)).body.plan.id
@@ -123,24 +157,10 @@ try {
   broken = false
   console.log('a failure of Stripe is told')
 
-  assert.equal((await call('POST', '/api/forgot', { email: 'nobody@yard.test' })).status, 200)
-  assert.equal((await call('POST', '/api/forgot', { email })).status, 200)
-  const mail = await until(() => asked.find((a) => a.url === '/emails'), 'no mail came')
-  assert.deepEqual([mail.key, mail.body.to, mail.body.from], ['Bearer re_test', [email], env.MAIL_FROM])
-  const [, secret] = mail.body.text.match(new RegExp(`${home}/reset/([a-z0-9]+)`))
-  const again = await call('POST', '/api/reset', { secret, password: 'another long password' })
-  assert.equal(again.status, 200)
-  csrf = again.body.csrf
-  assert.equal((await call('POST', '/api/reset', { secret, password: 'a third long password' })).status, 404)
-  cookie = csrf = ''
-  assert.equal((await call('POST', '/api/login', { email, password: 'long enough password' })).status, 401)
-  const back = await call('POST', '/api/login', { email, password: 'another long password' })
-  assert.equal(back.status, 200)
-  csrf = back.body.csrf
   assert.equal((await call('POST', `/api/workspaces/${w}/invites`, { email: 'bob@yard.test', role: 'editor' })).status, 201)
   await until(() => asked.find((a) => a.url === '/emails' && a.body.to[0] === 'bob@yard.test'), 'no invitation came')
   assert.equal(asked.filter((a) => a.url === '/emails').length, 2, 'nobody else gets mail')
-  console.log('mail brings a new password and an invitation')
+  console.log('mail brings an invitation')
   assert.equal((await call('DELETE', `/api/workspaces/${w}`, {})).status, 200)
 } finally {
   for (const p of running) p.kill()

@@ -3,7 +3,7 @@ namespace server
 
 @derive(Copy)
 priv enum Route {
-    Me, SignUp, LogIn, LogOut, Forgot, Reset, Rename, Password
+    Me, SignUp, LogIn, LogOut, Forgot, Reset, Link, Social, Enter, Rename, Password
     Workspaces, NewWorkspace, Workspace, RenameWorkspace, DeleteWorkspace, ChangeRole, Invite, DropInvite, Offer, Accept
     Files, NewFile, File, RenameFile, Trash, Restore, DeleteFile, Share, Events, Change, Here, Thumb
     Versions, SaveVersion, VersionDoc, GoBack
@@ -18,7 +18,7 @@ priv enum Route {
 
 priv const ROUTES: bl.Router<Route> = bl.Router.new<Route>()
     .get("/api/me", .Me).post("/api/signup", .SignUp).post("/api/login", .LogIn).post("/api/logout", .LogOut)
-    .post("/api/forgot", .Forgot).post("/api/reset", .Reset).patch("/api/me", .Rename).post("/api/password", .Password)
+    .post("/api/forgot", .Forgot).post("/api/reset", .Reset).post("/api/link", .Link).post("/api/social", .Social).post("/api/enter", .Enter).patch("/api/me", .Rename).post("/api/password", .Password)
     .get("/api/workspaces", .Workspaces).post("/api/workspaces", .NewWorkspace)
     .get("/api/workspaces/{w}", .Workspace).patch("/api/workspaces/{w}", .RenameWorkspace).delete("/api/workspaces/{w}", .DeleteWorkspace)
     .post("/api/workspaces/{w}/members", .ChangeRole).post("/api/workspaces/{w}/invites", .Invite).delete("/api/workspaces/{w}/invites/{id}", .DropInvite)
@@ -49,6 +49,9 @@ priv fn visitor_of(req: bl.Req) -> str {
 @derive(std.Json) priv struct SignUpBody { email: str, name: str = "", password: str, invitation: str = "" }
 @derive(std.Json) priv struct LogInBody { email: str, password: str }
 @derive(std.Json) priv struct ResetBody { secret: str, password: str }
+@derive(std.Json) priv struct LinkBody { email: str, name: str = "", next: str = "" }
+@derive(std.Json) priv struct SocialBody { kind: str, code: str, verifier: str }
+@derive(std.Json) priv struct SecretBody { secret: str }
 @derive(std.Json) priv struct PasswordBody { old: str, password: str }
 @derive(std.Json) priv struct NameBody { name: str, system: str = "", from: str = "" }
 @derive(std.Json) priv struct RoleBody { user: str, role: str }
@@ -70,7 +73,7 @@ priv fn visitor_of(req: bl.Req) -> str {
 @derive(std.Json) priv struct UseBody { id: str, values: bool = true }
 @derive(std.Json) priv struct IdsBody { ids: Vec<str> }
 
-@derive(std.Json) priv struct MeAnswer { user: Option<User>, csrf: str, workspaces: Vec<Workspace>, mail: bool, sells: bool, open: bool }
+@derive(std.Json) priv struct MeAnswer { user: Option<User>, csrf: str, workspaces: Vec<Workspace>, mail: bool, google: str, github: str, sells: bool, open: bool }
 @derive(std.Json) priv struct WorkspaceAnswer { id: str, role: str, plan: Plan, usage: Usage, people: Vec<Person>, invites: Vec<Invite>, plans: Vec<Plan>, paid: bool }
 @derive(std.Json) priv struct FileAnswer { card: Card, role: str, doc: str, seq: u64, run: Option<Job>, models: Vec<Model>, me: User }
 @derive(std.Json) priv struct ChatAnswer { messages: Vec<Message>, run: Option<Job> }
@@ -91,11 +94,9 @@ priv fn api(req: bl.Req) -> bl.Resp needs { Shop, bl.Sessions } fails { bl.Fail 
         .SignUp => {
             need_calm("signup", visitor_of(req), 10, 1)?
             let b = req.json<SignUpBody>()?
-            let (user, goes_in) = sign_up(b.email, b.name, b.password, b.invitation)?
+            let user = sign_up(b.email, b.name, b.password, b.invitation)?
             let _ = new_workspace(user.id, "${user.name}'s workspace")?
-            if goes_in { return welcome(user)? }
-            if begin_reset(user.email)? is .Some((_, secret)) { send_link(user, secret, "Your account for ${Settings.site().name}", "Your account is ready. Choose your password")? }
-            return me(.None)?
+            return welcome(user)?
         }
         .LogIn => {
             let b = req.json<LogInBody>()?
@@ -104,6 +105,7 @@ priv fn api(req: bl.Req) -> bl.Resp needs { Shop, bl.Sessions } fails { bl.Fail 
             return welcome(log_in(b.email, b.password)?)?
         }
         .Forgot => {
+            if Settings.site().is_passwordless() { fail .NotImplemented }
             need_calm("forgot", visitor_of(req), 5, 1)?
             if begin_reset(req.json<EmailBody>()?.email)? is .Some((user, secret)) { send_link(user, secret, "A new password for ${Settings.site().name}", "Choose a new password")? }
             return ok()
@@ -112,6 +114,28 @@ priv fn api(req: bl.Req) -> bl.Resp needs { Shop, bl.Sessions } fails { bl.Fail 
             need_calm("reset", visitor_of(req), 10, 2)?
             let b = req.json<ResetBody>()?
             return welcome(end_reset(b.secret, b.password)?)?
+        }
+        .Link => {
+            if !Settings.site().mail { fail .NotImplemented }
+            need_calm("link", visitor_of(req), 10, 2)?
+            let b = req.json<LinkBody>()?
+            need_calm("link-email", std.text.lower(b.email.trim()), 3, 1)?
+            // The answer is the same for every address, so that nobody can tell which have an account.
+            if begin_enter(b.email, b.name)? is .Some(secret) { send_entry(b.email, secret, b.next)? }
+            return ok()
+        }
+        .Social => {
+            need_calm("social", visitor_of(req), 20, 10)?
+            let b = req.json<SocialBody>()?
+            let site = Settings.site()
+            if (match b.kind { "google" => site.google, "github" => site.github, _ => "" }) == "" { fail .NotImplemented }
+            let id = promised()?
+            let _ = new_job("social", "", "", id, std.json.encode(SocialCall { kind: b.kind.clone(), code: b.code.clone(), verifier: b.verifier.clone(), back: "${site.origin}/with/${b.kind}" }))?
+            return later(id)
+        }
+        .Enter => {
+            need_calm("enter", visitor_of(req), 20, 10)?
+            return welcome(end_enter(req.json<SecretBody>()?.secret)?)?
         }
         .Library => return bl.Resp.json(200, shelf()).with_header("cache-control", "public, max-age=600")
         .Offer => return bl.Resp.json(200, offer_of(req.param("secret") ?? "")?)
@@ -157,7 +181,7 @@ priv fn ok() -> bl.Resp { json_text(200, "{}") }
 
 priv fn me(session: Option<bl.Session>) -> bl.Resp needs { sql.Db, Settings } fails { bl.Fail } {
     let site = Settings.site()
-    let answer = MeAnswer { user: .None, csrf: "", workspaces: [], mail: site.mail, sells: site.stripe_key != "", open: is_open(site.signup_allow) }
+    let answer = MeAnswer { user: .None, csrf: "", workspaces: [], mail: site.mail, google: site.google.clone(), github: site.github.clone(), sells: site.stripe_key != "", open: is_open(site.signup_allow) }
     if session is .Some(s) {
         answer.user = .Some(user_of(s.data)?)
         answer.csrf = bl.csrf_token(s)
@@ -174,13 +198,37 @@ priv fn welcome(user: User) -> bl.Resp needs { sql.Db, Settings, bl.Sessions } f
 
 @derive(std.Json) priv struct Mail { to: str, subject: str, text: str }
 
-/// Mails a link to choose a password. Without mail it goes to the log, where only whoever runs the service can read it.
+/// A link to choose a password. It goes to the log, where only whoever runs the service can read it.
 priv fn send_link(user: User, secret: str, subject: str, what: str) needs { Shop } fails { bl.Fail } {
     let link = "${Settings.site().origin}/reset/$secret"
     let home = workspaces_of(user.id)?
     if home.len() == 0 { return }
     let mail = Mail { to: user.email.clone(), subject: subject.clone(), text: "Hello ${user.name},\n\n$what here within the next hour:\n$link\n\nIf you did not ask for this, you can forget this mail." }
     let _ = new_job("mail", home[0].id, "", "", std.json.encode(mail))?
+}
+
+/// Mails a link to log in, which goes on to `next`.
+priv fn send_entry(email: str, secret: str, next: str) needs { Shop } fails { bl.Fail } {
+    let link = "${Settings.site().origin}/enter/$secret"
+    if next.starts_with("/") && next.len() < 2000 {
+        link.push("?next=")
+        std.enc.push_percent(mut link, next, .Component)
+    }
+    let mail = Mail { to: tidy_email(email)?, subject: "Log in to ${Settings.site().name}", text: "Hello,\n\nOpen this link within 15 minutes to log in. It works once:\n$link\n\nIf you did not ask for this, you can forget this mail." }
+    let _ = new_job("mail", "", "", "", std.json.encode(mail))?
+}
+
+/// What the worker needs to ask Google or GitHub who somebody is, and what it finds out.
+@derive(std.Json) priv struct SocialCall { kind: str, code: str, verifier: str, back: str }
+@derive(std.Json) priv struct Known { email: str, name: str }
+
+priv fn social_answer(d: Done) -> str needs { sql.Db, Settings, std.sys.Random, std.sys.Clock } fails { bl.Fail } {
+    if d.trouble != "" { return "{\"error\":${std.json.encode(d.trouble)}}" }
+    let k = std.json.decode<Known>(d.answer) catch { _ => fail .Internal }
+    match begin_enter(k.email, k.name)? {
+        .Some(secret) => "{\"secret\":\"$secret\"}"
+        .None => "{\"error\":${std.json.encode("${k.email} has no invitation yet. New accounts are by invitation only for now.")}}"
+    }
 }
 
 priv fn in_workspace(route: Route, req: bl.Req, m: Member) -> bl.Resp needs { Shop } fails { bl.Fail } {

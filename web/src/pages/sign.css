@@ -12,12 +12,28 @@
     var(--ground);
 }
 
-.sign form {
+.sign form,
+.sign .card {
   width: min(380px, 100%);
   padding: 26px;
   border: 1px solid var(--line);
   border-radius: 14px;
   background: var(--panel);
+}
+
+.sign .or {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--ink-2);
+  font-size: 13px;
+}
+
+.sign .or::before,
+.sign .or::after {
+  content: "";
+  flex: 1;
+  border-top: 1px solid var(--line);
 }
 
 .sign h1 {

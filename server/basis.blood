@@ -14,6 +14,9 @@ pub struct Site {
     pub price_team: str = ""
     /// Whether the worker can send mail.
     pub mail: bool = false
+    /// The ids that Google and GitHub gave the service. Empty: nobody logs in with them.
+    pub google: str = ""
+    pub github: str = ""
     /// A model that the service pays for, as `kind|name|address|key|model|vision`.
     pub house_model: str = ""
     /// Whether workspaces may use models on private addresses, such as Ollama on the same computer.
@@ -27,6 +30,9 @@ pub struct Site {
     /// A folder whose `icon.svg`, `cover.jpg` and `brand.css` take the place of ours. Empty: none.
     pub brand: str = ""
 }
+
+/// Whether people show with a mail, Google or GitHub who they are. Then nobody gets a password.
+pub fn Site.is_passwordless(s: Site) -> bool { s.mail || s.google != "" || s.github != "" }
 
 pub service Settings { fn site() -> Site from {} }
 

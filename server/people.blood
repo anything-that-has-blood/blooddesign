@@ -91,22 +91,18 @@ priv fn is_listed(address: str, list: str, domains: bool) -> bool {
 pub fn is_open(list: str) -> bool { is_listed("somebody@somewhere", list, false) }
 
 /// Makes an account for who is on the list, or was invited: `invitation` is the secret of a link to that very address.
-/// Also tells whether they may go in at once. Otherwise they have to choose their password with a link in a mail, which
-/// shows that the address is theirs.
-pub fn sign_up(email: str, name: str, password: str, invitation: str) -> (User, bool) needs { sql.Db, Settings, std.sys.Random, std.sys.Clock } fails { bl.Fail } {
+pub fn sign_up(email: str, name: str, password: str, invitation: str) -> User needs { sql.Db, Settings, std.sys.Random, std.sys.Clock } fails { bl.Fail } {
     let address = tidy_email(email)?
     let invited = invitation != "" && (match (try offer_of(invitation)) { .Ok(o) => o.email == address, .Err(_) => false })
     let site = Settings.site()
-    let proven = invited || is_open(site.signup_allow)
-    // Without mail nobody can show that an address of a domain is theirs.
-    if !proven && !is_listed(address, site.signup_allow, site.mail) { fail bl.invalid("email", "needs an invitation: new accounts are not open to everyone here") }
+    if site.is_passwordless() { fail .NotImplemented }
+    // With a password nobody can show that an address of a domain is theirs.
+    if !invited && !is_listed(address, site.signup_allow, false) { fail bl.invalid("email", "needs an invitation: new accounts are not open to everyone here") }
     check_password(password)?
     let user = User { id: new_id(12)?, name: tidy(name, address.split("@")[0]), email: address }
-    let goes_in = proven || !site.mail
-    let kept = if goes_in { hash_password(password)? } else { "" }
-    let r = try run("INSERT INTO users (id, email, name, password, created) VALUES (?, ?, ?, ?, ?)", [sql.text(user.id), sql.text(user.email), sql.text(user.name), sql.text(kept), sql.int(now_ms())])
+    let r = try run("INSERT INTO users (id, email, name, password, created, proven) VALUES (?, ?, ?, ?, ?, ?)", [sql.text(user.id), sql.text(user.email), sql.text(user.name), sql.text(hash_password(password)?), sql.int(now_ms()), sql.bool(invited)])
     match r {
-        .Ok(_) => (user, goes_in)
+        .Ok(_) => user
         .Err(.Conflict) => fail bl.invalid("email", "has an account already")
         .Err(e) => fail e
     }
@@ -132,14 +128,15 @@ pub fn rename_user(id: str, name: str) needs { sql.Db } fails { bl.Fail } {
 }
 
 /// Changes a password, and ends all sessions but `keep`.
-pub fn change_password(id: str, old: str, password: str, keep: str) needs { sql.Db, bl.Live, std.sys.Random } fails { bl.Fail } {
+pub fn change_password(id: str, old: str, password: str, keep: str) needs { sql.Db, Settings, bl.Live, std.sys.Random } fails { bl.Fail } {
     let kept = row<Kept>("SELECT id, password FROM users WHERE id = ?", [sql.text(id)])?
     if !is_password(old, kept.password) { fail bl.invalid("old", "is not your password") }
     set_password(id, password, keep)?
 }
 
-priv fn set_password(id: str, password: str, keep: str) needs { sql.Db, bl.Live, std.sys.Random } fails { bl.Fail } {
+priv fn set_password(id: str, password: str, keep: str) needs { sql.Db, Settings, bl.Live, std.sys.Random } fails { bl.Fail } {
     check_password(password)?
+    if Settings.site().is_passwordless() { fail .NotImplemented }
     let _ = run("UPDATE users SET password = ? WHERE id = ?", [sql.text(hash_password(password)?), sql.text(id)])?
     let _ = run("DELETE FROM sessions WHERE user = ? AND id <> ?", [sql.text(id), sql.text(hash_of(keep))])?
     end_lines(id)?
@@ -159,12 +156,59 @@ pub fn begin_reset(email: str) -> Option<(User, str)> needs { sql.Db, std.sys.Ra
 
 @derive(sql.Row) priv struct Owned { user: str, expires: i64 }
 
-pub fn end_reset(secret: str, password: str) -> User needs { sql.Db, bl.Live, std.sys.Random, std.sys.Clock } fails { bl.Fail } {
+pub fn end_reset(secret: str, password: str) -> User needs { sql.Db, Settings, bl.Live, std.sys.Random, std.sys.Clock } fails { bl.Fail } {
     let r = row<Owned>("SELECT user, expires FROM resets WHERE id = ?", [sql.text(hash_of(secret))])?
     if r.expires < now_ms() { fail .NotFound }
     set_password(r.user, password, "")?
     let _ = run("DELETE FROM resets WHERE user = ?", [sql.text(r.user)])?
     user_of(r.user)?
+}
+
+// ── Without a password ──
+
+@derive(sql.Row) priv struct LinkRow { email: str, name: str, expires: i64 }
+
+const LINK_MS: i64 = 900_000
+
+/// Whether an address that somebody showed to be theirs may come in: it has an account, is on the list, or was invited.
+priv fn may_enter(address: str) -> bool needs { sql.Db, Settings, std.sys.Clock } fails { bl.Fail } {
+    if is_listed(address, Settings.site().signup_allow, true) { return true }
+    count("SELECT (SELECT count(*) FROM users WHERE email = ?1) + (SELECT count(*) FROM invites WHERE email = ?1 AND expires > ?2)", [sql.text(address), sql.int(now_ms())])? > 0
+}
+
+/// A secret that lets the owner of an address in once, or nothing when the address may not come in. It must go to nobody else.
+pub fn begin_enter(email: str, name: str) -> Option<str> needs { sql.Db, Settings, std.sys.Random, std.sys.Clock } fails { bl.Fail } {
+    let address = tidy_email(email)?
+    if !may_enter(address)? { return .None }
+    let secret = new_secret("")?
+    let _ = run("DELETE FROM links WHERE expires < ?", [sql.int(now_ms())])?
+    let _ = run("INSERT INTO links (id, email, name, expires) VALUES (?, ?, ?, ?)", [sql.text(hash_of(secret)), sql.text(address), sql.text(tidy(name, address.split("@")[0])), sql.int(now_ms() + LINK_MS)])?
+    .Some(secret)
+}
+
+/// Lets somebody in with such a secret. Makes their account when they have none.
+pub fn end_enter(secret: str) -> User needs { sql.Db, bl.Live, Settings, std.sys.Random, std.sys.Clock } fails { bl.Fail } {
+    let l = row<LinkRow>("SELECT email, name, expires FROM links WHERE id = ?", [sql.text(hash_of(secret))])?
+    let _ = run("DELETE FROM links WHERE id = ?", [sql.text(hash_of(secret))])?
+    if l.expires < now_ms() || !may_enter(l.email)? { fail .NotFound }
+    if maybe<User>("SELECT id, email, name FROM users WHERE email = ?", [sql.text(l.email)])? is .Some(u) {
+        prove(u.id)?
+        return u
+    }
+    let user = User { id: new_id(12)?, name: l.name.clone(), email: l.email.clone() }
+    let _ = run("INSERT INTO users (id, email, name, password, created, proven) VALUES (?, ?, ?, '', ?, 1)", [sql.text(user.id), sql.text(user.email), sql.text(user.name), sql.int(now_ms())])?
+    let _ = new_workspace(user.id, "${user.name}'s workspace")?
+    user
+}
+
+/// The owner of the address is here, and needs no password any more. When it is the first time, whoever made the account may
+/// be somebody else, so their sessions and keys end.
+priv fn prove(id: str) needs { sql.Db, bl.Live } fails { bl.Fail } {
+    let _ = run("UPDATE users SET password = '' WHERE id = ?", [sql.text(id)])?
+    if run("UPDATE users SET proven = 1 WHERE id = ? AND proven = 0", [sql.text(id)])? == 0 { return }
+    let _ = run("DELETE FROM sessions WHERE user = ?", [sql.text(id)])?
+    let _ = run("DELETE FROM keys WHERE user = ?", [sql.text(id)])?
+    end_lines(id)?
 }
 
 // ── Sessions ──

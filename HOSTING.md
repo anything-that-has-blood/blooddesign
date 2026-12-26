@@ -22,10 +22,25 @@ one of these to stay on a version.
 | `HOUSE_MODEL` | A model for everyone: `kind\|name\|address\|key\|model\|vision`. Without it, each workspace adds its own |
 | `LOCAL_MODELS=1` | Lets workspaces use models on private addresses, such as Ollama |
 | `CHAT_WORKERS` | How many agents work at once. 2 when it is not set |
-| `RESEND_KEY`, `MAIL_FROM` | Sends mail with [Resend](https://resend.com). Without them, a link for a new password goes to the log |
+| `RESEND_KEY`, `MAIL_FROM` | Sends mail with [Resend](https://resend.com): links to log in, and invitations |
+| `GOOGLE_ID`, `GOOGLE_SECRET` | Lets people log in with Google |
+| `GITHUB_ID`, `GITHUB_SECRET` | Lets people log in with GitHub |
 | `SECRET` | Seals the kept model keys. Made and kept in the data folder when it is not set |
 
-An entry with an `@domain` in `SIGNUP_ALLOW` works only when mail is set up.
+An entry with an `@domain` in `SIGNUP_ALLOW` works only with a login without a password.
+
+## Log in without a password
+
+Set up mail, Google or GitHub, or all of them. The server then makes no new passwords. An account from before keeps its password
+until its owner comes in the new way for the first time. Accounts belong to an address: whoever shows that it is theirs gets
+in, in whatever way. Only who is in `SIGNUP_ALLOW`, was invited, or has an account can come in.
+
+- **Google**: in the [Google Cloud console](https://console.cloud.google.com/auth/clients), make a client of the type
+  "Web application" with the redirect address `ORIGIN/with/google`, and publish the app under "Audience".
+- **GitHub**: make an [OAuth app](https://github.com/settings/applications/new) with the callback address `ORIGIN/with/github`.
+- **Mail**: prove your domain at Resend. `MAIL_FROM` is a sender of it, such as `blooddesign <hello@example.com>`.
+
+Without any of them people have passwords, and a link for a new password goes to the log.
 
 ## Your own name, logo and colours
 

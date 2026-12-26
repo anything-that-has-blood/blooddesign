@@ -9,7 +9,7 @@ import { me, refresh } from './me'
 import { Consent } from './pages/consent'
 import { Desk } from './pages/desk'
 import { Landing } from './pages/landing'
-import { Sign } from './pages/sign'
+import { ComeBack, Enter, Sign } from './pages/sign'
 import { at as address, go, path } from './route'
 import { Menus, Toasts } from './ui'
 
@@ -71,6 +71,12 @@ function App() {
             </Match>
             <Match when={first() === 'reset'}>
               <Sign way="reset" secret={second()} />
+            </Match>
+            <Match when={first() === 'enter'}>
+              <Enter secret={second()} />
+            </Match>
+            <Match when={first() === 'with'}>
+              <ComeBack kind={second()} />
             </Match>
             <Match when={first() === 'join'}>
               <Sign way="join" secret={second()} />

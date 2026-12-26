@@ -121,12 +121,13 @@ priv fn add_message(file: str, role: str, author: str, parts: str) needs { sql.D
 @derive(std.Json, sql.Row)
 pub struct Job { pub id: str, pub kind: str, pub workspace: str, pub file: str, pub user: str, pub state: str, pub input: str, pub answer: str }
 
-const JOB: str = "SELECT id, kind, workspace, file, user, state, input, answer FROM jobs"
+/// Before somebody has an account, a job belongs to no workspace.
+const JOB: str = "SELECT id, kind, coalesce(workspace, '') AS workspace, file, user, state, input, answer FROM jobs"
 
 priv fn new_job(kind: str, workspace: str, file: str, user: str, input: str) -> str needs { sql.Db, std.sys.Random, std.sys.Clock } fails { bl.Fail } {
     let id = new_id(14)?
     let now = sql.int(now_ms())
-    let _ = run("INSERT INTO jobs (id, kind, workspace, file, user, input, at, beat) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", [sql.text(id), sql.text(kind), sql.text(workspace), sql.text(file), sql.text(user), sql.text(input), now.clone(), now])?
+    let _ = run("INSERT INTO jobs (id, kind, workspace, file, user, input, at, beat) VALUES (?, ?, nullif(?, ''), ?, ?, ?, ?, ?)", [sql.text(id), sql.text(kind), sql.text(workspace), sql.text(file), sql.text(user), sql.text(input), now.clone(), now])?
     id
 }
 

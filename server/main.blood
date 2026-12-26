@@ -54,7 +54,7 @@ pub layer App(page: str): bl.Web needs { Shop, bl.Log, bl.Sessions } {
 /// The first two parts of the path, which are never a secret.
 priv fn loggable(path: str) -> str {
     let parts = path.split("/")
-    if parts.len() < 4 && !path.starts_with("/s/") && !path.starts_with("/join/") && !path.starts_with("/reset/") { return engine.cut(path, 60) }
+    if parts.len() < 4 && !path.starts_with("/s/") && !path.starts_with("/join/") && !path.starts_with("/reset/") && !path.starts_with("/enter/") { return engine.cut(path, 60) }
     "/${engine.cut(parts[1], 30)}/-"
 }
 
@@ -111,7 +111,7 @@ pub fn main() -> u8 {
             origin: setting("ORIGIN", "http://localhost:8080"), secret: setting("SECRET", ""), worker_key: setting("WORKER_KEY", "")
             stripe_key: setting("STRIPE_KEY", ""), stripe_hook: setting("STRIPE_WEBHOOK_SECRET", "")
             price_pro: setting("STRIPE_PRICE_PRO", ""), price_team: setting("STRIPE_PRICE_TEAM", "")
-            mail: setting("RESEND_KEY", "") != "", house_model: setting("HOUSE_MODEL", ""), local_models: setting("LOCAL_MODELS", "") == "1"
+            mail: setting("RESEND_KEY", "") != "", google: setting("GOOGLE_ID", ""), github: setting("GITHUB_ID", ""), house_model: setting("HOUSE_MODEL", ""), local_models: setting("LOCAL_MODELS", "") == "1"
             signup_allow: setting("SIGNUP_ALLOW", ""), data: setting("DATA", "data")
             name: setting("NAME", "blooddesign"), brand: setting("BRAND", "")
         }

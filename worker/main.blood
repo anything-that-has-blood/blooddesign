@@ -1,7 +1,7 @@
 /// Takes jobs from the server and does them, one at a time. Start several to do several.
 ///
 ///   worker chat       runs agents in designs
-///   worker quick      takes pictures, sends mail, and talks to Stripe
+///   worker quick      takes pictures, sends mail, and talks to Stripe, Google and GitHub
 ///
 /// The environment has SERVER, WORKER_KEY, CHROME (host and port of its debugger), and the keys that deploy/start.sh lists.
 namespace worker
@@ -38,7 +38,7 @@ pub struct Trouble { pub why: str }
 pub fn main() -> u8 {
     provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup } {
         let mode = std.os.args().get_cloned(0) ?? ""
-        let kinds = match mode { "chat" => "[\"chat\"]", "quick" => "[\"look\",\"mail\",\"stripe\"]", _ => {
+        let kinds = match mode { "chat" => "[\"chat\"]", "quick" => "[\"look\",\"mail\",\"stripe\",\"social\"]", _ => {
             std.sys.Stdio.eprintln("usage: worker chat | quick")
             return 2
         } }
@@ -103,6 +103,7 @@ priv fn do_job(job: Job, mut done: Done) -> str needs { Tools } fails { Trouble 
         "look" => take_picture(job.input)?
         "mail" => send_mail(job.input)?
         "stripe" => ask_stripe(job.input)?
+        "social" => ask_social(job.input)?
         _ => ""
     }
 }
@@ -132,17 +133,85 @@ priv fn send_mail(input: str) -> str needs { http.Client, std.sys.Env, std.sys.S
 
 priv fn ask_stripe(input: str) -> str needs { http.Client, std.sys.Env } fails { Trouble } {
     let c = std.json.decode<StripeCall>(input) catch { _ => fail Trouble { why: "This is not a payment." } }
+    let req = http.ClientRequest.post("${address_of("STRIPE_API", "https://api.stripe.com")}${c.path}").with_text_body(as_form(c.form)).with_header("content-type", "application/x-www-form-urlencoded") catch { _ => fail Trouble { why: "The payment page did not open." } }
+    let r = send(req, setting("STRIPE_KEY"))?
+    let page = r.json<Page>() catch { _ => fail Trouble { why: "The payment page did not open (${r.status})." } }
+    std.json.encode(page)
+}
+
+priv fn as_form(entries: Vec<Entry>) -> str {
     let form = ""
-    for e in c.form {
+    for e in entries {
         if form != "" { form.push("&") }
         std.enc.push_percent(mut form, e.k, .Form)
         form.push("=")
         std.enc.push_percent(mut form, e.v, .Form)
     }
-    let req = http.ClientRequest.post("${address_of("STRIPE_API", "https://api.stripe.com")}${c.path}").with_text_body(form).with_header("content-type", "application/x-www-form-urlencoded") catch { _ => fail Trouble { why: "The payment page did not open." } }
-    let r = send(req, setting("STRIPE_KEY"))?
-    let page = r.json<Page>() catch { _ => fail Trouble { why: "The payment page did not open (${r.status})." } }
-    std.json.encode(page)
+    form
+}
+
+// ── Who somebody is ──
+
+@derive(std.Json) priv struct SocialCall { kind: str, code: str, verifier: str, back: str }
+@derive(std.Json) priv struct Known { email: str, name: str }
+
+/// Turns the code that Google or GitHub gave the browser into an address, which they checked, and a name.
+priv fn ask_social(input: str) -> str needs { http.Client, std.sys.Env, std.sys.Clock } fails { Trouble } {
+    let c = std.json.decode<SocialCall>(input) catch { _ => fail Trouble { why: "This is not a login." } }
+    let who = match c.kind { "google" => ask_google(c)?, "github" => ask_github(c)?, _ => fail Trouble { why: "This is not a login." } }
+    if who.email == "" { fail Trouble { why: "There is no address that was checked to be yours." } }
+    std.json.encode(who)
+}
+
+priv fn exchange<T: std.Json>(c: SocialCall, name: str, to: str, id: str, secret: str) -> T needs { http.Client } fails { Trouble } {
+    let form = as_form([
+        Entry { k: "grant_type", v: "authorization_code" }, Entry { k: "code", v: c.code.clone() }, Entry { k: "code_verifier", v: c.verifier.clone() }
+        Entry { k: "redirect_uri", v: c.back.clone() }, Entry { k: "client_id", v: id.clone() }, Entry { k: "client_secret", v: secret.clone() }
+    ])
+    let req = http.ClientRequest.post(to).with_text_body(form).with_header("content-type", "application/x-www-form-urlencoded")?.with_header("accept", "application/json") catch { _ => fail Trouble { why: "$name cannot be asked." } }
+    let r = http.Client.execute(req) catch { _ => fail Trouble { why: "$name did not answer. Try again." } }
+    r.json<T>() catch { _ => fail Trouble { why: "$name did not accept this login. Try again." } }
+}
+
+@derive(std.Json) priv struct Ticket { id_token: str }
+@derive(std.Json) priv struct Claims { iss: str, aud: str, exp: i64, email: str = "", email_verified: bool = false, name: str = "" }
+
+/// The ticket comes from Google itself over TLS, so its signature says nothing more.
+priv fn ask_google(c: SocialCall) -> Known needs { http.Client, std.sys.Env, std.sys.Clock } fails { Trouble } {
+    let id = setting("GOOGLE_ID")
+    let ticket = exchange<Ticket>(c, "Google", "${address_of("GOOGLE_API", "https://oauth2.googleapis.com")}/token", id, setting("GOOGLE_SECRET"))?
+    let who = claims_of(ticket.id_token) ?? fail Trouble { why: "The answer of Google cannot be read." }
+    let from_google = who.iss == "https://accounts.google.com" || who.iss == "accounts.google.com"
+    if !from_google || who.aud != id || who.exp < std.sys.Clock.wall().ns / 1_000_000_000 { fail Trouble { why: "The answer of Google is not for this login. Try again." } }
+    Known { email: if who.email_verified { who.email.clone() } else { "" }, name: who.name.clone() }
+}
+
+@derive(std.Json) priv struct Access { access_token: str }
+@derive(std.Json) priv struct Hub { login: str, name: Option<str> }
+@derive(std.Json) priv struct HubAddress { email: str, primary: bool, verified: bool }
+
+priv fn ask_github(c: SocialCall) -> Known needs { http.Client, std.sys.Env } fails { Trouble } {
+    let key = exchange<Access>(c, "GitHub", "${address_of("GITHUB_LOGIN", "https://github.com")}/login/oauth/access_token", setting("GITHUB_ID"), setting("GITHUB_SECRET"))?.access_token
+    let who = see_github<Hub>("/user", key)?
+    let email = ""
+    for a in see_github<Vec<HubAddress>>("/user/emails", key)? { if a.primary && a.verified { email = a.email.clone() } }
+    Known { email, name: who.name ?? who.login.clone() }
+}
+
+priv fn see_github<T: std.Json>(path: str, key: str) -> T needs { http.Client, std.sys.Env } fails { Trouble } {
+    let req = http.ClientRequest.get("${address_of("GITHUB_API", "https://api.github.com")}$path").with_header("accept", "application/vnd.github+json")?.with_header("user-agent", "blooddesign") catch { _ => fail Trouble { why: "GitHub cannot be asked." } }
+    send(req, key)?.json<T>() catch { _ => fail Trouble { why: "GitHub did not say who you are. Try again." } }
+}
+
+priv fn claims_of(ticket: str) -> Option<Claims> {
+    let parts = ticket.split(".")
+    if parts.len() != 3 { return .None }
+    let raw: Vec<u8> = []
+    if (try std.enc.base64_decode(parts[1], .UrlNoPad, mut raw.items)) is .Err(_) { return .None }
+    match (try std.json.decode<Claims>(std.text.from_utf8_lossy(raw))) {
+        .Ok(c) => .Some(c)
+        .Err(_) => .None
+    }
 }
 
 priv fn send(move req: http.ClientRequest, key: str) -> http.ClientResponse needs { http.Client } fails { Trouble } {

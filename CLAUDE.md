@@ -10,7 +10,7 @@ what needs one, and links and files of the start page and the editor go through 
 | Run it here | `sh tools/dev.sh`, then http://localhost:5180 (`--no-page` leaves out Vite). `.env` can set another port, see `.env.example` |
 | Check and test all | `sh tools/check.sh` |
 | A model without a key | `node tools/try/model.mjs`, then add `http://127.0.0.1:9444/v1` as a custom model |
-| Payments and mail, with stand-ins | `node tools/try/money.mjs` (takes `bin/`) |
+| Logins, payments and mail, with stand-ins | `node tools/try/money.mjs` (takes `bin/`) |
 | The demo on GitHub Pages | `sh tools/build.sh`, `sh tools/demo.sh`, then `node tools/try/demo.mjs` |
 | Use the page as people do | `(cd tools/try && npm ci)`, then `SERVER=http://localhost:5180 node tools/try/page.mjs` |
 

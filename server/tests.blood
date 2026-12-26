@@ -34,6 +34,8 @@ priv fn joined(name: str) -> Visitor needs { bl.Web } {
 
 priv fn signing(email: str, secret: str) -> str { "{\"email\":\"$email\",\"password\":\"long enough\",\"invitation\":\"$secret\"}" }
 
+priv fn signing_in(name: str) -> str { "{\"email\":\"$name@yard.test\",\"password\":\"long enough $name\"}" }
+
 priv fn here(visit: str, about: str) -> str { std.json.encode(HereBody { visit: visit.clone(), about: about.clone() }) }
 
 priv fn home_of(v: Visitor) -> str needs { bl.Web } {
@@ -191,18 +193,75 @@ test "only who is listed or invited gets an account" {
     }
 }
 
-test "with mail, an address has to be shown to be one's own" {
+/// The secret of the login link in the next mail, or nothing.
+priv fn mailed() -> str needs { bl.Web } {
+    let mail = part(worker("/internal/claim", r#"{"kinds":["mail"]}"#).body, "input")
+    let at = mail.find("/enter/") ?? return ""
+    mail[at + 7..at + 47].clone()
+}
+
+test "with mail, a link lets in whoever may come, and there are no passwords" {
     provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Fixed, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(Site { mail: true, ..TEST_SITE.clone() }), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, SqlSessions, App("page") } {
         let _ = sql.migrate(migrations())?
         let nobody = Visitor { cookie: "", csrf: "" }
-        let made = nobody.send("POST", "/api/signup", signing("eve@yard.test", ""))
-        assert made.status == 200 && made.header("set-cookie") is .None && made.body.contains("\"user\":null")
-        assert nobody.send("POST", "/api/login", signing("eve@yard.test", "")).status == 401
-        let mail = part(worker("/internal/claim", r#"{"kinds":["mail"]}"#).body, "input")
-        let at = mail.find("/reset/") ?? return assert false
-        let rest = mail[at + 7..].clone()
-        let secret = rest.split("\\")[0].clone()
-        assert nobody.send("POST", "/api/reset", "{\"secret\":\"$secret\",\"password\":\"quite another one\"}").header("set-cookie") is .Some(_)
+        assert nobody.send("POST", "/api/signup", signing("eve@yard.test", "")).status == 501
+        assert nobody.send("POST", "/api/forgot", r#"{"email":"eve@yard.test"}"#).status == 501
+        // Whoever is not invited gets the same answer, but no mail.
+        assert nobody.send("POST", "/api/link", r#"{"email":"eve@else.test"}"#).status == 200 && mailed() == ""
+        assert nobody.send("POST", "/api/link", r#"{"email":"ZOE@yard.test","name":"Zoe","next":"/w/x"}"#).status == 200
+        let secret = mailed()
+        let entered = nobody.send("POST", "/api/enter", "{\"secret\":\"$secret\"}")
+        assert entered.header("set-cookie") is .Some(_) && entered.body.contains("Zoe's workspace")
+        assert nobody.send("POST", "/api/enter", "{\"secret\":\"$secret\"}").status == 404
+        assert count("SELECT count(*) FROM users WHERE password <> ''", [])? == 0
+        // An invitation is enough, and another login finds the same account.
+        let zoe = Visitor { cookie: (entered.header("set-cookie") ?? "").split(";")[0].clone(), csrf: part(entered.body, "csrf") }
+        assert zoe.send("POST", "/api/workspaces/${home_of(zoe)}/invites", r#"{"email":"new@else.test","role":"editor"}"#).status == 201
+        let _ = mailed()
+        for _ in 0..2 {
+            assert nobody.send("POST", "/api/link", r#"{"email":"new@else.test"}"#).status == 200
+            assert nobody.send("POST", "/api/enter", "{\"secret\":\"${mailed()}\"}").status == 200
+        }
+        assert count("SELECT count(*) FROM users", [])? == 2
+        // A link ends.
+        assert nobody.send("POST", "/api/link", r#"{"email":"new@else.test"}"#).status == 200
+        let late = mailed()
+        let _ = run("UPDATE links SET expires = -1", [])?
+        assert nobody.send("POST", "/api/enter", "{\"secret\":\"$late\"}").status == 404
+    }
+}
+
+test "the owner of an address takes the account from whoever made it in their name" {
+    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Fixed, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, SqlSessions } {
+        let _ = sql.migrate(migrations())?
+        provide { Settings.Of(TEST_SITE.clone()), App("page") } {
+            let thief = joined("ada")
+            assert thief.send("POST", "/api/workspaces/${home_of(thief)}/keys", r#"{"name":"mine"}"#).status == 201
+            provide { Settings.Of(Site { mail: true, ..TEST_SITE.clone() }), App("page") } {
+                let nobody = Visitor { cookie: "", csrf: "" }
+                assert nobody.send("POST", "/api/login", signing_in("ada")).status == 200
+                assert nobody.send("POST", "/api/link", r#"{"email":"ada@yard.test"}"#).status == 200
+                assert nobody.send("POST", "/api/enter", "{\"secret\":\"${mailed()}\"}").status == 200
+                assert thief.send("GET", "/api/workspaces", "").status == 401
+                assert nobody.send("POST", "/api/login", signing_in("ada")).status == 401
+                assert count("SELECT count(*) FROM keys", [])? == 0
+            }
+        }
+    }
+}
+
+test "Google and GitHub say who somebody is, and only who may come gets in" {
+    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Fixed, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(Site { github: "hub", ..TEST_SITE.clone() }), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, SqlSessions, App("page") } {
+        let _ = sql.migrate(migrations())?
+        let nobody = Visitor { cookie: "", csrf: "" }
+        assert nobody.send("POST", "/api/social", r#"{"kind":"google","code":"c","verifier":"v"}"#).status == 501
+        assert nobody.send("POST", "/api/social", r#"{"kind":"github","code":"c","verifier":"v"}"#).status == 200
+        let input = part(worker("/internal/claim", r#"{"kinds":["social"]}"#).body, "input")
+        assert part(input, "back") == "https://yard.test/with/github"
+        let zoe = social_answer(Done { job: "", answer: r#"{"email":"Zoe@yard.test","name":"Zoe"}"# })?
+        assert nobody.send("POST", "/api/enter", "{\"secret\":\"${part(zoe, "secret")}\"}").body.contains("zoe@yard.test")
+        assert part(social_answer(Done { job: "", answer: r#"{"email":"eve@else.test","name":"Eve"}"# })?, "error").contains("invitation")
+        assert part(social_answer(Done { job: "", trouble: "No." })?, "error") == "No."
     }
 }
 
@@ -374,7 +433,7 @@ test "a design is the same after a restart" {
         let file = ""
         let before = ""
         provide { Rooms.Memory } {
-            let m = new_workspace(sign_up("a@yard.test", "Ada", "long enough", "")?.0.id, "Yard")?
+            let m = new_workspace(sign_up("a@yard.test", "Ada", "long enough", "")?.id, "Yard")?
             file = new_file(m, "One", "", "")?.file()
             for i in 0..95 { let _ = Rooms.change(file, "t", "a", [.Add { node: engine.Node { id: "n$i", parent: "page1" }, before: "" }])? }
             before = Rooms.read(file)?.0.save()

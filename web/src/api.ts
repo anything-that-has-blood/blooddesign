@@ -10,6 +10,8 @@ export type Me = {
   csrf: string
   workspaces: Workspace[]
   mail: boolean
+  google: string
+  github: string
   sells: boolean
   open: boolean
 }
