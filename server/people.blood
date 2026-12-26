@@ -110,7 +110,8 @@ pub fn sign_up(email: str, name: str, password: str, invitation: str) -> User ne
 
 @derive(sql.Row) priv struct Kept { id: str, password: str }
 
-pub fn log_in(email: str, password: str) -> User needs { sql.Db } fails { bl.Fail } {
+pub fn log_in(email: str, password: str) -> User needs { sql.Db, Settings } fails { bl.Fail } {
+    if Settings.site().is_passwordless() { fail .NotImplemented }
     let address = tidy_email(email)?
     let kept = maybe<Kept>("SELECT id, password FROM users WHERE email = ?", [sql.text(address)])?
     // Takes as long for an address without an account, so that nobody can tell which have one.

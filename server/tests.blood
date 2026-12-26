@@ -239,11 +239,11 @@ test "the owner of an address takes the account from whoever made it in their na
             assert thief.send("POST", "/api/workspaces/${home_of(thief)}/keys", r#"{"name":"mine"}"#).status == 201
             provide { Settings.Of(Site { mail: true, ..TEST_SITE.clone() }), App("page") } {
                 let nobody = Visitor { cookie: "", csrf: "" }
-                assert nobody.send("POST", "/api/login", signing_in("ada")).status == 200
+                assert nobody.send("POST", "/api/login", signing_in("ada")).status == 501
                 assert nobody.send("POST", "/api/link", r#"{"email":"ada@yard.test"}"#).status == 200
                 assert nobody.send("POST", "/api/enter", "{\"secret\":\"${mailed()}\"}").status == 200
                 assert thief.send("GET", "/api/workspaces", "").status == 401
-                assert nobody.send("POST", "/api/login", signing_in("ada")).status == 401
+                assert count("SELECT count(*) FROM users WHERE password <> ''", [])? == 0
                 assert count("SELECT count(*) FROM keys", [])? == 0
             }
         }

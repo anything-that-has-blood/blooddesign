@@ -144,9 +144,8 @@ export function Sign(props: { way: Way; secret?: string }) {
   const [listed, setListed] = createSignal(false)
   const welcomes = () => props.way === 'signup' || props.way === 'join'
   const closed = () => props.way === 'signup' && me()?.open === false && !listed()
-  const [old, setOld] = createSignal(false)
   /** Whether people show who they are without a password here. */
-  const quick = () => Boolean(me()?.mail || me()?.google || me()?.github) && !old()
+  const quick = () => Boolean(me()?.mail || me()?.google || me()?.github)
   const after = () => (props.way === 'join' ? `/join/${props.secret}` : next())
   const way = () => (props.way === 'join' ? (known() ? 'login' : 'signup') : props.way)
 
@@ -320,18 +319,8 @@ export function Sign(props: { way: Way; secret?: string }) {
         </Show>
         <p class="hint">
           <Show when={props.way === 'login'}>
-            <Show
-              when={quick()}
-              fallback={
-                <Show when={!old()}>
-                  <a href="/forgot">Forgot the password?</a> ·{' '}
-                </Show>
-              }
-            >
-              <button class="btn plain small" type="button" onClick={() => setOld(true)}>
-                Use my old password
-              </button>{' '}
-              ·{' '}
+            <Show when={!quick()}>
+              <a href="/forgot">Forgot the password?</a> ·{' '}
             </Show>
             <a href={`/signup${location.search}`}>Make an account</a>
           </Show>

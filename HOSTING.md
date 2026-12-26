@@ -32,8 +32,8 @@ An entry with an `@domain` in `SIGNUP_ALLOW` works only with a login without a p
 
 ## Log in without a password
 
-Set up mail, Google or GitHub, or all of them. The server then makes no new passwords. An account from before keeps its password
-until its owner comes in the new way for the first time. Accounts belong to an address: whoever shows that it is theirs gets
+Set up mail, Google or GitHub, or all of them. The server then takes no passwords. An account from before stays, and
+its old password is deleted when its owner comes in the new way for the first time. Accounts belong to an address: whoever shows that it is theirs gets
 in, in whatever way. Only who is in `SIGNUP_ALLOW`, was invited, or has an account can come in.
 
 - **Google**: in the [Google Cloud console](https://console.cloud.google.com/auth/clients), make a client of the type
