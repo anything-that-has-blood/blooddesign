@@ -6,20 +6,29 @@
 
 A design tool where you and any AI model work on the same canvas. Ask for a page, then move a layer, change a colour or edit the layout by hand. What an agent draws has the same layers that you draw.
 
-**[Try it in your browser](https://anything-that-has-blood.github.io/blooddesign/try)**: the real editor, without an account. What you draw stays in your browser. The [start page](https://anything-that-has-blood.github.io/blooddesign/) shows what else it does.
+### Use it now: [designyard.app](https://designyard.app)
 
-For agents, teams and shared links, [run your own](#run-it). [designyard.app](https://designyard.app) is a hosted blooddesign, where new accounts are by invitation only for now.
+**Designyard** is the official hosted blooddesign. There is nothing to install.
 
-![The editor with two phone screens of a ferry app](docs/editor.png)
+- **[Draw something](https://designyard.app/try)**: the real editor, without an account. What you draw stays in your browser.
+- **[Connect your agent](https://designyard.app/try?connect)**: Claude Code, Codex or Cursor draws in the demo while you watch, also without an account.
+- **[Log in](https://designyard.app)**: with an invitation, your team, your agents and your designs are in one place, without limits for now.
+
+Or [run your own](#run-it), with one container.
+
+[![The editor with two phone screens of a ferry app](docs/editor.png)](https://designyard.app/try)
+
+## What it does
 
 - **Any model**: Anthropic, OpenAI, Gemini, Mistral, OpenRouter, or a model on your own computer.
 - **Your coding agent too**: Claude Code, Codex and Cursor read and draw designs over MCP.
-- **Without an account**: [connect your agent to the demo](https://designyard.app/try?connect) and watch it draw.
 - **Together**: live changes, comments, versions, shared links, and options to vote on.
 - **Out again**: HTML, React, PNG, PDF, or a scene for Godot 4 with real `Control` nodes.
 - **On your server**: one container, and all data in one folder. [Your own name, logo and colours](HOSTING.md#your-own-name-logo-and-colours) if you like.
 
 ## Run it
+
+To use it without a server of your own, go to [designyard.app](https://designyard.app).
 
 ```sh
 docker run -d --name blooddesign -p 8080:8080 -v blooddesign:/app/data \
