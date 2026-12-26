@@ -23,6 +23,8 @@ pub struct Site {
     pub local_models: bool = false
     /// Who may make an account without an invitation: `*`, or addresses and `@domains` with commas between them.
     pub signup_allow: str = ""
+    /// How many visitors without an account may have a design here at the same time, for their agents. 0: nobody.
+    pub guests: i64 = 0
     /// The folder with the database and the pictures.
     pub data: str = "data"
     /// What the app is called, for people and agents.

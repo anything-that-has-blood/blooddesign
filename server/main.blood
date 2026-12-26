@@ -112,7 +112,7 @@ pub fn main() -> u8 {
             stripe_key: setting("STRIPE_KEY", ""), stripe_hook: setting("STRIPE_WEBHOOK_SECRET", "")
             price_pro: setting("STRIPE_PRICE_PRO", ""), price_team: setting("STRIPE_PRICE_TEAM", "")
             mail: setting("RESEND_KEY", "") != "", google: setting("GOOGLE_ID", ""), github: setting("GITHUB_ID", ""), house_model: setting("HOUSE_MODEL", ""), local_models: setting("LOCAL_MODELS", "") == "1"
-            signup_allow: setting("SIGNUP_ALLOW", ""), data: setting("DATA", "data")
+            signup_allow: setting("SIGNUP_ALLOW", ""), guests: (std.num.parse_u64(setting("GUESTS", "0")) ?? 0).to_i64(), data: setting("DATA", "data")
             name: setting("NAME", "blooddesign"), brand: setting("BRAND", "")
         }
         if address.is_none() || port == 0 || port > 65_535 {

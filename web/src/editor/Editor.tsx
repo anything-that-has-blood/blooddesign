@@ -1,5 +1,6 @@
 import type { IconNode } from 'lucide'
 import {
+  Cable,
   ChevronDown,
   Circle,
   Cloud,
@@ -40,7 +41,7 @@ import { patch, post, type System, why } from '../api'
 import { DEMO, NAME } from '../brand'
 import { me } from '../me'
 import { at, go } from '../route'
-import { type Choice, colorOf, download, Face, Icon, menuUnder, openMenu, tell, tellWhy } from '../ui'
+import { type Choice, colorOf, download, Face, Icon, looks, menuUnder, openMenu, tell, tellWhy } from '../ui'
 import { BuildSheet } from './Build'
 import { Chat } from './Chat'
 import * as todo from './commands'
@@ -297,7 +298,7 @@ type Left = 'chat' | 'layers' | 'library'
 type Right = 'design' | 'values' | 'comments'
 
 /** The whole editor. Without an account, `join` leads to one, and what needs a server is not there. */
-export function Bench(props: { s: Studio; join?: string; restart?: () => void }) {
+export function Bench(props: { s: Studio; join?: string; restart?: () => void; connect?: () => void }) {
   const { s } = props
   const [front, setFront] = createSignal<'left' | 'right'>('left')
   const [left, setLeft] = createSignal<Left>(s.opened.models.length > 0 ? 'chat' : 'layers')
@@ -438,6 +439,10 @@ export function Bench(props: { s: Studio; join?: string; restart?: () => void })
       { text: 'Copy as React', do: () => todo.copyCode(s, 'react') },
       { text: 'Copy as HTML', do: () => todo.copyCode(s, 'html') },
     ])
+  const lights = (): Choice[] => [
+    { text: s.dark.now ? 'Show the design in light' : 'Show the design in dark', do: () => s.setDark(!s.dark.now) },
+    ...looks().map((l, i) => ({ ...l, text: `${NAME}: ${l.text.toLowerCase()}`, line: i === 0 })),
+  ]
   const more = (e: { currentTarget: Element }) => {
     const { currentTarget } = e
     const more: Choice[] = [
@@ -447,11 +452,12 @@ export function Bench(props: { s: Studio; join?: string; restart?: () => void })
     menuUnder(e, [
       ...more,
       { text: 'Show everything', line: more.length > 0, do: () => todo.showAll(s) },
-      { text: s.dark.now ? 'Show it in light' : 'Show it in dark', do: () => s.setDark(!s.dark.now) },
+      ...lights(),
       ...(s.stays ? [{ text: 'Versions', do: () => setSheet('versions') }] : []),
-      { text: 'Export', do: () => exports({ currentTarget }) },
+      { text: 'Export', line: true, do: () => exports({ currentTarget }) },
       ...(s.stays ? [{ text: 'Share', do: () => setSheet('share') }] : []),
       ...(s.stays ? [{ text: 'Build it', do: () => setSheet('build') }] : []),
+      ...(props.connect ? [{ text: 'Connect your agent', do: props.connect }] : []),
       ...(props.restart ? [{ text: 'Start the demo again', do: props.restart }] : []),
     ])
   }
@@ -656,9 +662,9 @@ export function Bench(props: { s: Studio; join?: string; restart?: () => void })
           <button
             type="button"
             class="btn plain icon"
-            title="Look at it in light or dark"
-            aria-label="Look at it in light or dark"
-            onClick={() => s.setDark(!s.dark.now)}
+            title="Light or dark"
+            aria-label="Light or dark"
+            onClick={(e) => menuUnder(e, lights())}
           >
             <Icon of={s.dark.see() ? Moon : Sun} />
           </button>
@@ -717,9 +723,16 @@ export function Bench(props: { s: Studio; join?: string; restart?: () => void })
           <Show
             when={s.stays}
             fallback={
-              <a class="btn main" href={props.join}>
-                {DEMO ? 'Run your own' : me()?.open ? 'Sign up to keep it' : 'Log in'}
-              </a>
+              <>
+                <Show when={props.connect}>
+                  <button type="button" class="btn" onClick={() => props.connect?.()}>
+                    <Icon of={Cable} size={15} /> Connect your agent
+                  </button>
+                </Show>
+                <a class="btn main" href={props.join}>
+                  {DEMO ? 'Run your own' : me()?.open ? 'Sign up to keep it' : 'Log in'}
+                </a>
+              </>
             }
           >
             <Show when={s.card.see().source !== '' && s.may}>
@@ -774,7 +787,7 @@ export function Bench(props: { s: Studio; join?: string; restart?: () => void })
         </nav>
         <Switch>
           <Match when={left() === 'chat'}>
-            <Chat s={s} toLibrary={() => showLeft('library')} />
+            <Chat s={s} toLibrary={() => showLeft('library')} {...(props.connect ? { connect: props.connect } : {})} />
           </Match>
           <Match when={left() === 'layers'}>
             <Layers s={s} />

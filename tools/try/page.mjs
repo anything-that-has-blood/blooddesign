@@ -88,6 +88,63 @@ try {
     await page.unroute('**/api/me')
   })
 
+  await step('the whole app in light and dark', async () => {
+    const now = () => page.evaluate(() => document.documentElement.dataset.look)
+    await page.goto(home)
+    for (const [choice, look] of [['Dark', 'dark'], ['Light', 'light']]) {
+      await page.click('.landing [aria-label="Light or dark"]')
+      await page.locator('.menu button', { hasText: choice }).click()
+      assert.equal(await now(), look)
+    }
+    await page.goto(`${home}/try`)
+    await page.click('.top [aria-label="Light or dark"]')
+    await page.locator('.menu button', { hasText: /: dark/ }).click()
+    assert.equal(await now(), 'dark')
+    await page.evaluate(() => localStorage.removeItem('look'))
+  })
+
+  await step('an agent of a visitor without an account', async () => {
+    await page.goto(`${home}/try?connect`)
+    await page.click('text=Make a key for my agent')
+    const line = await page.locator('[aria-label="How to connect it"]').inputValue()
+    const key = line.match(/Bearer (dy_\w+)/)?.[1]
+    const tool = async (name, args = {}) => {
+      const res = await fetch(`${home}/mcp`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: `Bearer ${key}` },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }),
+      })
+      return (await res.json()).result.content[0]
+    }
+    const design = (await tool('list_designs')).text.split(' ')[0]
+    await tool('read_design', { design })
+    await page.locator('text=Your agent is here').waitFor()
+    await page.click('dialog [aria-label=Close]')
+    const drawn = (await tool('draw', { design, html: '<div style="width:300px;height:200px;background:#fff"><p>From outside</p></div>' })).text
+    await page.locator('.world >> text=From outside').waitFor()
+    const node = drawn.match(/[a-z0-9]{5}-\w+/)[0]
+    assert.equal((await tool('look', { design, node })).type, 'image')
+    // What the visitor does reaches the agent, and all of it is there again after a while.
+    await page.locator('.stage').focus()
+    await page.keyboard.press('Control+a')
+    await page.keyboard.press('Delete')
+    await page.waitForFunction(() => !document.querySelector('.world [data-id]'))
+    for (let i = 0; i < 40 && (await tool('find_nodes', { design, text: 'From outside' })).text.includes('-'); i++) await page.waitForTimeout(50)
+    assert.ok((await tool('find_nodes', { design, text: 'From outside' })).text.startsWith('Nothing'))
+    await tool('draw', { design, html: '<p>Again</p>' })
+    await page.locator('.world >> text=Again').waitFor()
+    await page.goto(`${home}/try`)
+    await page.locator('.world >> text=Again').waitFor()
+    page.once('dialog', (d) => d.accept())
+    await page.click('[aria-label="Start the demo again"]')
+    await page.locator('.world >> text=Hold my seats').first().waitFor()
+    for (let i = 0; i < 40; i++) {
+      if ((await fetch(`${home}/api/guests/${key}`)).status === 401) return
+      await page.waitForTimeout(50)
+    }
+    assert.fail('the copy on the server is still there')
+  })
+
   await step('an account and a design', async () => {
     await page.goto(`${home}/signup`)
     await page.fill('[name=email]', `page-${Date.now()}@yard.test`)

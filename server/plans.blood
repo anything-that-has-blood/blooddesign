@@ -19,6 +19,7 @@ pub fn plan_of(id: str) -> Plan {
     match id {
         "team" => Plan { id: "team", name: "Team", files: MANY, people: 50, runs: 2000, versions_days: 3650, asset_bytes: 50_000_000_000 }
         "pro" => Plan { id: "pro", name: "Pro", files: MANY, people: 3, runs: 500, versions_days: 90, asset_bytes: 5_000_000_000 }
+        "guest" => Plan { id: "guest", name: "Guest", files: 1, people: 1, runs: 0, versions_days: 1, asset_bytes: 0 }
         _ => Plan { id: "free", name: "Free", files: 3, people: 2, runs: 25, versions_days: 7, asset_bytes: 200_000_000 }
     }
 }

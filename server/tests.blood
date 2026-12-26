@@ -618,3 +618,65 @@ test "another name and logo take the place of ours" {
         assert guest.get("/.well-known/oauth-protected-resource/mcp").contains("\"resource_name\":\"Paint & Co\"")
     }
 }
+
+test "a guest's agent draws in one design, within limits, for a day" {
+    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Test, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(Site { guests: 4, ..TEST_SITE.clone() }), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, SqlSessions, App("page") } {
+        let _ = sql.migrate(migrations())?
+        std.sys.Clock.Test.advance(std.time.seconds(1_000_000))
+        let nobody = Visitor { cookie: "", csrf: "" }
+        let body = std.json.encode(GuestBody { doc: r#"{"v":1,"pages":[{"id":"page1","name":"Page 1"}],"nodes":[{"id":"a","kind":"text","parent":"page1","text":"<script>x</script>Ferry"}]}"# })
+        let made = nobody.send("POST", "/api/guests", body)
+        assert made.status == 201
+        let key = part(made.body, "key")
+        let home = "/api/guests/$key"
+        let first = nobody.get(home)
+        assert first.contains("Ferry") && !first.contains("script") && first.contains("\"models\":[]")
+
+        // The agent finds the design, draws, and the page hears it.
+        let file = words_of(agent(key, "list_designs", "{}")).split(" ")[0].clone()
+        assert words_of(agent(key, "read_design", "{\"design\":\"$file\"}")).contains("Ferry")
+        assert words_of(agent(key, "draw", "{\"design\":\"$file\",\"html\":\"<p>Hello guest</p>\"}")).len() > 0
+        assert nobody.get(home).contains("Hello guest")
+        assert nobody.send("GET", "$home/events", "").topic == line_of(file)?
+        assert nobody.send("POST", "$home/changes", r#"{"tag":"v1","ops":[{"op":"set","id":"a","key":"text","value":"Boat"}]}"#).status == 200
+        assert agent(key, "look", "{\"design\":\"$file\",\"node\":\"a\"}").status == 200
+        assert worker("/internal/claim", r#"{"kinds":["look"]}"#).body.contains("\\\"closed\\\":true")
+
+        // It keeps nothing else, reaches nothing else, and no other key opens this door.
+        for name in ["add_image", "save_design_system", "save_skill", "save_version", "comment"] { assert words_of(agent(key, name, "{\"design\":\"$file\",\"name\":\"x\",\"data\":\"AAAA\",\"body\":\"x\",\"from\":\"$file\"}")).contains("without an account") }
+        let ada = joined("ada")
+        let hers = part(ada.send("POST", "/api/workspaces/${home_of(ada)}/files", r#"{"name":"Hers"}"#).body, "id")
+        assert words_of(agent(key, "read_design", "{\"design\":\"$hers\"}")).contains("may only")
+        let api_key = part(ada.send("POST", "/api/workspaces/${home_of(ada)}/keys", r#"{"name":"k"}"#).body, "link")
+        assert nobody.send("GET", "/api/guests/$api_key", "").status == 401
+        assert ada.send("GET", "/api/files/$file", "").status == 404
+
+        // There is an end to what one writes, and to how many there are.
+        let _ = run("UPDATE guests SET room = 200", [])?
+        let other = part(nobody.send("POST", "/api/guests", body).body, "key")
+        let _ = run("UPDATE guests SET room = 200", [])?
+        let long = std.text.repeat("long ", 60)
+        assert nobody.send("POST", "/api/guests/$other/changes", "{\"tag\":\"v1\",\"ops\":[{\"op\":\"set\",\"id\":\"a\",\"key\":\"text\",\"value\":\"$long\"}]}").status == 422
+        assert nobody.send("POST", "/api/guests/$other/changes", r#"{"tag":"v2","ops":[{"op":"set","id":"a","key":"text","value":"Short"}]}"#).status == 200
+        assert nobody.send("POST", "/api/guests", body).status == 201
+        assert nobody.send("POST", "/api/guests", body).status == 422
+        assert nobody.send("DELETE", "/api/guests/$other", "{}").status == 200
+        assert nobody.send("GET", "/api/guests/$other", "").status == 401
+        assert nobody.send("POST", "/api/guests", body).status == 201
+
+        std.sys.Clock.Test.advance(std.time.seconds(86_500))
+        assert nobody.send("GET", home, "").status == 401
+        let _ = worker("/internal/claim", r#"{"kinds":["look"]}"#)
+        assert count("SELECT (SELECT count(*) FROM guests) + (SELECT count(*) FROM keys WHERE kind = 'guest') + (SELECT count(*) FROM workspaces WHERE plan = 'guest') + (SELECT count(*) FROM users WHERE name = 'Guest')", [])? == 0
+        assert ada.send("GET", "/api/files/$hers", "").status == 200
+    }
+}
+
+test "a server that did not ask for guests has none" {
+    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Fixed, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(TEST_SITE.clone()), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, SqlSessions, App("page") } {
+        let _ = sql.migrate(migrations())?
+        let nobody = Visitor { cookie: "", csrf: "" }
+        assert nobody.get("/api/me").contains("\"guests\":false")
+        assert nobody.send("POST", "/api/guests", r#"{"doc":"{\"pages\":[{\"id\":\"page1\",\"name\":\"P\"}]}"}"#).status == 501
+    }
+}

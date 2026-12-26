@@ -52,7 +52,7 @@ jobs:
       - name: Try the image
         run: |
           docker build -t blooddesign release
-          docker run -d --name blooddesign -p 8080:8080 -e SIGNUP_ALLOW='*' -e LOCAL_MODELS=1 blooddesign
+          docker run -d --name blooddesign -p 8080:8080 -e SIGNUP_ALLOW='*' -e GUESTS=5 -e LOCAL_MODELS=1 blooddesign
           trap 'docker logs blooddesign | tail -50' ERR
           for i in $(seq 1 30); do curl -fsS http://127.0.0.1:8080/health && break; sleep 1; done
           # Nothing in it goes on as root, and the data belongs to who uses it.

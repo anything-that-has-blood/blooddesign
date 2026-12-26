@@ -14,6 +14,7 @@ export type Me = {
   github: string
   sells: boolean
   open: boolean
+  guests: boolean
 }
 export type Plan = {
   id: string

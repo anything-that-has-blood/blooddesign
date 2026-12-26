@@ -22,7 +22,7 @@ priv fn order_cover() needs { sql.Db, Rooms, Settings, std.sys.Clock, std.sys.Ra
     let (doc, _) = Rooms.read(f.id)?
     let ids = first_frames(doc)
     if ids.len() == 0 { return drop_cover(f.id)? }
-    let shot = Shot { html: doc.export_html(ids, "", "", .Picture), width: 0.0, height: 0.0, scale: 1.0, format: "jpeg", way: "cover", promise: "" }
+    let shot = Shot { html: doc.export_html(ids, "", "", .Picture), width: 0.0, height: 0.0, scale: 1.0, format: "jpeg", way: "cover", promise: "", closed: false }
     let _ = new_job("look", f.workspace, f.id, "", std.json.encode(shot))?
 }
 

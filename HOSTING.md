@@ -19,6 +19,7 @@ one of these to stay on a version.
 |---|---|
 | `ORIGIN` | Where visitors reach it, without a slash at the end. All links are built from it |
 | `SIGNUP_ALLOW` | Who may make an account without an invitation: `*` for everyone, or addresses and `@domains` with commas between them. Empty: only people who were invited. Without `*`, the page says that it is invite only |
+| `GUESTS` | How many visitors without an account may have a design here at the same time, so that their own agent can draw in `/try`. Empty: nobody, and `/try` stays in the browser |
 | `HOUSE_MODEL` | A model for everyone: `kind\|name\|address\|key\|model\|vision`. Without it, each workspace adds its own |
 | `LOCAL_MODELS=1` | Lets workspaces use models on private addresses, such as Ollama |
 | `CHAT_WORKERS` | How many agents work at once. 2 when it is not set |
@@ -41,6 +42,18 @@ in, in whatever way. Only who is in `SIGNUP_ALLOW`, was invited, or has an accou
 - **Mail**: prove your domain at Resend. `MAIL_FROM` is a sender of it, such as `blooddesign <hello@example.com>`.
 
 Without any of them people have passwords, and a link for a new password goes to the log.
+
+## Guests
+
+With `GUESTS=20`, a visitor of `/try` can connect their coding agent without an account. A copy of the design then goes to the
+server, with a key that opens only this design. Strangers write to your server that way, so there are limits:
+
+- One visitor has at most 3 designs. Each is deleted after 24 hours.
+- A design starts with at most 2 MB, and at most 10 MB are written into it.
+- It keeps no uploaded pictures, versions, comments or design systems, and it has no model of yours.
+- Pictures of it load nothing from other sites but Google Fonts, and those of your users go first.
+
+Put a proxy in front that sets `cf-connecting-ip` or `x-forwarded-for` itself. Without one, all visitors count as one.
 
 ## Your own name, logo and colours
 

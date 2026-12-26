@@ -38,10 +38,13 @@ priv fn claim(c: Claim) -> bl.Resp needs { Shop } fails { bl.Fail } {
     let old = sql.int(now_ms() - SILENCE_MS)
     for j in rows<Job>("$JOB WHERE state = 'running' AND beat < ?", [old])? { if j.kind == "chat" { finish_run(j, "The run ended without an answer. Try again.")? } }
     let _ = run("DELETE FROM jobs WHERE beat < ? AND (state = 'done' OR kind <> 'chat')", [sql.int(now_ms() - DAY)])?
-    if c.kinds.contains("look") { order_cover()? }
+    if c.kinds.contains("look") {
+        order_cover()?
+        end_guests()?
+    }
     let marks = std.text.join(c.kinds.map({ _ => "?" }), ",")
     let kinds = c.kinds.map({ k => sql.text(k) })
-    let .Some(j) = maybe<Job>("$JOB WHERE state = 'waiting' AND kind IN ($marks) ORDER BY at LIMIT 1", kinds)? else { return bl.Resp.empty(204) }
+    let .Some(j) = maybe<Job>("$JOB WHERE state = 'waiting' AND kind IN ($marks) ORDER BY file IN (SELECT file FROM guests), at LIMIT 1", kinds)? else { return bl.Resp.empty(204) }
     let _ = run("UPDATE jobs SET state = 'running', beat = ? WHERE id = ?", [sql.int(now_ms()), sql.text(j.id)])?
     if j.kind == "chat" {
         match (try begin_run(j)) {

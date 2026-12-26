@@ -1,0 +1,73 @@
+/// Designs of visitors without an account, so that their own agent can draw on the canvas of `/try`. Each is alone in a workspace
+/// of its own, and one key opens it for the page and for the agent. After a day it is gone.
+namespace server
+
+/// The largest design that a guest brings, and how much may be written into it after that.
+const MOST_GUEST_DOC: u64 = 2_000_000
+const GUEST_ROOM: i64 = 10_000_000
+/// The largest message of a guest's agent.
+const MOST_GUEST_BODY: u64 = 1_000_000
+const MOST_FOR_ONE: i64 = 3
+
+@derive(std.Json)
+pub struct GuestKey { pub key: str, pub until: i64 }
+
+/// What an agent may not use here, because it would keep something outside of the design.
+priv fn is_for_guests(tool: str) -> bool { match tool { "add_image" | "save_design_system" | "save_skill" | "save_version" | "comment" => false, _ => true } }
+
+pub fn begin_guest(visitor: str, doc: str) -> GuestKey needs { sql.Db, Settings, bl.Live, std.sys.Random, std.sys.Clock } fails { bl.Fail } {
+    let most = Settings.site().guests
+    if most <= 0 { fail .NotImplemented }
+    if doc.len() > MOST_GUEST_DOC { fail bl.invalid("plan", "this design is too large to try an agent with it") }
+    let clean = engine.Doc.load(doc) catch { _ => fail .BadRequest }
+    if clean.pages.len() == 0 { fail .BadRequest }
+    end_guests()?
+    let whose = hash_of("${Settings.site().secret} $visitor")
+    if count("SELECT count(*) FROM guests WHERE visitor = ?", [sql.text(whose)])? >= MOST_FOR_ONE { fail bl.invalid("plan", "you have $MOST_FOR_ONE guest designs already. Each ends after a day") }
+    if count("SELECT count(*) FROM guests", [])? >= most { fail bl.invalid("plan", "too many people try this right now. Come back later") }
+    let (user, workspace, file) = (new_id(12)?, new_id(10)?, new_id(12)?)
+    let now = now_ms()
+    let _ = run("INSERT INTO users (id, email, name, password, created) VALUES (?, ?, 'Guest', '', ?)", [sql.text(user), sql.text("$user@guest.invalid"), sql.int(now)])?
+    let _ = run("INSERT INTO workspaces (id, name, plan, created) VALUES (?, 'Guest', 'guest', ?)", [sql.text(workspace), sql.int(now)])?
+    let _ = run("INSERT INTO members (workspace, user, role) VALUES (?, ?, 'editor')", [sql.text(workspace), sql.text(user)])?
+    let _ = run("INSERT INTO files (id, workspace, name, doc, created, updated) VALUES (?, ?, 'Night ferry', ?, ?, ?)", [sql.text(file), sql.text(workspace), sql.text(clean.save()), sql.int(now), sql.int(now)])?
+    let _ = run("INSERT INTO guests (file, workspace, user, visitor, room, until) VALUES (?, ?, ?, ?, ?, ?)", [sql.text(file), sql.text(workspace), sql.text(user), sql.text(whose), sql.int(GUEST_ROOM), sql.int(now + DAY)])?
+    GuestKey { key: new_key(enter(user, workspace)?, "guest", "Your agent", file, "", DAY)?, until: now + DAY }
+}
+
+/// The design that a guest's key opens. No other key works here.
+pub fn guest_place(key: str) -> Place needs { sql.Db, std.sys.Clock } fails { bl.Fail } {
+    let c = caller_of(key)?
+    if c.kind != "guest" { fail .Unauthorized }
+    open_place(c.member.user(), c.file)?
+}
+
+@derive(sql.Row) priv struct GuestRow { file: str, workspace: str, user: str }
+
+/// Takes away the designs whose day is over.
+pub fn end_guests() needs { sql.Db, bl.Live, std.sys.Clock } fails { bl.Fail } {
+    for g in rows<GuestRow>("SELECT file, workspace, user FROM guests WHERE until < ?", [sql.int(now_ms())])? { drop_guest(g)? }
+}
+
+pub fn end_guest(p: Place) needs { sql.Db, bl.Live } fails { bl.Fail } {
+    drop_guest(row<GuestRow>("SELECT file, workspace, user FROM guests WHERE file = ?", [sql.text(p.file())])?)?
+}
+
+priv fn drop_guest(g: GuestRow) needs { sql.Db, bl.Live } fails { bl.Fail } {
+    move_lines(g.workspace)?
+    let _ = run("DELETE FROM workspaces WHERE id = ?", [sql.text(g.workspace)])?
+    let _ = run("DELETE FROM users WHERE id = ?", [sql.text(g.user)])?
+}
+
+/// What the agents of guests may ask of a server that others work on.
+priv fn need_calm_guest(caller: Caller, req: bl.Req) needs { bl.ratelimit.Counter } fails { bl.Fail } {
+    if req.body.len() > MOST_GUEST_BODY { fail .PayloadTooLarge }
+    need_calm("guest-mcp", caller.member.user(), 40, 60)?
+    need_calm("guests-mcp", "all", 200, 300)?
+}
+
+priv fn need_calm_look(caller: Caller) needs { bl.ratelimit.Counter } fails { bl.Fail } {
+    if caller.kind != "guest" { return }
+    need_calm("guest-look", caller.member.user(), 4, 4)?
+    need_calm("guests-look", "all", 8, 12)?
+}

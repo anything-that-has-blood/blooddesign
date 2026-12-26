@@ -1,5 +1,5 @@
 import { Portal } from '@solidjs/web'
-import { type IconNode, X } from 'lucide'
+import { Check, type IconNode, Monitor, Moon, Sun, X } from 'lucide'
 import type { Element as Piece } from 'solid-js'
 import { createSignal, For, onSettled, Show, untrack } from 'solid-js'
 
@@ -71,7 +71,15 @@ export function Sheet(props: { title: string; wide?: boolean; close: () => void;
   )
 }
 
-export type Choice = { text: string; icon?: IconNode; keys?: string; danger?: boolean; line?: boolean; do: () => void }
+export type Choice = {
+  text: string
+  icon?: IconNode
+  keys?: string
+  danger?: boolean
+  line?: boolean
+  on?: boolean
+  do: () => void
+}
 
 const [menu, setMenu] = createSignal<{ x: number; y: number; items: Choice[] }>()
 export const openMenu = (x: number, y: number, items: Choice[]) => setMenu({ x, y, items })
@@ -127,6 +135,7 @@ export function Menus() {
                   {item.icon && <Icon of={item.icon} size={15} />}
                   {item.text}
                   {item.keys && <kbd>{item.keys}</kbd>}
+                  {item.on && <Icon of={Check} size={14} />}
                 </button>
               </>
             )}
@@ -195,3 +204,25 @@ export const setLook = (to: Look) => {
 }
 wish.addEventListener('change', () => paint(look()))
 paint(look())
+
+/** The choices between light and dark for the whole app. */
+export const looks = (): Choice[] =>
+  [
+    { to: 'light' as const, text: 'Light', icon: Sun },
+    { to: 'dark' as const, text: 'Dark', icon: Moon },
+    { to: 'system' as const, text: 'As the system', icon: Monitor },
+  ].map(({ to, text, icon }) => ({ text, icon, on: look() === to, do: () => setLook(to) }))
+
+export function LookButton() {
+  return (
+    <button
+      type="button"
+      class="btn plain icon"
+      title="Light or dark"
+      aria-label="Light or dark"
+      onClick={(e) => menuUnder(e, looks())}
+    >
+      <Icon of={look() === 'system' ? Monitor : look() === 'dark' ? Moon : Sun} />
+    </button>
+  )
+}

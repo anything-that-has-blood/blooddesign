@@ -14,6 +14,7 @@ For agents, teams and shared links, [run your own](#run-it). [designyard.app](ht
 
 - **Any model**: Anthropic, OpenAI, Gemini, Mistral, OpenRouter, or a model on your own computer.
 - **Your coding agent too**: Claude Code, Codex and Cursor read and draw designs over MCP.
+- **Without an account**: [connect your agent to the demo](https://designyard.app/try?connect) and watch it draw.
 - **Together**: live changes, comments, versions, shared links, and options to vote on.
 - **Out again**: HTML, React, PNG, PDF, or a scene for Godot 4 with real `Control` nodes.
 - **On your server**: one container, and all data in one folder. [Your own name, logo and colours](HOSTING.md#your-own-name-logo-and-colours) if you like.

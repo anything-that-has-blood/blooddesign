@@ -24,6 +24,8 @@ what needs one, and links and files of the start page and the editor go through 
   applies it and tells everyone over server-sent events.
 - `Member` and `Place` are the only ways to a workspace and a design, and only `enter` and `open_place` make them. A new
   function takes one of them instead of an id. What belongs to somebody else is `.NotFound`.
+- `server/guests.blood` has the designs of `/try` whose visitor connected an agent. A key of the kind `guest` is all that opens
+  one, for the page and for the agent. Whatever such a key may reach is open to strangers: keep it bounded.
 - `worker/` is another process. It takes jobs from `/internal/claim`: `chat` runs a model with the tools of the MCP server,
   `look` takes a picture with Chromium. It has no database. Chromium reaches no address outside: `camera.blood` gets pictures and
   fonts for it, through a client that refuses private addresses.

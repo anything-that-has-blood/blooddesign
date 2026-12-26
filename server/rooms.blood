@@ -19,6 +19,8 @@ priv struct Room {
     /// When the last version was kept, and who made the last change.
     kept: i64
     author: str
+    /// How much may still be written into the design of a guest. All others have no such end.
+    left: Option<i64>
     /// What each visitor last said about where they are, by their name for this visit.
     here: Map<str, Here>
 }
@@ -67,6 +69,7 @@ pub layer Rooms.Memory: Rooms needs { sql.Db, bl.Live, std.sys.Clock } {
 @derive(sql.Row) priv struct DocRow { doc: str, seq: i64 }
 @derive(sql.Row) priv struct ChangeRow { seq: i64, author: str, ops: str }
 @derive(sql.Row) priv struct KeptRow { at: i64 }
+@derive(sql.Row) priv struct LeftRow { room: i64 }
 
 /// Takes a room out of the shelf, or loads it. Whoever takes it puts it back.
 priv fn Shelf.take(mut s: Shelf, file: str) -> Room needs { sql.Db } fails { bl.Fail } {
@@ -86,7 +89,8 @@ priv fn Shelf.take(mut s: Shelf, file: str) -> Room needs { sql.Db } fails { bl.
         author = c.author.clone()
     }
     let last = row<KeptRow>("SELECT coalesce((SELECT max(at) FROM versions WHERE file = ?1), created) AS at FROM files WHERE id = ?1", [sql.text(file)])?.at
-    Room { kept: last, author, doc: move doc, seq: seq.to_u64(), noted: kept.seq.to_u64(), used: s.uses, here: Map.new<str, Here>() }
+    let left = maybe<LeftRow>("SELECT room FROM guests WHERE file = ?", [sql.text(file)])?.map({ move g => g.room })
+    Room { left, kept: last, author, doc: move doc, seq: seq.to_u64(), noted: kept.seq.to_u64(), used: s.uses, here: Map.new<str, Here>() }
 }
 
 priv fn Shelf.put(mut s: Shelf, file: str, move r: Room) needs { sql.Db } {
@@ -119,9 +123,15 @@ priv fn Shelf.change(mut s: Shelf, file: str, tag: str, author: str, ops: Vec<en
 }
 
 priv fn Room.change(mut r: Room, file: str, tag: str, author: str, ops: Vec<engine.Op>) -> u64 needs { sql.Db, bl.Live, std.sys.Clock } fails { bl.Fail } {
-    if now_ms() - r.kept >= VERSION_EVERY { keep_auto(file, mut r)? }
+    let text = std.json.encode(ops)
+    if r.left is .Some(left) {
+        let rest = left - text.len().to_i64()
+        if rest < 0 { fail bl.invalid("plan", "a guest design holds no more. With an account there is no such end") }
+        let _ = run("UPDATE guests SET room = ? WHERE file = ?", [sql.int(rest), sql.text(file)])?
+        r.left = .Some(rest)
+    } else if now_ms() - r.kept >= VERSION_EVERY { keep_auto(file, mut r)? }
     let seq = r.seq + 1
-    let _ = run("INSERT INTO changes (file, seq, tag, author, ops, at) VALUES (?, ?, ?, ?, ?, ?)", [sql.text(file), sql.int(seq.to_i64()), sql.text(tag), sql.text(author), sql.text(std.json.encode(ops)), sql.int(now_ms())])?
+    let _ = run("INSERT INTO changes (file, seq, tag, author, ops, at) VALUES (?, ?, ?, ?, ?, ?)", [sql.text(file), sql.int(seq.to_i64()), sql.text(tag), sql.text(author), sql.text(text), sql.int(now_ms())])?
     let _ = r.doc.apply_all(ops)
     r.seq = seq
     r.author = author.clone()

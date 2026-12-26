@@ -3,7 +3,7 @@ namespace worker
 
 const MB: u64 = 1_048_576
 
-@derive(std.Json) priv struct Shot { html: str, scale: f64, format: str, way: str }
+@derive(std.Json) priv struct Shot { html: str, scale: f64, format: str, way: str, closed: bool = false }
 
 /// Gets pictures and fonts from the open web for the browser, which reaches nothing but the server on its own. What it connects to
 /// is the address that it checked, so a name cannot lead into the network of the server after the check.
@@ -39,7 +39,7 @@ priv fn found(r: http.ClientResponse) -> Found {
 
 /// One connection to a page. Chrome asks before each request that the page makes, and `answer` decides. What is outside waits until
 /// `fence`, a command without a use, comes back: then all that Chrome asked for together is there, and is fetched together.
-priv linear struct Line { conn: http.WsConn, id: u64 = 0, until: u64, server: str, waiting: Vec<Asked> = [], fence: u64 = 0 }
+priv linear struct Line { conn: http.WsConn, id: u64 = 0, until: u64, server: str, waiting: Vec<Asked> = [], fence: u64 = 0, closed: bool = false }
 
 pub bundle Web = { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, http.HostLookup, Outside }
 
@@ -50,7 +50,7 @@ priv fn Line.open(url: str, until: u64, server: str) -> Line needs { Web } fails
 }
 
 priv fn Line.close(move l: Line) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
-    let Line { conn, id: _, until: _, server: _, waiting: _, fence: _ } = move l
+    let Line { conn, id: _, until: _, server: _, waiting: _, fence: _, closed: _ } = move l
     conn.abort()
 }
 
@@ -86,7 +86,7 @@ priv fn Line.cmd(mut l: Line, method: str, params: str) -> str needs { Web } fai
 priv fn Line.answer(mut l: Line, paused: str) needs { Web } fails { Trouble } {
     let request = raw(paused, "request")
     let (id, url) = (text(paused, "requestId"), text(request, "url"))
-    if !is_allowed(url, l.server) || text(request, "method") != "GET" { return l.refuse(id)? }
+    if !is_allowed(url, l.server) || (l.closed && !is_font(url)) || text(request, "method") != "GET" { return l.refuse(id)? }
     if !url.starts_with("https://") {
         let _ = l.send("Fetch.continueRequest", "{\"requestId\":${std.json.encode(id)}}")?
         return
@@ -133,6 +133,9 @@ priv fn is_allowed(url: str, server: str) -> bool {
     last != "" && !(last.byte(0) >= '0' && last.byte(0) <= '9')
 }
 
+/// What a picture for a guest may still load.
+priv fn is_font(url: str) -> bool { url.starts_with("data:") || url.starts_with("about:") || url.starts_with("https://fonts.googleapis.com/") || url.starts_with("https://fonts.gstatic.com/") }
+
 priv fn raw(json: str, name: str) -> str {
     try { match std.json.Cursor.new(json).get_field(name)? { .Some(c) => std.text.from_utf8_lossy(c.raw()?), .None => "" } } catch { _ => "" }
 }
@@ -159,6 +162,7 @@ priv fn take_picture(input: str) -> str needs { Home, std.sys.Env, Web } fails {
 }
 
 priv fn Line.expose(mut l: Line, shot: Shot, server: str) -> str needs { Web } fails { Trouble } {
+    l.closed = shot.closed
     let _ = l.cmd("Fetch.enable", "{\"patterns\":[{\"urlPattern\":\"*\"}]}")?
     let _ = l.cmd("Page.enable", "{}")?
     let _ = l.cmd("Emulation.setDeviceMetricsOverride", "{\"width\":1440,\"height\":900,\"deviceScaleFactor\":1,\"mobile\":false}")?
@@ -195,6 +199,11 @@ test "the camera asks for nothing inside the network" {
 
 /// Every name leads to the computer itself, as when somebody changes where a name leads after a check.
 priv layer Inside: http.HostLookup { fn resolve(host: str) -> Vec<str> { ["127.0.0.1"] } }
+
+test "a picture for a guest loads fonts and nothing else" {
+    for good in ["https://fonts.googleapis.com/css2?family=Inter", "https://fonts.gstatic.com/s/x.woff2", "data:image/png;base64,AA"] { assert is_font(good) }
+    for bad in ["https://images.unsplash.com/a.jpg", "https://fonts.gstatic.com.evil.test/x", "http://127.0.0.1:8080/assets/abc.png"] { assert !is_font(bad) }
+}
 
 test "a name that leads into the network is not fetched" {
     provide { std.sys.Host, std.tasks.PoolTasks, Inside } {

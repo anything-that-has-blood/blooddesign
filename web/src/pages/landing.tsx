@@ -4,7 +4,7 @@ import { For, Show } from 'solid-js'
 import { DEMO, HANDLE, NAME, SOURCE } from '../brand'
 import { me } from '../me'
 import { at } from '../route'
-import { copyText, Icon } from '../ui'
+import { copyText, Icon, LookButton } from '../ui'
 import './landing.css'
 
 const points: { icon: IconNode; title: string; text: string }[] = [
@@ -72,6 +72,7 @@ export function Landing() {
           <Show when={me()?.sells}>
             <a href="#plans">Plans</a>
           </Show>
+          <LookButton />
           <a class="btn" href={DEMO ? SOURCE : '/login'}>
             {DEMO ? 'GitHub' : 'Log in'}
           </a>
@@ -122,6 +123,9 @@ export function Landing() {
               ? 'What you draw in the demo stays in this browser. Your own server adds agents, a team and shared links.'
               : 'One line connects it. It asks you to log in, and works in the workspace that you choose.'}
           </p>
+          <Show when={me()?.guests}>
+            <a href="/try?connect">No account? Connect it to the demo</a>
+          </Show>
         </div>
         <div class="command">
           <code class="mono">{command}</code>

@@ -106,6 +106,8 @@ export class Studio {
     readonly engine: Engine,
     /** The name of this visit. Its changes and its new nodes begin with it. */
     readonly visit: string,
+    /** Where the server has the design. Empty: it has not. */
+    readonly place: string,
   ) {
     this.may = opened.role !== 'viewer'
     this.card = cell(opened.card)
@@ -114,9 +116,9 @@ export class Studio {
     sessionStorage.removeItem(task)
   }
 
-  static async open(file: string): Promise<Studio> {
+  static async open(file: string, place = `/files/${file}`): Promise<Studio> {
     const early: Change[] = []
-    const stream = new EventSource(`/api/files/${file}/events`)
+    const stream = new EventSource(`/api${place}/events`)
     const keep = (e: MessageEvent<string>) => early.push(JSON.parse(e.data))
     stream.addEventListener('change', keep)
     await new Promise<void>((done) => {
@@ -125,8 +127,8 @@ export class Studio {
       setTimeout(done, SILENT_MS)
     })
     try {
-      const opened = await get<Opened>(`/files/${file}`)
-      const studio = await Studio.show(file, opened)
+      const opened = await get<Opened>(place)
+      const studio = await Studio.show(file, opened, place)
       stream.removeEventListener('change', keep)
       studio.listen(stream)
       for (const change of early) studio.take(change)
@@ -137,14 +139,14 @@ export class Studio {
     }
   }
 
-  static async show(file: string, opened: Opened): Promise<Studio> {
+  static async show(file: string, opened: Opened, place = ''): Promise<Studio> {
     const visit = chance()
-    const studio = new Studio(file, opened, await openEngine(opened.doc, opened.seq, visit), visit)
+    const studio = new Studio(file, opened, await openEngine(opened.doc, opened.seq, visit), visit, place)
     studio.turnTo('')
     return studio
   }
 
-  /** Whether changes go to the server. If not, `keep` gets the design some time after each change. */
+  /** Whether the design belongs to a workspace. If not, `keep` gets it some time after each change. */
   get stays() {
     return this.file !== ''
   }
@@ -299,7 +301,7 @@ export class Studio {
   private async send() {
     clearTimeout(this.timer)
     this.timer = 0
-    const tx = this.file ? this.engine('send', null) : null
+    const tx = this.place ? this.engine('send', null) : null
     if (!tx) {
       this.keep?.(this.engine('save', null))
       if (!this.due) this.saving.set('saved')
@@ -307,7 +309,7 @@ export class Studio {
     }
     this.due = tx.tag
     try {
-      const { seq } = await post<{ seq: number }>(`/files/${this.file}/changes`, tx)
+      const { seq } = await post<{ seq: number }>(`${this.place}/changes`, tx)
       // The live line brings changes back in their order. When it is silent, the answer has to do.
       setTimeout(() => {
         if (this.due === tx.tag) this.take({ ...tx, seq, author: '' })
@@ -341,15 +343,15 @@ export class Studio {
 
   private readonly leave = () => {
     this.flush()
-    if (this.file) postLast(`/files/${this.file}/here`, { visit: this.visit, about: '' })
+    if (this.place) postLast(`${this.place}/here`, { visit: this.visit, about: '' })
   }
 
   /** What the server may not have yet goes with the last breath of the page, also the words that are being typed. */
   private flush() {
-    if (!this.file || !this.may) return
+    if (!this.place || !this.may) return
     if (this.canvas.typing && document.activeElement instanceof HTMLElement) document.activeElement.blur()
     const tx = this.engine('last', null)
-    if (tx) postLast(`/files/${this.file}/changes`, tx)
+    if (tx) postLast(`${this.place}/changes`, tx)
   }
 
   private take(change: Change) {
@@ -361,6 +363,7 @@ export class Studio {
     if (change.ops.length > 0 && !own) {
       this.dirty = true
       this.draw()
+      this.keep?.(this.engine('save', null))
     }
     if (own) {
       this.due = ''
@@ -371,7 +374,7 @@ export class Studio {
   private async reload() {
     const { page } = this.about.now
     try {
-      const { doc, seq } = await get<Opened>(`/files/${this.file}`)
+      const { doc, seq } = await get<Opened>(this.place)
       this.engine('reload', { doc, seq, me: this.visit })
       const kept = this.picked.now
       this.turnTo(page)
@@ -457,7 +460,7 @@ export class Studio {
     clearTimeout(this.again)
     this.stream?.close()
     this.reload()
-    this.hearFrom(new EventSource(`/api/files/${this.file}/events`))
+    this.hearFrom(new EventSource(`/api${this.place}/events`))
   }
 
   private meet(visit: string, about: string) {
@@ -522,7 +525,7 @@ export class Studio {
   /** Tells the others where one is, at most some times a second. */
   sayHere(always = false, at = this.at) {
     this.at = at
-    if (!this.file) return
+    if (!this.place) return
     if (!always && this.visitors.now.length === 0 && this.told > 0 && Date.now() - this.told < 3000) return
     if (this.told > Date.now()) return
     this.told = Date.now() + 90
@@ -543,7 +546,7 @@ export class Studio {
   }
 
   private tellHere(about: string) {
-    post(`/files/${this.file}/here`, { visit: this.visit, about }).catch(() => undefined)
+    post(`${this.place}/here`, { visit: this.visit, about }).catch(() => undefined)
   }
 
   readRemarks() {
@@ -561,6 +564,7 @@ export class Studio {
   // ── The agent ──
 
   async readChat() {
+    if (!this.file) return
     const chat = await get<{ messages: Message[]; run: Job | null }>(`/files/${this.file}/chat`).catch(() => undefined)
     if (!chat) return
     this.messages.set(chat.messages)

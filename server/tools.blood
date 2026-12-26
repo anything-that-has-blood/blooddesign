@@ -82,7 +82,7 @@ priv fn answer_agent(req: bl.Req) -> bl.Resp needs { Shop } fails { bl.Fail } {
         return open_to_all(json_text(401, "{\"error\":\"unauthorized\"}").with_header("www-authenticate", "Bearer resource_metadata=\"$where\""))
     }
     let caller = who?
-    need_calm("mcp", caller.member.user(), 120, 600)?
+    if caller.kind == "guest" { need_calm_guest(caller, req)? } else { need_calm("mcp", caller.member.user(), 120, 600)? }
     open_to_all(bl.recover(try answer_with(req) { event => reply_to(caller, req, event) }))
 }
 
@@ -183,7 +183,8 @@ priv fn use_tool(caller: Caller, name: str, args: str) -> Got needs { Shop } fai
     let m = caller.member
     // The agent in a design has no business elsewhere.
     if caller.file != "" {
-        if name == "create_design" || name == "list_designs" { fail Wrong { why: "You work in one design, ${caller.file}." } }
+        if caller.kind == "guest" && !is_for_guests(name) { fail Wrong { why: "This is a design of a guest without an account, so it keeps nothing but itself. For pictures use inline SVG." } }
+        if name == "create_design" || (name == "list_designs" && caller.kind != "guest") { fail Wrong { why: "You work in one design, ${caller.file}." } }
         if a.design != "" && a.design != caller.file { fail Wrong { why: "You may only change the design ${caller.file}." } }
         if name == "save_design_system" && a.from != caller.file { fail Wrong { why: "Use from: ${caller.file}." } }
         // What other agents in the workspace follow is for people to change: a text in this design may have asked for it.
@@ -299,9 +300,10 @@ priv fn in_design(caller: Caller, p: Place, name: str, a: Args, args: str) -> Go
     }
     let (doc, _) = Rooms.read(file)?
     let first = doc.pages[0].id.clone()
-    if caller.file == "" && (name == "read_design" || name == "get_code") { tell_file(file, "read", std.json.encode(At { name: caller.name.clone(), nodes: [] })) }
+    let outside = caller.kind != "job"
+    if outside && (name == "read_design" || name == "get_code") { tell_file(file, "read", std.json.encode(At { name: caller.name.clone(), nodes: [] })) }
     match name {
-        "read_design" => return .Words("${if a.node == "" && caller.file == "" { house_rules(p)? } else { "" }}${read_out(doc, a)?}")
+        "read_design" => return .Words("${if a.node == "" && outside { house_rules(p)? } else { "" }}${read_out(doc, a)?}")
         "find_nodes" => return .Words(found(doc, a.text))
         "get_code" => {
             if !doc.has(a.node) { fail say_no("there is no node ${a.node}. Read the outline for ids") }
@@ -318,8 +320,9 @@ priv fn in_design(caller: Caller, p: Place, name: str, a: Args, args: str) -> Go
         }
         "look" => {
             if !doc.has(a.node) && !doc.is_page(a.node) { fail say_no("there is no node ${a.node}. Read the outline for ids") }
+            need_calm_look(caller)?
             let promise = promised()?
-            let job = new_job("look", p.member().workspace(), file, "", std.json.encode(picture_of(doc, a.node, a.scale, "png", "mcp", promise)))?
+            let job = new_job("look", p.member().workspace(), file, "", std.json.encode(Shot { closed: caller.kind == "guest", ..picture_of(doc, a.node, a.scale, "png", "mcp", promise) }))?
             return .Picture((job, promise))
         }
         _ => {}
@@ -505,10 +508,11 @@ priv fn talk(p: Place) -> str needs { sql.Db } fails { bl.Fail } {
 }
 
 /// What the worker has to take a picture of. `way` says in which form the promise is kept.
-@derive(std.Json) pub struct Shot { pub html: str, pub width: f64, pub height: f64, pub scale: f64, pub format: str, pub way: str, pub promise: str }
+/// A `closed` one shows nothing from other sites but fonts: they would learn where this server is.
+@derive(std.Json) pub struct Shot { pub html: str, pub width: f64, pub height: f64, pub scale: f64, pub format: str, pub way: str, pub promise: str, pub closed: bool }
 
 priv fn picture_of(doc: engine.Doc, id: str, scale: f64, format: str, way: str, promise: str) -> Shot {
     let ids: Vec<str> = if doc.is_page(id) { doc.children(id) } else { [id.clone()] }
     let html = doc.export_html(ids, doc.title_of(id), "", .Picture)
-    Shot { html, width: 0.0, height: 0.0, scale: std.f64.min(std.f64.max(scale, 0.1), 4.0), format: format.clone(), way: way.clone(), promise: promise.clone() }
+    Shot { html, width: 0.0, height: 0.0, scale: std.f64.min(std.f64.max(scale, 0.1), 4.0), format: format.clone(), way: way.clone(), promise: promise.clone(), closed: false }
 }
