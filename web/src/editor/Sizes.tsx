@@ -18,9 +18,10 @@ export const versionsOf = (layers: Layer[], id: string) => layers.filter((l) => 
 /** The sizes that a frame can still get: smaller ones than itself. */
 export const missing = (layers: Layer[], layer: Layer | undefined, wide: number) => {
   if (layer?.depth !== 0 || layer.kind !== 'frame') return []
-  const there = versionsOf(layers, layer.id)
-  return sizes.filter((z) => wide > z.wide * 1.2 && !there.some((l) => l.size === z.id))
+  return smaller(versionsOf(layers, layer.id), wide)
 }
+const smaller = (there: { size: Size }[], wide: number) =>
+  sizes.filter((z) => wide > z.wide * 1.2 && !there.some((l) => l.size === z.id))
 
 export const addSize = (s: Studio, id: string, size: Size) => {
   const [made] = s.engine('size', { id, size })
@@ -55,22 +56,20 @@ const go = (s: Studio, id: string) => {
 }
 
 /** The sizes of the picked frame: those that it has, and those that it can get. */
-export function SizesPart(props: { s: Studio; layer: Layer | undefined }) {
+export function SizesPart(props: { s: Studio; seen: Seen }) {
   const { s } = props
-  const id = () => (props.layer?.size ? props.layer.of : (props.layer?.id ?? ''))
-  const there = () => versionsOf(s.layers.see(), id())
+  const id = () => props.seen.home
+  const there = () => props.seen.sizes
   const more = () => {
     s.beat.see()
-    const all = s.layers.see()
-    const its = all.find((l) => l.id === id())
-    return s.may ? missing(all, its, s.canvas.box(id())?.w ?? 0) : []
+    return s.may && id() ? smaller(there(), s.canvas.box(id())?.w ?? 0) : []
   }
   return (
-    <Show when={props.layer && (there().length > 0 || more().length > 0)}>
+    <Show when={id() && (there().length > 0 || more().length > 0)}>
       <Part title="Sizes">
         <Show when={there().length > 0}>
           <div class="sizes">
-            <button type="button" class={{ on: props.layer?.id === id() }} onClick={() => go(s, id())}>
+            <button type="button" class={{ on: props.seen.node.id === id() }} onClick={() => go(s, id())}>
               <span>
                 <Icon of={Monitor} size={14} /> Desktop
               </span>
@@ -80,7 +79,7 @@ export function SizesPart(props: { s: Studio; layer: Layer | undefined }) {
               {(z) => {
                 const its = () => there().find((l) => l.size === z().id)?.id ?? ''
                 return (
-                  <button type="button" class={{ on: props.layer?.id === its() }} onClick={() => go(s, its())}>
+                  <button type="button" class={{ on: props.seen.node.id === its() }} onClick={() => go(s, its())}>
                     <span>
                       <Icon of={z().icon} size={14} /> {z().text}
                     </span>

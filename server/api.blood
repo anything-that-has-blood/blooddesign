@@ -82,10 +82,10 @@ priv fn visitor_of(req: bl.Req) -> str {
 
 @derive(std.Json) priv struct MeAnswer { user: Option<User>, csrf: str, workspaces: Vec<Workspace>, mail: bool, google: str, github: str, sells: bool, papers: Vec<str>, contact: str, umami: str, open: bool, guests: bool }
 @derive(std.Json) priv struct WorkspaceAnswer { id: str, role: str, plan: Plan, usage: Usage, people: Vec<Person>, invites: Vec<Invite>, plans: Vec<Plan>, paid: bool }
-@derive(std.Json) priv struct FileAnswer { card: Card, role: str, doc: str, seq: u64, run: Option<Job>, models: Vec<Model>, me: User }
+@derive(std.Json) priv struct FileAnswer { card: Card, role: str, seq: u64, run: Option<Job>, models: Vec<Model>, me: User }
 @derive(std.Json) priv struct GuestBody { doc: str }
 @derive(std.Json) priv struct ChatAnswer { messages: Vec<Message>, run: Option<Job> }
-@derive(std.Json) priv struct SharedAnswer { name: str, doc: str }
+@derive(std.Json) priv struct SharedAnswer { name: str }
 @derive(std.Json) priv struct IdAnswer { id: str }
 @derive(std.Json) priv struct LinkAnswer { link: str }
 @derive(std.Json) priv struct SeqAnswer { seq: u64 }
@@ -158,7 +158,7 @@ priv fn api(req: bl.Req) -> bl.Resp needs { Shop, bl.Sessions } fails { bl.Fail 
         .Shared => return bl.Resp.json(200, shared(req.param("link") ?? "")?)
         .SharedDoc => {
             let s = shared(req.param("link") ?? "")?
-            return bl.Resp.json(200, SharedAnswer { name: s.name, doc: Rooms.read(s.id)?.0.save() })
+            return with_design(req, s.id, { _ => std.json.encode(SharedAnswer { name: s.name.clone() }) })?
         }
         .NewGuest => {
             need_calm("guest", visitor_of(req), 5, 1)?
@@ -356,8 +356,8 @@ priv fn in_file(route: Route, req: bl.Req, p: Place) -> bl.Resp needs { Shop } f
     let id = req.param("id") ?? ""
     match route {
         .File => {
-            let (doc, seq) = Rooms.read(p.file())?
-            bl.Resp.json(200, FileAnswer { card: card_of(p)?, role: p.role().word(), doc: doc.save(), seq, run: run_in(p)?, models: models_in(p.member())?, me: user_of(p.member().user())? })
+            let answer = FileAnswer { card: card_of(p)?, role: p.role().word(), seq: 0, run: run_in(p)?, models: models_in(p.member())?, me: user_of(p.member().user())? }
+            with_design(req, p.file(), { seq => std.json.encode(FileAnswer { seq, ..answer.clone() }) })?
         }
         .RenameFile => {
             rename_file(p, req.json<NameBody>()?.name)?
@@ -473,8 +473,8 @@ priv fn for_guest(route: Route, req: bl.Req) -> bl.Resp needs { Shop } fails { b
     match route {
         .Guest => {
             need_calm("guest-read", p.member().user(), 20, 60)?
-            let (doc, seq) = Rooms.read(p.file())?
-            bl.Resp.json(200, FileAnswer { card: card_of(p)?, role: p.role().word(), doc: doc.save(), seq, run: .None, models: [], me: user_of(p.member().user())? })
+            let answer = FileAnswer { card: card_of(p)?, role: p.role().word(), seq: 0, run: .None, models: [], me: user_of(p.member().user())? }
+            with_design(req, p.file(), { seq => std.json.encode(FileAnswer { seq, ..answer.clone() }) })?
         }
         .EndGuest => {
             end_guest(p)?

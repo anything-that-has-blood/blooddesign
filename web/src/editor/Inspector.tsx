@@ -43,7 +43,7 @@ import { copyText, Icon, menuUnder, Sheet, tellWhy } from '../ui'
 import { Color } from './color'
 import * as todo from './commands'
 import { crop, imageOf } from './crop'
-import { type Layer, type Op, round, type Seen, type Style } from './engine'
+import { type Op, round, type Seen, type Style } from './engine'
 import { FontList, quoted } from './FontList'
 import { Choices, Num, type Option, Part, Pick, Text } from './fields'
 import { saveGodot } from './godot'
@@ -273,7 +273,6 @@ function Sides(props: { s: Studio; all: Seen[]; first: Seen }) {
     return parent !== null && /flex|grid/.test(parent.display ?? '') && css('position') !== 'absolute'
   }
   const inside = () => props.first.inside !== ''
-  const layer = (): Layer | undefined => s.layers.see().find((l) => l.id === picked0())
   const picked0 = () => s.picked.see()[0] ?? ''
 
   return (
@@ -303,12 +302,12 @@ function Sides(props: { s: Studio; all: Seen[]; first: Seen }) {
         <SizeNote s={s} seen={props.first} />
       </Show>
       <Show when={props.all.length === 1 && !inside()}>
-        <SizesPart s={s} layer={layer()} />
+        <SizesPart s={s} seen={props.first} />
       </Show>
       <Show when={inside() && props.first.size === ''}>
         <p class="note-line">This is part of a component. What you change here stays in this copy.</p>
       </Show>
-      <ComponentPart s={s} node={props.first} layer={layer()} />
+      <ComponentPart s={s} node={props.first} />
       <Show when={kind() === 'live' && !inside()}>
         <LivePart s={s} id={picked0()} code={node().text ?? ''} />
       </Show>
@@ -1043,7 +1042,7 @@ function LivePart(props: { s: Studio; id: string; code: string }) {
   )
 }
 
-function ComponentPart(props: { s: Studio; node: Seen; layer: Layer | undefined }) {
+function ComponentPart(props: { s: Studio; node: Seen }) {
   const { s } = props
   const of = () => props.node.node.of ?? ''
   const shown = () => s.about.see().components.find((c) => c.id === of())
@@ -1097,10 +1096,10 @@ function ComponentPart(props: { s: Studio; node: Seen; layer: Layer | undefined 
           </div>
         </Part>
       </Match>
-      <Match when={props.layer?.component}>
+      <Match when={props.node.node.component && !props.node.inside}>
         <Part title="Component">
           <div class="row">
-            <button type="button" class="btn small" onClick={() => todo.place(s, props.layer?.id ?? '')}>
+            <button type="button" class="btn small" onClick={() => todo.place(s, props.node.node.id)}>
               <Icon of={Plus} size={14} /> Put a copy on the canvas
             </button>
             <button type="button" class="btn plain small" onClick={() => s.set('component', '')}>

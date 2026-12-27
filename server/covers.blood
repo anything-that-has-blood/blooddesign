@@ -73,14 +73,16 @@ priv fn cover(path: str) -> bl.Resp needs { sql.Db, Settings, std.sys.Fs } fails
 }
 
 /// The page with what other apps want to know about its address. Only a shared link says the name of a design.
-priv fn view(path: str, page: str) -> bl.Resp needs { sql.Db, Settings, std.sys.Fs } fails { bl.Fail } {
+priv fn view(req: bl.Req, page: str) -> bl.Resp needs { sql.Db, Settings, Pantry, std.sys.Fs } fails { bl.Fail } {
     let raw = std.sys.Fs.read("$page/index.html") catch { _ => fail .NotFound }
     let Site { origin, name, .. } = Settings.site()
     let shown = engine.escape_attr(name)
     let html = std.text.from_utf8_lossy(raw).replace("blooddesign", shown)
+    let path = req.path.clone()
     let parts = path.split("/")
     let is_shared = parts.len() == 3 && parts[1] == "s"
     let found: Option<Covered> = if is_shared { match (try covered(parts[2])) { .Ok(c) => .Some(c), .Err(_) => .None } } else { .None }
+    html = html.replace("</head>", "${soon(parts[1], page, reuses_data(req.header("user-agent") ?? ""))}</head>")
     let resp = bl.Resp.html(200, match found {
         .Some(c) => {
             let picture = if c.covered > 0 { "$path/${c.covered}.jpg" } else { "/cover.jpg" }
@@ -89,6 +91,30 @@ priv fn view(path: str, page: str) -> bl.Resp needs { sql.Db, Settings, std.sys.
         .None => html.replace("</head>", "${about(name, name, "A design tool where you and any AI model work on the same canvas.", "$origin/cover.jpg")}</head>")
     })
     if parts[1] == "s" { resp.with_header("x-robots-tag", "noindex") } else { resp }
+}
+
+/// What this view asks for later, so that the browser gets all of it at once and not one after the other. The page finds
+/// the version of the engine in here. Without `early` the browser loads data only when the page asks.
+priv fn soon(first: str, page: str, early: bool) -> str needs { Pantry, std.sys.Fs } {
+    let out: str = if early { r#"<link rel="preload" href="/api/me" as="fetch" crossorigin>"# } else { "" }
+    let parts: Vec<str> = match first { "d" => ["Editor-"], "s" => ["Editor-", "shared-"], "try" => ["Editor-", "try-"], _ => return out }
+    let engine = versioned(page, "engine.wasm")
+    out.push("<meta name=\"engine\" content=\"$engine\">")
+    if early { out.push("<link rel=\"preload\" href=\"$engine\" as=\"fetch\" crossorigin>") }
+    for f in std.sys.Fs.list("$page/built") ?? [] {
+        if !parts.any({ p => f.name.starts_with(p) }) { continue }
+        if f.name.ends_with(".js") { out.push("<link rel=\"modulepreload\" href=\"/built/${f.name}\" crossorigin>") }
+        if f.name.ends_with(".css") { out.push("<link rel=\"preload\" href=\"/built/${f.name}\" as=\"style\" crossorigin>") }
+    }
+    out
+}
+
+/// Safari, and so each browser on an iPhone, loads data that was loaded early a second time when the page asks for it.
+pub fn reuses_data(browser: str) -> bool { !browser.contains("AppleWebKit/") || browser.contains("Chrome/") }
+
+test "only Safari and the browsers on an iPhone load the engine when the page asks" {
+    assert reuses_data("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36") && reuses_data("Mozilla/5.0 (X11; Linux x86_64; rv:148.0) Gecko/20100101 Firefox/148.0")
+    assert !reuses_data("Mozilla/5.0 (iPhone; CPU iPhone OS 27_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/159.0.0.0 Mobile/15E148 Safari/604.1")
 }
 
 priv fn about(site: str, title: str, words: str, picture: str) -> str {

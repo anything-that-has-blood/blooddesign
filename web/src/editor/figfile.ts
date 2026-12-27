@@ -1,11 +1,22 @@
 import { type Picture, post, Refused } from '../api'
-import { code, type FigmaPage, type FigmaSent, heard } from './engine'
+import { at } from '../route'
+import { type FigmaPage, type FigmaSent, heard } from './engine'
 import type { Ask } from './figma-worker'
 import { fonts, moreFonts } from './fonts'
 import type { Studio } from './studio'
 
 /** What the engine knows for the whole visit, for the next design that opens. Only the engine looks into it. */
 let memory = ''
+
+/** What reads Figma files is WebAssembly of its own, and comes when somebody needs it. */
+let reader: Promise<WebAssembly.Module> | undefined
+const getReader = () => {
+  reader ??= WebAssembly.compileStreaming(fetch(at('/figma.wasm'))).catch(() => {
+    reader = undefined
+    throw new Error('The part that reads Figma files did not load. Look at your connection and try again.')
+  })
+  return reader
+}
 
 /** A Figma file that is open in a worker. It answers one question at a time. */
 export class FigmaFile {
@@ -16,7 +27,7 @@ export class FigmaFile {
   static async open(data: Blob): Promise<FigmaFile> {
     const file = new FigmaFile()
     try {
-      file.pages = heard(await file.ask({ open: data, code: await code }))
+      file.pages = heard(await file.ask({ open: data, code: await getReader() }))
       return file
     } catch (error) {
       file.close()

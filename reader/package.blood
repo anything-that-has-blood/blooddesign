@@ -1,0 +1,6 @@
+/// Reads Figma files, as WebAssembly of its own: only who imports one loads it.
+Package {
+    name: "reader"
+    deps: [Dep { name: "engine", source: .Path { path: "../engine" } }]
+    ffi: Ffi { symbols: ["dy_*"] }
+}

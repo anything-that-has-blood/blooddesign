@@ -332,6 +332,10 @@ pub struct Screen { pub id: str, pub title: str, pub page: str, pub w: f64, @std
 @derive(std.Json)
 pub struct Version { pub id: str, pub size: str, pub w: f64 }
 
+pub fn Doc.versions_of(d: Doc, id: str) -> Vec<Version> {
+    d.views_of(id).map({ v => Version { id: v.id.clone(), size: v.size.clone(), w: px(v.style.get_cloned("width") ?? "", 0.0) } })
+}
+
 /// The frames of all pages, in their order. One that has versions for other sizes is there once.
 pub fn Session.screens(s: Session) -> Vec<Screen> {
     let out: Vec<Screen> = []
@@ -340,7 +344,7 @@ pub fn Session.screens(s: Session) -> Vec<Screen> {
         if n.hidden || n.component || n.is_view() { continue }
         let width = s.doc.look_of(n).get_cloned("width") ?? ""
         let w = if width.ends_with("px") { std.num.parse_f64(width[0..width.len() - 2]) ?? 0.0 } else { 0.0 }
-        out.push(Screen { id: id.clone(), title: s.doc.title_of(id), page: p.id.clone(), w, sizes: s.doc.views_of(id).map({ v => Version { id: v.id.clone(), size: v.size.clone(), w: px(v.style.get_cloned("width") ?? "", 0.0) } }) })
+        out.push(Screen { id: id.clone(), title: s.doc.title_of(id), page: p.id.clone(), w, sizes: s.doc.versions_of(id) })
     } }
     out
 }

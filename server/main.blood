@@ -84,16 +84,16 @@ priv fn answer(req: bl.Req, page: str) -> bl.Resp needs { Shop, bl.Sessions } fa
 }
 
 /// The page. Everything that is not a file is one of its views, which it finds by itself.
-priv fn site(req: bl.Req, page: str) -> bl.Resp needs { sql.Db, Settings, std.sys.Fs } fails { bl.Fail } {
+priv fn site(req: bl.Req, page: str) -> bl.Resp needs { sql.Db, Settings, Pantry, std.sys.Fs } fails { bl.Fail } {
     if req.path.starts_with("/fonts/") { return font(req, page)? }
     let is_file = req.path.contains(".")
-    let resp = if papers().contains(req.path[1..]) { bl.serve_file(Settings.site().brand, "${req.path[1..]}.html", req)? } else if is_file { bl.serve_file(home_of_file(req.path, page), req.path[1..], req)? } else { view(req.path, page)? }
+    let resp = if papers().contains(req.path[1..]) { bl.serve_file(Settings.site().brand, "${req.path[1..]}.html", req)? } else if is_file { page_file(home_of_file(req.path, page), req.path[1..], req)? } else { view(req, page)? }
     if req.path == "/live.html" {
         return resp.with_header("cache-control", "no-cache").with_header("content-security-policy", LIVE_POLICY).with_header("x-frame-options", "SAMEORIGIN")
     }
-    // Built files have the hash of what is in them in their names.
+    // Built files have the hash of what is in them in their names, and the engine has its version in the address.
     resp
-        .with_header("cache-control", if req.path.starts_with("/built/") { "public, max-age=31536000, immutable" } else { "no-cache" })
+        .with_header("cache-control", if req.path.starts_with("/built/") || is_file && is_version(page, req) { "public, max-age=31536000, immutable" } else { "no-cache" })
         .with_header("content-security-policy", POLICY)
         .with_header("strict-transport-security", "max-age=31536000")
 }
@@ -107,7 +107,7 @@ priv fn papers() -> Vec<str> needs { Settings, std.sys.Fs } {
 }
 
 /// A typeface that we have, or for another name the way to Google Fonts. Frames without an origin of their own read them too.
-priv fn font(req: bl.Req, page: str) -> bl.Resp needs { std.sys.Fs } fails { bl.Fail } {
+priv fn font(req: bl.Req, page: str) -> bl.Resp needs { Pantry, std.sys.Fs } fails { bl.Fail } {
     let path = req.path[1..].clone()
     let name = path["fonts/".len()..].clone()
     if name.ends_with(".css") && !name.contains("/") && !(std.sys.Fs.exists("$page/$path") ?? false) {
@@ -115,7 +115,7 @@ priv fn font(req: bl.Req, page: str) -> bl.Resp needs { std.sys.Fs } fails { bl.
         for c in letters { if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '.') { fail .NotFound } }
         return bl.Resp.empty(302).with_header("location", "https://fonts.googleapis.com/css?family=${without_end(name, ".css").replace("-", "+")}:100,200,300,400,500,600,700,800,900,400i,700i&display=swap").with_header("cache-control", "public, max-age=86400")
     }
-    bl.serve_file(page, path, req)?.with_header("cache-control", "public, max-age=604800").with_header("access-control-allow-origin", "*")
+    page_file(page, path, req)?.with_header("cache-control", "public, max-age=604800").with_header("access-control-allow-origin", "*")
 }
 
 /// The folder of a file of the page: the one in BRAND, when that has it.
@@ -171,7 +171,7 @@ priv fn listen(address: [u8; 4], port: u16, site: Site, page: str) needs { std.s
     std.sys.Fs.make_dir_all("${site.data}/covers")?
     let topics = http.SseHubConfig { max_topics_per_conn: 4 }
     let limits = bl.server.Limits { body: MOST_BODY, connections: 2000 }
-    provide { bl.Log.Stderr, sql.sqlite.Open("${site.data}/designyard.db", sql.sqlite.OpenOptions {}), http.SseHub.Memory(topics), bl.server.Sender, Settings.Of(site.clone()), bl.ratelimit.Memory, bl.Later.Memory, Rooms.Memory, SqlSessions } {
+    provide { bl.Log.Stderr, sql.sqlite.Open("${site.data}/designyard.db", sql.sqlite.OpenOptions {}), http.SseHub.Memory(topics), bl.server.Sender, Settings.Of(site.clone()), bl.ratelimit.Memory, bl.Later.Memory, Rooms.Memory, Pantry.Memory, SqlSessions } {
         let _ = sql.migrate(migrations())?
         provide { App(page) } { bl.server.serve_later_on(address, port, limits)? }
         Rooms.settle()

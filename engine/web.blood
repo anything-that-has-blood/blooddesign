@@ -1,9 +1,9 @@
 /// What the page calls. Every call takes and gives JSON: `dy_call` does the work and says how long the answer is, and
-/// `dy_answer` copies it out. What one engine takes from a Figma file goes to the other as it is.
+/// `dy_answer` copies it out.
 namespace engine
 
-/// `file` is a Figma file that is open, to take pages from it, and `figma` what comes into the design from such files.
-priv struct Desk { session: Option<Session>, file: Option<FigSource>, figma: FigDesk, answer: str }
+/// `figma` is what comes into the design from Figma files. `reader/` reads them.
+priv struct Desk { session: Option<Session>, figma: FigDesk, answer: str }
 
 @derive(std.Json) priv struct OpenArgs { doc: str, seq: u64, me: str }
 @derive(std.Json) priv struct ChangeArgs { ops: Vec<Op>, group: str = "" }
@@ -33,13 +33,16 @@ priv struct Seen {
     /// `phone` or `tablet` in a version for that size, and what it changes in this layer.
     size: str = ""
     differs: Vec<str> = []
+    /// For a frame on a page and its versions for other sizes: the frame, and those versions.
+    home: str = ""
+    sizes: Vec<Version> = []
 }
 
 @derive(std.Json)
 priv struct About { pages: Vec<Page>, tokens: Vec<Token>, faces: Vec<Face>, components: Vec<Part>, page: str, can_undo: bool, can_redo: bool }
 
 @export("dy_new")
-pub fn dy_new() -> u64 { std.hot.box_new<Desk>(Desk { session: .None, file: .None, figma: FigDesk.new(), answer: "" }) }
+pub fn dy_new() -> u64 { std.hot.box_new<Desk>(Desk { session: .None, figma: FigDesk.new(), answer: "" }) }
 
 @export("dy_call")
 pub fn dy_call(desk: u64, method: [u8], args: [u8]) -> u32 {
@@ -50,23 +53,6 @@ pub fn dy_call(desk: u64, method: [u8], args: [u8]) -> u32 {
         d.answer = match move r {
             .Ok(a) => a
             .Err(e) => "{\"error\":${std.json.encode(e.format())}}"
-        }
-        d.answer.len().to_u32()
-    }
-    long ?? 0
-}
-
-/// Opens a Figma file, or what Figma put on the clipboard. The answer has its pages.
-@export("dy_file")
-pub fn dy_file(desk: u64, data: [u8]) -> u32 {
-    let long = std.hot.try_with_box_mut<Desk, u32>(desk) { mut d =>
-        d.answer = match (try FigSource.open(data)) {
-            .Ok(f) => {
-                let pages = f.file.offers()
-                d.file = .Some(f)
-                if pages.len() == 0 { "{\"error\":\"This file has no layers.\"}" } else { std.json.encode(pages) }
-            }
-            .Err(e) => "{\"error\":${std.json.encode(e.why)}}"
         }
         d.answer.len().to_u32()
     }
@@ -84,15 +70,6 @@ priv fn Desk.call(mut d: Desk, name: str, text: str) -> str fails { std.json.Bad
         let a = std.json.decode<OpenArgs>(text)?
         d.session = .Some(Session.open(Doc.load(a.doc)?, a.seq, a.me))
         return "true"
-    }
-    // The two that the worker calls. An empty answer is a picture that nobody can show.
-    if name == "figma" || name == "figma_picture" {
-        let .Some(f) = d.file else { return "" }
-        let a = std.json.decode<IdArgs>(text)?
-        if name == "figma_picture" { return if f.picture(a.id) is .Some(p) { std.json.encode(p) } else { "" } }
-        let all: Vec<FigTaken> = []
-        for id in a.ids { all.push(f.file.take(id, f.copied) ?? return "") }
-        return std.json.encode(all)
     }
     match name {
         "figma_start" => {
@@ -290,7 +267,11 @@ priv fn Session.seen(s: Session, id: str) -> Option<Seen> {
     if parts.len() == 1 {
         let parent: Option<Map<str, str>> = if s.doc.nodes.get_cloned(inst.parent) is .Some(p) { .Some(s.doc.look_of(p)) } else { .None }
         let look = s.doc.look_of(inst)
-        return .Some(Seen { title: s.doc.title_of(id), look, parent, size: inst.size.clone(), differs: if inst.is_view() { inst.differs("") } else { [] }, node: inst })
+        let home = if inst.is_view() { inst.of.clone() } else { id.clone() }
+        let is_frame = match s.doc.nodes.get_view(home) { .Some(n) => n.kind == .Frame && s.doc.is_page(n.parent), .None => false }
+        if !is_frame { home = "" }
+        let sizes: Vec<Version> = if is_frame { s.doc.versions_of(home) } else { [] }
+        return .Some(Seen { title: s.doc.title_of(id), look, parent, home, sizes, size: inst.size.clone(), differs: if inst.is_view() { inst.differs("") } else { [] }, node: inst })
     }
     let child = parts[1].clone()
     if !s.doc.has(child) { return .None }
@@ -301,7 +282,7 @@ priv fn Session.seen(s: Session, id: str) -> Option<Seen> {
 }
 
 test "the page calls through one door" {
-    let desk = Desk { session: .None, file: .None, figma: FigDesk.new(), answer: "" }
+    let desk = Desk { session: .None, figma: FigDesk.new(), answer: "" }
     let doc = std.json.encode(r##"{"pages":[{"id":"page1","name":"One"}],"nodes":[{"id":"n1","parent":"page1"},{"id":"n2","parent":"n1","kind":"text","text":"one"}]}"##)
     let _ = desk.call("open", "{\"doc\":$doc,\"seq\":4,\"me\":\"a\"}")?
     let _ = desk.call("change", r#"{"ops":[{"op":"set","id":"n2","key":"text","value":"two"}],"group":""}"#)?

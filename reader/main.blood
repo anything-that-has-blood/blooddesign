@@ -1,0 +1,62 @@
+/// What the worker of the page calls to read a Figma file. It has the same doors as the engine of a design (`engine/web.blood`),
+/// and what it answers to `figma` goes to that engine as it is.
+namespace reader
+
+priv struct Desk { file: Option<engine.FigSource>, answer: str }
+
+@derive(std.Json) priv struct IdArgs { id: str = "", ids: Vec<str> = [] }
+
+@export("dy_new")
+pub fn dy_new() -> u64 { std.hot.box_new<Desk>(Desk { file: .None, answer: "" }) }
+
+/// Opens a Figma file, or what Figma put on the clipboard. The answer has its pages.
+@export("dy_file")
+pub fn dy_file(desk: u64, data: [u8]) -> u32 {
+    let long = std.hot.try_with_box_mut<Desk, u32>(desk) { mut d =>
+        d.answer = match (try engine.FigSource.open(data)) {
+            .Ok(f) => {
+                let pages = f.file.offers()
+                d.file = .Some(f)
+                if pages.len() == 0 { "{\"error\":\"This file has no layers.\"}" } else { std.json.encode(pages) }
+            }
+            .Err(e) => "{\"error\":${std.json.encode(e.why)}}"
+        }
+        d.answer.len().to_u32()
+    }
+    long ?? 0
+}
+
+@export("dy_call")
+pub fn dy_call(desk: u64, method: [u8], args: [u8]) -> u32 {
+    let name = std.text.from_utf8_lossy(method)
+    let text = std.text.from_utf8_lossy(args)
+    let long = std.hot.try_with_box_mut<Desk, u32>(desk) { mut d =>
+        d.answer = match (try d.call(name, text)) {
+            .Ok(a) => a
+            .Err(e) => "{\"error\":${std.json.encode(e.format())}}"
+        }
+        d.answer.len().to_u32()
+    }
+    long ?? 0
+}
+
+@export("dy_answer")
+pub fn dy_answer(desk: u64, mut out: [u8]) {
+    let answer = std.hot.try_with_box_mut<Desk, str>(desk) { mut d => std.mem.take(mut d.answer) } ?? ""
+    if answer.len() <= out.len() { let _ = std.slice.copy_from(mut out, answer) }
+}
+
+/// The layers of pages, or a picture. An empty answer is a picture that nobody can show.
+priv fn Desk.call(d: Desk, name: str, text: str) -> str fails { std.json.Bad } {
+    let .Some(f) = d.file else { return "" }
+    let a = std.json.decode<IdArgs>(text)?
+    match name {
+        "figma" => {
+            let all: Vec<engine.FigTaken> = []
+            for id in a.ids { all.push(f.file.take(id, f.copied) ?? return "") }
+            std.json.encode(all)
+        }
+        "figma_picture" => if f.picture(a.id) is .Some(p) { std.json.encode(p) } else { "" }
+        _ => ""
+    }
+}

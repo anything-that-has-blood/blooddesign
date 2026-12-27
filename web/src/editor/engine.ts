@@ -110,6 +110,9 @@ export type Seen = {
   inside: string
   size: Size
   differs: string[]
+  /** For a frame on a page and its versions for other sizes: the frame, and those versions. */
+  home: string
+  sizes: Version[]
 }
 export type GodotScene = {
   name: string
@@ -174,8 +177,10 @@ type Methods = {
 }
 export type Engine = <M extends keyof Methods>(method: M, args: Methods[M][0]) => Methods[M][1]
 
-/** The compiled engine. A worker gets it from here too. */
-export const code = WebAssembly.compileStreaming(fetch(at('/engine.wasm')))
+/** The compiled engine. The server names its version in the page, so that a browser can keep it. */
+const code = WebAssembly.compileStreaming(
+  fetch(document.querySelector<HTMLMetaElement>('meta[name=engine]')?.content ?? at('/engine.wasm')),
+)
 
 const read = new TextDecoder()
 /** What the engine answered. It says so when something is wrong. */

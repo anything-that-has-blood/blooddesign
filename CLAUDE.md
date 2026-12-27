@@ -33,8 +33,11 @@ what needs one, and links and files of the start page and the editor go through 
   `figma.blood` turns instances into layers, and `figlook.blood` and `fignet.blood` give them styles and drawings.
   `figlink.blood` then compares each copy with its component: one that has the same layers becomes an instance with its
   differences, and any other one stays layers, so nothing looks different. The page runs it in a worker, `figbring.blood` leads it through fonts and pictures, and `server/figma.blood` does it for agents. Files come from strangers: a damaged one must fail with words.
+- `reader/` reads Figma files and is WebAssembly of its own, `figma.wasm`: everybody loads the engine, so keep it small.
 - `server/rooms.blood` keeps open designs in memory. `Rooms.change` is the only way to change one: it writes the change,
   applies it and tells everyone over server-sent events.
+- `server/packed.blood` sends files of the page and whole designs compressed, and does that work once for each version. `soon` in
+  `covers.blood` names what a view needs next, so that it loads at once. Safari would load data twice that way, so it gets fewer names.
 - `Member` and `Place` are the only ways to a workspace and a design, and only `enter` and `open_place` make them. A new
   function takes one of them instead of an id. What belongs to somebody else is `.NotFound`.
 - `server/guests.blood` has the designs of `/try` whose visitor connected an agent. A key of the kind `guest` is all that opens
@@ -48,6 +51,7 @@ what needs one, and links and files of the start page and the editor go through 
 
 ## Rules
 
+- A command or a component never searches `s.layers` on each change: a design has thousands. `seen` tells about the picked layer.
 - **The canvas stays fast.** Moving the view changes two transforms. No Solid component for a node, no measuring while
   something moves, and one drawing for each frame (`s.draw()`).
 - Values that commands and components share are a `cell`: `.now` for commands, `.see()` in components.

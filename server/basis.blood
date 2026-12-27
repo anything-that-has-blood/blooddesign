@@ -55,7 +55,7 @@ pub service Settings { fn site() -> Site from {} }
 pub layer Settings.Of(move site: Site): Settings { fn site() -> Site { site.clone() } }
 
 /// What handlers may use.
-pub bundle Shop = { sql.Db, bl.Log, Settings, Rooms, bl.ratelimit.Counter, bl.Later, bl.Live, std.sys.Clock, std.sys.Random, std.sys.Fs }
+pub bundle Shop = { sql.Db, bl.Log, Settings, Rooms, Pantry, bl.ratelimit.Counter, bl.Later, bl.Live, std.sys.Clock, std.sys.Random, std.sys.Fs }
 
 priv fn now_ms() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000 }
 

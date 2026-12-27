@@ -1,15 +1,16 @@
-/** The engine as WebAssembly, for the page and for a worker. It keeps what one desk has open. */
+/** The engine as WebAssembly, or what reads Figma files. It keeps what one desk has open. */
 type Wasm = {
   memory: WebAssembly.Memory
   blood_alloc: (size: number, align: number) => number
   blood_free: (at: number, size: number) => void
   dy_new: () => bigint
   dy_call: (desk: bigint, name: number, nameSize: number, args: number, argsSize: number) => number
-  dy_file: (desk: bigint, data: number, size: number) => number
+  /** Only what reads Figma files has it. */
+  dy_file?: (desk: bigint, data: number, size: number) => number
   dy_answer: (desk: bigint, out: number, size: number) => void
   __wasm_call_ctors: () => void
 }
-const parts = ['blood_alloc', 'blood_free', 'dy_new', 'dy_call', 'dy_file', 'dy_answer', '__wasm_call_ctors']
+const parts = ['blood_alloc', 'blood_free', 'dy_new', 'dy_call', 'dy_answer', '__wasm_call_ctors']
 const isWasm = (it: WebAssembly.Exports): it is WebAssembly.Exports & Wasm =>
   it.memory instanceof WebAssembly.Memory && parts.every((name) => typeof it[name] === 'function')
 
@@ -46,7 +47,7 @@ export const openDesk = async (code: WebAssembly.Module) => {
     /** Opens the `canvas.fig` of a Figma file. */
     file(bytes: Uint8Array) {
       const data = put(bytes)
-      const size = wasm.dy_file(desk, ...data) >>> 0
+      const size = (wasm.dy_file?.(desk, ...data) ?? 0) >>> 0
       drop(data)
       return answer(size)
     },
