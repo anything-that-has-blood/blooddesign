@@ -12,6 +12,8 @@ export type DesignNode = {
   text?: string
   src?: string
   link?: string
+  /** How the next frame comes: a kind and its milliseconds. */
+  motion?: string
   of?: string
   size?: Size
   style?: Style

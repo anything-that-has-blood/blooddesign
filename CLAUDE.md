@@ -15,6 +15,7 @@ what needs one, and links and files of the start page and the editor go through 
 | Use the page as people do | `(cd tools/try && npm ci)`, then `SERVER=http://localhost:5180 node tools/try/page.mjs` |
 | Try one design for phone, tablet and desktop | `SERVER=http://localhost:5180 node tools/try/sizes.mjs` |
 | Bring a typeface into a design | `SERVER=http://localhost:5180 node tools/try/fonts.mjs` |
+| Play frames that give way to each other with motion | `SERVER=http://localhost:5180 node tools/try/motion.mjs` |
 | Try the looks of words in a text | `SERVER=http://localhost:5180 node tools/try/words.mjs` |
 
 ## How it fits together

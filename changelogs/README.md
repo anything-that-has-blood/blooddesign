@@ -2,6 +2,7 @@
 
 Each release has a file of its own, the latest first. blooddesign has no version numbers yet, so they go by date.
 
+- 27 December 2026: [Motion between frames](2026-12-27-motion-in-play.md)
 - 27 December 2026: [Your own typefaces](2026-12-27-own-typefaces.md)
 - 27 December 2026: [One design for phone, tablet and desktop](2026-12-27-phone-tablet-desktop.md)
 - 27 December 2026: [More tools to edit with](2026-12-27-editing-tools.md)

@@ -265,6 +265,7 @@ priv fn Importer.element(mut im: Importer, i: u64, parent: str, on_page: bool, l
         tag: clean_tag(e.tag)
         theme: clean_theme(e.attr("data-theme"))
         link: if link != "" { link } else { href }
+        motion: clean_motion(e.attr("data-motion"))
         hover: im.style_of(i, "hover")
         press: im.style_of(i, "active")
         hidden: e.attr("data-hidden") == "true"

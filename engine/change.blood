@@ -92,6 +92,7 @@ priv fn clean_node(n: Node) -> Node {
         text: clean_text(n.kind, n.text)
         src: clean_src(n.src)
         link: clean_link(n.link)
+        motion: clean_motion(n.motion)
         of: if is_id(n.of) { n.of.clone() } else { "" }
         theme: clean_theme(n.theme)
         size: if n.kind == .Instance { clean_size(n.size) } else { "" }
@@ -189,6 +190,7 @@ priv fn Node.set(mut n: Node, key: str, value: str) -> Vec<(str, str)> fails { R
         "text" => n.text = clean_text(n.kind, value)
         "src" => n.src = clean_src(value)
         "link" => n.link = clean_link(value)
+        "motion" => n.motion = clean_motion(value)
         "theme" => n.theme = clean_theme(value)
         "hidden" => n.hidden = value == "true"
         "locked" => n.locked = value == "true"
@@ -216,6 +218,7 @@ pub fn Node.get(n: Node, key: str) -> Option<str> {
         "text" => .Some(n.text.clone())
         "src" => .Some(n.src.clone())
         "link" => .Some(n.link.clone())
+        "motion" => .Some(n.motion.clone())
         "theme" => .Some(n.theme.clone())
         "hidden" => .Some(flag(n.hidden))
         "locked" => .Some(flag(n.locked))

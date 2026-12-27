@@ -1137,6 +1137,17 @@ function ComponentPart(props: { s: Studio; node: Seen; layer: Layer | undefined 
   )
 }
 
+const motions = [
+  option('', 'At once'),
+  option('fade', 'Fade'),
+  option('from-right', 'From the right'),
+  option('from-left', 'From the left'),
+  option('from-bottom', 'From below'),
+  option('from-top', 'From above'),
+  option('move', 'Move layers'),
+]
+const speeds = [option('200', 'Fast'), option('350', 'Normal'), option('700', 'Slow'), option('1200', 'Very slow')]
+
 /** Where a click leads when somebody plays the design, and how the node looks below the pointer. */
 function LinkPart(props: { s: Studio; seen: Seen }) {
   const { s } = props
@@ -1148,6 +1159,8 @@ function LinkPart(props: { s: Studio; seen: Seen }) {
   const link = () => props.seen.node.link ?? ''
   const web = () => link().startsWith('https://') || link().startsWith('mailto:')
   const [typing, setTyping] = createSignal(false)
+  const kind = () => (props.seen.node.motion ?? '').split(' ')[0] ?? ''
+  const ms = () => (props.seen.node.motion ?? '').split(' ')[1] ?? ''
   return (
     <Part
       title="Click, hover and press"
@@ -1190,6 +1203,27 @@ function LinkPart(props: { s: Studio; seen: Seen }) {
           if (to !== 'web') s.set('link', to)
         }}
       />
+      <Show when={link().startsWith('#')}>
+        <div class="pair">
+          <Pick
+            title="How the next frame comes"
+            value={kind()}
+            options={motions}
+            set={(to) => s.set('motion', to && `${to} ${ms() || 350}`)}
+          />
+          <Show when={kind()}>
+            <Pick
+              title="How long it takes"
+              value={ms()}
+              options={speeds.some((o) => o.id === ms()) ? speeds : [...speeds, option(ms(), `${ms()} ms`)]}
+              set={(to) => s.set('motion', `${kind()} ${to}`)}
+            />
+          </Show>
+        </div>
+        <Show when={kind() === 'move'}>
+          <p class="hint">Layers with the same name in both frames move to their new place. The others fade.</p>
+        </Show>
+      </Show>
       <Show when={web() || typing()}>
         <Text title="Address" mono value={web() ? link() : ''} empty="https://" set={(to) => s.set('link', to)} />
       </Show>

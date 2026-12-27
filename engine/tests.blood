@@ -599,3 +599,15 @@ test "a design gets the files of what it names, once" {
     // A new file in the place of a deleted one.
     assert d.missing_faces([Face { family: "Helvetica", src: "/assets/c.woff2" }]).len() == 1
 }
+
+test "a link keeps how the next frame comes" {
+    let d = drawn("<button data-link=\"back\" data-motion=\"From-Right 90000\" style=\"padding:9px\">Go</button><p data-link=\"back\" data-motion=\"explode\">b</p>")
+    let n = d.nodes.get_cloned("n1") ?? Node { id: "", parent: "" }
+    std.test.assert_eq("motion", n.motion, "from-right 3000")
+    assert d.export_html(["n1"], "", "", .Play).contains("data-motion=\"from-right 3000\"") && !d.export_html(["n1"], "", "", .Code).contains("data-motion")
+    assert d.html_of("n1").contains("data-motion") && !d.save().contains("explode")
+    let back = d.apply(.Set { id: "n1", key: "motion", value: "move" })?
+    assert d.save().contains("move 350")
+    let _ = d.apply_all(back)
+    assert d.save().contains("from-right 3000")
+}

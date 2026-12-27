@@ -139,7 +139,7 @@ const wrapped = (s: Studio, id: string, inside: Style): { ops: Op[]; frame: stri
   if (!given(style.width)) style.width = `${wide}px`
   style.overflow = 'hidden'
   const gone = [...Object.keys(was)].filter((k) => !(k in inside)).map((k) => [k, ''])
-  const { hover = {}, press = {}, link = '', theme = '', option = '', backdrop = false } = node
+  const { hover = {}, press = {}, link = '', motion = '', theme = '', option = '', backdrop = false } = node
   const ops: Op[] = [
     {
       op: 'add',
@@ -152,6 +152,7 @@ const wrapped = (s: Studio, id: string, inside: Style): { ops: Op[]; frame: stri
         hover,
         press,
         link,
+        motion,
         theme,
         option,
         backdrop,
@@ -164,7 +165,7 @@ const wrapped = (s: Studio, id: string, inside: Style): { ops: Op[]; frame: stri
     ...styleOps(id, { ...Object.fromEntries(gone), ...inside }),
     ...Object.keys(hover).map((k) => setOp(id, `hover.${k}`, '')),
     ...Object.keys(press).map((k) => setOp(id, `press.${k}`, '')),
-    ...['link', 'theme', 'option', 'backdrop', 'locked', 'hidden'].map((k) => setOp(id, k, '')),
+    ...['link', 'motion', 'theme', 'option', 'backdrop', 'locked', 'hidden'].map((k) => setOp(id, k, '')),
   ]
   return { ops, frame }
 }

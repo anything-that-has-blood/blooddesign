@@ -194,7 +194,7 @@ priv fn Writer.node(mut w: Writer, d: Doc, n: Node, path: str, inst: Option<Node
     if n.link.starts_with("https://") || n.link.starts_with("mailto:") {
         tag = "a"
         head.push(" href=\"${escape_attr(n.link)}\"")
-    } else if n.link != "" { head.push(" data-link=\"${n.link}\"") }
+    } else if n.link != "" { head.push(" data-link=\"${n.link}\"${if w.use == .Play && n.motion != "" { " data-motion=\"${n.motion}\"" } else { "" }}") }
     // A link cannot hold another one: a browser would take the page apart there.
     let was_in_link = w.in_link
     w.in_link = was_in_link || tag == "a"

@@ -2451,6 +2451,11 @@
   transform-origin: 0 0;
 }
 
+/* While one frame gives way to the next, the page is as large as both, and the room shows through. */
+.play-room iframe.moving {
+  background: none;
+}
+
 .component-list {
   margin: 0 0 14px;
   padding: 0;

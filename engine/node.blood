@@ -21,6 +21,8 @@ pub struct Node {
     @std.Json(omit_empty: true) pub src: str = ""
     /// Where a click leads in a prototype: `#id` of a frame, `back`, or a web address.
     @std.Json(omit_empty: true) pub link: str = ""
+    /// How the next frame comes when that happens, such as `from-right 350`: a kind and its milliseconds. Empty: at once.
+    @std.Json(omit_empty: true) pub motion: str = ""
     /// The component that an instance shows, or the frame that it is a version of.
     @std.Json(omit_empty: true) pub of: str = ""
     /// `phone` or `tablet`, for an instance that is a version of a frame for that size.

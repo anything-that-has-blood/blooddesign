@@ -110,7 +110,10 @@ priv fn Node.as_adopted(n: Node, system: str, origin: str, known: Map<str, Node>
     own.id = adopted(system, n.id)
     own.parent = if head { STORE } else { adopted(system, n.parent) }
     if known.contains(n.of) { own.of = adopted(system, n.of) }
-    if n.link.starts_with("#") { own.link = "" }
+    if n.link.starts_with("#") {
+        own.link = ""
+        own.motion = ""
+    }
     let over = Map.new<str, str>()
     for k in n.over.keys_view() {
         let p = std.text.split_once(k, "/") ?? continue

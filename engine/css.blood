@@ -63,6 +63,16 @@ pub fn clean_link(link: str) -> str {
     ""
 }
 
+const MOTIONS: Vec<str> = ["fade", "from-right", "from-left", "from-bottom", "from-top", "move"]
+
+/// How a frame gives way to the next one: one of the kinds, and how many milliseconds it takes.
+pub fn clean_motion(motion: str) -> str {
+    let all = words(std.text.lower(motion.trim().clone()))
+    if all.len() == 0 || !MOTIONS.contains(all[0]) { return "" }
+    let ms = if all.len() > 1 { std.num.parse_u64(all[1].replace("ms", "")) ?? 350 } else { 350 }
+    "${all[0]} ${std.num.min(std.num.max(ms, 100), 3000)}"
+}
+
 priv fn clean_href(s: str) -> str {
     let b: [u8] = s
     for c in b { if c <= 32 || c == '"' || c == '\'' || c == '<' || c == '>' || c == '\\' { return "" } }

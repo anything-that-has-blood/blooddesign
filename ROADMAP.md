@@ -6,8 +6,7 @@ As of 25 December 2026. The order is a proposal; real use decides.
 
 1. **Import from Figma.** Frames, texts, styles and components become layers, values and components here.
 2. **Import from a code repository.** Today it is a task that people give to their own coding agent (Design systems, "From code").
-3. **Transitions in Play.** How one frame changes to the next: fade, slide, and layers that move from one place to the other.
-4. **PowerPoint export.** Slides with texts that people can edit.
+3. **PowerPoint export.** Slides with texts that people can edit.
 
 ## Smaller improvements
 
@@ -29,6 +28,7 @@ As of 25 December 2026. The order is a proposal; real use decides.
 - Any AI model, MCP for coding agents, CLI, library of skills, looks and rules
 - Workspaces, roles, plans, payments (optional), demo at `/try`
 - Cropping images on the canvas
+- Motion between frames in Play: fade, slide, and layers that move from one place to the other
 - Own typefaces: upload them once, and use them on the canvas, in pictures and in exported code
 - Export as PNG, JPG, WebP, PDF, HTML, React and Godot, and drawings as SVG
 - Guide from a design to a build

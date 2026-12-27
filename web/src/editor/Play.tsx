@@ -4,6 +4,7 @@ import { Icon } from '../ui'
 import { placed } from './engine'
 import { type Option, Pick } from './fields'
 import { Runner } from './live'
+import { canMove, EASE, type Motion, motionOf, moveTo } from './motion'
 import { versionsOf } from './Sizes'
 import type { Studio } from './studio'
 
@@ -30,8 +31,10 @@ export function Play(props: { s: Studio; first: string; close: () => void }) {
   const { first } = props
   const asked = s.layers.now.find((l) => l.id === first && l.size)
   const homeOf = (id: string) => s.layers.now.find((l) => l.id === id && l.size)?.of ?? id
-  const [trail, setTrail] = createSignal<string[]>([homeOf(first) || boards()[0]?.id || ''])
-  const now = () => trail().at(-1) ?? ''
+  /** The frames that led here, and how each came. */
+  type Visit = { id: string; motion?: Motion }
+  const [trail, setTrail] = createSignal<Visit[]>([{ id: homeOf(first) || boards()[0]?.id || '' }])
+  const now = () => trail().at(-1)?.id ?? ''
   const sized = () => versionsOf(s.layers.now, now()).length > 0
   const [screen, setScreen] = createSignal(
     asked?.size === 'tablet' ? TABLET : asked || (sized() && innerWidth < 768) ? PHONE : '',
@@ -40,14 +43,27 @@ export function Play(props: { s: Studio; first: string; close: () => void }) {
   let box: HTMLDivElement | undefined
   let runner: Runner | undefined
 
-  const go = (to: string) => {
-    if (to === 'back') setTrail((all) => (all.length > 1 ? all.slice(0, -1) : all))
-    else if (s.canvas.el(to)) setTrail((all) => [...all, homeOf(to)])
+  /** How the frame that is about to show comes in. */
+  let coming: Motion | undefined
+  /** Counts the changes of the frame, so that a motion knows when it is out of date. */
+  let turn = 0
+  let moving = false
+
+  const go = (to: string, motion?: Motion) => {
+    if (to === 'back') {
+      const last = trail().at(-1)?.motion
+      coming = motion ?? (last && { ...last, back: true })
+      setTrail((all) => (all.length > 1 ? all.slice(0, -1) : all))
+    } else if (s.canvas.el(to) && homeOf(to) !== now()) {
+      coming = motion
+      setTrail((all) => [...all, { id: homeOf(to), motion }])
+    }
   }
   const step = (by: number) => {
     const list = boards()
     const next = list[list.findIndex((l) => l.id === now()) + by]
-    if (next) setTrail((all) => [...all, next.id])
+    coming = undefined
+    if (next) setTrail((all) => [...all, { id: next.id }])
   }
 
   /** The size of the frame, or that of the screen on which somebody wants to see it. */
@@ -55,7 +71,8 @@ export function Play(props: { s: Studio; first: string; close: () => void }) {
     const [w = 0, h = 0] = screen().split('x').map(Number)
     return w > 0 ? { w, h } : s.canvas.box(now())
   }
-  const fit = () => {
+  /** Gives the frame its size, and says where it lies in the room. */
+  const measure = () => {
     const size = sizeNow()
     const top = frame?.contentDocument?.querySelector<HTMLElement>(`[data-id="${now()}"]`)
     // A page for all sizes finds its own width and height.
@@ -66,28 +83,37 @@ export function Play(props: { s: Studio; first: string; close: () => void }) {
         for (const side of ['width', 'height']) back.style.setProperty(side, screen() ? '100%' : '')
     }
     const room = box?.getBoundingClientRect()
-    if (!frame || !size || !room) return
+    if (!frame || !size || !room) return undefined
     const tall = size.h > size.w * 1.4 && size.w > 700
     const k = tall
       ? Math.min(1, room.width / size.w)
       : Math.min(size.w > 700 ? 4 : 1, room.width / size.w, room.height / size.h)
-    frame.style.width = `${size.w}px`
-    frame.style.height = `${tall ? room.height / k : size.h}px`
-    frame.style.transform = `scale(${k})`
-    frame.style.left = `${(room.width - size.w * k) / 2}px`
-    frame.style.top = `${tall ? 0 : Math.max(0, (room.height - size.h * k) / 2)}px`
+    return {
+      w: size.w,
+      h: tall ? room.height / k : size.h,
+      k,
+      left: (room.width - size.w * k) / 2,
+      top: tall ? 0 : Math.max(0, (room.height - size.h * k) / 2),
+    }
+  }
+  type Place = NonNullable<ReturnType<typeof measure>>
+  let place: Place | undefined
+  const lay = (to: Place, { w, h }: { w: number; h: number } = to) => {
+    if (!frame) return
+    frame.style.width = `${w}px`
+    frame.style.height = `${h}px`
+    frame.style.transform = `translate(${to.left}px, ${to.top}px) scale(${to.k})`
+  }
+  const fit = () => {
+    place = measure()
+    if (place && !moving) lay(place)
   }
 
   const ready = () => {
     const page = frame?.contentDocument
     if (!page?.defaultView) return
     fit()
-    runner?.end()
-    runner = new Runner(page.defaultView, props.close)
-    for (const live of page.querySelectorAll<HTMLIFrameElement>('iframe[srcdoc]')) {
-      const code = live.srcdoc
-      runner.run(live, () => ({ code, theme: s.dark.now ? 'dark' : 'light' }))
-    }
+    wire(page)
     page.addEventListener('click', (e) => {
       const hit =
         page.defaultView && e.target instanceof page.defaultView.Element
@@ -96,10 +122,21 @@ export function Play(props: { s: Studio; first: string; close: () => void }) {
       if (!hit) return
       e.preventDefault()
       const link = hit.getAttribute('data-link') ?? hit.getAttribute('href')
-      if (link?.startsWith('#') || link === 'back') go(link.replace(/^#/, ''))
+      if (link?.startsWith('#') || link === 'back')
+        go(link.replace(/^#/, ''), motionOf(hit.getAttribute('data-motion')))
       else open(hit.getAttribute('href') ?? '', '_blank', 'noopener')
     })
     page.addEventListener('keydown', keys)
+  }
+  /** Lets the live frames of a page run. */
+  const wire = (page: Document) => {
+    if (!page.defaultView) return
+    runner?.end()
+    runner = new Runner(page.defaultView, props.close)
+    for (const live of page.querySelectorAll<HTMLIFrameElement>('iframe[srcdoc]')) {
+      const code = live.srcdoc
+      runner.run(live, () => ({ code, theme: s.dark.now ? 'dark' : 'light' }))
+    }
   }
   const keys = (e: KeyboardEvent) => {
     if (e.key === 'Escape') props.close()
@@ -109,9 +146,45 @@ export function Play(props: { s: Studio; first: string; close: () => void }) {
 
   createEffect(now, (id) => {
     if (!frame || !id) return
-    frame.srcdoc = placed(s.engine('html', { ids: [id], title: 'Play', theme: s.dark.now ? 'dark' : '', use: 'play' }))
+    const html = placed(s.engine('html', { ids: [id], title: 'Play', theme: s.dark.now ? 'dark' : '', use: 'play' }))
+    const motion = coming
+    const page = frame.contentDocument
+    coming = undefined
+    turn += 1
+    if (motion && place && canMove(page)) {
+      show(page, html, motion, place, turn)
+      return
+    }
+    moving = false
+    frame.classList.remove('moving')
+    frame.srcdoc = html
     fit()
   })
+  /**
+   * Moves on to the next frame. A browser gives up a motion when the page changes its size meanwhile, so the page is
+   * large enough for both frames until the end, and only its place in the room moves.
+   */
+  const show = async (page: Document, html: string, motion: Motion, from: Place, mine: number) => {
+    moving = true
+    const to = measure() ?? from
+    const both = { w: Math.max(from.w, to.w), h: Math.max(from.h, to.h) }
+    frame?.classList.add('moving')
+    lay(from, both)
+    const put = () => {
+      wire(page)
+      const end = measure() ?? to
+      place = end
+      const at = (p: Place) => ({ transform: `translate(${p.left}px, ${p.top}px) scale(${p.k})` })
+      lay(end, both)
+      if (at(from).transform !== at(end).transform)
+        frame?.animate([at(from), at(end)], { duration: motion.ms, easing: EASE })
+    }
+    await moveTo(page, html, motion, put, () => mine !== turn)
+    if (mine !== turn) return
+    moving = false
+    frame?.classList.remove('moving')
+    fit()
+  }
   createEffect(screen, fit)
   onSettled(() => {
     addEventListener('resize', fit)

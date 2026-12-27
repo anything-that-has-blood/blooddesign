@@ -176,6 +176,7 @@ priv fn Doc.push_html(d: Doc, id: str, depth: u64, mut out: str) {
     if n.backdrop { head.push(" data-backdrop=\"true\"") }
     if n.theme != "" { head.push(" data-theme=\"${n.theme}\"") }
     if n.link != "" { head.push(" data-link=\"${escape_attr(n.link)}\"") }
+    if n.motion != "" { head.push(" data-motion=\"${n.motion}\"") }
     if n.style.len() > 0 { head.push(" style=\"${escape_attr(css_text(n.style))}\"") }
     if n.hover.len() > 0 { head.push(" data-hover=\"${escape_attr(css_text(n.hover))}\"") }
     if n.press.len() > 0 { head.push(" data-press=\"${escape_attr(css_text(n.press))}\"") }
@@ -232,7 +233,7 @@ priv fn Doc.push_line(d: Doc, id: str, depth: u64, levels: u64, mut out: str) {
     if n.of != "" { out.push(" of ${n.of}") }
     if n.hidden { out.push(" hidden") }
     if n.backdrop { out.push(" backdrop") }
-    if n.link != "" { out.push(" link=${n.link}") }
+    if n.link != "" { out.push(" link=${n.link}${if n.motion != "" { " (${n.motion}ms)" } else { "" }}") }
     if n.kind == .Text { out.push(": ${cut(plain(n.text), 80)}") }
     if n.kind == .Live { out.push(" ${n.text.len()} bytes of code") }
     out.push("\n")

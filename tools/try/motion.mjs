@@ -1,0 +1,192 @@
+// Plays a design whose frames give way to each other with motion, in a real browser: the server has to run. CHROME_BIN names the browser.
+import assert from 'node:assert/strict'
+import { globSync } from 'node:fs'
+import { chromium } from 'playwright-core'
+
+const home = process.env.SERVER ?? 'http://localhost:8080'
+const kept = ['.cache', 'Library/Caches'].map((at) => `${process.env.HOME}/${at}/ms-playwright/chromium_headless_shell-*/*/chrome-headless-shell`)
+const browser = await chromium.launch({
+  executablePath: process.env.CHROME_BIN ?? ['/usr/bin/google-chrome', ...kept.flatMap((path) => globSync(path))].findLast((path) => globSync(path).length > 0),
+})
+const troubles = []
+const until = async (ask, is, what) => {
+  let got
+  for (let i = 0; i < 100; i++) {
+    got = await ask()
+    if (is(got)) return got
+    await new Promise((done) => setTimeout(done, 30))
+  }
+  assert.fail(`${what}: ${JSON.stringify(got)}`)
+}
+const step = async (name, run) => {
+  await run()
+  console.log(`${name}: ok`)
+}
+
+const row = (name, colour, time, more = '') =>
+  `<div data-name="Card ${name}" ${more} style="display:flex;align-items:center;gap:16px;padding:16px;border-radius:20px;background:#fff"><div data-name="Picture ${name}" style="width:72px;height:72px;border-radius:14px;background:linear-gradient(150deg,#12263a,${colour})"></div><p data-name="Name ${name}" style="font-size:20px;font-weight:700">${name}</p><p data-name="Time ${name}" style="font-size:20px;margin-left:auto">${time}</p></div>`
+const phone = 'width:390px;height:844px;background:#e8eff3;color:#12263a;font-family:Schibsted Grotesk;padding:32px 20px;display:flex;flex-direction:column;gap:14px'
+const DESIGN = `<div id="list" data-name="List" style="${phone}"><h1 data-name="Title" style="font-size:34px;font-weight:700;padding-bottom:10px">Tonight</h1>${row('Harbour', '#2f6f8f', '19:40', 'data-link="#one" data-motion="move 600"')}${row('Lighthouse', '#ffcf3f', '20:55', 'data-link="#buy" data-motion="from-bottom 500"')}${row('Saltmarsh', '#b81937', '22:10', 'data-link="#wide" data-motion="from-right 500"')}<p data-link="#help" style="font-size:17px;margin-top:auto">Help</p></div>
+<div id="one" data-name="Crossing" style="${phone}"><div data-name="Picture Harbour" style="width:350px;height:360px;border-radius:28px;background:linear-gradient(150deg,#12263a,#2f6f8f)"></div><p data-name="Name Harbour" style="font-size:44px;font-weight:700">Harbour</p><p data-name="Time Harbour" style="font-size:20px">19:40</p><p style="font-size:17px;color:#5b6b78">A quiet crossing with a warm kitchen, 35 minutes.</p><button data-name="Back" data-link="back" style="margin-top:auto;padding:18px;border-radius:16px;background:#ffcf3f;font-size:18px;font-weight:700">Back to the list</button></div>
+<div id="buy" data-name="Ticket" style="${phone}"><h1 style="font-size:34px;font-weight:700">Your ticket</h1><button data-link="back" style="padding:18px;border-radius:16px;background:#ffcf3f;font-size:18px;font-weight:700">Close</button></div>
+<div id="wide" data-name="Map" style="width:900px;height:500px;background:#12263a;color:#fff;padding:40px;font-family:Lora"><p data-link="back" style="font-size:30px">All piers</p></div>
+<div id="help" data-name="Help" style="${phone}"><p data-link="back" style="font-size:30px">How can we help?</p></div>`
+
+const start = async (options = {}) => {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: process.env.SHOTS ? 2 : 1, ...options })
+  const page = await context.newPage()
+  page.on('pageerror', (error) => troubles.push(error.stack ?? error.message))
+  page.setDefaultTimeout(8000)
+  await page.goto(`${home}/try`)
+  await page.locator('.world >> text=Hold my seats').waitFor()
+  await page.locator('.stage').focus()
+  await page.keyboard.press(`${process.platform === 'darwin' ? 'Meta' : 'Control'}+a`)
+  await page.keyboard.press('Delete')
+  await page.evaluate((html) => {
+    const data = new DataTransfer()
+    data.setData('text/plain', html)
+    document.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true }))
+  }, DESIGN)
+  await page.locator('.world >> text=Your ticket').waitFor()
+  return page
+}
+const page = await start()
+const shoot = async (name, of = page) => process.env.SHOTS && of.screenshot({ path: `${process.env.SHOTS}/motion-${name}.png` })
+const inside = (run, arg, of = page) => of.frameLocator('.play iframe').locator('body').evaluate(run, arg)
+const play = async (of = page) => {
+  await of.keyboard.press('Escape')
+  await of.locator('.line', { hasText: 'List' }).first().click()
+  await of.getByRole('button', { name: /^Play/ }).first().click()
+  await of.frameLocator('.play iframe').getByText('Tonight').waitFor()
+}
+const press = (text, of = page) => of.frameLocator('.play iframe').getByText(text, { exact: true }).click()
+/** Stops the motion that runs at a part of its way, and says what is in it. */
+const hold = (part) =>
+  until(
+    () =>
+      inside((_, part) => {
+        const all = document.getAnimations().filter((a) => a.effect?.pseudoElement?.startsWith('::view-transition'))
+        for (const a of all) {
+          a.pause()
+          a.currentTime = a.effect.getComputedTiming().duration * part
+        }
+        return all.map((a) => a.effect.pseudoElement)
+      }, part),
+    (all) => all.length > 0,
+    'a motion',
+  )
+const release = () => inside(() => document.getAnimations().forEach((a) => a.finish()))
+const calm = (words, of = page) =>
+  until(
+    () => inside((body) => ({ words: body.textContent, moving: document.getAnimations().length, left: body.querySelectorAll('[style*="view-transition-name: l"]').length, rules: document.querySelectorAll('style[data-motion]').length }), undefined, of),
+    (now) => now.words.includes(words) && now.moving === 0 && now.left === 0 && now.rules === 0,
+    `${words} at rest`,
+  )
+const sizeOf = () => page.evaluate(() => { const f = document.querySelector('.play iframe'); return [f.offsetWidth, f.offsetHeight, f.classList.contains('moving')] })
+
+try {
+  await step('layers of the same name move', async () => {
+    await play()
+    await press('Harbour')
+    const all = await hold(0.4)
+    for (const name of ['picture-harbour', 'name-harbour', 'time-harbour']) assert.ok(all.includes(`::view-transition-group(l-${name})`), `${name} in ${all}`)
+    assert.ok(!all.some((one) => one.includes('saltmarsh')))
+    const at = await inside(() => {
+      const { width, height } = getComputedStyle(document.documentElement, '::view-transition-group(l-picture-harbour)')
+      return [parseFloat(width), parseFloat(height)]
+    })
+    assert.ok(at[0] > 80 && at[0] < 349 && at[1] > 80 && at[1] < 359, `on its way: ${at}`)
+    await shoot('move')
+    await release()
+    await calm('A quiet crossing')
+  })
+
+  await step('back is the same the other way round', async () => {
+    await press('Back to the list')
+    assert.ok((await hold(0.5)).includes('::view-transition-group(l-picture-harbour)'))
+    await release()
+    await calm('Tonight')
+  })
+
+  await step('a frame comes from below, and goes there again', async () => {
+    const shifted = (side) => inside((_, side) => getComputedStyle(document.documentElement, `::view-transition-${side}(root)`).translate, side)
+    await press('Lighthouse')
+    await hold(0.3)
+    assert.match(await shifted('new'), /^0(px)? \d/)
+    await shoot('below')
+    await release()
+    await calm('Your ticket')
+    await press('Close')
+    await hold(0.3)
+    assert.match(await shifted('old'), /^0(px)? \d/)
+    await release()
+    await calm('Tonight')
+  })
+
+  await step('a frame of another size', async () => {
+    await press('Saltmarsh')
+    await hold(0.5)
+    assert.equal((await sizeOf())[2], true)
+    await shoot('wide')
+    await release()
+    await calm('All piers')
+    await until(sizeOf, ([w, h, moving]) => w === 900 && h === 500 && !moving, 'the size of the new frame')
+    await press('All piers')
+    await until(sizeOf, ([w, h, moving]) => w === 390 && h === 844 && !moving, 'the size of the list')
+    await calm('Tonight')
+  })
+
+  await step('no motion, no waiting', async () => {
+    await press('Help')
+    await calm('How can we help?')
+    await press('How can we help?')
+    await calm('Tonight')
+  })
+
+  await step('somebody who does not wait', async () => {
+    await press('Harbour')
+    await page.waitForTimeout(120)
+    await page.keyboard.press('ArrowRight')
+    await page.waitForTimeout(900)
+    const { words } = await calm('')
+    assert.ok(words.includes('Your ticket') || words.includes('A quiet crossing'), words)
+    assert.equal((await sizeOf())[2], false)
+    await page.keyboard.press('Escape')
+    await page.locator('.play').waitFor({ state: 'detached' })
+  })
+
+  await step('the panel sets how a frame comes', async () => {
+    await page.keyboard.press('Escape')
+    await page.locator('.line', { hasText: 'List' }).first().locator('button').first().click()
+    await page.locator('.line', { hasText: 'Card Harbour' }).first().click()
+    const right = page.locator('.right')
+    const kind = right.getByLabel('How the next frame comes')
+    await kind.scrollIntoViewIfNeeded()
+    assert.equal(await kind.inputValue(), 'move')
+    await shoot('panel')
+    await kind.selectOption('fade')
+    // The panel shows a change with the next picture.
+    await until(() => right.getByText('Layers with the same name').count(), (n) => n === 0, 'the hint goes')
+    await right.getByLabel('How long it takes').selectOption('200')
+    await play()
+    await press('Harbour')
+    assert.ok((await hold(0.5)).every((one) => one.includes('(root)')))
+    await release()
+    await calm('A quiet crossing')
+  })
+
+  await step('who asked for less motion gets none', async () => {
+    const quiet = await start({ reducedMotion: 'reduce' })
+    await play(quiet)
+    await press('Harbour', quiet)
+    await calm('A quiet crossing', quiet)
+    await quiet.context().close()
+  })
+  assert.deepEqual(troubles, [])
+} catch (error) {
+  await shoot('trouble')
+  console.error(troubles)
+  throw error
+} finally {
+  await browser.close()
+}
