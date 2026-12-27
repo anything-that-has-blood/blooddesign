@@ -14,8 +14,17 @@ priv fn Node.part(n: Node, name: str) -> Part { Part { id: n.id.clone(), name: n
 /// All components of a design, in the order of its pages.
 pub fn Doc.components(d: Doc) -> Vec<Part> {
     let out: Vec<Part> = []
-    for p in d.pages { for n in d.subtree(p.id) { if n.component { out.push(n.part(d.title_of(n.id))) } } }
+    for p in d.pages { d.push_components(p.id, mut out) }
     out
+}
+
+priv fn Doc.push_components(d: Doc, id: str, mut out: Vec<Part>) {
+    let kids = d.kids.get_view(id) ?? return
+    for kid in kids {
+        let is_part = match d.nodes.get_view(kid) { .Some(n) => n.component, .None => false }
+        if is_part { if d.nodes.get_cloned(kid) is .Some(n) { out.push(n.part(d.title_of(kid.clone()))) } }
+        d.push_components(kid, mut out)
+    }
 }
 
 /// The outermost nodes of what was published.

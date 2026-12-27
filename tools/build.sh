@@ -4,9 +4,10 @@ set -eu
 cd "$(dirname "$0")/.."
 . tools/env.sh
 blood pkg fetch
-blood build engine --release --target wasm32-unknown-unknown --emit cdylib -o web/public/engine.wasm
+blood build engine --release --opt z --target wasm32-unknown-unknown --emit cdylib -o web/public/engine.wasm
 blood build reader --release --target wasm32-unknown-unknown --emit cdylib -o web/public/figma.wasm
 (cd web && npm ci --no-audit --no-fund && npm run build)
+node tools/pack.mjs web/dist
 mkdir -p bin
 blood build server --release -o bin/server
 blood build worker --release -o bin/worker

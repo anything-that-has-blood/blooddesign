@@ -2,12 +2,45 @@
 /// harmless values get into a design, because its styles are written into pages that others open.
 namespace engine
 
-const KNOWN: str = " position left top right bottom z-index width height min-width min-height max-width max-height aspect-ratio display flex-direction flex-wrap flex-grow flex-shrink flex-basis justify-content align-items align-content align-self justify-self justify-items place-items order gap row-gap column-gap grid-template-columns grid-template-rows grid-auto-flow grid-auto-rows grid-auto-columns grid-column grid-row padding-top padding-right padding-bottom padding-left margin-top margin-right margin-bottom margin-left background background-color background-image background-size background-position background-repeat background-clip -webkit-background-clip -webkit-text-fill-color border-width border-style border-color border-top border-right border-bottom border-left border-radius border-top-left-radius border-top-right-radius border-bottom-left-radius border-bottom-right-radius outline outline-offset box-shadow opacity overflow overflow-x overflow-y color font-family font-size font-weight font-style font-variant-numeric font-feature-settings line-height letter-spacing text-align text-transform text-decoration text-shadow text-wrap text-overflow text-indent vertical-align white-space word-break overflow-wrap columns column-count object-fit object-position transform transform-origin rotate scale translate filter backdrop-filter -webkit-backdrop-filter mix-blend-mode clip-path mask-image -webkit-mask-image isolation transition cursor fill stroke stroke-width -webkit-line-clamp -webkit-box-orient writing-mode "
+const KNOWN: Vec<str> = [
+    "-webkit-backdrop-filter", "-webkit-background-clip", "-webkit-box-orient", "-webkit-line-clamp", "-webkit-mask-image",
+    "-webkit-text-fill-color", "align-content", "align-items", "align-self", "aspect-ratio", "backdrop-filter", "background",
+    "background-clip", "background-color", "background-image", "background-position", "background-repeat", "background-size",
+    "border-bottom", "border-bottom-left-radius", "border-bottom-right-radius", "border-color", "border-left",
+    "border-radius", "border-right", "border-style", "border-top", "border-top-left-radius", "border-top-right-radius",
+    "border-width", "bottom", "box-shadow", "clip-path", "color", "column-count", "column-gap", "columns", "cursor",
+    "display", "fill", "filter", "flex-basis", "flex-direction", "flex-grow", "flex-shrink", "flex-wrap", "font-family",
+    "font-feature-settings", "font-size", "font-style", "font-variant-numeric", "font-weight", "gap", "grid-auto-columns",
+    "grid-auto-flow", "grid-auto-rows", "grid-column", "grid-row", "grid-template-columns", "grid-template-rows", "height",
+    "isolation", "justify-content", "justify-items", "justify-self", "left", "letter-spacing", "line-height", "margin-bottom",
+    "margin-left", "margin-right", "margin-top", "mask-image", "max-height", "max-width", "min-height", "min-width",
+    "mix-blend-mode", "object-fit", "object-position", "opacity", "order", "outline", "outline-offset", "overflow",
+    "overflow-wrap", "overflow-x", "overflow-y", "padding-bottom", "padding-left", "padding-right", "padding-top",
+    "place-items", "position", "right", "rotate", "row-gap", "scale", "stroke", "stroke-width", "text-align",
+    "text-decoration", "text-indent", "text-overflow", "text-shadow", "text-transform", "text-wrap", "top", "transform",
+    "transform-origin", "transition", "translate", "vertical-align", "white-space", "width", "word-break", "writing-mode",
+    "z-index"
+]
 
-pub fn is_known(name: str) -> bool { name != "" && !name.contains(" ") && KNOWN.contains(" $name ") }
+pub fn is_known(name: str) -> bool {
+    // It is asked for each style of each layer. The names are in their order, so a few looks are enough.
+    let (from, to) = (0u64, KNOWN.len())
+    while from < to {
+        let mid = (from + to) / 2
+        match KNOWN[mid].cmp(name) {
+            .Equal => return true
+            .Less => from = mid + 1
+            .Greater => to = mid
+        }
+    }
+    false
+}
+
+test "the known names are in their order" { for i in 1..KNOWN.len() { assert KNOWN[i - 1].cmp(KNOWN[i]) == .Less } }
 
 /// The value without outer spaces, or nothing if it could reach out of its declaration or load something from a place that is not allowed.
 pub fn clean_value(value: str) -> Option<str> {
+    if is_plain(value) { return .Some(value.clone()) }
     let v = value.replace("\n", " ").trim().clone()
     if v.ends_with("!important") { v = v[0..v.len() - 10].trim().clone() }
     if v.len() > 4000 { return .None }
@@ -32,6 +65,15 @@ pub fn clean_value(value: str) -> Option<str> {
     if low.contains("expression(") || low.contains("javascript:") || low.contains("image-set(") || low.contains("@import") { return .None }
     if low.contains("url(") && !urls_are_good(v, low) { return .None }
     .Some(v)
+}
+
+/// Most values are words, numbers and colours such as `12px` or `#1a2b3c`. Nothing in them can do harm, and a large design has
+/// a hundred thousand of them, so they are told apart first.
+priv fn is_plain(v: str) -> bool {
+    let b: [u8] = v
+    if b.len() == 0 || b.len() > 200 || b[0] == ' ' || b[b.len() - 1] == ' ' { return false }
+    for c in b { if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || c == '-' || c == '.' || c == '%' || c == '#' || c == ' ' || c == ',') { return false } }
+    true
 }
 
 priv fn urls_are_good(v: str, low: str) -> bool {
@@ -88,7 +130,7 @@ pub fn clean_tag(tag: str) -> str {
 
 /// Adds a declaration, with shorthands written out, so that each panel of the editor finds its value in one place.
 pub fn push_rule(mut out: Map<str, str>, name: str, value: str) {
-    let n = std.text.lower(name.trim())
+    let n = if is_plain_name(name) { name.clone() } else { std.text.lower(name.trim()) }
     let v = clean_value(value) ?? return
     if v == "" { return }
     match n {
@@ -117,6 +159,12 @@ pub fn push_rule(mut out: Map<str, str>, name: str, value: str) {
         "-webkit-backdrop-filter" => out.insert("backdrop-filter", v)
         _ => if is_known(n) { out.insert(n, v) }
     }
+}
+
+priv fn is_plain_name(name: str) -> bool {
+    let b: [u8] = name
+    for c in b { if !((c >= 'a' && c <= 'z') || c == '-') { return false } }
+    true
 }
 
 /// The names that a shorthand stands for, or the name itself.

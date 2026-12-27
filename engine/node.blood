@@ -104,7 +104,7 @@ pub fn Doc.from_saved(move s: Saved) -> Doc {
     for p in s.pages { let _ = try d.apply(.AddPage { page: p.clone(), before: "" }) }
     for t in s.tokens { let _ = try d.apply(.SetToken { token: t.clone() }) }
     for f in s.faces { let _ = try d.apply(.SetFace { face: f.clone() }) }
-    for n in s.nodes { let _ = try d.apply(.Add { node: n.clone(), before: "" }) }
+    for n in move s.nodes { let _ = try d.apply(.Add { node: move n, before: "" }) }
     d
 }
 

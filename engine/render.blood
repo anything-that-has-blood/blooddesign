@@ -29,9 +29,10 @@ pub fn kind_name(k: Kind) -> str {
 
 /// The declarations with which a node is drawn.
 pub fn Doc.css_of(d: Doc, n: Node) -> str {
-    let s = d.look_of(n)
-    let out = css_text(s)
-    if !s.contains("position") { out.push("position:relative;") }
+    let own = n.kind != .Instance
+    let s = if own { Map.new<str, str>() } else { d.look_of(n) }
+    let out = css_text(if own { n.style } else { s })
+    if !(if own { n.style.contains("position") } else { s.contains("position") }) { out.push("position:relative;") }
     if n.hidden { out.push("display:none;") }
     if n.locked { out.push("pointer-events:none;") }
     out

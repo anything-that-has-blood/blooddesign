@@ -392,8 +392,10 @@ priv fn in_file(route: Route, req: bl.Req, p: Place) -> bl.Resp needs { Shop } f
                 let where = std.json.decode<Whereabouts>(b.about) catch { _ => fail .BadRequest }
                 std.json.encode(Whereabouts { name: user_of(p.member().user())?.name, ..where })
             }
-            if Rooms.arrive(p.file(), b.visit, about)? { tell_file(p.file(), "here", std.json.encode(HereBody { visit: b.visit.clone(), about })) }
-            ok()
+            let (is_new, seq) = Rooms.arrive(p.file(), b.visit, about)?
+            if is_new { tell_file(p.file(), "here", std.json.encode(HereBody { visit: b.visit.clone(), about })) }
+            // A page that opened the design before it heard of changes sees from this whether it missed one.
+            bl.Resp.json(200, SeqAnswer { seq })
         }
         .Thumb => {
             let (doc, _) = Rooms.read(p.file())?

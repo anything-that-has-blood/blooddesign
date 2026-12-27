@@ -110,6 +110,8 @@ export class Studio {
   private due = ''
   private timer = 0
   private stream: EventSource | undefined
+  /** A change may have come between the design and the line that tells of changes. */
+  private unsure = false
   private again = 0
   private at = { x: 0, y: 0 }
   private told = 0
@@ -139,11 +141,6 @@ export class Studio {
     const stream = new EventSource(`/api${place}/events`)
     const keep = (e: MessageEvent<string>) => early.push(JSON.parse(e.data))
     stream.addEventListener('change', keep)
-    await new Promise<void>((done) => {
-      stream.addEventListener('open', () => done(), { once: true })
-      stream.addEventListener('error', () => done(), { once: true })
-      setTimeout(done, SILENT_MS)
-    })
     try {
       const opened = await get<Opened>(place)
       const studio = await Studio.show(file, opened, place)
@@ -437,7 +434,8 @@ export class Studio {
     const { page } = this.about.now
     try {
       const { doc, seq } = await get<Opened>(this.place)
-      this.engine('reload', { doc, seq, me: this.visit })
+      this.engine('doc', new TextEncoder().encode(doc))
+      this.engine('reload', { seq })
       const kept = this.picked.now
       this.turnTo(page)
       this.pick(kept.filter((id) => this.canvas.el(id)))
@@ -461,7 +459,7 @@ export class Studio {
     addEventListener('pagehide', this.leave)
     addEventListener('pageshow', this.back)
     addEventListener('beforeunload', this.hold)
-    this.hearFrom(stream)
+    this.hearFrom(stream, true)
     this.pulse = window.setInterval(() => {
       this.sayHere(true)
       const now = Date.now()
@@ -469,12 +467,15 @@ export class Studio {
       if (!this.leader) this.follow('')
     }, 20_000)
     this.sayHere(true)
+  }
+
+  private readTalk() {
     this.readChat()
     this.readRemarks()
     this.readVotes()
   }
 
-  private hearFrom(stream: EventSource) {
+  private hearFrom(stream: EventSource, opening = false) {
     this.stream = stream
     const on = <T>(name: string, then: (it: T) => void) =>
       stream.addEventListener(name, (e: MessageEvent<string>) => then(JSON.parse(e.data)))
@@ -510,12 +511,37 @@ export class Studio {
       closed()
     })
     closed()
-    stream.addEventListener('open', () => {
-      this.reload()
-      this.readChat()
-      this.readRemarks()
-      this.readVotes()
+    // The design came at the same time as this line. The server says whether a change fell in between.
+    // What people said is read after that, so that nothing is missed, and without the line if it does not come.
+    let first = opening
+    const wait = opening ? window.setTimeout(() => this.readTalk(), SILENT_MS) : 0
+    const began = () => {
+      this.unsure = true
+      this.sayHere(true)
+    }
+    stream.addEventListener('error', () => {
+      first = false
     })
+    if (first && stream.readyState === EventSource.OPEN) {
+      first = false
+      began()
+      clearTimeout(wait)
+      this.readTalk()
+    }
+    stream.addEventListener('open', () => {
+      clearTimeout(wait)
+      if (first) {
+        first = false
+        began()
+      } else this.reload()
+      this.readTalk()
+    })
+  }
+
+  /** Loads the design again if a change is missing and does not come by itself. */
+  private catchUp(seq: number) {
+    const behind = () => this.engine('seq', null) < seq
+    if (behind()) setTimeout(() => behind() && this.reload(), SILENT_MS)
   }
 
   private openAgain() {
@@ -608,7 +634,14 @@ export class Studio {
   }
 
   private tellHere(about: string) {
-    post(`${this.place}/here`, { visit: this.visit, about }).catch(() => undefined)
+    const { unsure } = this
+    this.unsure = false
+    post<{ seq: number }>(`${this.place}/here`, { visit: this.visit, about }).then(
+      ({ seq }) => unsure && this.catchUp(seq),
+      () => {
+        this.unsure ||= unsure
+      },
+    )
   }
 
   readRemarks() {

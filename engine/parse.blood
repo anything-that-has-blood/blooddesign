@@ -233,4 +233,9 @@ priv fn parse_hex(text: str) -> u64 {
 
 pub fn escape(text: str) -> str { text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;") }
 
-pub fn escape_attr(text: str) -> str { escape(text).replace("\"", "&quot;") }
+pub fn escape_attr(text: str) -> str {
+    let b: [u8] = text
+    // Most texts have nothing to escape.
+    for c in b { if c == '&' || c == '<' || c == '>' || c == '"' { return escape(text).replace("\"", "&quot;") } }
+    text.clone()
+}

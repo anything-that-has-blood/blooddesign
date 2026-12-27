@@ -82,7 +82,7 @@ priv fn view(req: bl.Req, page: str) -> bl.Resp needs { sql.Db, Settings, Pantry
     let parts = path.split("/")
     let is_shared = parts.len() == 3 && parts[1] == "s"
     let found: Option<Covered> = if is_shared { match (try covered(parts[2])) { .Ok(c) => .Some(c), .Err(_) => .None } } else { .None }
-    html = html.replace("</head>", "${soon(parts[1], page, reuses_data(req.header("user-agent") ?? ""))}</head>")
+    html = html.replace("</head>", "${soon(parts, page, reuses_data(req.header("user-agent") ?? ""))}</head>")
     let resp = bl.Resp.html(200, match found {
         .Some(c) => {
             let picture = if c.covered > 0 { "$path/${c.covered}.jpg" } else { "/cover.jpg" }
@@ -95,14 +95,15 @@ priv fn view(req: bl.Req, page: str) -> bl.Resp needs { sql.Db, Settings, Pantry
 
 /// What this view asks for later, so that the browser gets all of it at once and not one after the other. The page finds
 /// the version of the engine in here. Without `early` the browser loads data only when the page asks.
-priv fn soon(first: str, page: str, early: bool) -> str needs { Pantry, std.sys.Fs } {
+priv fn soon(parts: Vec<str>, page: str, early: bool) -> str needs { Pantry, std.sys.Fs } {
     let out: str = if early { r#"<link rel="preload" href="/api/me" as="fetch" crossorigin>"# } else { "" }
-    let parts: Vec<str> = match first { "d" => ["Editor-"], "s" => ["Editor-", "shared-"], "try" => ["Editor-", "try-"], _ => return out }
-    let engine = versioned(page, "engine.wasm")
-    out.push("<meta name=\"engine\" content=\"$engine\">")
-    if early { out.push("<link rel=\"preload\" href=\"$engine\" as=\"fetch\" crossorigin>") }
+    let files: Vec<str> = match parts[1] { "d" => ["Editor-"], "s" => ["Editor-", "shared-"], "try" => ["Editor-", "try-"], _ => return out }
+    let runs = versioned(page, "engine.wasm")
+    out.push("<meta name=\"engine\" content=\"$runs\">")
+    if early { out.push("<link rel=\"preload\" href=\"$runs\" as=\"fetch\" crossorigin>") }
+    if early && parts.len() == 3 && parts[1] == "d" && engine.is_id(parts[2]) { out.push("<link rel=\"preload\" href=\"/api/files/${parts[2]}\" as=\"fetch\" crossorigin>") }
     for f in std.sys.Fs.list("$page/built") ?? [] {
-        if !parts.any({ p => f.name.starts_with(p) }) { continue }
+        if !files.any({ p => f.name.starts_with(p) }) { continue }
         if f.name.ends_with(".js") { out.push("<link rel=\"modulepreload\" href=\"/built/${f.name}\" crossorigin>") }
         if f.name.ends_with(".css") { out.push("<link rel=\"preload\" href=\"/built/${f.name}\" as=\"style\" crossorigin>") }
     }

@@ -129,12 +129,16 @@ export type FigmaSent = { name?: string; status?: number; said?: string; id?: st
 
 /** The methods of the engine: what each takes and gives. */
 type Methods = {
-  open: [{ doc: string; seq: number; me: string }, boolean]
+  /** The design as text, for `open` or `reload` right after it. */
+  doc: [Uint8Array, boolean]
+  open: [{ seq: number; me: string }, boolean]
+  /** The number of the last change that is in the design. */
+  seq: [null, number]
   change: [{ ops: Op[]; group: string }, boolean]
   send: [null, Tx | null]
   last: [null, Tx | null]
   remote: [{ seq: number; tag: string; ops: Op[] }, boolean]
-  reload: [{ doc: string; seq: number; me: string }, boolean]
+  reload: [{ seq: number }, boolean]
   undo: [null, boolean]
   redo: [null, boolean]
   picture: [null, Picture]
@@ -193,7 +197,8 @@ export const heard = (bytes: Uint8Array, asked = '') => {
 export const openEngine = async (doc: string, seq: number, me: string): Promise<Engine> => {
   const desk = await openDesk(await code)
   const engine: Engine = (method, args) => heard(desk.call(method, args), `${method}: `)
-  engine('open', { doc, seq, me })
+  engine('doc', new TextEncoder().encode(doc))
+  engine('open', { seq, me })
   return engine
 }
 

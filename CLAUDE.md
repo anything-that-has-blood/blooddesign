@@ -34,6 +34,8 @@ what needs one, and links and files of the start page and the editor go through 
   `figlink.blood` then compares each copy with its component: one that has the same layers becomes an instance with its
   differences, and any other one stays layers, so nothing looks different. The page runs it in a worker, `figbring.blood` leads it through fonts and pictures, and `server/figma.blood` does it for agents. Files come from strangers: a damaged one must fail with words.
 - `reader/` reads Figma files and is WebAssembly of its own, `figma.wasm`: everybody loads the engine, so keep it small.
+- The page opens a design before it hears of changes. `here` answers the number of the last change, and `catchUp` in `studio.ts` loads
+  the design again if one was missed. The engine is built with `--opt z`, and `tools/pack.mjs` puts a `.br` beside each file of the page.
 - `server/rooms.blood` keeps open designs in memory. `Rooms.change` is the only way to change one: it writes the change,
   applies it and tells everyone over server-sent events.
 - `server/packed.blood` sends files of the page and whole designs compressed, and does that work once for each version. `soon` in

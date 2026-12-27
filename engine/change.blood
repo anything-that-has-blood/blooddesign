@@ -259,7 +259,7 @@ priv fn clean_over(key: str, value: str) -> Option<str> {
     let what = parts.after.clone()
     if what.starts_with("style.") {
         let rules = Map.new<str, str>()
-        push_rule(mut rules, what[6..], value)
+        push_rule(mut rules, what[6..].clone(), value)
         return rules.get_cloned(what[6..].clone())
     }
     match what {

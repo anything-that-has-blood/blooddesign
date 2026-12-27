@@ -43,8 +43,8 @@ pub service Rooms {
     fn change(file: str, tag: str, author: str, ops: Vec<engine.Op>) -> u64 fails { bl.Fail }
     /// Puts another design in the place of this one. Everyone loads it anew.
     fn replace(file: str, doc: str) fails { bl.Fail }
-    /// Gives whether the others should hear of it.
-    fn arrive(file: str, visit: str, about: str) -> bool fails { bl.Fail }
+    /// Gives whether the others should hear of it, and the number of the last change.
+    fn arrive(file: str, visit: str, about: str) -> (bool, u64) fails { bl.Fail }
     fn here(file: str) -> Vec<str> from {} fails { bl.Fail }
     /// Writes every design that has changes since it was last written.
     fn settle()
@@ -69,8 +69,8 @@ pub layer Rooms.Memory: Rooms needs { sql.Db, bl.Live, std.sys.Clock } {
         let r: Result<(), bl.Fail> = shelf.with({ mut s => try s.replace(file, doc) })
         r?
     }
-    fn arrive(file: str, visit: str, about: str) -> bool fails { bl.Fail } {
-        let r: Result<bool, bl.Fail> = shelf.with({ mut s => try s.arrive(file, visit, about) })
+    fn arrive(file: str, visit: str, about: str) -> (bool, u64) fails { bl.Fail } {
+        let r: Result<(bool, u64), bl.Fail> = shelf.with({ mut s => try s.arrive(file, visit, about) })
         r?
     }
     fn here(file: str) -> Vec<str> fails { bl.Fail } {
@@ -210,7 +210,7 @@ const HERE_MS: i64 = 50_000
 /// What was sent before a goodbye may come after it.
 const LATE_MS: i64 = 2000
 
-priv fn Shelf.arrive(mut s: Shelf, file: str, visit: str, about: str) -> bool needs { sql.Db, std.sys.Clock } fails { bl.Fail } {
+priv fn Shelf.arrive(mut s: Shelf, file: str, visit: str, about: str) -> (bool, u64) needs { sql.Db, std.sys.Clock } fails { bl.Fail } {
     let r = s.take(file)?
     let now = now_ms()
     let late = match r.here.get_view(visit) { .Some(h) => h.about == "" && about != "" && now - h.at < LATE_MS, .None => false }
@@ -218,8 +218,9 @@ priv fn Shelf.arrive(mut s: Shelf, file: str, visit: str, about: str) -> bool ne
         for k in r.here.keys() { if (match r.here.get_view(k) { .Some(h) => now - h.at > HERE_MS, .None => false }) { let _ = r.here.remove(k) } }
         r.here.insert(visit.clone(), Here { about: about.clone(), at: now })
     }
+    let seq = r.seq
     s.put(file, move r)
-    !late
+    (!late, seq)
 }
 
 priv fn Shelf.here(mut s: Shelf, file: str) -> Vec<str> needs { sql.Db, std.sys.Clock } fails { bl.Fail } {
