@@ -14,6 +14,7 @@ what needs one, and links and files of the start page and the editor go through 
 | The demo on GitHub Pages | `sh tools/build.sh`, `sh tools/demo.sh`, then `node tools/try/demo.mjs` |
 | Use the page as people do | `(cd tools/try && npm ci)`, then `SERVER=http://localhost:5180 node tools/try/page.mjs` |
 | Try one design for phone, tablet and desktop | `SERVER=http://localhost:5180 node tools/try/sizes.mjs` |
+| Bring a typeface into a design | `SERVER=http://localhost:5180 node tools/try/fonts.mjs` |
 | Try the looks of words in a text | `SERVER=http://localhost:5180 node tools/try/words.mjs` |
 
 ## How it fits together
@@ -46,6 +47,8 @@ what needs one, and links and files of the start page and the editor go through 
   another way. Live frames run in a closed frame, see `live.ts` and `LIVE_POLICY`.
 - Typefaces come from our own server: `web/fonts.mjs` takes those of `web/src/editor/fonts.ts` from their packages. A look uses only
   these. The browser of a visitor asks Google only for a name that somebody typed by hand.
+- Typefaces that people upload (`engine/faces.blood`) are files of the workspace, and a design keeps where they are. Whoever names one
+  gets its files first, from `Rooms.change`, so that nobody asks Google for the name of a brand's font.
 - Everything a browser may load is in `POLICY` in `server/main.blood`.
 - New tables and columns are a new entry in `server/schema.blood`. Never change one that was released.
 - Looks share the names of their values. A test checks that each can be read in light and dark.

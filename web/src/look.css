@@ -413,3 +413,42 @@ button.link {
     }
   }
 }
+
+/* The files of typefaces that somebody is about to add. */
+.brought {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.brought li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+}
+
+.brought .sample {
+  overflow: hidden;
+  margin: 0;
+  font-size: 26px;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+.brought .letters {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: minmax(0, 1fr) 140px auto;
+  align-items: center;
+  gap: 10px;
+}
+
+.brought .trouble {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: var(--ink);
+}

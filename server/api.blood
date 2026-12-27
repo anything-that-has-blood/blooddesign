@@ -9,7 +9,7 @@ priv enum Route {
     Versions, SaveVersion, VersionDoc, GoBack
     Comments, Comment, Resolve, DeleteComment, Votes, Vote
     Chat, Ask, Stop, ClearChat
-    Export, Pictures, KeepPicture, DeletePicture
+    Export, Pictures, KeepPicture, DeletePicture, Fonts, KeepFont
     Systems, KeepSystem, DeleteSystem, UseSystem, NewSystem, Parts, Publish
     Library, Skills, KeepSkill, DeleteSkill, UseRules
     Models, AddModel, DeleteModel, Keys, NewKey, DeleteKey
@@ -33,6 +33,7 @@ priv const ROUTES: bl.Router<Route> = bl.Router.new<Route>()
     .get("/api/files/{f}/chat", .Chat).post("/api/files/{f}/chat", .Ask).post("/api/files/{f}/chat/stop", .Stop).delete("/api/files/{f}/chat", .ClearChat)
     .post("/api/files/{f}/export", .Export).post("/api/files/{f}/system", .UseSystem)
     .get("/api/workspaces/{w}/pictures", .Pictures).post("/api/workspaces/{w}/pictures", .KeepPicture).delete("/api/workspaces/{w}/pictures/{id}", .DeletePicture)
+    .get("/api/workspaces/{w}/fonts", .Fonts).post("/api/workspaces/{w}/fonts", .KeepFont).delete("/api/workspaces/{w}/fonts/{id}", .DeletePicture)
     .get("/api/workspaces/{w}/systems", .Systems).post("/api/workspaces/{w}/systems", .KeepSystem).delete("/api/workspaces/{w}/systems/{id}", .DeleteSystem)
     .post("/api/workspaces/{w}/new-system", .NewSystem).get("/api/workspaces/{w}/systems/{id}/parts", .Parts).post("/api/files/{f}/publish", .Publish)
     .get("/api/skills", .Library).get("/api/workspaces/{w}/skills", .Skills).post("/api/workspaces/{w}/skills", .KeepSkill).delete("/api/workspaces/{w}/skills/{id}", .DeleteSkill).post("/api/files/{f}/rules", .UseRules)
@@ -71,6 +72,7 @@ priv fn visitor_of(req: bl.Req) -> str {
 @derive(std.Json) priv struct CommentBody { thread: str = "", node: str = "", x: f64 = 0.0, y: f64 = 0.0, body: str }
 @derive(std.Json) priv struct ExportBody { node: str, format: str = "png", scale: f64 = 2.0 }
 @derive(std.Json) priv struct PictureBody { name: str, data: str }
+@derive(std.Json) priv struct FontBody { family: str, weight: str = "400", italic: bool = false, data: str }
 @derive(std.Json) priv struct SystemBody { id: str = "", name: str, tokens: Vec<engine.Token>, guide: str = "" }
 @derive(std.Json) priv struct NewSystemBody { name: str, look: str = "", from: str = "", guide: str = "" }
 @derive(std.Json) priv struct IdBody { id: str }
@@ -301,6 +303,12 @@ priv fn in_workspace(route: Route, req: bl.Req, m: Member) -> bl.Resp needs { Sh
             let b = req.json<PictureBody>()?
             bl.Resp.json(201, keep_picture(m, b.name, b.data)?)
         }
+        .Fonts => bl.Resp.json(200, fonts_in(m)?)
+        .KeepFont => {
+            need_calm("picture", m.user(), 60, 60)?
+            let b = req.json<FontBody>()?
+            bl.Resp.json(201, keep_font(m, b.family, b.weight, b.italic, b.data)?)
+        }
         .DeletePicture => {
             delete_picture(m, id)?
             ok()
@@ -485,12 +493,12 @@ priv fn width_of(doc: engine.Doc, id: str) -> f64 {
     std.f64.max(std.num.parse_f64(text[0..text.len() - 2]) ?? 1280.0, 100.0)
 }
 
-/// An uploaded picture. Its address cannot be guessed, and what it names never changes.
+/// An uploaded picture or font. Its address cannot be guessed, and what it names never changes.
 priv fn picture(req: bl.Req) -> bl.Resp needs { Settings, std.sys.Fs } fails { bl.Fail } {
     let name = req.path["/assets/".len()..].clone()
     let parts = name.split(".")
     if parts.len() != 2 || !engine.is_id(parts[0]) { fail .NotFound }
-    let kind = match parts[1] { "png" => "image/png", "jpg" => "image/jpeg", "gif" => "image/gif", "webp" => "image/webp", _ => fail .NotFound }
+    let kind = match parts[1] { "png" => "image/png", "jpg" => "image/jpeg", "gif" => "image/gif", "webp" => "image/webp", "woff2" => "font/woff2", "woff" => "font/woff", "ttf" => "font/ttf", "otf" => "font/otf", _ => fail .NotFound }
     let data = std.sys.Fs.read("${Settings.site().data}/assets/$name") catch { _ => fail .NotFound }
     bl.Resp.bytes(200, data, kind).with_header("cache-control", "public, max-age=31536000, immutable").with_header("access-control-allow-origin", "*")
 }

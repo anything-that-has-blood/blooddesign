@@ -396,3 +396,21 @@ meter {
   border-color: var(--mat);
   background: var(--mat-soft);
 }
+
+/* The files that a workspace keeps. */
+.kept {
+  margin-bottom: 32px;
+}
+
+.kept .lines {
+  margin-bottom: 0;
+}
+
+.kept[hidden] {
+  display: none;
+}
+
+.lines .sample {
+  font-size: 20px;
+  line-height: 1.4;
+}

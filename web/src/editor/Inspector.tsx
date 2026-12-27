@@ -32,6 +32,7 @@ import {
   Strikethrough,
   Underline,
   Unlink,
+  Upload,
   WrapText,
   Zap,
 } from 'lucide'
@@ -43,8 +44,8 @@ import { Color } from './color'
 import * as todo from './commands'
 import { crop, imageOf } from './crop'
 import { type Layer, type Op, round, type Seen, type Style } from './engine'
+import { FontList, quoted } from './FontList'
 import { Choices, Num, type Option, Part, Pick, Text } from './fields'
-import { fonts } from './fonts'
 import { saveGodot } from './godot'
 import { drawingsOf, LinesPart } from './Lines'
 import { BlendMode, Blur, Fills, Limits, MoreFilters, Shadows } from './Looks'
@@ -377,19 +378,28 @@ function Sides(props: { s: Studio; all: Seen[]; first: Seen }) {
 
       <Show when={kind() === 'text'}>
         <Part title="Text">
-          <Text
-            title="Font"
-            value={val('font-family').replaceAll('"', '')}
-            empty={real('font-family').split(',')[0]?.replaceAll('"', '')}
-            list="fonts"
-            set={(to) => set('font-family')(/^[\w ]+ [\w ]+$/.test(to) ? `"${to}"` : to)}
-          />
-          <datalist id="fonts">
-            <For each={tokens().filter((t) => t.kind === 'font')}>
-              {(t) => <option value={`var(--${t.name})`}>{t.value}</option>}
-            </For>
-            <For each={fonts}>{(f) => <option value={f} />}</For>
-          </datalist>
+          <div class="font">
+            <Text
+              title="Font"
+              value={val('font-family').replaceAll('"', '')}
+              empty={real('font-family').split(',')[0]?.replaceAll('"', '')}
+              list="fonts"
+              set={(to) => set('font-family')(quoted(s, to))}
+            />
+            <button
+              type="button"
+              class="btn plain icon small"
+              title="Add a typeface"
+              aria-label="Add a typeface"
+              onClick={() => {
+                const picked = s.picked.now
+                s.bring.set({ files: [], use: (font) => s.set('style.font-family', `"${font}"`, '', picked) })
+              }}
+            >
+              <Icon of={Upload} size={14} />
+            </button>
+          </div>
+          <FontList s={s} id="fonts" values />
           <div class="pair">
             <div class="for-words" data-words="">
               <Pick

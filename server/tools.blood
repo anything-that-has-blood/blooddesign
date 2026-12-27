@@ -15,6 +15,7 @@ How to work:
 8. The library has instructions for frequent work, such as a critique, a phone version, a data table or the HUD of a game, and looks to start with. Call list_skills, and get_skill before such work.
 9. When people want options, variants or ideas for a page, draw each with option_of: the id of the frame that is there, or of the first one that you draw. Give all of them the same width, and a name after the idea. They must differ in what the person wants to find out, and not in small things. Then people compare them side by side, vote, and choose; you call choose_option only when they tell you to.
 10. A design for a phone and a tablet is no second drawing. Draw the frame for desktop, then call add_size: its version for that size shows the same layers and follows every change, and keeps only what is different there. Change the version with edit_nodes and the id VERSION/LAYER, for example {"id":"abc-1/n4","style":{"flex-direction":"column"}}. Hide what a phone does not need with set hidden true. New layers go into the desktop frame. get_code then gives one responsive page.
+11. People can bring typefaces of their own. read_design lists those of the workspace: use them by name in font-family, and the design gets their files by itself.
 
 Styles that are not safe or not known are left out, and scripts in drawn layers do not work. There are two ways to make a design interactive. Links between screens: data-link="#ID" on a layer. ID names a frame: one that is there, or one that you draw in the same call and give that id attribute, or data-link="back". They keep every layer editable by hand, so use them first. For behaviour inside a screen, such as tabs, forms, menus or charts, use draw_live, and edit_live to change it. The look tool shows a live frame as it is before its scripts have run.
 
@@ -305,20 +306,20 @@ priv fn in_design(caller: Caller, p: Place, name: str, a: Args, args: str) -> Go
     let outside = caller.kind != "job"
     if outside && (name == "read_design" || name == "get_code") { tell_file(file, "read", std.json.encode(At { name: caller.name.clone(), nodes: [] })) }
     match name {
-        "read_design" => return .Words("${if a.node == "" && outside { house_rules(p)? } else { "" }}${read_out(doc, a)?}")
+        "read_design" => return .Words("${if a.node == "" && outside { house_rules(p)? } else { "" }}${if a.node == "" { own_fonts(p)? } else { "" }}${read_out(doc, a)?}")
         "find_nodes" => return .Words(found(doc, a.text))
         "get_code" => {
             if !doc.has(a.node) { fail say_no("there is no node ${a.node}. Read the outline for ids") }
             if a.format == "react" {
                 let c = doc.export_react(a.node)
-                return .Words("// ${c.name}.tsx\n${c.jsx}\n\n/* ${c.name}.module.css */\n${c.css}")
+                return .Words(reachable("// ${c.name}.tsx\n${c.jsx}\n\n/* ${c.name}.module.css */\n${c.css}"))
             }
             if a.format == "godot" {
                 let made = doc.export_godot(a.node, false, a.fonts)
                 for i in 0..made.files.len() { if made.files[i].src.starts_with("/") { made.files[i].src = "${Settings.site().origin}${made.files[i].src}" } }
                 return .Words(std.json.encode(made))
             }
-            return .Words(doc.export_html([a.node.clone()], doc.title_of(a.node), "", .Code))
+            return .Words(reachable(doc.export_html([a.node.clone()], doc.title_of(a.node), "", .Code)))
         }
         "look" => {
             if !doc.has(a.node) && !doc.is_page(a.node) { fail say_no("there is no node ${a.node}. Read the outline for ids") }
@@ -445,6 +446,12 @@ priv fn in_design(caller: Caller, p: Place, name: str, a: Args, args: str) -> Go
 
 @derive(std.Json) priv struct At { name: str, nodes: Vec<str> }
 
+/// Code that is taken elsewhere has to find the pictures and fonts that are kept here.
+priv fn reachable(code: str) -> str needs { Settings } {
+    let home = Settings.site().origin
+    code.replace("src=\"/assets/", "src=\"$home/assets/").replace("url(/assets/", "url($home/assets/")
+}
+
 priv fn of_none(doc: engine.Doc, id: str) -> bool { if doc.nodes.get_cloned(id) is .Some(n) { n.of == "" } else { true } }
 
 /// The nodes that changes are about, to show where an agent is.
@@ -473,6 +480,12 @@ priv fn house_rules(p: Place) -> str needs { sql.Db } fails { bl.Fail } {
     if card.system != "" { if (try system_of(p.member(), card.system)) is .Ok(s) { out.push("Design system: ${s.name}. Read it with get_design_system and the id ${s.id}.\n") } }
     if card.rules != "" { out.push("${rules_text(p.member(), card.rules)?.trim()}\n\n") }
     out
+}
+
+priv fn own_fonts(p: Place) -> str needs { sql.Db } fails { bl.Fail } {
+    let names: Vec<str> = []
+    for f in fonts_in(p.member())? { if !names.contains(f.family) { names.push(f.family.clone()) } }
+    if names.len() == 0 { "" } else { "Typefaces of this workspace: ${std.text.join(names, ", ")}\n" }
 }
 
 const MOST_READ: u64 = 120_000

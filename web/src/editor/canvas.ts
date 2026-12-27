@@ -53,6 +53,7 @@ export class Canvas {
   readonly notes = make('notes', this.stage)
   readonly over = make('over', this.stage)
   private readonly sheet = document.createElement('style')
+  private readonly faces = document.createElement('style')
   private readonly els = new Map<string, HTMLElement>()
   private readonly inner = new Map<string, string>()
   private readonly boxes = new Map<string, Box>()
@@ -82,7 +83,7 @@ export class Canvas {
   constructor() {
     this.stage.className = 'stage'
     this.stage.tabIndex = 0
-    document.head.append(this.sheet)
+    document.head.append(this.sheet, this.faces)
     for (const at of HANDLES) make(`handle ${at}`, this.grip).dataset.handle = at
     for (const at of ['nw', 'ne', 'se', 'sw']) make(`turn ${at}`, this.grip).dataset.turn = at
     this.watcher.observe(this.stage)
@@ -93,6 +94,7 @@ export class Canvas {
     this.seer.disconnect()
     this.runner.end()
     this.sheet.remove()
+    this.faces.remove()
     for (const link of this.fonts.values()) link.remove()
   }
 
@@ -196,6 +198,11 @@ export class Canvas {
   paint(css: string) {
     this.sheet.textContent = css
     this.boxes.clear()
+  }
+
+  /** The typefaces that people brought. Only a new list touches the sheet, because a browser loads all of it again. */
+  useFaces(css: string) {
+    if (this.faces.textContent !== css) this.faces.textContent = css
   }
 
   /** Each font has a sheet of its own, so that one that does not exist does no harm to the others. */

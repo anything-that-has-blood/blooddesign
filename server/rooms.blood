@@ -11,6 +11,9 @@ const KEPT_CHANGES: u64 = 500
 const VERSION_EVERY: i64 = 15 * 60 * 1000
 const MOST_AUTO: i64 = 100
 
+const FACES_TAG: str = "faces"
+@derive(sql.Row) priv struct HomeRow { workspace: str }
+
 priv struct Room {
     doc: engine.Doc
     seq: u64
@@ -130,6 +133,14 @@ priv fn Room.change(mut r: Room, file: str, tag: str, author: str, ops: Vec<engi
         let _ = run("UPDATE guests SET room = ? WHERE file = ?", [sql.int(rest), sql.text(file)])?
         r.left = .Some(rest)
     } else if now_ms() - r.kept >= VERSION_EVERY { keep_auto(file, mut r)? }
+    // Whoever names a typeface of the workspace gets its files with it: a person, an agent or a design system. They come
+    // first, so that no page asks somebody else for a font of this name.
+    if tag != FACES_TAG && r.left.is_none() && text.contains("font") {
+        let home = row<HomeRow>("SELECT workspace FROM files WHERE id = ?", [sql.text(file)])?.workspace
+        let more: Vec<engine.Op> = []
+        for f in faces_of(home)? { if text.contains(f.family) && !r.doc.faces.contains(f) { more.push(.SetFace { face: f.clone() }) } }
+        if more.len() > 0 { let _ = r.change(file, FACES_TAG, author, more)? }
+    }
     let seq = r.seq + 1
     let _ = run("INSERT INTO changes (file, seq, tag, author, ops, at) VALUES (?, ?, ?, ?, ?, ?)", [sql.text(file), sql.int(seq.to_i64()), sql.text(tag), sql.text(author), sql.text(text), sql.int(now_ms())])?
     let _ = r.doc.apply_all(ops)

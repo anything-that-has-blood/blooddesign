@@ -1,0 +1,143 @@
+/// Typefaces that people brought themselves. A design keeps where their files are, so that it looks the same on the
+/// canvas, in pictures and in code.
+namespace engine
+
+/// One file of a typeface. `weight` is a number, or two for a file that has all weights between them.
+@derive(std.Json, Eq)
+pub struct Face {
+    pub family: str
+    @std.Json(omit_empty: true) pub weight: str = "400"
+    pub italic: bool = false
+    pub src: str
+}
+
+const MOST_FACES: u64 = 80
+/// How long the data of a file is, for a design that no server keeps.
+const MOST_FACE_DATA: u64 = 300_000
+const MOST_FACES_DATA: u64 = 1_500_000
+
+/// Letters, numbers and spaces, so that a name needs no care wherever it is written.
+pub fn clean_family(text: str) -> str {
+    let out: str = ""
+    let b: [u8] = text
+    for c in b {
+        if out.len() >= 60 { break }
+        if is_word(c) { std.text.push_byte(mut out, c) } else if out != "" && !out.ends_with(" ") { out.push(" ") }
+    }
+    out.trim().clone()
+}
+
+/// `400`, or `100 900`. Anything else is a normal weight.
+pub fn clean_weights(text: str) -> str {
+    let all: Vec<str> = []
+    for w in words(text.trim().clone()) {
+        let n = std.num.parse_u64(w) ?? 0
+        if n < 1 || n > 1000 { return "400" }
+        all.push("$n")
+    }
+    if all.len() == 1 || all.len() == 2 { std.text.join(all, " ") } else { "400" }
+}
+
+/// The ending of a font file at a known address, or nothing.
+pub fn face_kind(src: str) -> Option<str> {
+    for k in ["woff2", "woff", "ttf", "otf"] {
+        if src.starts_with("data:font/$k;base64,") && src.len() < MOST_FACE_DATA { return .Some(k.clone()) }
+        if src.starts_with("/assets/") && src.ends_with(".$k") && is_id(src[8..src.len() - k.len() - 1]) { return .Some(k.clone()) }
+    }
+    .None
+}
+
+priv fn clean_face(f: Face) -> Option<Face> {
+    let family = clean_family(f.family)
+    if family == "" || face_kind(f.src).is_none() { return .None }
+    let b: [u8] = f.src
+    for c in b { if !(is_word(c) || c == ':' || c == '/' || c == ';' || c == ',' || c == '+' || c == '=' || c == '.') { return .None } }
+    .Some(Face { family, weight: clean_weights(f.weight), italic: f.italic, src: f.src.clone() })
+}
+
+priv fn Face.is_same(f: Face, o: Face) -> bool { f.family == o.family && f.weight == o.weight && f.italic == o.italic }
+
+pub fn Doc.set_face(mut d: Doc, face: Face) -> Vec<Op> fails { Refused } {
+    let fresh = clean_face(face) ?? fail Refused { why: "\"${cut(face.family, 80)}\" is no typeface with a file that can be used" }
+    let all: u64 = fresh.src.len()
+    for f in d.faces { if !f.is_same(fresh) { all += f.src.len() } }
+    if all > MOST_FACES_DATA { fail Refused { why: "the font files of this design are too large together" } }
+    for i in 0..d.faces.len() {
+        if d.faces[i].is_same(fresh) {
+            let old = d.faces[i].clone()
+            d.faces[i] = move fresh
+            return [.SetFace { face: old }]
+        }
+    }
+    if d.faces.len() >= MOST_FACES { fail Refused { why: "a design has at most $MOST_FACES font files" } }
+    let back = fresh.clone()
+    d.faces.push(move fresh)
+    [.RemoveFace { face: back }]
+}
+
+pub fn Doc.remove_face(mut d: Doc, face: Face) -> Vec<Op> fails { Refused } {
+    for f in d.faces {
+        if f.is_same(face) {
+            let old = f.clone()
+            d.faces.retain { f => !f.is_same(face) }
+            return [.SetFace { face: old }]
+        }
+    }
+    fail Refused { why: "there is no typeface ${cut(face.family, 80)}" }
+}
+
+pub fn Doc.has_family(d: Doc, name: str) -> bool { d.faces.any({ f => f.family == name }) }
+
+/// Every list of fonts that something in the design names.
+pub fn Doc.font_lists(d: Doc) -> Vec<str> {
+    let out: Vec<str> = []
+    for n in d.nodes.values_view() {
+        if n.style.get_view("font-family") is .Some(f) { out.push(f.to_owned()) }
+        for k in n.over.keys_view() { if k.ends_with("/style.font-family") { out.push(n.over.get_cloned(k) ?? "") } }
+    }
+    for t in d.tokens { if t.kind == "font" { out.push(t.value.clone()) } }
+    out
+}
+
+/// The rules that tell a browser where the files are. With `used` only those of typefaces that something names.
+pub fn Doc.faces_css(d: Doc, used: bool) -> str {
+    if d.faces.len() == 0 { return "" }
+    let named = Set.new<str>()
+    if used { for f in d.font_lists() { let _ = named.insert(first_name(f)) } }
+    let out: str = ""
+    for f in d.faces {
+        if used && !named.contains(f.family) { continue }
+        let kind = match face_kind(f.src) ?? "" { "ttf" => "truetype", "otf" => "opentype", k => k }
+        out.push("@font-face{font-family:\"${f.family}\";font-weight:${f.weight};font-style:${if f.italic { "italic" } else { "normal" }};font-display:swap;src:url(${f.src}) format(\"$kind\")}\n")
+    }
+    out
+}
+
+/// The changes that give a design the files of typefaces that it names, where it has none or an old one.
+pub fn Doc.missing_faces(d: Doc, known: Vec<Face>) -> Vec<Op> {
+    if known.len() == 0 { return [] }
+    let named = Set.new<str>()
+    for f in d.font_lists() { let _ = named.insert(first_name(f)) }
+    let out: Vec<Op> = []
+    for k in known {
+        if named.contains(k.family) && !d.faces.any({ f => f == k }) { out.push(.SetFace { face: k.clone() }) }
+    }
+    out
+}
+
+/// The file that fits a weight and a slant best, as a browser would choose it.
+pub fn face_for(faces: Vec<Face>, family: str, weight: f64, italic: bool) -> Option<Face> {
+    let best: Option<Face> = .None
+    let least: f64 = 1_000_000.0
+    for f in faces {
+        if f.family != family { continue }
+        let ends = words(f.weight).map({ w => std.num.parse_f64(w) ?? 400.0 })
+        let (low, high) = (ends[0], ends[ends.len() - 1])
+        let off = std.f64.max(std.f64.max(low - weight, weight - high), 0.0) + if f.italic == italic { 0.0 } else { 10_000.0 }
+        if off < least {
+            least = off
+            best = .Some(f.clone())
+        }
+    }
+    best
+}

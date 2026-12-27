@@ -78,6 +78,7 @@ pub fn new_file(m: Member, name: str, system: str, from: str) -> Place needs { s
         for t in system_of(m, system)?.tokens_of()? { let _ = doc.apply_all([.SetToken { token: t.clone() }]) }
         of = system.clone()
     }
+    let _ = doc.apply_all(doc.missing_faces(faces_of(m.workspace())?))
     let id = new_id(12)?
     let now = sql.int(now_ms())
     let _ = run("INSERT INTO files (id, workspace, name, doc, system, created, updated) VALUES (?, ?, ?, ?, ?, ?, ?)", [sql.text(id), sql.text(m.workspace()), sql.text(tidy(name, "Untitled")), sql.text(doc.save()), sql.text(of), now.clone(), now])?
@@ -233,16 +234,21 @@ pub fn keep_picture(m: Member, name: str, data: str) -> Asset needs { sql.Db, Se
     let raw = from_base64(data, .Standard) ?? fail bl.invalid("data", "is not base64")
     if raw.len() > MOST_PICTURE { fail .PayloadTooLarge }
     let kind = kind_of_picture(raw) ?? fail .UnsupportedMediaType
+    keep_asset(m, tidy(name, "Picture"), kind, raw)?
+}
+
+/// Keeps a file, when the workspace still has room for it.
+priv fn keep_asset(m: Member, name: str, kind: str, raw: Vec<u8>) -> Asset needs { sql.Db, Settings, std.sys.Fs, std.sys.Random, std.sys.Clock } fails { bl.Fail } {
     let plan = plan_for(m.workspace())?
-    if usage_of(m.workspace())?.asset_bytes + raw.len().to_i64() > plan.asset_bytes { fail over("room for pictures", plan) }
-    let a = Asset { id: "${new_id(20)?}.$kind", name: tidy(name, "Picture"), kind, size: raw.len().to_i64(), at: now_ms() }
+    if usage_of(m.workspace())?.asset_bytes + raw.len().to_i64() > plan.asset_bytes { fail over("room for pictures and fonts", plan) }
+    let a = Asset { id: "${new_id(20)?}.$kind", name: name.clone(), kind: kind.clone(), size: raw.len().to_i64(), at: now_ms() }
     std.sys.Fs.write("${Settings.site().data}/assets/${a.id}", raw) catch { _ => fail .Internal }
     let _ = run("INSERT INTO assets (id, workspace, name, kind, size, at) VALUES (?, ?, ?, ?, ?, ?)", [sql.text(a.id), sql.text(m.workspace()), sql.text(a.name), sql.text(a.kind), sql.int(a.size), sql.int(a.at)])?
     a
 }
 
 pub fn pictures_in(m: Member) -> Vec<Asset> needs { sql.Db } fails { bl.Fail } {
-    rows<Asset>("SELECT id, name, kind, size, at FROM assets WHERE workspace = ? ORDER BY at DESC LIMIT 500", [sql.text(m.workspace())])?
+    rows<Asset>("SELECT id, name, kind, size, at FROM assets WHERE workspace = ? AND id NOT IN (SELECT asset FROM fonts) ORDER BY at DESC LIMIT 500", [sql.text(m.workspace())])?
 }
 
 pub fn delete_picture(m: Member, id: str) needs { sql.Db, Settings, std.sys.Fs } fails { bl.Fail } {
@@ -252,6 +258,51 @@ pub fn delete_picture(m: Member, id: str) needs { sql.Db, Settings, std.sys.Fs }
 }
 
 priv fn drop_picture(id: str) needs { Settings, std.sys.Fs } { std.sys.Fs.remove("${Settings.site().data}/assets/$id") ?? () }
+
+// ── Typefaces ──
+
+/// A font file of a workspace. All of its designs can use it.
+@derive(std.Json, sql.Row)
+pub struct Font { pub id: str, pub family: str, pub weight: str, pub italic: i64, pub size: i64, pub at: i64 }
+
+const MOST_FONT: u64 = 10_000_000
+
+/// What a font file is, by its first bytes.
+priv fn kind_of_font(data: [u8]) -> Option<str> {
+    if data.len() < 100 { return .None }
+    if data[0..4] == b"wOF2" { return .Some("woff2") }
+    if data[0..4] == b"wOFF" { return .Some("woff") }
+    if data[0..4] == b"OTTO" { return .Some("otf") }
+    if data[0..4] == b"\x00\x01\x00\x00" || data[0..4] == b"true" { return .Some("ttf") }
+    .None
+}
+
+/// Keeps a font file. One with the same name, weight and slant is left alone: designs still show it.
+pub fn keep_font(m: Member, family: str, weight: str, italic: bool, data: str) -> Font needs { sql.Db, Settings, std.sys.Fs, std.sys.Random, std.sys.Clock } fails { bl.Fail } {
+    m.need(.Editor)?
+    let name = engine.clean_family(family)
+    if name == "" { fail bl.invalid("family", "needs letters or numbers") }
+    let raw = from_base64(data, .Standard) ?? fail bl.invalid("data", "is not base64")
+    if raw.len() > MOST_FONT { fail .PayloadTooLarge }
+    let kind = kind_of_font(raw) ?? fail .UnsupportedMediaType
+    let cut = engine.clean_weights(weight)
+    if fonts_in(m)?.any({ f => f.family == name && f.weight == cut && (f.italic == 1) == italic }) { fail bl.invalid("family", "$name is there already with this weight. Delete the old file in the settings first") }
+    let a = keep_asset(m, name, kind, raw)?
+    let slant: i64 = if italic { 1 } else { 0 }
+    let _ = run("INSERT INTO fonts (asset, family, weight, italic) VALUES (?, ?, ?, ?)", [sql.text(a.id), sql.text(name), sql.text(cut), sql.int(slant)])?
+    Font { id: a.id, family: name, weight: cut, italic: slant, size: a.size, at: a.at }
+}
+
+pub fn fonts_in(m: Member) -> Vec<Font> needs { sql.Db } fails { bl.Fail } { fonts_of(m.workspace())? }
+
+priv fn fonts_of(workspace: str) -> Vec<Font> needs { sql.Db } fails { bl.Fail } {
+    rows<Font>("SELECT a.id, f.family, f.weight, f.italic, a.size, a.at FROM fonts f JOIN assets a ON a.id = f.asset WHERE a.workspace = ? ORDER BY f.family, f.italic, f.weight LIMIT 500", [sql.text(workspace)])?
+}
+
+/// The typefaces of a workspace, as a design keeps them.
+pub fn faces_of(workspace: str) -> Vec<engine.Face> needs { sql.Db } fails { bl.Fail } {
+    fonts_of(workspace)?.map({ f => engine.Face { family: f.family.clone(), weight: f.weight.clone(), italic: f.italic == 1, src: "/assets/${f.id}" } })
+}
 
 /// Tells everybody who has the design open what it goes by now.
 priv fn tell_card(p: Place) needs { sql.Db, bl.Live } fails { bl.Fail } { tell_file(p.file, "card", std.json.encode(card_of(p)?)) }

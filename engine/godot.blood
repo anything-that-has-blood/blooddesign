@@ -46,6 +46,8 @@ priv struct Godot {
     folder: str
     /// Whether fonts are files. Otherwise they come from the computer of the player.
     font_files: bool
+    /// The files of typefaces that people brought. Players do not have these, so they are always files.
+    faces: Vec<Face>
     outside: str = ""
     resources: str = ""
     nodes: str = ""
@@ -62,7 +64,7 @@ const LETTER_KEYS: Vec<str> = ["color", "font-family", "font-size", "font-weight
 
 pub fn Doc.export_godot(d: Doc, id: str, dark: bool, font_files: bool) -> GodotScene {
     let name = pascal(d.title_of(id), "Screen")
-    let g = Godot { folder: "${std.text.lower(name)}_art", font_files, made: Map.new<str, str>(), names: Set.new<str>(), handles: Set.new<str>(), files: [], notes: [] }
+    let g = Godot { folder: "${std.text.lower(name)}_art", font_files, faces: d.faces.clone(), made: Map.new<str, str>(), names: Set.new<str>(), handles: Set.new<str>(), files: [], notes: [] }
     let letters = Map.new<str, str>()
     letters.insert("color", "#111111")
     letters.insert("font-family", "Inter, sans-serif")
@@ -163,6 +165,19 @@ priv fn Godot.font_file(mut g: Godot, name: str, weight: f64, italic: bool) -> s
     let found = g.outer("FontFile", GodotFile { path: "${g.folder}/${std.text.lower(name).replace(" ", "_")}_$cut_of.ttf", src: src.clone() })
     g.made.insert(src, found.clone())
     found
+}
+
+/// A typeface that somebody brought, as a file next to the scene.
+priv fn Godot.own_font(mut g: Godot, face: Face, weight: f64) -> str {
+    let cut_of = "${face.weight.replace(" ", "_")}${if face.italic { "i" } else { "" }}"
+    let key = "font ${face.family} $cut_of"
+    let file = g.made.get_cloned(key) ?? ""
+    if file == "" {
+        file = g.outer("FontFile", GodotFile { path: "${g.folder}/${std.text.lower(face.family).replace(" ", "_")}_$cut_of.${face_kind(face.src) ?? "ttf"}", src: face.src.clone() })
+        g.made.insert(key, file.clone())
+    }
+    // 2003265652 is how Godot writes "wght", the axis of the weight.
+    if face.weight.contains(" ") { g.resource("FontVariation", "base_font = $file\nvariation_opentype = {\n2003265652: ${whole(weight)}\n}\n") } else { file }
 }
 
 priv fn ending(src: str) -> str {
@@ -644,12 +659,14 @@ priv fn Godot.font(mut g: Godot, letters: Map<str, str>) -> str {
     }
     let first = first_font(of(letters, "font-family"))
     let weight = weight_of(of(letters, "font-weight"))
-    let filed = first != "" && g.font_files
+    let slanted = of(letters, "font-style") == "italic"
+    let own = face_for(g.faces, first_name(of(letters, "font-family")), weight, slanted)
+    let filed = own.is_some() || first != "" && g.font_files
     if first != "" && !filed { g.note("The font $first comes from the computer of the player. Put its file in your project and set it in the font resources, so that everybody sees it.") }
     let body = "font_names = PackedStringArray(${std.text.join(names, ", ")})\n"
-    if of(letters, "font-style") == "italic" { body.push("font_italic = true\n") }
+    if slanted { body.push("font_italic = true\n") }
     if weight != 400.0 { body.push("font_weight = ${whole(weight)}\n") }
-    let font = if filed { g.font_file(first, weight, of(letters, "font-style") == "italic") } else { g.resource("SystemFont", body) }
+    let font = if own is .Some(face) { g.own_font(face, weight) } else if filed { g.font_file(first, weight, slanted) } else { g.resource("SystemFont", body) }
     let gap = of(letters, "letter-spacing")
     let space = if gap.ends_with("em") && !gap.ends_with("rem") { number_in(gap) * font_size(letters) } else if length_of(gap) is .Some(l) { l.px } else { 0.0 }
     let steps = std.f64.round(space)

@@ -6,6 +6,7 @@ import { download, Icon, Sheet, tell, tellWhy } from '../ui'
 import { type Entry, zip } from '../zip'
 import type { Screen } from './engine'
 import { type Option, Pick } from './fields'
+import { assetsOf, carried } from './files'
 import { godotFiles } from './godot'
 import { Screens } from './Screens'
 import type { Studio } from './studio'
@@ -59,12 +60,18 @@ const fileName = (name: string) =>
 const filesOf = async (s: Studio, { id, title }: Screen, format: string): Promise<Entry[]> => {
   const name = fileName(title)
   if (format === 'html')
-    return [{ name: `${name}.html`, bytes: bytes(s.engine('html', { ids: [id], title, theme: '', use: 'code' })) }]
+    return [
+      {
+        name: `${name}.html`,
+        bytes: bytes(await carried(s.engine('html', { ids: [id], title, theme: '', use: 'code' }))),
+      },
+    ]
   if (format === 'react') {
     const { name: part, jsx, css } = s.engine('react', { id })
     return [
       { name: `${part}.tsx`, bytes: bytes(jsx) },
       { name: `${part}.css`, bytes: bytes(css) },
+      ...(await assetsOf(jsx + css)),
     ]
   }
   return (await godotFiles(s, id)).files

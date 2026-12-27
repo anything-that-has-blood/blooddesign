@@ -35,6 +35,7 @@ pub struct Picture {
     pub patches: Vec<Patch>
     pub tokens: Option<str> = .None
     pub fonts: Option<Vec<str>> = .None
+    pub faces: Option<str> = .None
     pub tree: bool
 }
 
@@ -54,12 +55,12 @@ priv fn Session.mark(mut s: Session, op: Op) {
         .Add { node, .. } => {
             let _ = s.dirty.insert(node.id.clone())
             s.tree = true
-            if node.style.contains("font-family") { s.tokens = true }
+            if node.style.contains("font-family") || node.over.len() > 0 { s.tokens = true }
         }
         .Set { id, key, .. } => {
             let _ = s.dirty.insert(id.clone())
             if !key.starts_with("style.") && !key.starts_with("hover.") && !key.starts_with("press.") { s.tree = true }
-            if key == "style.font-family" { s.tokens = true }
+            if key.ends_with("style.font-family") { s.tokens = true }
         }
         .Move { id, parent, .. } => {
             s.mark_holder(id)
@@ -76,7 +77,7 @@ priv fn Session.mark(mut s: Session, op: Op) {
             let _ = s.dirty.insert(id.clone())
             s.tree = true
         }
-        .SetToken { .. } | .RemoveToken { .. } => s.tokens = true
+        .SetToken { .. } | .RemoveToken { .. } | .SetFace { .. } | .RemoveFace { .. } => s.tokens = true
         .RenameToken { .. } => {
             for id in s.doc.nodes.keys_view() { let _ = s.dirty.insert(id.clone()) }
             s.tokens = true
@@ -125,6 +126,15 @@ priv fn is_known_set(ops: Vec<Op>, op: Op) -> bool {
     let .Set { id, key, .. } = op else { return false }
     for o in ops { if o is .Set { id: i, key: k, .. } { if i == id && k == key { return true } } }
     false
+}
+
+/// Gives the design the files of typefaces that it names. Nobody did that by hand, so undo does not know of it.
+pub fn Session.add_faces(mut s: Session, known: Vec<Face>) -> bool {
+    let ops = s.doc.missing_faces(known)
+    if ops.len() == 0 { return false }
+    let back = s.make(ops)
+    s.queue(ops, back)
+    true
 }
 
 priv fn Session.queue(mut s: Session, ops: Vec<Op>, back: Vec<Op>) {
@@ -240,6 +250,7 @@ pub fn Session.picture(mut s: Session) -> Picture {
         patches: out
         tokens: if fresh { .Some("$RESET\n${s.doc.tokens_css(".dy")}") } else { .None }
         fonts: if fresh { .Some(s.doc.fonts()) } else { .None }
+        faces: if fresh { .Some(s.doc.faces_css(false)) } else { .None }
         tree
     }
 }

@@ -5,6 +5,7 @@ import { accent } from '../brand'
 import { Icon, menuUnder, tell, tellWhy } from '../ui'
 import { Color } from './color'
 import { px, type Token } from './engine'
+import { FontList, quoted } from './FontList'
 import { Part, Text } from './fields'
 import type { Studio } from './studio'
 
@@ -73,10 +74,14 @@ export function Values(props: { s: Studio }) {
             class="btn plain small"
             disabled={!s.may}
             onClick={(e) =>
-              menuUnder(
-                e,
-                kinds.map((k) => ({ text: k.text, do: () => add(k.id, k.first) })),
-              )
+              menuUnder(e, [
+                ...kinds.map((k) => ({ text: k.text, do: () => add(k.id, k.first) })),
+                {
+                  text: 'A typeface of yours',
+                  line: true,
+                  do: () => s.bring.set({ files: [], use: (font) => add('font', `"${font}"`) }),
+                },
+              ])
             }
           >
             <Icon of={Plus} size={14} /> New
@@ -87,6 +92,7 @@ export function Values(props: { s: Studio }) {
           Name a colour or a size once. Everything that uses it follows, and code gets it as a CSS variable.
         </p>
       </Part>
+      <FontList s={s} id="value-fonts" />
       <For each={kinds}>
         {(kind) => (
           <Show when={tokens().some((t) => t.kind === kind.id)}>
@@ -125,7 +131,13 @@ export function Values(props: { s: Studio }) {
                     </button>
                     <Switch
                       fallback={
-                        <Text title={t().name} value={t().value} mono set={(value) => keep({ ...t(), value })} />
+                        <Text
+                          title={t().name}
+                          value={t().value}
+                          mono
+                          list={kind.id === 'font' ? 'value-fonts' : undefined}
+                          set={(value) => keep({ ...t(), value: kind.id === 'font' ? quoted(s, value) : value })}
+                        />
                       }
                     >
                       <Match when={kind.id === 'color'}>

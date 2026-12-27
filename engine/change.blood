@@ -17,6 +17,9 @@ pub enum Op {
     RemoveToken { name: str }
     /// Gives a token another name, also where it is used.
     RenameToken { name: str, to: str }
+    /// Gives the design a file of a typeface, in the place of one with the same name, weight and slant.
+    SetFace { face: Face }
+    RemoveFace { face: Face }
 }
 
 /// Why a change was not made.
@@ -35,6 +38,8 @@ pub fn Doc.apply(mut d: Doc, op: Op) -> Vec<Op> fails { Refused } {
         .SetToken { token } => d.set_token(token)?
         .RemoveToken { name } => d.remove_token(name)?
         .RenameToken { name, to } => d.rename_token(name, to)?
+        .SetFace { face } => d.set_face(face)?
+        .RemoveFace { face } => d.remove_face(face)?
     }
 }
 

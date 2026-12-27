@@ -40,6 +40,8 @@ export type Token = {
   max?: number
   step?: number
 }
+/** A file of a typeface that somebody brought. */
+export type Face = { family: string; weight?: string; italic: boolean; src: string }
 export type Op =
   | { op: 'add'; node: DesignNode; before?: string }
   | { op: 'set'; id: string; key: string; value: string }
@@ -51,6 +53,8 @@ export type Op =
   | { op: 'set_token'; token: Token }
   | { op: 'remove_token'; name: string }
   | { op: 'rename_token'; name: string; to: string }
+  | { op: 'set_face'; face: Face }
+  | { op: 'remove_face'; face: Face }
 export type Patch = {
   id: string
   gone: boolean
@@ -62,7 +66,13 @@ export type Patch = {
   src?: string
   theme?: string
 }
-export type Picture = { patches: Patch[]; tokens?: string | null; fonts?: string[] | null; tree: boolean }
+export type Picture = {
+  patches: Patch[]
+  tokens?: string | null
+  fonts?: string[] | null
+  faces?: string | null
+  tree: boolean
+}
 export type Layer = {
   id: string
   parent: string
@@ -83,6 +93,7 @@ export type About = {
   pages: Page[]
   tokens: Token[]
   components: Component[]
+  faces: Face[]
   page: string
   can_undo: boolean
   can_redo: boolean
@@ -132,6 +143,8 @@ type Methods = {
   /** Takes away what a version changes in a layer. With `keep` all sizes get it first. */
   settle: [{ id: string; child: string; keep: boolean }, boolean]
   swap: [{ id: string; to: string }, boolean]
+  /** Gives the design those of these files that it names and does not have. Undo leaves them alone. */
+  faces: [{ faces: Face[] }, boolean]
   detach: [{ id: string }, string[]]
   import: [{ html: string; parent: string; before: string; instead: string }, string[]]
   html: [{ ids: string[]; title: string; theme: string; use: 'code' | 'picture' | 'play' }, string]

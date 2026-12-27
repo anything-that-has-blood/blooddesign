@@ -46,12 +46,14 @@ import { DEMO, NAME } from '../brand'
 import { track } from '../insights'
 import { me } from '../me'
 import { at, go } from '../route'
+import { TypefaceSheet } from '../Typefaces'
 import { type Choice, colorOf, download, Face, Icon, looks, menuUnder, openMenu, tell, tellWhy } from '../ui'
 import { BuildSheet } from './Build'
 import { Chat } from './Chat'
 import * as todo from './commands'
 import { Help, ShareSheet, Versions } from './dialogs'
 import { ExportSheet, type Far, pictureName, pictureOf, saidOf } from './Export'
+import { carried } from './files'
 import { isField, takeGestures } from './gestures'
 import { saveGodot } from './godot'
 import { Inspector } from './Inspector'
@@ -146,6 +148,7 @@ export function Board(props: {
     }
     const measure = () => {
       s.canvas.stale()
+      s.beat.set(s.beat.now + 1)
       s.draw()
     }
     document.fonts.addEventListener('loadingdone', measure)
@@ -442,7 +445,7 @@ export function Bench(props: { s: Studio; join?: string; restart?: () => void; c
       tellWhy(error)
     }
   }
-  const page = () => {
+  const page = async () => {
     const ids = s.layers.now
       .filter((l) => l.depth === 0)
       .map((l) => l.id)
@@ -450,7 +453,7 @@ export function Bench(props: { s: Studio; join?: string; restart?: () => void; c
     const picked = todo.roots(s)
     download(
       `${name()}.html`,
-      s.engine('html', { ids: picked.length > 0 ? picked : ids, title: name(), theme: '', use: 'code' }),
+      await carried(s.engine('html', { ids: picked.length > 0 ? picked : ids, title: name(), theme: '', use: 'code' })),
       'text/html',
     )
   }
@@ -1032,6 +1035,22 @@ export function Bench(props: { s: Studio; join?: string; restart?: () => void; c
               close={() => s.choosing.set(undefined)}
             />
           </Show>
+        )}
+      </Show>
+      <Show when={s.bring.see()}>
+        {(bring) => (
+          <TypefaceSheet
+            first={bring().files}
+            most={s.stays ? 10_000_000 : 200_000}
+            keep={(one) => s.keepFont(one)}
+            done={([first]) => {
+              const { use } = bring()
+              if (use && first) use(first)
+              else tell(`${first} is in the list of fonts now.`)
+              s.draw()
+            }}
+            close={() => s.bring.set(undefined)}
+          />
         )}
       </Show>
       <Show when={sheet() === 'build'}>

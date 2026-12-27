@@ -1,8 +1,21 @@
 import { Copy, Plus, Trash2 } from 'lucide'
 import { createEffect, createSignal, For, Show } from 'solid-js'
-import { ago, get, type Home, type Key, type Model, type Picture, type Plan, post, type Role, remove } from '../api'
+import {
+  ago,
+  type Font,
+  get,
+  type Home,
+  type Key,
+  type Model,
+  type Picture,
+  type Plan,
+  post,
+  type Role,
+  remove,
+} from '../api'
 import { NAME } from '../brand'
 import { me } from '../me'
+import { keepFont, TypefaceSheet, weightName } from '../Typefaces'
 import { copyText, Face, Icon, Sheet, tell, tellWhy } from '../ui'
 import { ways } from '../ways'
 
@@ -407,7 +420,7 @@ function Pictures(props: { home: Home }) {
     load()
   })
   return (
-    <section class="stack">
+    <section class="stack kept" hidden={pictures().length === 0}>
       <h2>Pictures</h2>
       <ul class="lines">
         <For each={pictures()}>
@@ -440,6 +453,87 @@ function Pictures(props: { home: Home }) {
   )
 }
 
+/** The typefaces that all designs of the workspace can use. */
+function Typefaces(props: { home: Home }) {
+  const [fonts, setFonts] = createSignal<Font[]>([])
+  const [adding, setAdding] = createSignal(false)
+  const base = () => `/workspaces/${props.home.id}/fonts`
+  const load = () => get<Font[]>(base()).then(setFonts, tellWhy)
+  const edits = () => props.home.role !== 'viewer'
+  createEffect(base, () => {
+    load()
+  })
+  const rules = () =>
+    fonts()
+      .map(
+        (f) =>
+          `@font-face{font-family:"kept-${f.id}";font-weight:${f.weight};font-style:${f.italic ? 'italic' : 'normal'};src:url(/assets/${f.id})}`,
+      )
+      .join('')
+  return (
+    <section class="stack kept">
+      <h2>Typefaces</h2>
+      <p class="hint">Upload the fonts of your brand. Every design here can use them by name, and so can agents.</p>
+      <style>{rules()}</style>
+      <Show when={fonts().length > 0}>
+        <ul class="lines">
+          <For each={fonts()}>
+            {(f) => (
+              <li>
+                <div class="name">
+                  <strong
+                    class="sample"
+                    style={{
+                      'font-family': `"kept-${f.id}"`,
+                      'font-weight': f.weight.includes(' ') ? '500' : f.weight,
+                      'font-style': f.italic ? 'italic' : 'normal',
+                    }}
+                  >
+                    {f.family}
+                  </strong>
+                  <span class="hint">
+                    {weightName(f.weight)}
+                    {f.italic ? ', italic' : ''} · {size(f.size)} · added {ago(f.at)}
+                  </span>
+                </div>
+                <Show when={edits()}>
+                  <button
+                    type="button"
+                    class="btn plain icon push"
+                    aria-label={`Delete ${f.family}, ${weightName(f.weight)}${f.italic ? ', italic' : ''}`}
+                    onClick={() =>
+                      confirm(`Delete this file of ${f.family}? Designs that use it show another font.`) &&
+                      run(remove(`${base()}/${f.id}`), load)
+                    }
+                  >
+                    <Icon of={Trash2} />
+                  </button>
+                </Show>
+              </li>
+            )}
+          </For>
+        </ul>
+      </Show>
+      <Show when={edits()}>
+        <div>
+          <button type="button" class="btn" onClick={() => setAdding(true)}>
+            <Icon of={Plus} /> Add a typeface
+          </button>
+        </div>
+      </Show>
+      <Show when={adding()}>
+        <TypefaceSheet
+          first={[]}
+          most={10_000_000}
+          keep={(one) => keepFont(props.home.id, one)}
+          done={load}
+          close={() => setAdding(false)}
+        />
+      </Show>
+    </section>
+  )
+}
+
 const size = (bytes: number) =>
   bytes >= 1e9
     ? `${(bytes / 1e9).toFixed(1)} GB`
@@ -466,7 +560,7 @@ export function Money(props: { home: Home }) {
       { name: 'Seats', is: usage.people, of: plan.people, text: many(plan.people) },
       { name: 'Runs with our model this month', is: usage.runs, of: plan.runs, text: many(plan.runs) },
       {
-        name: 'Pictures',
+        name: 'Pictures and fonts',
         is: usage.asset_bytes,
         of: plan.asset_bytes,
         text: size(plan.asset_bytes),
@@ -480,7 +574,7 @@ export function Money(props: { home: Home }) {
     `${p.runs.toLocaleString()} runs a month with our model`,
     'Your own models without limit',
     `Versions for ${p.versions_days >= 365 ? `${p.versions_days / 365} years` : `${p.versions_days} days`}`,
-    `${size(p.asset_bytes)} for pictures`,
+    `${size(p.asset_bytes)} for pictures and fonts`,
   ]
   return (
     <>
@@ -541,6 +635,7 @@ export function Money(props: { home: Home }) {
           Bills, card and ending the plan
         </button>
       </Show>
+      <Typefaces home={props.home} />
       <Show when={props.home.usage.asset_bytes > 0}>
         <Pictures home={props.home} />
       </Show>

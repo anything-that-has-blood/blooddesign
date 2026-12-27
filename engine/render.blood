@@ -107,7 +107,8 @@ priv fn Doc.push_inside(d: Doc, id: str, inst: Node, path: str, depth: u64, mut 
 pub fn Doc.live_doc(d: Doc, code: str) -> str {
     let fonts = d.fonts_link()
     let link = if fonts == "" { "" } else { google_link(fonts) }
-    "<!doctype html><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">$link<style>*,*::before,*::after{box-sizing:border-box}body{margin:0;font-family:Inter,system-ui,sans-serif}${d.tokens_css(":root")}</style>$code"
+    let faces = if d.faces.len() == 0 { "" } else { "<style>${d.faces_css(false)}</style>" }
+    "<!doctype html><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">$link<style>*,*::before,*::after{box-sizing:border-box}body{margin:0;font-family:Inter,system-ui,sans-serif}${d.tokens_css(":root")}</style>$faces$code"
 }
 
 /// A node of a component as an instance shows it.

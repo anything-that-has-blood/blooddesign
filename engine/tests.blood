@@ -548,3 +548,54 @@ test "agents read a size and write it back" {
     let again = d.import(html, "page1", phone, mut ids)[0].clone()
     assert again.size == "phone" && again.of == "n1" && again.over.len() == d.nodes.get(phone)?.over.len()
 }
+
+priv fn brought(family: str, weight: str, src: str) -> Op { .SetFace { face: Face { family: family.clone(), weight: weight.clone(), italic: false, src: src.clone() } } }
+
+test "own typefaces go where the design goes, and Google hears nothing of them" {
+    let d = drawn("<div style=\"width:300px;font-family:Acme Sans\"><p style=\"font-family:Lora;font-weight:700\">a</p><p style=\"font-weight:700\">b</p></div>")
+    assert d.save().contains("faces") == false
+    assert d.export_html(["n1"], "", "", .Code).contains("Acme")
+    let back = d.apply(brought("Acme Sans", "400", "/assets/one.woff2"))?
+    let _ = d.apply(brought("Acme Sans", "700", "/assets/two.ttf"))?
+    let _ = d.apply(brought("Unused", "400", "/assets/three.otf"))?
+    let page = d.export_html(["n1"], "", "", .Code)
+    assert page.contains("src:url(/assets/one.woff2) format(\"woff2\")") && page.contains("url(/assets/two.ttf) format(\"truetype\")")
+    assert !page.contains("three") && !page.contains("Acme+Sans") && page.contains("family=Lora")
+    assert d.export_react("n1").css.contains("@font-face{font-family:\"Acme Sans\"")
+    let made = d.export_godot("n1", false, false)
+    assert made.files.any({ f => f.src == "/assets/two.ttf" && f.path.ends_with("acme_sans_700.ttf") }) && !made.files.any({ f => f.src.contains("Acme") })
+    // It is all there again after loading, and one step takes it away.
+    let same = Doc.load(d.save())?
+    assert same.faces.len() == 3 && same.save() == d.save()
+    let _ = d.apply_all(back)
+    assert d.faces.len() == 2
+}
+
+test "a file with all weights is one font in Godot" {
+    let d = drawn("<div style=\"width:300px;font-family:Acme\"><p style=\"font-weight:650\">a</p></div>")
+    let _ = d.apply(brought("Acme", "100 900", "/assets/one.ttf"))?
+    let made = d.export_godot("n1", false, true)
+    assert made.scene.contains("2003265652: 650") && made.files.len() == 1
+}
+
+test "a typeface has a plain name and a file that is known" {
+    let d = Doc.empty()
+    for bad in ["https://a.b/c.woff2", "/assets/a.png", "/assets/../x.woff2", "/assets/a.woff2)}*{color:red", "data:text/html;base64,AAAA", "data:font/woff2;base64,AA\"</style>", ""] {
+        assert (try d.apply(brought("Acme", "400", bad))) is .Err(_)
+    }
+    assert (try d.apply(brought("\"}</style>", "400", "/assets/a.woff2"))) is .Ok(_)
+    assert d.faces[0].family == "style"
+    let _ = d.apply(brought("A\"cme  {Sans", "1;2", "data:font/woff2;base64,AAAA"))?
+    assert d.faces[1].family == "A cme Sans" && d.faces[1].weight == "400"
+}
+
+test "a design gets the files of what it names, once" {
+    let d = drawn("<div style=\"width:300px\"><p style=\"font-family:Helvetica\">a</p></div>")
+    let known: Vec<Face> = [Face { family: "Helvetica", src: "/assets/a.woff2" }, Face { family: "Other", src: "/assets/b.woff2" }]
+    let ops = d.missing_faces(known)
+    assert ops.len() == 1
+    let _ = d.apply_all(ops)
+    assert d.missing_faces(known).len() == 0
+    // A new file in the place of a deleted one.
+    assert d.missing_faces([Face { family: "Helvetica", src: "/assets/c.woff2" }]).len() == 1
+}

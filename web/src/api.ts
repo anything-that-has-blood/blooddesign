@@ -109,6 +109,8 @@ export type Message = { id: string; role: 'user' | 'agent'; author: string; part
 export type Part = { t: 'text' | 'skill' | 'tool' | 'miss' | 'trouble'; v: string }
 export type Job = { id: string; state: string; answer: string }
 export type Picture = { id: string; name: string; kind: string; size: number; at: number }
+/** A font file of a workspace. `weight` has two numbers when the file has all weights between them. */
+export type Font = { id: string; family: string; weight: string; italic: number; size: number; at: number }
 export type Vote = { node: string; user: string; name: string }
 export type Opened = {
   card: Card

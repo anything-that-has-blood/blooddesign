@@ -1,10 +1,12 @@
 import { keepPicture } from '../api'
 import { accent } from '../brand'
 import { track } from '../insights'
+import { isFont } from '../typeface'
 import { copyText, tell, tellWhy } from '../ui'
 import { around, type Box, bottom, right } from './canvas'
 import { isWindow } from './crop'
 import { type DesignNode, type Op, px, round, type Style } from './engine'
+import { reachable } from './files'
 import { type Hold, type Holds, holdsOf, isPinned, type Place, pinned } from './pins'
 import { type Studio, setOp } from './studio'
 
@@ -363,8 +365,12 @@ const inside = (file: File): Promise<string> =>
     reader.readAsDataURL(file)
   })
 
-export const addPictures = async (s: Studio, files: File[]) => {
+export const addPictures = async (s: Studio, all: File[]) => {
   if (!s.may) return
+  const letters = all.filter(isFont)
+  if (letters.length > 0) s.bring.set({ files: letters })
+  const files = all.filter((file) => !isFont(file))
+  if (files.length === 0) return
   track('add pictures', { files: files.length })
   for (const file of files) {
     if (file.type === 'image/svg+xml') {
@@ -688,10 +694,10 @@ export const copyCode = (s: Studio, kind: 'html' | 'react' | 'css') => {
   track('copy code', { kind })
   if (kind === 'react') {
     const { name, jsx, css: sheet } = s.engine('react', { id })
-    copyText(`// ${name}.tsx\n${jsx}\n/* ${name}.css */\n${sheet}`, 'The component is on the clipboard.')
+    copyText(reachable(`// ${name}.tsx\n${jsx}\n/* ${name}.css */\n${sheet}`), 'The component is on the clipboard.')
   } else if (kind === 'html') {
     copyText(
-      s.engine('html', { ids: [id], title: s.opened.card.name, theme: '', use: 'code' }),
+      reachable(s.engine('html', { ids: [id], title: s.opened.card.name, theme: '', use: 'code' })),
       'The page is on the clipboard.',
     )
   } else {

@@ -76,5 +76,6 @@ CREATE INDEX jobs_state ON jobs(state, at);
         sql.Migration { version: 11, name: "guests", up: r#"
 CREATE TABLE guests (file TEXT PRIMARY KEY REFERENCES files(id) ON DELETE CASCADE, workspace TEXT NOT NULL, user TEXT NOT NULL, visitor TEXT NOT NULL, room INTEGER NOT NULL, until INTEGER NOT NULL);
 "# }
+        sql.Migration { version: 12, name: "fonts", up: "CREATE TABLE fonts (asset TEXT PRIMARY KEY REFERENCES assets(id) ON DELETE CASCADE, family TEXT NOT NULL, weight TEXT NOT NULL, italic INTEGER NOT NULL)" }
     ]
 }

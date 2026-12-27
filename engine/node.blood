@@ -67,6 +67,8 @@ pub struct Token {
 pub struct Doc {
     pub pages: Vec<Page>
     pub tokens: Vec<Token>
+    /// The files of typefaces that people brought.
+    pub faces: Vec<Face>
     pub nodes: Map<str, Node>
     /// The children of each page and node, from back to front.
     pub kids: Map<str, Vec<str>>
@@ -78,6 +80,7 @@ pub struct Saved {
     pub v: u64 = 1
     pub pages: Vec<Page>
     pub tokens: Vec<Token> = []
+    @std.Json(omit_empty: true) pub faces: Vec<Face> = []
     pub nodes: Vec<Node> = []
 }
 
@@ -94,9 +97,10 @@ pub const MOST_CODE: u64 = 400_000
 pub fn Doc.empty() -> Doc { Doc.from_saved(Saved { pages: [Page { id: "page1", name: "Page 1" }] }) }
 
 pub fn Doc.from_saved(move s: Saved) -> Doc {
-    let d = Doc { pages: [], tokens: [], nodes: Map.new<str, Node>(), kids: Map.new<str, Vec<str>>() }
+    let d = Doc { pages: [], tokens: [], faces: [], nodes: Map.new<str, Node>(), kids: Map.new<str, Vec<str>>() }
     for p in s.pages { let _ = try d.apply(.AddPage { page: p.clone(), before: "" }) }
     for t in s.tokens { let _ = try d.apply(.SetToken { token: t.clone() }) }
+    for f in s.faces { let _ = try d.apply(.SetFace { face: f.clone() }) }
     for n in s.nodes { let _ = try d.apply(.Add { node: n.clone(), before: "" }) }
     d
 }
@@ -104,7 +108,7 @@ pub fn Doc.from_saved(move s: Saved) -> Doc {
 pub fn Doc.load(text: str) -> Doc fails { std.json.Bad } { Doc.from_saved(std.json.decode<Saved>(text)?) }
 
 pub fn Doc.save(d: Doc) -> str {
-    let s = Saved { pages: d.pages.clone(), tokens: d.tokens.clone() }
+    let s = Saved { pages: d.pages.clone(), tokens: d.tokens.clone(), faces: d.faces.clone() }
     for p in d.pages { d.collect(p.id, mut s.nodes) }
     std.json.encode(s)
 }

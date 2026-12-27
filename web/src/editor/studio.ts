@@ -1,5 +1,7 @@
 import {
+  base64,
   type Card,
+  type Font,
   get,
   type Job,
   type Message,
@@ -12,6 +14,7 @@ import {
   type Skill,
   type Vote,
 } from '../api'
+import { type Brought, keepFont } from '../Typefaces'
 import { colorOf, tell, tellWhy } from '../ui'
 import { around, type Box, Canvas, type Line, type View } from './canvas'
 import { type Cell, cell } from './cell'
@@ -40,7 +43,7 @@ type Said = { job: string; t: 'start' | 'text' | 'tool' | 'miss' | 'trouble' | '
 
 /** How long the live line may say nothing before the page goes on without it. */
 const SILENT_MS = 1200
-const nothing: About = { pages: [], tokens: [], components: [], page: '', can_undo: false, can_redo: false }
+const nothing: About = { pages: [], tokens: [], components: [], faces: [], page: '', can_undo: false, can_redo: false }
 const chance = () => `v${crypto.getRandomValues(new Uint32Array(2)).reduce((all, n) => all + n.toString(36), '')}`
 
 /** A design that is open: its engine, its canvas, and the line to the server. Without `file` it only shows `opened`. */
@@ -78,6 +81,10 @@ export class Studio {
   readonly trial = cell<Style>({})
   /** The text that somebody writes in, and its selected words. */
   readonly words = cell<Words | undefined>(undefined)
+  /** The files of typefaces that somebody is about to add, and who wants to use them. */
+  readonly bring = cell<{ files: File[]; use?: (font: string) => void } | undefined>(undefined)
+  /** The typefaces that this workspace has. */
+  readonly fonts = cell<Font[]>([])
   readonly may: boolean
   marquee: Box | undefined
   home = ''
@@ -138,6 +145,7 @@ export class Studio {
       const studio = await Studio.show(file, opened, place)
       stream.removeEventListener('change', keep)
       studio.listen(stream)
+      studio.readFonts().catch(() => undefined)
       for (const change of early) studio.take(change)
       return studio
     } catch (error) {
@@ -194,7 +202,12 @@ export class Studio {
       const p = this.engine('picture', null)
       canvas.apply(p.patches)
       if (p.tokens != null) canvas.paint(p.tokens)
-      if (p.fonts) canvas.useFonts(p.fonts)
+      // The files of our own come in a moment. Nobody else is asked for them.
+      if (p.fonts) canvas.useFonts(p.fonts.filter((name) => !this.fonts.now.some((f) => f.family === name)))
+      if (p.faces != null) {
+        canvas.useFaces(p.faces)
+        this.fillFaces()
+      }
       if (p.tree) this.readTree()
       else if (p.tokens != null || !this.about.now.can_undo || this.about.now.can_redo)
         this.about.set(this.engine('about', null))
@@ -221,6 +234,38 @@ export class Studio {
       this.saidView = canvas.view
       this.sayHere()
     }
+  }
+
+  /** Keeps a typeface: in the workspace, or in the design itself when no server has it. */
+  async keepFont(one: Brought) {
+    if (this.stays) {
+      const font = await keepFont(this.opened.card.workspace, one)
+      this.fonts.set([...this.fonts.now, font])
+      this.fillFaces()
+      return
+    }
+    const kind = one.file.name.split('.').at(-1)?.toLowerCase()
+    const { family, weight, italic, file } = one
+    this.change([
+      { op: 'set_face', face: { family, weight, italic, src: `data:font/${kind};base64,${await base64(file)}` } },
+    ])
+  }
+
+  async readFonts() {
+    if (!this.stays || !this.may) return
+    this.fonts.set(await get<Font[]>(`/workspaces/${this.opened.card.workspace}/fonts`))
+    this.fillFaces()
+  }
+
+  /** Gives the design the files of typefaces that it names. The server does so too, but this shows them at once. */
+  private fillFaces() {
+    const all = this.fonts.now.map((f) => ({
+      family: f.family,
+      weight: f.weight,
+      italic: f.italic === 1,
+      src: `/assets/${f.id}`,
+    }))
+    if (all.length > 0 && this.engine('faces', { faces: all })) this.changed()
   }
 
   private readTree() {

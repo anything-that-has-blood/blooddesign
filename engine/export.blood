@@ -30,12 +30,9 @@ priv struct Writer {
 pub fn Doc.fonts_link(d: Doc) -> str {
     let seen = Set.new<str>()
     let out: str = ""
-    let add = Vec.new<str>()
-    for n in d.nodes.values_view() { if n.style.get_view("font-family") is .Some(f) { add.push(f.to_owned()) } }
-    for t in d.tokens { if t.kind == "font" { add.push(t.value.clone()) } }
-    for f in add {
+    for f in d.font_lists() {
         let first = first_font(f)
-        if first == "" || seen.len() >= 24 || !seen.insert(first.clone()) { continue }
+        if first == "" || d.has_family(first) || seen.len() >= 24 || !seen.insert(first.clone()) { continue }
         // Asked in the older way, which gives the weights that there are. The newer one gives nothing when one is missing.
         out.push("${if out == "" { "" } else { "%7C" }}${first.replace(" ", "+")}:100,200,300,400,500,600,700,800,900,400i,700i")
     }
@@ -58,8 +55,9 @@ pub fn Doc.with_own_fonts(d: Doc, html: str) -> str {
 pub fn Doc.fonts(d: Doc) -> Vec<str> {
     let seen = Set.new<str>()
     let _ = seen.insert("Inter")
-    for n in d.nodes.values_view() { if n.style.get_view("font-family") is .Some(f) { let _ = seen.insert(first_font(f.to_owned())) } }
-    for t in d.tokens { if t.kind == "font" { let _ = seen.insert(first_font(t.value)) } }
+    for f in d.font_lists() { let _ = seen.insert(first_font(f)) }
+    // Nobody else has to know the names of those that people brought.
+    for f in d.faces { let _ = seen.remove(f.family) }
     let _ = seen.remove("")
     let out: Vec<str> = []
     for f in seen.items_view() { out.push(f.clone()) }
@@ -68,13 +66,19 @@ pub fn Doc.fonts(d: Doc) -> Vec<str> {
 
 /// The first family of a list, when it is not one that every computer has.
 priv fn first_font(list: str) -> str {
-    let first = list.split(",")[0].replace("\"", "").replace("'", "").trim().clone()
-    let b: [u8] = first
-    for c in b { if !(is_word(c) || c == ' ') { return "" } }
+    let first = first_name(list)
     match first {
         "system-ui" | "sans-serif" | "serif" | "monospace" | "ui-monospace" | "ui-sans-serif" | "ui-serif" | "inherit" | "cursive" | "Arial" | "Helvetica" | "Georgia" | "Times New Roman" | "Courier New" | "Verdana" | "-apple-system" => ""
         _ => first
     }
+}
+
+/// The first name in a list of fonts. Somebody may have brought one that is called like one of a computer.
+priv fn first_name(list: str) -> str {
+    let first = list.split(",")[0].replace("\"", "").replace("'", "").trim().clone()
+    let b: [u8] = first
+    for c in b { if !(is_word(c) || c == ' ') { return "" } }
+    first
 }
 
 /// A short class name for a node, made of its name.
@@ -265,7 +269,7 @@ pub fn Doc.export_html(d: Doc, ids: Vec<str>, title: str, theme: str, use: Use) 
     let link = if fonts == "" { "" } else { "${google_link(fonts)}\n" }
     let bars = if use == .Play { "html{overflow-x:hidden;scrollbar-width:none}\n" } else { "" }
     let mode = if theme == "dark" { " data-theme=\"dark\"" } else { "" }
-    "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>${escape(title)}</title>\n$link<style>\n$RESET\n$bars${d.tokens_css(".dy")}\n${w.css}</style>\n</head>\n<body class=\"dy\"$mode>\n$body</body>\n</html>\n"
+    "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>${escape(title)}</title>\n$link<style>\n${d.faces_css(true)}$RESET\n$bars${d.tokens_css(".dy")}\n${w.css}</style>\n</head>\n<body class=\"dy\"$mode>\n$body</body>\n</html>\n"
 }
 
 @derive(std.Json)
@@ -279,5 +283,5 @@ pub fn Doc.export_react(d: Doc, asked: str) -> ReactCode {
     let name: str = ""
     for part in camel("-${w.classes.get_cloned(id) ?? "design"}").split("-") { name.push(part) }
     let jsx = "import \"./$name.css\";\n\nexport function $name() {\n  return (\n    <div className=\"dy\">\n$body    </div>\n  );\n}\n"
-    ReactCode { name, jsx, css: "$RESET\n${d.tokens_css(".dy")}\n${w.css}" }
+    ReactCode { name, jsx, css: "${d.faces_css(true)}$RESET\n${d.tokens_css(".dy")}\n${w.css}" }
 }

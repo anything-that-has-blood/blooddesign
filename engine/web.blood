@@ -12,6 +12,7 @@ priv struct Desk { session: Option<Session>, answer: str }
 @derive(std.Json) priv struct AdoptArgs { parts: Parts, ids: Vec<str> }
 @derive(std.Json) priv struct SizeArgs { id: str, size: str }
 @derive(std.Json) priv struct SettleArgs { id: str, child: str = "", keep: bool = false }
+@derive(std.Json) priv struct FacesArgs { faces: Vec<Face> }
 @derive(std.Json) priv struct SwapArgs { id: str, to: str }
 @derive(std.Json) priv struct PasteArgs { nodes: Vec<Node>, parent: str, before: str = "" }
 @derive(std.Json) priv struct ImportArgs { html: str, parent: str, before: str = "", instead: str = "" }
@@ -34,7 +35,7 @@ priv struct Seen {
 }
 
 @derive(std.Json)
-priv struct About { pages: Vec<Page>, tokens: Vec<Token>, components: Vec<Part>, page: str, can_undo: bool, can_redo: bool }
+priv struct About { pages: Vec<Page>, tokens: Vec<Token>, faces: Vec<Face>, components: Vec<Part>, page: str, can_undo: bool, can_redo: bool }
 
 @export("dy_new")
 pub fn dy_new() -> u64 { std.hot.box_new<Desk>(Desk { session: .None, answer: "" }) }
@@ -145,6 +146,7 @@ priv fn Session.answer(mut s: Session, name: str, text: str) -> str fails { std.
             s.change(ops, "")
             std.json.encode(ops.len() > 0)
         }
+        "faces" => std.json.encode(s.add_faces(std.json.decode<FacesArgs>(text)?.faces))
         "swap" => {
             let a = std.json.decode<SwapArgs>(text)?
             let ops = s.doc.swap(a.id, a.to)
@@ -235,7 +237,7 @@ pub fn Doc.draw(d: Doc, html: str, parent: str, before: str, instead: str, mut i
 
 priv fn Session.about(s: Session) -> About {
     About {
-        pages: s.doc.shown_pages(), tokens: s.doc.tokens.clone(), components: s.doc.components(), page: s.page.clone()
+        pages: s.doc.shown_pages(), tokens: s.doc.tokens.clone(), faces: s.doc.faces.clone(), components: s.doc.components(), page: s.page.clone()
         can_undo: s.undo.len() > 0, can_redo: s.redo.len() > 0
     }
 }
