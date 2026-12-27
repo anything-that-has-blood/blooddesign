@@ -1,22 +1,16 @@
 import { createSignal, For, Match, onCleanup, Show, Switch } from 'solid-js'
 import { why } from '../api'
+import { track } from '../insights'
 import { Sheet, tell } from '../ui'
 import { figmaName } from '../waiting'
 import { showAll } from './commands'
-import type { FigmaPage, FigmaTaken } from './engine'
-import { answerFonts, bringIn, FigmaFile, strangeFonts } from './figfile'
+import type { FigmaPage } from './engine'
+import { answerFonts, FigmaFile, type Held, placeLayers } from './figfile'
 import type { Studio } from './studio'
 
-/** What a design holds, roughly: pages beyond this are not chosen at first. */
-const MANY = 15_000
-
 /** Asks what to do about fonts that nobody here has. */
-function AskFonts(props: { fonts: string[]; done: () => void }) {
+function AskFonts(props: { fonts: string[]; done: (google: boolean) => void }) {
   const one = () => props.fonts.length === 1
-  const answer = (google: boolean) => {
-    answerFonts(props.fonts, google)
-    props.done()
-  }
   return (
     <div class="stack">
       <p>
@@ -27,10 +21,10 @@ function AskFonts(props: { fonts: string[]; done: () => void }) {
         name. You can also add the font files later.
       </p>
       <div class="row">
-        <button type="button" class="btn plain push" onClick={() => answer(false)}>
+        <button type="button" class="btn plain push" onClick={() => props.done(false)}>
           Use Inter instead
         </button>
-        <button type="button" class="btn main" onClick={() => answer(true)}>
+        <button type="button" class="btn main" onClick={() => props.done(true)}>
           Ask Google Fonts
         </button>
       </div>
@@ -46,10 +40,10 @@ export function FontsSheet(props: { s: Studio }) {
         <Sheet title="Paste from Figma" close={() => props.s.strange.set(undefined)}>
           <AskFonts
             fonts={asked().fonts}
-            done={() => {
+            done={(google) => {
               const { go } = asked()
               props.s.strange.set(undefined)
-              go()
+              go(google)
             }}
           />
         </Sheet>
@@ -65,10 +59,9 @@ export function FigmaSheet(props: { s: Studio; file: File; close: () => void }) 
   const [chosen, setChosen] = createSignal<string[]>([])
   const [doing, setDoing] = createSignal('Reading the file')
   const [trouble, setTrouble] = createSignal('')
-  const [strange, setStrange] = createSignal<string[]>([])
+  const [strange, setStrange] = createSignal<Held>()
   const [notes, setNotes] = createSignal<string[]>([])
   let file: FigmaFile | undefined
-  let taken: FigmaTaken[] = []
   let gone = false
   const stopped = () => gone
   onCleanup(() => {
@@ -76,61 +69,49 @@ export function FigmaSheet(props: { s: Studio; file: File; close: () => void }) 
     file?.close()
   })
 
-  const start = async () => {
-    try {
-      const open = await FigmaFile.open(source)
-      if (gone) return open.close()
-      file = open
-      let layers = 0
-      const first: string[] = []
-      for (const page of open.pages) {
-        layers += page.layers
-        if (layers <= MANY || first.length === 0) first.push(page.id)
-      }
-      setChosen(first)
-      setPages(open.pages)
-    } catch (error) {
-      setTrouble(why(error))
-    }
+  /** Does one part of the import. When it fails, it says why. */
+  const work = async (what: string, run: () => Promise<void>) => {
+    setTrouble('')
+    setDoing(what)
+    await run().catch((error) => setTrouble(why(error)))
     setDoing('')
   }
-  start()
 
-  const place = async () => {
-    if (!file) return
-    setStrange([])
-    setDoing('Placing the layers')
-    try {
-      const said = await bringIn(s, file, taken, { said: setDoing, stopped })
+  work('Reading the file', async () => {
+    const open = await FigmaFile.open(source)
+    if (gone) return open.close()
+    file = open
+    setChosen(open.pages.filter((page) => page.on).map((page) => page.id))
+    setPages(open.pages)
+  })
+
+  const bring = (open: FigmaFile, held: Held) =>
+    work('Placing the layers', async () => {
+      await open.pictures(s, held, setDoing, stopped)
       if (gone) return
+      const { ids, notes } = placeLayers(s, held)
+      s.turnTo(ids[0] ?? '')
+      track('import figma', { pages: ids.length })
       showAll(s)
-      if (said.length > 0) setNotes(said)
-      else {
-        tell('Imported.')
-        props.close()
-      }
-    } catch (error) {
-      setTrouble(why(error))
-    }
-    setDoing('')
-  }
-  const take = async (e: SubmitEvent) => {
+      if (notes.length > 0) return void setNotes(notes)
+      tell('Imported.')
+      props.close()
+    })
+  const take = (e: SubmitEvent) => {
     e.preventDefault()
     const open = file
     if (!open) return
-    setTrouble('')
-    setDoing('Reading the layers')
-    try {
-      taken = []
-      for (const id of open.pages.map((page) => page.id).filter((id) => chosen().includes(id)))
-        taken.push(await open.take(id))
-      const names = strangeFonts(s, taken)
-      if (names.length === 0) return place()
-      setStrange(names)
-    } catch (error) {
-      setTrouble(why(error))
-    }
-    setDoing('')
+    work('Reading the layers', async () => {
+      const ids = open.pages.map((page) => page.id).filter((id) => chosen().includes(id))
+      const held = await open.take(s, ids)
+      if (held.fonts.length > 0) setStrange(held)
+      else await bring(open, held)
+    })
+  }
+  const answered = (held: Held, google: boolean) => {
+    answerFonts(s, held, google)
+    setStrange(undefined)
+    if (file) bring(file, held)
   }
 
   return (
@@ -157,8 +138,8 @@ export function FigmaSheet(props: { s: Studio; file: File; close: () => void }) 
             </div>
           </div>
         </Match>
-        <Match when={strange().length > 0}>
-          <AskFonts fonts={strange()} done={place} />
+        <Match when={strange()}>
+          {(held) => <AskFonts fonts={held().fonts} done={(google) => answered(held(), google)} />}
         </Match>
         <Match when={pages()}>
           {(all) => (

@@ -119,21 +119,10 @@ export type GodotScene = {
 }
 export type Tx = { tag: string; ops: Op[] }
 
-export type FigmaPage = { id: string; name: string; layers: number }
-/** A page of a Figma file as the engine took it. Only the engine looks into the rest. */
-export type FigmaTaken = { name: string; pictures: string[]; fonts: string[] }
-type FigmaPlacing = {
-  taken: FigmaTaken[]
-  /** Where the pictures are kept. */
-  pictures: Record<string, string>
-  /** Fonts that nobody here has, and whether Google may be asked for them. */
-  fonts: Record<string, boolean>
-  parent: string
-  before: string
-  flows: boolean
-  group: string
-}
-type FigmaPlaced = { ids: string[]; lost: number; notes: string[]; trouble: string }
+export type FigmaPage = { id: string; name: string; layers: number; on: boolean }
+export type FigmaPlaced = { ids: string[]; notes: string[]; trouble: string }
+/** What became of a picture that went to the server. */
+export type FigmaSent = { name?: string; status?: number; said?: string; id?: string }
 
 /** The methods of the engine: what each takes and gives. */
 type Methods = {
@@ -166,8 +155,15 @@ type Methods = {
   /** Gives the design those of these files that it names and does not have. Undo leaves them alone. */
   faces: [{ faces: Face[] }, boolean]
   detach: [{ id: string }, string[]]
-  /** Puts what came from Figma on pages of its own, or beside other layers. */
-  place_figma: [FigmaPlacing, FigmaPlaced]
+  /** Where layers from Figma are about to go. The engine remembers pictures and answers for the whole visit. */
+  figma_start: [{ workspace: string; fonts: string[]; memory: string }, boolean]
+  /** Takes the layers from the engine that has the file, and gives the fonts to ask about. */
+  figma_hold: [Uint8Array, { turn: number; fonts: string[]; lines: number; trouble: string }]
+  figma_fonts: [{ turn: number; google: boolean }, boolean]
+  figma_next: [FigmaSent & { turn: number }, { name: string; wait: number; said: string }]
+  /** Puts them on pages of their own, or beside other layers. */
+  figma_place: [{ turn: number; parent?: string; before?: string; flows?: boolean; group: string }, FigmaPlaced]
+  figma_memory: [null, string]
   import: [{ html: string; parent: string; before: string; instead: string }, string[]]
   html: [{ ids: string[]; title: string; theme: string; use: 'code' | 'picture' | 'play' }, string]
   /** The address of a link as a design keeps it, or an empty text. */
@@ -181,13 +177,17 @@ export type Engine = <M extends keyof Methods>(method: M, args: Methods[M][0]) =
 /** The compiled engine. A worker gets it from here too. */
 export const code = WebAssembly.compileStreaming(fetch(at('/engine.wasm')))
 
+const read = new TextDecoder()
+/** What the engine answered. It says so when something is wrong. */
+export const heard = (bytes: Uint8Array, asked = '') => {
+  const answer = JSON.parse(read.decode(bytes))
+  if (answer && typeof answer === 'object' && 'error' in answer) throw new Error(asked + answer.error)
+  return answer
+}
+
 export const openEngine = async (doc: string, seq: number, me: string): Promise<Engine> => {
   const desk = await openDesk(await code)
-  const engine: Engine = (method, args) => {
-    const answer = JSON.parse(desk.call(method, args))
-    if (answer && typeof answer === 'object' && 'error' in answer) throw new Error(`${method}: ${answer.error}`)
-    return answer
-  }
+  const engine: Engine = (method, args) => heard(desk.call(method, args), `${method}: `)
   engine('open', { doc, seq, me })
   return engine
 }

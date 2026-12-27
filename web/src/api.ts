@@ -159,14 +159,14 @@ const said = (status: number, text: string): string => {
   return `${field}${field ? first.message : `${first.message[0]?.toUpperCase()}${first.message.slice(1)}`}.`
 }
 
-/** Asks the server. What comes back is what the server's own types say. */
+/** Asks the server. What comes back is what the server's own types say. A blob is JSON that the engine wrote. */
 export async function ask<T>(method: string, path: string, body?: unknown): Promise<T> {
   // The demo has the answers that it needs as files.
   if (DEMO && method !== 'GET') throw new Refused(501, words[501] ?? '')
   const res = await fetch(at(`/api${path}${DEMO ? '.json' : ''}`), {
     method,
     headers: { 'content-type': 'application/json', 'x-csrf-token': csrf },
-    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    ...(body === undefined ? {} : { body: body instanceof Blob ? body : JSON.stringify(body) }),
   }).catch(() => undefined)
   if (!res) throw new Refused(0, words[0] ?? '')
   const text = await res.text()

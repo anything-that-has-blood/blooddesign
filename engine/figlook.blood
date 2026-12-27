@@ -42,8 +42,8 @@ priv fn paint_color(p: Val) -> str {
 /// The paints that show, from the lowest to the highest.
 priv fn visible(rec: Val, key: str) -> Vec<Val> { rec.list(key).filter({ p => p.flag("visible", true) && p.num("opacity", 1.0) > 0.0 }) }
 
-priv fn wide(rec: Val) -> f64 { rec.rec("size").num("x", 0.0) }
-priv fn high(rec: Val) -> f64 { rec.rec("size").num("y", 0.0) }
+priv fn wide(rec: Val) -> f64 { rec.num("size/x", 0.0) }
+priv fn high(rec: Val) -> f64 { rec.num("size/y", 0.0) }
 
 /// From the numbers of a box to those of another one, as Figma writes it.
 @derive(Copy)
@@ -98,7 +98,7 @@ priv fn degrees(r: f64) -> f64 { r * 180.0 / 3.141592653589793 }
 /// The name of a picture in the file, which is that of what is in it.
 priv fn picture_name(p: Val) -> str {
     let out: str = ""
-    if p.rec("image").at("hash") is .Some(h) { match h { .Bytes { b } => for x in b { out.push(hex(x.to_f64() / 255.0)) }, _ => {} } }
+    if p.at("image/hash") is .Some(h) { match h { .Bytes { b } => for x in b { out.push(hex(x.to_f64() / 255.0)) }, _ => {} } }
     out
 }
 
@@ -223,7 +223,7 @@ priv fn effects(mut s: Map<str, str>, rec: Val, form: str) {
         let e = all[all.len() - 1 - i]
         let blur = e.num("radius", 0.0)
         let color = paint_color(e)
-        let at = "${len(e.rec("offset").num("x", 0.0))} ${len(e.rec("offset").num("y", 0.0))} ${len(blur)}"
+        let at = "${len(e.num("offset/x", 0.0))} ${len(e.num("offset/y", 0.0))} ${len(blur)}"
         match e.text("type") {
             "DROP_SHADOW" => if form == "box" { shadows.push("$at ${len(e.num("spread", 0.0))} $color") } else if form == "text" { shadows.push("$at $color") } else { filters.push("drop-shadow($at $color)") }
             "INNER_SHADOW" => if form == "box" { shadows.push("inset $at ${len(e.num("spread", 0.0))} $color") }
@@ -414,7 +414,7 @@ pub fn Sheet.paint(mut p: Sheet, outlines: Vec<(str, bool)>, paints: Vec<Val>, w
     for paint in paints {
         let type = paint.text("type")
         let how: str = if type == "SOLID" {
-            let a = paint.rec("color").num("a", 1.0) * paint.num("opacity", 1.0)
+            let a = paint.num("color/a", 1.0) * paint.num("opacity", 1.0)
             let solid = paint.rec("color")
             solid.put("a", .Num { n: 1.0 })
             "fill=\"${color_text(solid, 1.0)}\"${if a < 0.998 { " fill-opacity=\"${number(a)}\"" } else { "" }}"
@@ -426,7 +426,7 @@ pub fn Sheet.paint(mut p: Sheet, outlines: Vec<(str, bool)>, paints: Vec<Val>, w
             let form = if type == "GRADIENT_LINEAR" { "x1=\"0\" y1=\"0\" x2=\"1\" y2=\"0\"" } else { "cx=\"0.5\" cy=\"0.5\" r=\"0.5\"" }
             p.defs.push("<$tag id=\"$id\" gradientUnits=\"userSpaceOnUse\" $form gradientTransform=\"matrix(${precise(b.a * w)} ${precise(b.b * h)} ${precise(b.c * w)} ${precise(b.d * h)} ${precise(b.x * w)} ${precise(b.y * h)})\">")
             for s in paint.list("stops") {
-                let a = s.rec("color").num("a", 1.0) * paint.num("opacity", 1.0)
+                let a = s.num("color/a", 1.0) * paint.num("opacity", 1.0)
                 let solid = s.rec("color")
                 solid.put("a", .Num { n: 1.0 })
                 p.defs.push("<stop offset=\"${fine_or_whole(s.num("position", 0.0))}\" stop-color=\"${color_text(solid, 1.0)}\"${if a < 0.998 { " stop-opacity=\"${number(a)}\"" } else { "" }}/>")
@@ -541,7 +541,7 @@ pub fn Taker.letters(mut t: Taker, rec: Val, whole: bool) -> Map<str, str> {
             "RAW" => number(n)
             _ => {
                 // The height that the letters ask for. Figma wrote down how much that is.
-                let lines = rec.rec("derivedTextData").list("baselines")
+                let lines = rec.list("derivedTextData/baselines")
                 let high = if lines.len() > 0 { lines[0].num("lineHeight", 0.0) } else { 0.0 }
                 let size = rec.num("fontSize", 12.0)
                 if high > 0.0 && size > 0.0 && whole { number(high / size) } else { number(1.21 * n / 100.0) }
@@ -629,8 +629,8 @@ pub fn Taker.text_style(mut t: Taker, mut s: Map<str, str>, l: Lay) {
     match l.rec.text("textAlignHorizontal") { "CENTER" => s.insert("text-align", "center"), "RIGHT" => s.insert("text-align", "right"), "JUSTIFIED" => s.insert("text-align", "justify"), _ => {} }
     let how = l.rec.text("textAutoResize")
     if how != "WIDTH_AND_HEIGHT" && how != "HEIGHT" { match l.rec.text("textAlignVertical") { "CENTER" => s.insert("align-content", "center"), "BOTTOM" => s.insert("align-content", "end"), _ => {} } }
-    let lines = l.rec.rec("derivedTextData").list("baselines").len()
-    let own = l.rec.rec("textData").list("lines").len()
+    let lines = l.rec.list("derivedTextData/baselines").len()
+    let own = l.rec.list("textData/lines").len()
     // Letters are a little wider in one browser than in another. What was one line stays one.
     if how == "WIDTH_AND_HEIGHT" || (lines > 0 && lines <= std.num.max(own, 1)) { s.insert("white-space", "nowrap") }
     if l.rec.text("textTruncation") == "ENDING" {
@@ -669,7 +669,7 @@ pub fn Taker.draw(mut t: Taker, f: FigFile, l: Lay, parent: str, home: Home) {
         let i = t.out.len() - 1
         t.out[i].text = words
         // Figma calls a text after its words, and so do we.
-        if l.rec.text("textData").len() == 0 && l.rec.rec("textData").text("characters").starts_with(t.out[i].name) { t.out[i].name = "" }
+        if l.rec.text("textData").len() == 0 && l.rec.text("textData/characters").starts_with(t.out[i].name) { t.out[i].name = "" }
         return
     }
     let paints = visible(l.rec, "fillPaints")

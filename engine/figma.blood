@@ -7,13 +7,18 @@ namespace engine
 pub struct Lay { id: u64, type: str, rec: Val, kids: Vec<Lay>, theme: str, part: bool = false, family: str = "" }
 
 /// What an instance says about a layer in it. `path` leads there, with one step for each instance on the way.
-/// `level` counts the instances between the one that says it and the layer. `saved` is what Figma worked out from the rest.
-pub struct Claim { path: Vec<u64>, rec: Val, level: u64, saved: bool }
+/// `saved` is what Figma worked out from the rest.
+/// All claims of the instances around a layer are in one list, and each layer only gets the places of those that concern it.
+pub struct Claim { path: Vec<u64>, rec: Val, saved: bool }
+
+/// The claim `at`, of whose path `step` steps are behind us.
+@derive(Copy)
+priv struct Aim { at: u64, step: u64 }
 
 /// What holds for the layers of one component as one instance shows it.
 pub struct Scope {
     /// By the first step of their paths.
-    parts: Map<u64, Vec<Claim>>
+    parts: Map<u64, Vec<Aim>>
     /// The values that the instance gives to the properties of its component.
     given: Map<u64, Val>
     /// Variants have copies of the properties of their set.
@@ -22,8 +27,12 @@ pub struct Scope {
 
 pub struct Around { modes: Map<u64, u64>, dark: bool, inside: bool, scale: f64, depth: u64 }
 
+/// What layers ask of a variable: its set, and for each mode a colour or the variable that it stands for.
+priv struct Shade { set: u64, modes: Vec<(u64, Option<Val>, u64)> }
+
 pub struct Taker {
     recs: Map<u64, Val>
+    shades: Map<u64, Shade>
     /// The first mode of each set of variables, and the one for dark.
     first_mode: Map<u64, u64>
     dark_mode: Map<u64, u64>
@@ -54,10 +63,9 @@ pub struct FigTaken {
 pub struct FigNote { pub what: str, pub times: u64 }
 
 /// The changes that put what was taken into a design, as a page of its own. Nothing when it has no room for it.
-pub fn Doc.place_page(d: Doc, name: str, nodes: Vec<Node>, tokens: Vec<Token>, mut ids: Ids) -> Vec<Op> {
+pub fn Doc.place_page(d: Doc, name: str, move nodes: Vec<Node>, tokens: Vec<Token>, mut ids: Ids) -> Vec<Op> {
     if d.nodes.len() + nodes.len() > MOST_NODES { return [] }
-    let all = nodes.clone()
-    let out = d.new_tokens(tokens, mut all)
+    let out = d.new_tokens(tokens, mut nodes)
     let pages = d.shown_pages()
     let page = pages[0].id.clone()
     if pages.len() == 1 && d.children(page).len() == 0 { out.push(.NamePage { id: page.clone(), name: name.clone() }) } else {
@@ -65,16 +73,17 @@ pub fn Doc.place_page(d: Doc, name: str, nodes: Vec<Node>, tokens: Vec<Token>, m
         while d.has(page) || d.is_page(page) { page = ids.fresh() }
         out.push(.AddPage { page: Page { id: page.clone(), name: name.clone() }, before: "" })
     }
-    for op in d.paste(all, page, "", mut ids) { out.push(op.clone()) }
+    let adds = d.paste(nodes, page, "", mut ids)
+    for op in move adds { out.push(op) }
     out
 }
 
 /// The changes that put what was taken beside the layers that are there.
-pub fn Doc.place_layers(d: Doc, nodes: Vec<Node>, tokens: Vec<Token>, parent: str, before: str, mut ids: Ids) -> Vec<Op> {
+pub fn Doc.place_layers(d: Doc, move nodes: Vec<Node>, tokens: Vec<Token>, parent: str, before: str, mut ids: Ids) -> Vec<Op> {
     if d.nodes.len() + nodes.len() > MOST_NODES { return [] }
-    let all = nodes.clone()
-    let out = d.new_tokens(tokens, mut all)
-    for op in d.paste(all, parent, before, mut ids) { out.push(op.clone()) }
+    let out = d.new_tokens(tokens, mut nodes)
+    let adds = d.paste(nodes, parent, before, mut ids)
+    for op in move adds { out.push(op) }
     out
 }
 
@@ -128,10 +137,10 @@ pub fn FigFile.take(f: FigFile, page: str) -> Option<FigTaken> {
     let id = std.num.parse_u64(page) ?? return .None
     let i = f.by_id.get_cloned(id) ?? return .None
     let t = Taker {
-        recs: Map.new<u64, Val>(), first_mode: Map.new<u64, u64>(), dark_mode: Map.new<u64, u64>(), usually_dark: Set.new<u64>(), tokens: Map.new<u64, Token>(), names: Set.new<str>()
+        recs: Map.new<u64, Val>(), shades: Map.new<u64, Shade>(), first_mode: Map.new<u64, u64>(), dark_mode: Map.new<u64, u64>(), usually_dark: Set.new<u64>(), tokens: Map.new<u64, Token>(), names: Set.new<str>()
         left: MOST_NODES, out: [], pictures: [], fonts: [], notes: Map.new<str, u64>()
     }
-    let scope = Scope { parts: Map.new<u64, Vec<Claim>>(), given: Map.new<u64, Val>(), parents: Map.new<u64, u64>() }
+    let scope = Scope { parts: Map.new<u64, Vec<Aim>>(), given: Map.new<u64, Val>(), parents: Map.new<u64, u64>() }
     let around = Around { modes: Map.new<u64, u64>(), dark: false, inside: false, scale: 1.0, depth: 0 }
     // Where dark is the usual mode, a page is dark unless something says otherwise.
     for e in f.entries {
@@ -143,8 +152,9 @@ pub fn FigFile.take(f: FigFile, page: str) -> Option<FigTaken> {
         }
     }
     t.learn(f, f.record(id) ?? Val.empty(), mut around)
+    let said: Vec<Claim> = []
     for kid in f.children(id) {
-        if t.walk(f, kid, scope, around) is .Some(l) {
+        if t.walk(f, kid, mut said, scope, around) is .Some(l) {
             // A page here is light, so its outer layers say when they are not.
             if around.dark { l.theme = if l.theme == "light" { "" } else { "dark" } }
             t.draw(f, l, "", Home.page())
@@ -187,24 +197,30 @@ pub fn Taker.dress(mut t: Taker, f: FigFile, mut rec: Val) {
 
 // ── Instances ──
 
-priv fn path_of(rec: Val) -> Vec<u64> { rec.rec("guidPath").list("guids").map({ g => g.as_id() }) }
+priv fn path_of(rec: Val) -> Vec<u64> { rec.list("guidPath/guids").map({ g => g.as_id() }) }
 
 /// Puts the fields of one record over those of another.
 pub fn Taker.put_over(mut t: Taker, f: FigFile, mut rec: Val, over: Val) {
-    let whole = over.clone()
-    t.dress(f, mut whole)
-    let from = match whole { .Rec { of } => of.clone(), _ => return }
-    if from.contains("cornerRadius") { for k in CORNERS { if !from.contains(k) { rec.put(k, from.get_cloned("cornerRadius") ?? .Num { n: 0.0 }) } } }
-    for k in from.keys_view() {
+    if STYLES.any({ s => over.has(s.0) }) {
+        let whole = over.clone()
+        t.dress(f, mut whole)
+        lay_over(mut rec, whole)
+    } else { lay_over(mut rec, over) }
+}
+
+priv fn lay_over(mut rec: Val, over: Val) {
+    let from = match over { .Rec { of } => of, _ => return }
+    if over.at("cornerRadius") is .Some(r) { for k in CORNERS { if !over.has(k) { rec.put(k, r.to_owned()) } } }
+    for e in from {
+        let k = e.0
         if k == "guidPath" || k == "guid" || k == "parentIndex" || k == "type" { continue }
-        let v = from.get_cloned(k) ?? continue
         if k == "componentPropAssignments" {
             let all = rec.list(k)
             for a in over.list(k) { all.push(a.clone()) }
             rec.put(k, .List { all })
             continue
         }
-        rec.put(k, v)
+        rec.put(k, e.1.clone())
     }
 }
 
@@ -216,7 +232,7 @@ priv fn bound(rec: Val, scope: Scope) -> Val {
         let id = r.id("defID")
         let a = scope.given.get_cloned(id) ?? scope.given.get_cloned(scope.parents.get_cloned(id) ?? 0) ?? continue
         let plain = a.rec("value")
-        let other = a.rec("varValue").rec("value")
+        let other = a.rec("varValue/value")
         match r.text("componentPropNodeField") {
             "VISIBLE" => {
                 if plain.has("boolValue") { out.put("visible", .Bool { on: plain.flag("boolValue", true) }) }
@@ -232,7 +248,7 @@ priv fn bound(rec: Val, scope: Scope) -> Val {
                 }
             }
             "OVERRIDDEN_SYMBOL_ID" => {
-                let to = if plain.id("guidValue") != 0 { plain.rec("guidValue") } else { other.rec("symbolIdValue").rec("guid") }
+                let to = if plain.id("guidValue") != 0 { plain.rec("guidValue") } else { other.rec("symbolIdValue/guid") }
                 if to.as_id() != 0 { out.put("overriddenSymbolID", to) }
             }
             _ => {}
@@ -243,94 +259,93 @@ priv fn bound(rec: Val, scope: Scope) -> Val {
 
 /// Where the content of a slot is that an instance brings along. Nothing for other layers, and for the usual content.
 priv fn slot_of(f: FigFile, rec: Val, scope: Scope) -> Option<u64> {
-    for e in rec.rec("parameterConsumptionMap").list("entries") {
+    for e in rec.list("parameterConsumptionMap/entries") {
         if e.text("variableField") != "SLOT_CONTENT_ID" { continue }
-        let id = e.rec("variableData").rec("value").rec("propRefValue").id("defId")
+        let id = e.id("variableData/value/propRefValue/defId")
         let a = scope.given.get_cloned(id) ?? scope.given.get_cloned(scope.parents.get_cloned(id) ?? 0) ?? return .None
-        let to = a.rec("varValue").rec("value").rec("slotContentIdValue").id("guid")
+        let to = a.id("varValue/value/slotContentIdValue/guid")
         return if f.by_id.contains(to) { .Some(to) } else { .None }
     }
     .None
 }
 
 /// A layer and all that is in it, or nothing when it does not show.
-pub fn Taker.walk(mut t: Taker, f: FigFile, id: u64, scope: Scope, outer: Around) -> Option<Lay> {
+pub fn Taker.walk(mut t: Taker, f: FigFile, id: u64, mut said: Vec<Claim>, scope: Scope, outer: Around) -> Option<Lay> {
     if t.left == 0 || outer.depth > 60 { return .None }
     let type = f.entries[f.by_id.get_cloned(id) ?? return .None].type.clone()
     if NOT_DRAWN.contains(" $type ") { return .None }
     let rec = (if outer.inside { t.record(f, id) } else { t.fresh(f, id) }) ?? return .None
     let around = outer.clone()
     around.depth += 1
-    let mine: Vec<Claim> = []
-    let deeper: Vec<Claim> = []
+    let mine: Vec<Aim> = []
+    let deeper: Vec<Aim> = []
     let key = rec.id("overrideKey")
     for k in [id, key] {
         if k == 0 || (k == key && key == id && mine.len() + deeper.len() > 0) { continue }
         if scope.parts.get_view(k) is .Some(all) {
-            for p in all { if p.path.len() == 1 { mine.push(p.clone()) } else { deeper.push(Claim { path: p.path[1..].to_vec(), rec: p.rec.clone(), level: p.level + 1, saved: p.saved }) } }
+            for p in all { if said[p.at].path.len() == p.step + 1 { mine.push(p) } else { deeper.push(Aim { at: p.at, step: p.step + 1 }) } }
         }
     }
     let claims = Val.empty()
-    for p in mine { if !p.saved && p.level == 0 { t.put_over(f, mut claims, p.rec) } }
+    for p in mine { if !said[p.at].saved && p.step == 0 { t.put_over(f, mut claims, said[p.at].rec) } }
     t.put_over(f, mut claims, bound(rec, scope))
-    for p in mine { if !p.saved && p.level > 0 { t.put_over(f, mut claims, p.rec) } }
+    for p in mine { if !said[p.at].saved && p.step > 0 { t.put_over(f, mut claims, said[p.at].rec) } }
     // Most hidden layers of a component wait for a property that shows them. Here nothing could.
     let shows = if claims.has("visible") { claims.flag("visible", true) } else { rec.flag("visible", true) }
     if !shows && outer.inside { return .None }
     if around.scale != 1.0 { scale_all(mut rec, around.scale) }
     let kids: Vec<Lay> = []
     if type == "INSTANCE" {
-        let data = rec.rec("symbolData")
+        let data = rec.pull("symbolData")
         let first = data.id("symbolID")
         let swap = if claims.id("overriddenSymbolID") != 0 { claims.id("overriddenSymbolID") } else { rec.id("overriddenSymbolID") }
         let of = if swap != 0 { swap } else { first }
         if t.record(f, of) is .Some(main) {
-            let next = Scope { parts: Map.new<u64, Vec<Claim>>(), given: Map.new<u64, Val>(), parents: Map.new<u64, u64>() }
+            let next = Scope { parts: Map.new<u64, Vec<Aim>>(), given: Map.new<u64, Val>(), parents: Map.new<u64, u64>() }
             for d in main.list("componentPropDefs") { if d.id("parentPropDefId") != 0 { next.parents.insert(d.id("id"), d.id("parentPropDefId")) } }
-            let own = rec.clone()
-            let whole = main.clone()
+            let own = std.mem.replace(mut rec, Val.empty())
+            let root: Vec<u64> = [of, main.id("overrideKey"), first]
+            let whole = main
             let grown = data.num("uniformScaleFactor", 1.0)
             around.scale = outer.scale * (if grown > 0.0 { grown } else { 1.0 })
             if around.scale != 1.0 { scale_all(mut whole, around.scale) }
-            rec = Val.empty()
-            for k in keys_of(whole) { if !PLACE.contains(k) && k != "variableModeBySetMap" { if whole.at(k) is .Some(v) { rec.put(k, v.to_owned()) } } }
-            for k in keys_of(own) {
-                if k == "symbolData" || k == "derivedSymbolData" || (of != first && k != "size" && !PLACE.contains(k)) { continue }
-                if own.at(k) is .Some(v) { rec.put(k, v.to_owned()) }
-            }
-            let root: Vec<u64> = [of, main.id("overrideKey"), first]
+            let derived = own.pull("derivedSymbolData")
+            for k in keys_of(whole) { if !PLACE.contains(k) && k != "variableModeBySetMap" { rec.put(k, whole.pull(k)) } }
+            for k in keys_of(own) { if of == first || k == "size" || PLACE.contains(k) { rec.put(k, own.pull(k)) } }
+            let base = said.len()
             let saved: Vec<Val> = []
-            for o in data.list("symbolOverrides") {
+            for o in data.pull("symbolOverrides").items() {
                 let path = path_of(o)
-                if path.len() == 0 || (path.len() == 1 && root.contains(path[0])) { t.put_over(f, mut rec, o) } else { next.add(Claim { path, rec: o.clone(), level: 0, saved: false }) }
+                if path.len() == 0 || (path.len() == 1 && root.contains(path[0])) { t.put_over(f, mut rec, o) } else { next.add(mut said, Claim { path, rec: o.clone(), saved: false }) }
             }
-            for o in own.list("derivedSymbolData") {
+            for o in derived.items() {
                 let path = path_of(o)
-                if path.len() == 0 || (path.len() == 1 && root.contains(path[0])) { saved.push(o.clone()) } else { next.add(Claim { path, rec: o.clone(), level: 0, saved: true }) }
+                if path.len() == 0 || (path.len() == 1 && root.contains(path[0])) { saved.push(o.clone()) } else { next.add(mut said, Claim { path, rec: o.clone(), saved: true }) }
             }
-            for p in deeper { next.add(p) }
+            for p in deeper { next.aim(said[p.at].path[p.step], p) }
             t.put_over(f, mut rec, claims)
             for o in saved { t.put_over(f, mut rec, o) }
-            for p in mine { if p.saved { t.put_over(f, mut rec, p.rec) } }
+            for p in mine { if said[p.at].saved { t.put_over(f, mut rec, said[p.at].rec) } }
             for a in rec.list("componentPropAssignments") { next.given.insert(a.id("defID"), a.clone()) }
             around.inside = true
             let before = around.dark
             t.learn(f, rec, mut around)
             t.tint(f, mut rec, around)
             t.left -= 1
-            for kid in f.children(of) { if t.walk(f, kid, next, around) is .Some(l) { kids.push(l) } }
+            for kid in f.children(of) { if t.walk(f, kid, mut said, next, around) is .Some(l) { kids.push(l) } }
+            said.truncate(base)
             return .Some(Lay { id, type: "FRAME", theme: theme_of(before, around.dark), rec, kids })
         }
         t.note("A component is not in the file, so its instance is empty")
     }
     t.put_over(f, mut rec, claims)
-    for p in mine { if p.saved { t.put_over(f, mut rec, p.rec) } }
+    for p in mine { if said[p.at].saved { t.put_over(f, mut rec, said[p.at].rec) } }
     let before = around.dark
     t.learn(f, rec, mut around)
     t.tint(f, mut rec, around)
     t.left -= 1
     // What is joined into one shape has the outline of the whole already.
-    if type != "BOOLEAN_OPERATION" { for kid in f.children(slot_of(f, rec, scope) ?? id) { if t.walk(f, kid, scope, around) is .Some(l) { kids.push(l) } } }
+    if type != "BOOLEAN_OPERATION" { for kid in f.children(slot_of(f, rec, scope) ?? id) { if t.walk(f, kid, mut said, scope, around) is .Some(l) { kids.push(l) } } }
     let part = type == "SYMBOL" && !outer.inside
     let set = if part { t.fresh(f, f.entries[f.by_id.get_cloned(id) ?? 0].parent) ?? Val.empty() } else { Val.empty() }
     let family = if set.flag("isStateGroup", false) { set.text("name") } else { "" }
@@ -339,12 +354,17 @@ pub fn Taker.walk(mut t: Taker, f: FigFile, id: u64, scope: Scope, outer: Around
 
 priv fn theme_of(before: bool, now: bool) -> str { if before == now { "" } else if now { "dark" } else { "light" } }
 
-priv fn keys_of(v: Val) -> Vec<str> { match v { .Rec { of } => of.keys(), _ => [] } }
+priv fn keys_of(v: Val) -> Vec<str> { match v { .Rec { of } => of.map({ e => e.0.clone() }), _ => [] } }
 
-pub fn Scope.add(mut s: Scope, p: Claim) {
-    let all = s.parts.remove(p.path[0]) ?? []
-    all.push(p.clone())
-    s.parts.insert(p.path[0], all)
+priv fn Scope.add(mut s: Scope, mut said: Vec<Claim>, move c: Claim) {
+    s.aim(c.path[0], Aim { at: said.len(), step: 0 })
+    said.push(c)
+}
+
+priv fn Scope.aim(mut s: Scope, to: u64, a: Aim) {
+    let all = s.parts.remove(to) ?? []
+    all.push(a)
+    s.parts.insert(to, all)
 }
 
 /// Somebody made the instance larger or smaller as a picture, with all its lengths.
@@ -365,7 +385,7 @@ priv fn scaled(v: Val, keys: Vec<str>, by: f64) -> Val {
 
 /// Takes note of the modes that a layer sets for all that is in it.
 pub fn Taker.learn(mut t: Taker, f: FigFile, rec: Val, mut around: Around) {
-    for e in rec.rec("variableModeBySetMap").list("entries") {
+    for e in rec.list("variableModeBySetMap/entries") {
         let set = f.named(e.rec("variableSetID"))
         let mode = e.id("variableModeID")
         if set == 0 || mode == 0 { continue }
@@ -396,21 +416,28 @@ pub fn Taker.set_modes(mut t: Taker, f: FigFile, set: u64) {
 /// The colour that a variable has in a mode. A variable may stand for another one.
 pub fn Taker.color_in(mut t: Taker, f: FigFile, id: u64, modes: Map<u64, u64>, dark: Option<bool>, depth: u64) -> Option<Val> {
     if depth > 12 { return .None }
-    let rec = t.record(f, id) ?? return .None
-    let set = f.named(rec.rec("variableSetID"))
-    t.set_modes(f, set)
-    let usual = t.first_mode.get_cloned(set) ?? 0
-    let mode = match dark {
-        .None => modes.get_cloned(set) ?? usual
-        .Some(d) => if d { t.dark_mode.get_cloned(set) ?? usual } else { usual }
+    if !t.shades.contains(id) {
+        let rec = f.record(id) ?? return .None
+        let set = f.named(rec.rec("variableSetID"))
+        t.set_modes(f, set)
+        let all: Vec<(u64, Option<Val>, u64)> = []
+        for e in rec.list("variableDataValues/entries") {
+            let color: Option<Val> = if e.at("variableData/value/colorValue") is .Some(c) { .Some(c.to_owned()) } else { .None }
+            all.push((e.id("modeID"), color, f.named(e.rec("variableData/value/alias"))))
+        }
+        t.shades.insert(id, Shade { set, modes: all })
     }
-    let entries = rec.rec("variableDataValues").list("entries")
-    let pick = entries.filter({ e => e.id("modeID") == mode })
-    if pick.len() == 0 { pick = entries }
-    if pick.len() == 0 { return .None }
-    let value = pick[0].rec("variableData").rec("value")
-    if value.has("colorValue") { return .Some(value.rec("colorValue")) }
-    let to = f.named(value.rec("alias"))
+    let v = t.shades.get_view(id) ?? return .None
+    let usual = t.first_mode.get_cloned(v.set) ?? 0
+    let mode = match dark {
+        .None => modes.get_cloned(v.set) ?? usual
+        .Some(d) => if d { t.dark_mode.get_cloned(v.set) ?? usual } else { usual }
+    }
+    if v.modes.len() == 0 { return .None }
+    let at: u64 = 0
+    for i in 0..v.modes.len() { if v.modes[i].0 == mode { at = i; break } }
+    if v.modes[at].1 is .Some(c) { return .Some(c.clone()) }
+    let to = v.modes[at].2
     if to == 0 { return .None }
     t.color_in(f, to, modes, dark, depth + 1)
 }
@@ -453,9 +480,9 @@ pub fn Taker.tint(mut t: Taker, f: FigFile, mut rec: Val, around: Around) {
         if !all.any({ p => p.has("colorVar") }) { continue }
         rec.put(k, .List { all: t.tinted(f, all, around) })
     }
-    let data = rec.rec("textData")
-    let table = data.list("styleOverrideTable")
+    let table = rec.list("textData/styleOverrideTable")
     if table.len() == 0 { return }
+    let data = rec.rec("textData")
     for i in 0..table.len() {
         let full = Val.empty()
         t.put_over(f, mut full, table[i])
@@ -470,7 +497,7 @@ pub fn Taker.tinted(mut t: Taker, f: FigFile, paints: Vec<Val>, around: Around) 
     let out: Vec<Val> = []
     for p in paints {
         let q = p.clone()
-        let id = f.named(p.rec("colorVar").rec("value").rec("alias"))
+        let id = f.named(p.rec("colorVar/value/alias"))
         if id != 0 {
             if t.color_in(f, id, around.modes, .None, 0) is .Some(c) {
                 let now = color_text(c, 1.0)

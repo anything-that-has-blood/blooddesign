@@ -29,7 +29,7 @@ what needs one, and links and files of the start page and the editor go through 
   `over` keeps what is different there. `export.blood` turns the versions into `@media` rules of one page.
 - Figma files: `figopen.blood` opens a `.fig` or what Figma copies, `kiwi.blood` and `figfile.blood` read its records,
   `figma.blood` turns instances into layers, and `figlook.blood` and `fignet.blood` give them styles and drawings. The page
-  runs it in a worker, and `server/figma.blood` for agents. Files come from strangers: a damaged one must fail with words.
+  runs it in a worker, `figbring.blood` leads it through fonts and pictures, and `server/figma.blood` does it for agents. Files come from strangers: a damaged one must fail with words.
 - `server/rooms.blood` keeps open designs in memory. `Rooms.change` is the only way to change one: it writes the change,
   applies it and tells everyone over server-sent events.
 - `Member` and `Place` are the only ways to a workspace and a design, and only `enter` and `open_place` make them. A new

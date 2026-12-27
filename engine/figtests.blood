@@ -76,3 +76,65 @@ test "a page of a Figma file goes into a design in one step" {
     assert parts.len() == 1 && parts[0].name == "Button" && s.doc.found("Button").kind == .Frame
     assert s.step(false) && s.doc.nodes.len() == 0 && s.doc.shown_pages().len() == 1
 }
+
+test "the engine leads an import: fonts, pictures and places" {
+    let f = FigSource.open(ticket()?)?
+    let offers = f.file.offers()
+    assert offers.len() == 2 && offers[0].on && offers[1].on
+    let all: Vec<FigTaken> = []
+    for p in offers { all.push(f.file.take(p.id) ?? fail torn()) }
+    let text = std.json.encode(all)
+    let d = FigDesk.new()
+    let s = Session.open(Doc.empty(), 0, "v")
+    d.start(FigStart { workspace: "w", fonts: [] })
+    assert d.hold("nothing").trouble != ""
+    let held = d.hold(text)
+    assert held.fonts == ["Lora"] && held.lines == 4
+    d.answer(FigAnswer { turn: held.turn, google: true })
+    // Too much for the server at once: the same picture again, after a while.
+    let first = d.next(FigSent { turn: held.turn })
+    assert first.name != "" && first.wait == 0 && first.said == "Placing the layers"
+    assert d.next(FigSent { turn: held.turn }).name == ""
+    let again = d.next(FigSent { turn: held.turn, name: first.name.clone(), status: 429, said: "Wait." })
+    assert again.name == first.name && again.wait > 0
+    let last = d.next(FigSent { turn: held.turn, name: first.name.clone(), status: 200, id: "bay" })
+    assert last.name == "" && last.said == "Picture 1 of 1"
+    let done = d.place(mut s, FigPut { turn: held.turn, group: "g" })
+    assert done.ids.len() == 2 && done.notes.len() == 0 && s.doc.found("The bay").src == "/assets/bay"
+    assert s.doc.found("Title").style.get("font-family")? == "\"Lora\", sans-serif"
+    // It is placed once.
+    assert d.place(mut s, FigPut { turn: held.turn }).ids.len() == 0
+
+    // The next design of the visit knows the picture and the answer, in this workspace only.
+    let next = FigDesk.new()
+    next.start(FigStart { workspace: "w", fonts: [], memory: std.json.encode(d.memory) })
+    let known = next.hold(text)
+    assert known.fonts.len() == 0 && next.next(FigSent { turn: known.turn }).name == ""
+    next.start(FigStart { workspace: "other", fonts: [] })
+    let other = next.hold(text)
+    assert next.next(FigSent { turn: other.turn }).name == first.name
+}
+
+test "an import says when pictures have no room, and stops without a connection" {
+    let f = FigSource.open(ticket()?)?
+    let all: Vec<FigTaken> = [f.file.take(f.file.offers()[0].id) ?? fail torn()]
+    let text = std.json.encode(all)
+    let d = FigDesk.new()
+    let s = Session.open(Doc.empty(), 0, "v")
+    d.start(FigStart { workspace: "w", fonts: ["Lora"] })
+    let held = d.hold(text)
+    assert held.fonts.len() == 0
+    let name = d.next(FigSent { turn: held.turn }).name
+    assert d.next(FigSent { turn: held.turn, name: name.clone(), status: 422, said: "No room." }).name == ""
+    // A paste may begin while the pictures of a file go up. Each has its own layers.
+    let pasted = d.hold(text)
+    let beside = d.place(mut s, FigPut { turn: pasted.turn, parent: "page1" })
+    assert beside.ids.len() == 2 && beside.lost == 1 && beside.notes[0].contains("does not copy pictures")
+    let done = d.place(mut s, FigPut { turn: held.turn })
+    assert done.trouble == "" && done.notes[0] == "No room." && done.ids.len() == 1
+
+    let torn = d.hold(text)
+    let _ = d.next(FigSent { turn: torn.turn, name, status: 0, said: "No connection." })
+    let before = s.doc.nodes.len()
+    assert d.place(mut s, FigPut { turn: torn.turn }).trouble == "No connection." && s.doc.nodes.len() == before
+}

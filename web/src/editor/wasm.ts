@@ -14,7 +14,6 @@ const isWasm = (it: WebAssembly.Exports): it is WebAssembly.Exports & Wasm =>
   it.memory instanceof WebAssembly.Memory && parts.every((name) => typeof it[name] === 'function')
 
 const write = new TextEncoder()
-const read = new TextDecoder()
 
 export const openDesk = async (code: WebAssembly.Module) => {
   const { exports: wasm } = await WebAssembly.instantiate(code)
@@ -27,24 +26,25 @@ export const openDesk = async (code: WebAssembly.Module) => {
     return [at, bytes.length]
   }
   const drop = ([at, size]: [number, number]) => wasm.blood_free(at, size || 1)
-  const answer = (size: number): string => {
+  const answer = (size: number) => {
     const out = wasm.blood_alloc(size || 1, 16) >>> 0
     wasm.dy_answer(desk, out, size)
-    const text = read.decode(new Uint8Array(wasm.memory.buffer, out, size))
+    const bytes = new Uint8Array(wasm.memory.buffer, out, size).slice()
     drop([out, size])
-    return text
+    return bytes
   }
   return {
-    call(method: string, args: unknown): string {
+    /** Calls the engine. What another engine answered goes in as it is. */
+    call(method: string, args: unknown) {
       const name = put(write.encode(method))
-      const given = put(write.encode(JSON.stringify(args)))
+      const given = put(args instanceof Uint8Array ? args : write.encode(JSON.stringify(args)))
       const size = wasm.dy_call(desk, ...name, ...given) >>> 0
       drop(name)
       drop(given)
       return answer(size)
     },
     /** Opens the `canvas.fig` of a Figma file. */
-    file(bytes: Uint8Array): string {
+    file(bytes: Uint8Array) {
       const data = put(bytes)
       const size = wasm.dy_file(desk, ...data) >>> 0
       drop(data)

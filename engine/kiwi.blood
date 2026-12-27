@@ -2,14 +2,26 @@
 /// a field that is new to us is read all the same, or passed over.
 namespace engine
 
-/// A value as it was read.
-pub enum Val { Bool { on: bool }, Num { n: f64 }, Text { s: str }, Bytes { b: Vec<u8> }, List { all: Vec<Val> }, Rec { of: Map<str, Val> } }
+/// A value as it was read. An `Id` is the two numbers of a Figma id as one: they are everywhere, so they get no record.
+/// A record is a list, because most have few fields, and a map would take five pieces of memory for each.
+pub enum Val { Bool { on: bool }, Num { n: f64 }, Id { id: u64 }, Text { s: str }, Bytes { b: Vec<u8> }, List { all: Vec<Val> }, Rec { of: Vec<(str, Val)> } }
 
-pub fn Val.empty() -> Val { .Rec { of: Map.new<str, Val>() } }
+pub fn Val.empty() -> Val { .Rec { of: [] } }
 
-pub fn Val.has(v: Val, key: str) -> bool { match v { .Rec { of } => of.contains(key), _ => false } }
+pub fn Val.has(v: Val, key: str) -> bool { v.at(key).is_some() }
 
-pub fn Val.at(v: Val, key: str) -> Option<view Val> { match v { .Rec { of } => of.get_view(key), _ => .None } }
+/// What is there, without a copy. `key` may lead through records: `symbolData/symbolID`.
+pub fn Val.at(v: Val, key: str) -> Option<view Val> {
+    let end = std.text.find_byte_in(key, 0, key.len(), '/')
+    let name = key[0..end]
+    match v {
+        .Rec { of } => {
+            let i = place_of(of, name)
+            if i == of.len() { .None } else if end == key.len() { .Some(of[i].1) } else { of[i].1.at(key[end + 1..]) }
+        }
+        _ => .None
+    }
+}
 
 pub fn Val.rec(v: Val, key: str) -> Val { if v.at(key) is .Some(x) { x.to_owned() } else { Val.empty() } }
 
@@ -24,18 +36,35 @@ pub fn Val.flag(v: Val, key: str, other: bool) -> bool { if v.at(key) is .Some(x
 pub fn Val.list(v: Val, key: str) -> Vec<Val> { if v.at(key) is .Some(x) { match x { .List { all } => all.clone(), _ => [] } } else { [] } }
 
 pub fn Val.put(mut v: Val, key: str, move x: Val) {
-    let of = match move std.mem.replace(mut v, .Bool { on: false }) { .Rec { of } => of, _ => Map.new<str, Val>() }
-    of.insert(key.clone(), x)
+    let of = v.open()
+    let i = place_of(of, key)
+    if i < of.len() { of[i].1 = x } else { of.push((key.clone(), x)) }
     v = .Rec { of }
 }
 
-/// The two numbers of a Figma id as one. Zero stands for none.
+/// Takes a field out of its record.
+pub fn Val.pull(mut v: Val, key: str) -> Val {
+    let of = v.open()
+    let i = place_of(of, key)
+    let x = (of.remove(i) ?? ("", Val.empty())).1
+    v = .Rec { of }
+    x
+}
+
+priv fn Val.open(mut v: Val) -> Vec<(str, Val)> { match move std.mem.replace(mut v, .Bool { on: false }) { .Rec { of } => of, _ => [] } }
+
+priv fn place_of(of: Vec<(str, Val)>, key: str) -> u64 {
+    let i: u64 = 0
+    while i < of.len() && of[i].0 != key { i += 1 }
+    i
+}
+
+pub fn Val.items(move v: Val) -> Vec<Val> { match move v { .List { all } => all, _ => [] } }
+
+/// A Figma id. Zero stands for none.
 pub fn Val.id(v: Val, key: str) -> u64 { if v.at(key) is .Some(x) { x.as_id() } else { 0 } }
 
-pub fn Val.as_id(v: Val) -> u64 {
-    if !v.has("localID") { return 0 }
-    (v.num("sessionID", 0.0).to_u64() << 32) | v.num("localID", 0.0).to_u64()
-}
+pub fn Val.as_id(v: Val) -> u64 { match v { .Id { id } => id, _ => 0 } }
 
 @derive(Copy)
 priv struct Field { name: u32, type: i32, many: bool, id: u64 }
@@ -173,14 +202,19 @@ pub fn Schema.one(s: Schema, type: i32, mut r: Reader, b: [u8], depth: u64) -> V
         for f in d.fields { if f.id == v { return .Text { s: s.names[f.name.to_u64()].clone() } } }
         return .Text { s: "" }
     }
-    let of = Map.new<str, Val>()
+    if d.kind == 1 && d.name == "GUID" && d.fields.len() == 2 && d.fields[0].type == -4 && d.fields[1].type == -4 {
+        let session = r.uint(b)?
+        return .Id { id: (session << 32) | (r.uint(b)? & 0xffffffff) }
+    }
+    let of: Vec<(str, Val)> = Vec.with_capacity<(str, Val)>(if d.kind == 1 { d.fields.len() } else { 4 })
     if d.kind == 1 {
-        for f in d.fields { of.insert(s.names[f.name.to_u64()].clone(), s.value(f, mut r, b, depth + 1)?) }
+        for f in d.fields { of.push((s.names[f.name.to_u64()].clone(), s.value(f, mut r, b, depth + 1)?)) }
         return .Rec { of }
     }
     loop {
         let f = s.next(type, mut r, b)? ?? break
-        if s.wanted[f.name.to_u64()] { of.insert(s.names[f.name.to_u64()].clone(), s.value(f, mut r, b, depth + 1)?) } else { s.pass(f, mut r, b, depth + 1)? }
+        if of.len() > d.fields.len() { fail torn() }
+        if s.wanted[f.name.to_u64()] { of.push((s.names[f.name.to_u64()].clone(), s.value(f, mut r, b, depth + 1)?)) } else { s.pass(f, mut r, b, depth + 1)? }
     }
     .Rec { of }
 }

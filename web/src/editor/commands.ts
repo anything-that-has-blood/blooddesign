@@ -7,7 +7,7 @@ import { isFigma } from '../waiting'
 import { around, type Box, bottom, right } from './canvas'
 import { isWindow } from './crop'
 import { type DesignNode, type Op, px, round, type Style } from './engine'
-import { placed, readCopied, strangeFonts } from './figfile'
+import { answerFonts, placeLayers, readCopied } from './figfile'
 import { reachable } from './files'
 import { type Hold, type Holds, holdsOf, isPinned, type Place, pinned } from './pins'
 import { type Studio, setOp } from './studio'
@@ -277,19 +277,27 @@ const pasteFigma = async (s: Studio, html: string) => {
   track('paste from figma')
   const slow = setTimeout(() => tell('Reading what you copied in Figma…'), 500)
   try {
-    const taken = await readCopied(html)
+    const held = await readCopied(s, html)
     const put = () => {
       const { parent, before } = landing(s)
       const holder = s.canvas.el(parent)
-      const group = `figma ${s.fresh()}`
-      const place = { parent, before, flows: holder instanceof Element && flows(holder), group }
-      const { ids, lost, trouble } = placed(s, [taken], place)
-      if (trouble) return tell(trouble)
+      const { ids, notes, group } = placeLayers(s, held, {
+        parent,
+        before,
+        flows: holder instanceof Element && flows(holder),
+      })
       settle(s, ids, parent, group)
-      if (lost > 0) tell('Figma does not copy pictures, so they are grey here. Import the .fig file to get them.')
+      if (notes[0]) tell(notes[0])
     }
-    const fonts = strangeFonts(s, [taken])
-    if (fonts.length > 0) s.strange.set({ fonts, go: put })
+    const answered = (google: boolean) => {
+      answerFonts(s, held, google)
+      try {
+        put()
+      } catch (error) {
+        tellWhy(error)
+      }
+    }
+    if (held.fonts.length > 0) s.strange.set({ fonts: held.fonts, go: answered })
     else put()
   } catch (error) {
     tellWhy(error)

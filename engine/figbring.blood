@@ -1,0 +1,150 @@
+/// How the page brings in a Figma file. One engine, in a worker, has the file open. The engine of the design gets the
+/// layers from it and says what the page does next: what to ask about fonts, which picture to send, and when to wait.
+namespace engine
+
+/// What a design holds, roughly: pages beyond this are not ticked at first.
+const MANY: u64 = 15_000
+/// How many pictures go to the server at once, and how long to wait when it has enough of them, in milliseconds.
+const LINES: u64 = 4
+const PATIENCE: u64 = 2000
+/// Fonts that every computer has.
+pub const USUAL_FONTS: Vec<str> = ["Inter", "Arial", "Helvetica", "Georgia", "Times New Roman", "Courier New", "Verdana"]
+
+@derive(std.Json)
+pub struct FigOffer { pub id: str, pub name: str, pub layers: u64, pub on: bool }
+
+/// The pages that somebody can choose, with the first ones ticked, as many as fit.
+pub fn FigFile.offers(f: FigFile) -> Vec<FigOffer> {
+    let out: Vec<FigOffer> = []
+    let layers: u64 = 0
+    for p in f.pages() {
+        if p.layers == 0 { continue }
+        layers += p.layers
+        out.push(FigOffer { id: p.id.clone(), name: p.name.clone(), layers: p.layers, on: layers <= MANY || out.len() == 0 })
+    }
+    out
+}
+
+/// What is known for the whole visit. The page hands it to the next design that opens.
+@derive(std.Json)
+pub struct FigMemory {
+    /// Where pictures are kept, for each workspace. The clipboard has only their names.
+    pictures: Map<str, Map<str, str>>
+    /// What somebody said about fonts: whether Google may be asked for them.
+    fonts: Map<str, bool>
+}
+
+/// Where an import takes place. `fonts` are those of the page and of the workspace.
+@derive(std.Json)
+pub struct FigStart { workspace: str, fonts: Vec<str>, memory: str = "" }
+
+/// One import. Another can begin while its pictures go up, so each has a number, its `turn`.
+priv struct Bring { turn: u64, home: FigStart, taken: Vec<FigTaken>, left: Vec<str>, total: u64, done: u64, full: str, trouble: str }
+
+pub struct FigDesk { memory: FigMemory, home: FigStart, open: Vec<Bring>, turns: u64 }
+
+@derive(std.Json)
+pub struct FigHeld { turn: u64, fonts: Vec<str>, lines: u64, trouble: str = "" }
+
+@derive(std.Json)
+pub struct FigAnswer { turn: u64, google: bool }
+
+/// What became of a picture: the status of the server with its words, or the id that it has now.
+@derive(std.Json)
+pub struct FigSent { turn: u64, name: str = "", status: u64 = 0, said: str = "", id: str = "" }
+
+/// The next picture to send, after `wait` milliseconds. None when there is no name.
+@derive(std.Json)
+pub struct FigNext { name: str, wait: u64, said: str }
+
+@derive(std.Json)
+pub struct FigPut { turn: u64, parent: str = "", before: str = "", flows: bool = false, group: str = "" }
+
+pub fn FigDesk.new() -> FigDesk { FigDesk { memory: FigMemory { pictures: Map.new<str, Map<str, str>>(), fonts: Map.new<str, bool>() }, home: FigStart { workspace: "", fonts: [] }, open: [], turns: 0 } }
+
+pub fn FigDesk.start(mut d: FigDesk, home: FigStart) {
+    if home.memory != "" && d.memory.pictures.len() == 0 && d.memory.fonts.len() == 0 { d.memory = std.json.decode<FigMemory>(home.memory) ?? FigDesk.new().memory }
+    d.home = home.clone()
+}
+
+/// Takes the layers from the other engine, and gives the fonts that somebody has to be asked about.
+pub fn FigDesk.hold(mut d: FigDesk, text: str) -> FigHeld {
+    let taken = std.json.decode<Vec<FigTaken>>(text) ?? return FigHeld { turn: 0, fonts: [], lines: 0, trouble: "This page could not be read." }
+    d.turns += 1
+    let fonts: Vec<str> = []
+    let names = Set.new<str>()
+    let left: Vec<str> = []
+    let have = d.memory.pictures.get_cloned(d.home.workspace) ?? Map.new<str, str>()
+    for t in taken {
+        for f in t.fonts { if !USUAL_FONTS.contains(f) && !d.home.fonts.contains(f) && !d.memory.fonts.contains(f) && !fonts.contains(f) { fonts.push(f.clone()) } }
+        for p in t.pictures { if names.insert(p.clone()) && !have.contains(p) { left.push(p.clone()) } }
+    }
+    fonts.sort()
+    // What somebody left without an answer is not needed any more.
+    while d.open.len() > 1 { let _ = try d.open.remove(0) }
+    let total = names.len()
+    d.open.push(Bring { turn: d.turns, home: d.home.clone(), taken, done: total - left.len(), left, total, full: "", trouble: "" })
+    FigHeld { turn: d.turns, fonts, lines: LINES }
+}
+
+priv fn FigDesk.place_of(d: FigDesk, turn: u64) -> Option<u64> {
+    for i in 0..d.open.len() { if d.open[i].turn == turn { return .Some(i) } }
+    .None
+}
+
+/// Keeps what somebody said about the fonts of these layers.
+pub fn FigDesk.answer(mut d: FigDesk, a: FigAnswer) {
+    let i = d.place_of(a.turn) ?? return
+    for t in d.open[i].taken { for f in t.fonts { if !USUAL_FONTS.contains(f) && !d.open[i].home.fonts.contains(f) && !d.memory.fonts.contains(f) { d.memory.fonts.insert(f.clone(), a.google) } } }
+}
+
+/// Hears what became of one picture, and says which is next.
+pub fn FigDesk.next(mut d: FigDesk, sent: FigSent) -> FigNext {
+    let i = d.place_of(sent.turn) ?? return FigNext { name: "", wait: 0, said: "" }
+    if sent.name != "" {
+        match sent.status {
+            200 => {
+                let at = d.open[i].home.workspace.clone()
+                let all = d.memory.pictures.remove(at) ?? Map.new<str, str>()
+                all.insert(sent.name.clone(), "/assets/${sent.id}")
+                d.memory.pictures.insert(at, all)
+            }
+            // The file does not have it, or it is of a kind that browsers do not show.
+            204 => {}
+            429 => return FigNext { name: sent.name.clone(), wait: PATIENCE, said: d.open[i].said() }
+            // There is no room for more. The layers come in all the same.
+            422 => {
+                d.open[i].full = sent.said.clone()
+                d.open[i].left.clear()
+            }
+            _ => {
+                d.open[i].trouble = sent.said.clone()
+                d.open[i].left.clear()
+            }
+        }
+        d.open[i].done += 1
+    }
+    let name = d.open[i].left.pop() ?? ""
+    FigNext { name, wait: 0, said: d.open[i].said() }
+}
+
+priv fn Bring.said(b: Bring) -> str { if b.done == 0 || b.total == 0 { "Placing the layers" } else { "Picture ${b.done} of ${b.total}" } }
+
+/// Puts the layers into the design, in one step, and forgets them.
+pub fn FigDesk.place(mut d: FigDesk, mut s: Session, a: FigPut) -> FigPlaced {
+    let nothing = FigPlaced { ids: [], lost: 0, notes: [] }
+    let i = d.place_of(a.turn) ?? return nothing
+    let b = d.open.remove(i) ?? return nothing
+    if b.trouble != "" { return FigPlaced { ids: [], lost: 0, notes: [], trouble: b.trouble.clone() } }
+    let fonts = Map.new<str, bool>()
+    for f in d.memory.fonts.keys_view() { if !b.home.fonts.contains(f) { fonts.insert(f.clone(), d.memory.fonts.get_cloned(f) ?? false) } }
+    let pictures = d.memory.pictures.get_cloned(b.home.workspace) ?? Map.new<str, str>()
+    let done = s.place_figma(FigPlacing { taken: std.mem.take(mut b.taken), pictures, fonts, parent: a.parent.clone(), before: a.before.clone(), flows: a.flows, group: a.group.clone() })
+    if a.parent != "" {
+        done.notes = if done.lost > 0 { ["Figma does not copy pictures, so they are grey here. Import the .fig file to get them."] } else { [] }
+        return done
+    }
+    if done.trouble != "" { done.trouble.push(" Choose fewer pages.") }
+    if b.full != "" { let _ = try done.notes.insert(0, b.full.clone()) }
+    done
+}

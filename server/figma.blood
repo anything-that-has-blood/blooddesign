@@ -6,8 +6,6 @@ namespace server
 const MOST_FIGMA: u64 = 250_000_000
 const MOST_FIGMA_PICTURES: u64 = 300_000_000
 const FIGMA_TIME: i64 = 15 * 60_000
-/// Fonts that every computer has.
-const USUAL_FONTS: Vec<str> = ["Inter", "Arial", "Helvetica", "Georgia", "Times New Roman", "Courier New", "Verdana"]
 
 /// The command with which an agent sends a file for this design.
 priv fn figma_command(p: Place, caller: Caller, pages: Vec<str>, google: bool) -> str needs { sql.Db, Settings, std.sys.Random, std.sys.Clock } fails { bl.Fail } {
@@ -72,7 +70,7 @@ priv fn import_figma(req: bl.Req, secret: str, page: str) -> str needs { Shop } 
     let own = fonts_in(p.member())?
     for t in taken {
         for f in t.fonts {
-            if USUAL_FONTS.contains(f) || own.any({ o => o.family == f }) || (!f.contains("/") && (std.sys.Fs.exists("$page/fonts/${f.replace(" ", "-")}.css") ?? false)) { continue }
+            if engine.USUAL_FONTS.contains(f) || own.any({ o => o.family == f }) || (!f.contains("/") && (std.sys.Fs.exists("$page/fonts/${f.replace(" ", "-")}.css") ?? false)) { continue }
             fonts.insert(f.clone(), google)
         }
     }

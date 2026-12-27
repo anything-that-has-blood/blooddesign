@@ -118,47 +118,48 @@ pub struct FigPlaced {
 }
 
 /// Gives layers the pictures and the fonts that there are here.
-priv fn FigPlacing.ready(p: FigPlacing, taken: FigTaken) -> Vec<Node> {
-    let out = taken.nodes.clone()
+priv fn FigPlacing.ready(p: FigPlacing, mut nodes: Vec<Node>, pictures: Vec<str>) {
     let addresses: Vec<(str, str)> = []
-    for name in taken.pictures { addresses.push(("fig-image:$name", p.pictures.get_cloned(name) ?? NO_PICTURE)) }
-    for i in 0..out.len() {
-        for a in addresses {
-            if out[i].src == a.0 { out[i].src = a.1.clone() }
-            rename_in(mut out[i], a.0, a.1)
+    for name in pictures { addresses.push(("fig-image:$name", p.pictures.get_cloned(name) ?? NO_PICTURE)) }
+    for i in 0..nodes.len() {
+        if nodes[i].src != "" { for a in addresses { if nodes[i].src == a.0 { nodes[i].src = a.1.clone() } } }
+        if nodes[i].style.values_view().any({ v => v.contains("fig-image:") }) { for a in addresses { rename_in(mut nodes[i], a.0, a.1) } }
+        if nodes[i].style.get_cloned("font-family") is .Some(font) {
+            if p.fonts.get_cloned(font) is .Some(ask) { nodes[i].style.insert("font-family", if ask { "\"$font\", sans-serif" } else { "Inter" }) }
         }
-        if out[i].style.get_cloned("font-family") is .Some(font) {
-            if p.fonts.get_cloned(font) is .Some(ask) { out[i].style.insert("font-family", if ask { "\"$font\", sans-serif" } else { "Inter" }) }
-        }
-        if p.flows && out[i].parent == "" { for k in ["position", "left", "top"] { let _ = out[i].style.remove(k) } }
+        if p.flows && nodes[i].parent == "" { for k in ["position", "left", "top"] { let _ = nodes[i].style.remove(k) } }
     }
-    out
 }
 
 /// The changes that put what was taken into a design. None of them when there is trouble.
-pub fn Doc.figma(d: Doc, p: FigPlacing, mut ids: Ids) -> (Vec<Op>, FigPlaced) {
+pub fn Doc.figma(d: Doc, move p: FigPlacing, mut ids: Ids) -> (Vec<Op>, FigPlaced) {
     let out = FigPlaced { ids: [], lost: 0, notes: [] }
     let all: Vec<Op> = []
-    let trial = d.clone()
     let times = Map.new<str, u64>()
     let names = Set.new<str>()
-    for i in 0..p.taken.len() {
-        let t = p.taken[i]
+    let taken = std.mem.take(mut p.taken)
+    let many = taken.len()
+    // Each page goes into a design that has those before it.
+    let trial = if many > 1 { d.clone() } else { Doc.empty() }
+    let i: u64 = 0
+    for t in move taken {
+        i += 1
         for n in t.notes { times.insert(n.what.clone(), (times.get_cloned(n.what) ?? 0) + n.times) }
         for name in t.pictures { let _ = names.insert(name.clone()) }
-        let nodes = p.ready(t)
-        let ops = if p.parent == "" { trial.place_page(t.name, nodes, t.tokens, mut ids) } else { trial.place_layers(nodes, t.tokens, p.parent, p.before, mut ids) }
+        let nodes = std.mem.take(mut t.nodes)
+        p.ready(mut nodes, t.pictures)
+        let ops = if p.parent != "" { if many > 1 { trial.place_layers(move nodes, t.tokens, p.parent, p.before, mut ids) } else { d.place_layers(move nodes, t.tokens, p.parent, p.before, mut ids) } } else if many > 1 { trial.place_page(t.name, move nodes, t.tokens, mut ids) } else { d.place_page(t.name, move nodes, t.tokens, mut ids) }
         if ops.len() == 0 { return ([], FigPlaced { ids: [], lost: 0, notes: [], trouble: "This has more layers than one design holds." }) }
-        for op in ops {
+        if i < many { let _ = trial.apply_all(ops) }
+        for op in move ops {
             match op {
                 .AddPage { page, .. } => out.ids.push(page.id.clone())
                 .NamePage { id, .. } => out.ids.push(id.clone())
                 .Add { node, .. } => { if p.parent != "" && node.parent == p.parent { out.ids.push(node.id.clone()) } }
                 _ => {}
             }
-            all.push(op.clone())
+            all.push(op)
         }
-        if i + 1 < p.taken.len() { let _ = trial.apply_all(ops) }
     }
     for name in names.items_view() { if !p.pictures.contains(name) { out.lost += 1 } }
     for what in times.keys_view() {
@@ -170,8 +171,9 @@ pub fn Doc.figma(d: Doc, p: FigPlacing, mut ids: Ids) -> (Vec<Op>, FigPlaced) {
 }
 
 /// Puts what was taken into the design, all of it in one step.
-pub fn Session.place_figma(mut s: Session, p: FigPlacing) -> FigPlaced {
-    let (ops, out) = s.doc.figma(p, mut s.ids)
-    if ops.len() > 0 { s.change(ops, p.group) }
+pub fn Session.place_figma(mut s: Session, move p: FigPlacing) -> FigPlaced {
+    let group = p.group.clone()
+    let (ops, out) = s.doc.figma(move p, mut s.ids)
+    if ops.len() > 0 { s.change(ops, group) }
     out
 }

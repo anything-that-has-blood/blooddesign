@@ -140,7 +140,7 @@ pub fn FigFile.blob(f: FigFile, n: f64) -> [u8] {
 pub fn FigFile.named(f: FigFile, v: Val) -> u64 {
     let id = v.id("guid")
     if id != 0 { return id }
-    f.by_key.get_cloned(v.rec("assetRef").text("key")) ?? 0
+    f.by_key.get_cloned(v.text("assetRef/key")) ?? 0
 }
 
 pub fn FigFile.pages(f: FigFile) -> Vec<FigPage> {
