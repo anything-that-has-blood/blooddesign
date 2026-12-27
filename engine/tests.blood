@@ -199,6 +199,14 @@ test "a game screen becomes a scene with real nodes" {
     assert d.export_godot("n1", false, true).files[0].src == "https://fonts.googleapis.com/css?family=Inter:700"
 }
 
+test "a cropped picture keeps its part in Godot" {
+    let d = drawn("<div data-name=\"Photo\" style=\"width:300px;height:200px;overflow:hidden;border-radius:8px\"><img src=\"https://a.b/c.png\" style=\"position:absolute;left:-12.34%;top:-5%;width:150.57%;height:120%;object-fit:cover\"></div><img src=\"https://a.b/c.png\" data-name=\"Beside\" style=\"width:300px;height:200px;object-position:20% 50%\">")
+    let scene = d.export_godot("n1", false, false).scene
+    for part in ["anchor_left = -0.1234\n", "anchor_top = -0.05\n", "anchor_right = 1.3823\n", "anchor_bottom = 1.15\n", "stretch_mode = 6", "type=\"Panel\"", "clip_children = 1", "corner_radius_top_left = 8"] { assert scene.contains(part) }
+    let kids = d.children("page1")
+    assert std.text.join(d.export_godot(kids[kids.len() - 1], false, false).notes, " ").contains("Beside: Godot shows the middle")
+}
+
 test "CSS values are numbers for code that is not CSS" {
     let hex = color_of("#ff000080") ?? Rgba { r: 0.0, g: 0.0, b: 0.0 }
     assert hex.r == 1.0 && hex.a > 0.5 && hex.a < 0.51

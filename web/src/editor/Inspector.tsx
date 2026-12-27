@@ -17,6 +17,7 @@ import {
   Blend,
   Component,
   CornerUpLeft,
+  Crop,
   Droplet,
   Eye,
   EyeOff,
@@ -41,6 +42,7 @@ import { accent } from '../brand'
 import { copyText, Icon, menuUnder, Sheet, tellWhy } from '../ui'
 import { Color } from './color'
 import * as todo from './commands'
+import { crop, imageOf } from './crop'
 import { type Layer, type Op, round, type Seen, type Style } from './engine'
 import { Choices, Num, type Option, Part, Pick, Text } from './fields'
 import { fonts } from './fonts'
@@ -182,6 +184,33 @@ function Sides(props: { s: Studio; all: Seen[]; first: Seen }) {
   const { s } = props
   const node = () => props.first.node
   const kind = () => node().kind
+  /** An image, or the frame that cuts one off. */
+  const canCrop = () => props.all.length === 1 && s.may && imageOf(s, s.picked.see()[0] ?? '') !== ''
+  const changer = () => (
+    <label class="btn small">
+      Change the picture
+      <input
+        type="file"
+        hidden
+        accept="image/png,image/jpeg,image/webp,image/gif"
+        onChange={(e) => {
+          const ids = kind() === 'image' ? s.picked.now : [imageOf(s, s.picked.now[0] ?? '')]
+          const file = e.currentTarget.files?.[0]
+          if (file) keepPicture(s.opened.card.workspace, file).then((src) => s.set('src', src, '', ids), tellWhy)
+        }}
+      />
+    </label>
+  )
+  const cropper = () => (
+    <button
+      type="button"
+      class="btn small"
+      title="Choose which part shows (double click)"
+      onClick={() => crop(s, s.picked.now[0] ?? '')}
+    >
+      <Icon of={Crop} size={14} /> Crop
+    </button>
+  )
   const css = (key: string) => props.first.look[key] ?? ''
   const mixed = (key: string) => props.all.some((n) => (n.look[key] ?? '') !== css(key))
   const val = (key: string) => s.trial.see()[key] ?? (mixed(key) ? 'Mixed' : css(key))
@@ -408,21 +437,19 @@ function Sides(props: { s: Studio; all: Seen[]; first: Seen }) {
         </Part>
       </Show>
 
+      <Show when={kind() !== 'image' && canCrop()}>
+        <Part title="Image">
+          <div class="row">
+            {changer()}
+            {cropper()}
+          </div>
+        </Part>
+      </Show>
+
       <Show when={kind() === 'image'}>
         <Part title="Image">
           <div class="row">
-            <label class="btn small">
-              Change the picture
-              <input
-                type="file"
-                hidden
-                accept="image/png,image/jpeg,image/webp,image/gif"
-                onChange={(e) => {
-                  const file = e.currentTarget.files?.[0]
-                  if (file) keepPicture(s.opened.card.workspace, file).then((src) => s.set('src', src), tellWhy)
-                }}
-              />
-            </label>
+            {changer()}
             <Pick
               title="Image fit"
               value={css('object-fit')}
@@ -430,6 +457,9 @@ function Sides(props: { s: Studio; all: Seen[]; first: Seen }) {
               set={set('object-fit')}
             />
           </div>
+          <Show when={canCrop()}>
+            <div class="row">{cropper()}</div>
+          </Show>
           <Text title="Image address" value={node().src ?? ''} mono set={(to) => s.set('src', to)} />
         </Part>
       </Show>

@@ -309,6 +309,63 @@ try {
     )
   })
 
+  await step('an image shows the part that somebody chose', async () => {
+    const own = watch(await (await browser.newContext({ viewport: { width: 1440, height: 900 } })).newPage())
+    await demo(own)
+    await own.evaluate(() => {
+      const c = document.createElement('canvas')
+      c.width = 800
+      c.height = 200
+      const g = c.getContext('2d')
+      for (const [i, colour] of ['#ff0000', '#00ff00', '#0000ff', '#ffff00'].entries()) {
+        g.fillStyle = colour
+        g.fillRect(i * 200, 0, 200, 200)
+      }
+      const data = new DataTransfer()
+      data.setData('text/plain', `<img src="${c.toDataURL()}" data-name="Stripes" style="width:200px;height:200px">`)
+      document.querySelector('.stage').dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true }))
+    })
+    const image = own.locator('.world img[data-kind=image]').last()
+    const look = () => image.evaluate((el) => ({ ...Object.fromEntries(['left', 'width', 'objectPosition'].map((k) => [k, el.style[k]])), cut: el.parentElement.style.overflow }))
+    const centre = async (place) => {
+      const { x, y, width, height } = await place.boundingBox()
+      return [x + width / 2, y + height / 2]
+    }
+    await image.waitFor()
+    await own.waitForTimeout(300)
+    const at = await centre(image)
+    const before = await look()
+    // Only moved: the image stays one layer.
+    await own.mouse.dblclick(...at)
+    await own.locator('.crop').waitFor()
+    await drag(own, at, [at[0] + 2000, at[1]])
+    await own.keyboard.press('Enter')
+    await until(look, (now) => now.objectPosition === '0% 50%', 'the left end')
+    // Escape changes nothing.
+    await own.mouse.dblclick(...at)
+    await drag(own, at, [at[0] - 60, at[1]])
+    await own.keyboard.press('Escape')
+    assert.equal(await own.locator('.crop, .crop-bar').count(), 0)
+    assert.equal((await look()).objectPosition, '0% 50%')
+    // Zoomed: a frame cuts it off, and both are one thing for the pointer.
+    await own.mouse.dblclick(...at)
+    await own.getByLabel('Zoom of the image').fill('0.30103')
+    await shoot(own, 'crop')
+    await own.click('.crop-bar >> text=Done')
+    const kept = await until(look, (now) => now.width === '800%', 'twice as large')
+    assert.equal(kept.cut, 'hidden')
+    await own.mouse.dblclick(...at)
+    await own.locator('.crop').waitFor()
+    await own.keyboard.press('Enter')
+    assert.deepEqual(await look(), kept)
+    // Each time was one step.
+    await own.keyboard.press('Control+z')
+    await until(look, (now) => now.objectPosition === '0% 50%' && now.width === '200px', 'the first step back')
+    await own.keyboard.press('Control+z')
+    await until(look, (now) => JSON.stringify(now) === JSON.stringify(before), 'the second step back')
+    await own.context().close()
+  })
+
   await step('the buttons above a frame', async () => {
     await page.mouse.move(700, 400)
     await page.mouse.wheel(-300, -200)

@@ -1,5 +1,6 @@
 import { type Choice, tellWhy } from '../ui'
 import * as todo from './commands'
+import { crop, imageOf } from './crop'
 import { saveGodot } from './godot'
 import { openOptions } from './Options'
 import type { Studio } from './studio'
@@ -32,6 +33,7 @@ export const nodeMenu = (s: Studio): Choice[] => {
     ...(layer?.kind === 'live'
       ? [{ text: 'Use it', do: () => s.canvas.use(id) }]
       : [{ text: 'Make it live', do: () => todo.makeLive(s) }]),
+    ...(imageOf(s, id) ? [{ text: 'Crop the image', do: () => crop(s, id) }] : []),
     { text: 'Lay out', keys: keys('Shift A'), do: () => todo.layOut(s) },
     ...(layer?.kind === 'instance'
       ? [{ text: 'Make it independent', do: () => todo.detach(s) }]

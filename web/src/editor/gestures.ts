@@ -25,6 +25,7 @@ import {
   roots,
   styleOf,
 } from './commands'
+import { asOne, crop, imageOf, isWindow } from './crop'
 import { type Op, px, round, type Style } from './engine'
 import { holdsOf, isPinned } from './pins'
 import { type Studio, setOp } from './studio'
@@ -135,7 +136,7 @@ export const takeGestures = (s: Studio, onNote: (at: Point, node: string) => voi
   const chainAt = (e: MouseEvent) => {
     const hit = e.target instanceof Element && canvas.world.contains(e.target) ? e.target : null
     const el = hit?.closest<HTMLElement>('[data-id]') ?? canvas.under(e.clientX, e.clientY)
-    return el ? canvas.chain(el.dataset.id ?? '') : []
+    return el ? asOne(s, canvas.chain(el.dataset.id ?? '')) : []
   }
 
   const clear = () => {
@@ -416,7 +417,7 @@ export const takeGestures = (s: Studio, onNote: (at: Point, node: string) => voi
     const holderAt = (m: PointerEvent): HTMLElement | null =>
       canvas.under(m.clientX, m.clientY, (el) => {
         const id = el.dataset.id ?? ''
-        if (el.dataset.kind !== 'frame' || canvas.chain(id).some((one) => moving.has(one))) return true
+        if (el.dataset.kind !== 'frame' || isWindow(el) || canvas.chain(id).some((one) => moving.has(one))) return true
         const box = canvas.box(id)
         return !homes.has(id) && box !== undefined && (box.w < whole.w * 0.8 || box.h < Math.min(whole.h * 0.8, 200))
       })
@@ -643,7 +644,11 @@ export const takeGestures = (s: Studio, onNote: (at: Point, node: string) => voi
   // ── New things ──
 
   const holderFor = (e: PointerEvent): HTMLElement | null =>
-    canvas.under(e.clientX, e.clientY, (el) => el.dataset.kind !== 'frame' || (el.dataset.id ?? '').includes('/'))
+    canvas.under(
+      e.clientX,
+      e.clientY,
+      (el) => el.dataset.kind !== 'frame' || isWindow(el) || (el.dataset.id ?? '').includes('/'),
+    )
 
   const create = (e: PointerEvent): Drag => {
     const tool = s.tool.now
@@ -729,7 +734,10 @@ export const takeGestures = (s: Studio, onNote: (at: Point, node: string) => voi
     const held = chain.some((one) => s.picked.now.includes(one))
     const top = chain[0] ?? ''
     const board =
-      chain.length === 1 && canvas.el(top)?.dataset.kind === 'frame' && (canvas.el(top)?.childElementCount ?? 0) > 0
+      chain.length === 1 &&
+      !isWindow(canvas.el(top)) &&
+      canvas.el(top)?.dataset.kind === 'frame' &&
+      (canvas.el(top)?.childElementCount ?? 0) > 0
     if (!id || (board && !s.picked.now.includes(top)))
       return patient(
         e,
@@ -831,6 +839,7 @@ export const takeGestures = (s: Studio, onNote: (at: Point, node: string) => voi
       s.pick([last])
       canvas.use(last)
     } else if (canvas.el(picked)?.dataset.kind === 'text' && chain.includes(picked)) write(s, picked)
+    else if (s.may && id === last && imageOf(s, id)) crop(s, id)
     else {
       s.pick([id])
       if (chain.at(-1) === id && canvas.el(id)?.dataset.kind === 'text') write(s, id)

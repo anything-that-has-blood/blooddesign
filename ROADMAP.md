@@ -30,6 +30,7 @@ As of 25 December 2026. The order is a proposal; real use decides.
 - Editor with layers, auto layout, values, live frames, comments, versions and work together in real time
 - Any AI model, MCP for coding agents, CLI, library of skills, looks and rules
 - Workspaces, roles, plans, payments (optional), demo at `/try`
+- Cropping images on the canvas
 - Export as PNG, JPG, WebP, PDF, HTML, React and Godot, and drawings as SVG
 - Guide from a design to a build
 - Options of a page: draw, compare, vote, choose
