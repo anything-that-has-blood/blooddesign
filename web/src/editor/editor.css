@@ -1358,6 +1358,66 @@
   cursor: pointer;
 }
 
+.sizes button > span:first-child {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.sizes button.on {
+  background: var(--mat-soft);
+  color: var(--mat-text);
+  font-weight: 600;
+}
+
+.size-note {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  background: var(--mat-soft);
+  color: var(--mat-text);
+}
+
+.size-note strong {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.size-note p {
+  margin: 0;
+}
+
+.note.label {
+  display: flex;
+  gap: 0;
+}
+
+.note.label span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.note.label i {
+  flex-shrink: 0;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--mat-soft);
+  color: var(--mat-text);
+  font-style: normal;
+  font-weight: 600;
+}
+
+.note.label.sized {
+  max-width: none;
+  padding: 0;
+}
+
+.note.label.sized i {
+  margin-left: 0;
+}
+
 .sizes button:hover {
   background: var(--field);
 }

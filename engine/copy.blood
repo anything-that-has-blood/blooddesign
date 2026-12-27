@@ -2,12 +2,18 @@
 namespace engine
 
 /// Nodes with everything below them, as text for the clipboard. Those inside others of the list come along only once.
+/// A version for another size that goes without its frame becomes a frame of its own.
 pub fn Doc.copied(d: Doc, ids: Vec<str>) -> Vec<Node> {
     let out: Vec<Node> = []
     for id in ids {
         let inside = false
         for other in ids { inside = inside || (other != id && d.is_in(id, other)) }
-        if !inside { for n in d.subtree(id) { out.push(n.clone()) } }
+        if inside { continue }
+        if d.nodes.get_cloned(id) is .Some(n) { if n.is_view() && d.has(n.of) && !ids.contains(n.of) {
+            for part in d.apart(n) { out.push(part.clone()) }
+            continue
+        } }
+        for n in d.subtree(id) { out.push(n.clone()) }
     }
     out
 }
@@ -44,16 +50,27 @@ pub fn Doc.paste(d: Doc, nodes: Vec<Node>, parent: str, before: str, mut ids: Id
 pub fn Doc.detach(d: Doc, id: str, mut ids: Ids) -> Vec<Op> {
     let inst = d.nodes.get_cloned(id) ?? return []
     if inst.kind != .Instance || !d.has(inst.of) { return [] }
+    let nodes = d.apart(inst)
+    if nodes.len() == 0 { return [] }
+    let out = d.paste(nodes, inst.parent, id, mut ids)
+    out.push(.Remove { id: id.clone() })
+    out
+}
+
+/// What an instance shows, as nodes that no longer need its component. The first one is its frame.
+priv fn Doc.apart(d: Doc, inst: Node) -> Vec<Node> {
     let nodes: Vec<Node> = []
     for n in d.subtree(inst.of) { nodes.push(d.with_over(n.id, inst)) }
-    if nodes.len() == 0 { return [] }
+    if nodes.len() == 0 { return nodes }
     nodes[0].style = d.look_of(inst)
     nodes[0].component = false
     nodes[0].link = inst.link.clone()
     nodes[0].hidden = inst.hidden
     nodes[0].parent = ""
-    if inst.name != "" { nodes[0].name = inst.name.clone() }
-    let out = d.paste(nodes, inst.parent, id, mut ids)
-    out.push(.Remove { id: id.clone() })
-    out
+    if inst.is_view() {
+        nodes[0].name = d.title_of(inst.id)
+        nodes[0].theme = d.theme_of(inst)
+        nodes[0].option = ""
+    } else if inst.name != "" { nodes[0].name = inst.name.clone() }
+    nodes
 }

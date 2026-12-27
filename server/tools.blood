@@ -14,6 +14,7 @@ How to work:
 7. Prefer edit_nodes for small changes. Drawing something again loses what people changed by hand.
 8. The library has instructions for frequent work, such as a critique, a phone version, a data table or the HUD of a game, and looks to start with. Call list_skills, and get_skill before such work.
 9. When people want options, variants or ideas for a page, draw each with option_of: the id of the frame that is there, or of the first one that you draw. Give all of them the same width, and a name after the idea. They must differ in what the person wants to find out, and not in small things. Then people compare them side by side, vote, and choose; you call choose_option only when they tell you to.
+10. A design for a phone and a tablet is no second drawing. Draw the frame for desktop, then call add_size: its version for that size shows the same layers and follows every change, and keeps only what is different there. Change the version with edit_nodes and the id VERSION/LAYER, for example {"id":"abc-1/n4","style":{"flex-direction":"column"}}. Hide what a phone does not need with set hidden true. New layers go into the desktop frame. get_code then gives one responsive page.
 
 Styles that are not safe or not known are left out, and scripts in drawn layers do not work. There are two ways to make a design interactive. Links between screens: data-link="#ID" on a layer. ID names a frame: one that is there, or one that you draw in the same call and give that id attribute, or data-link="back". They keep every layer editable by hand, so use them first. For behaviour inside a screen, such as tabs, forms, menus or charts, use draw_live, and edit_live to change it. The look tool shows a live frame as it is before its scripts have run.
 
@@ -31,9 +32,10 @@ priv fn tools() -> Vec<Tool> {
         Tool { name: "draw", reads: false, args: "$DESIGN,${r#""html":{"type":"string"},"page":{"type":"string","description":"The page for new frames. Default: the first one"},"parent":{"type":"string","description":"Draw into this frame instead of on a page"},"before":{"type":"string","description":"Put it in front of this sibling"},"replace":{"type":"string","description":"Put it in the place of this node"},"option_of":{"type":"string","description":"The frame that this is another answer to. People compare the options of a frame and choose one"}|design,html"#}", about: "Draws HTML with inline styles as layers. Gives the ids of the new outer nodes. New frames on a page go to a free place." }
         Tool { name: "draw_live", reads: false, args: "$DESIGN,${r#""html":{"type":"string","description":"The content of a page: markup, <style> and <script>. It must also make sense before its scripts have run"},"name":{"type":"string"},"width":{"type":"number"},"height":{"type":"number"},"page":{"type":"string"},"parent":{"type":"string"},"replace":{"type":"string","description":"Put it in the place of this node"},"option_of":{"type":"string","description":"The frame that this is another answer to. People compare the options of a frame and choose one"}|design,html,name"#}", about: "Makes a live frame: a mock that really works, with your own HTML, CSS and JavaScript, for what layers cannot show, such as tabs, forms, menus, charts and games. It runs in a closed frame without network, and knows the values of the design as var(--name). Scripts may come from cdn.jsdelivr.net, unpkg.com or esm.sh." }
         Tool { name: "edit_live", reads: false, args: "$DESIGN,${r#""node":{"type":"string"},"changes":{"type":"array","description":"Each replaces a piece of the code that is there exactly once","items":{"type":"object","properties":{"old":{"type":"string"},"new":{"type":"string"}},"required":["old","new"]}},"html":{"type":"string","description":"Or all of the code anew"}|design,node"#}", about: "Changes the code of a live frame. Read it first: read_design with its node and format html gives the plain code." }
-        Tool { name: "edit_nodes", reads: false, args: "$DESIGN,${r#""edits":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},"set":{"type":"object","additionalProperties":{"type":"string"},"description":"name, text (inline HTML), src, tag, link, theme, hidden (true), locked (true), backdrop (true: only to design on, not in code), or over.CHILD/text for an instance"},"style":{"type":"object","additionalProperties":{"type":"string"},"description":"CSS properties"},"hover":{"type":"object","additionalProperties":{"type":"string"},"description":"CSS while the pointer is over it"},"press":{"type":"object","additionalProperties":{"type":"string"},"description":"CSS while it is pressed"}},"required":["id"]}}|design,edits"#}", about: "Changes nodes in place. An empty value removes a property." }
+        Tool { name: "edit_nodes", reads: false, args: "$DESIGN,${r#""edits":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},"set":{"type":"object","additionalProperties":{"type":"string"},"description":"name, text (inline HTML), src, tag, link, theme, hidden (true), locked (true), backdrop (true: only to design on, not in code), or over.CHILD/text for an instance. An id VERSION/LAYER changes one layer only at that size: style, text, src and hidden (true or false)"},"style":{"type":"object","additionalProperties":{"type":"string"},"description":"CSS properties"},"hover":{"type":"object","additionalProperties":{"type":"string"},"description":"CSS while the pointer is over it"},"press":{"type":"object","additionalProperties":{"type":"string"},"description":"CSS while it is pressed"}},"required":["id"]}}|design,edits"#}", about: "Changes nodes in place. An empty value removes a property." }
         Tool { name: "move_nodes", reads: false, args: "$DESIGN,${r#""moves":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},"parent":{"type":"string"},"before":{"type":"string"}},"required":["id","parent"]}}|design,moves"#}", about: "Puts nodes into another frame or in another order." }
         Tool { name: "duplicate_nodes", reads: false, args: "$DESIGN,${r#""ids":{"type":"array","items":{"type":"string"}},"parent":{"type":"string","description":"Where the copies go. Default: next to the first node"}|design,ids"#}", about: "Copies nodes with all that is in them, and gives the ids of the copies." }
+        Tool { name: "add_size", reads: false, args: "$DESIGN,${r#""node":{"type":"string","description":"The frame, as it is for desktop"},"size":{"type":"string","enum":["phone","tablet"]}|design,node,size"#}", about: "Gives a frame a version for a phone or a tablet, next to it and arranged for its width. It shows the same layers and follows the frame. Then look at it, and change what does not fit yet with edit_nodes and the id VERSION/LAYER." }
         Tool { name: "choose_option", reads: false, args: "$DESIGN,${r#""node":{"type":"string","description":"The option that won, or the first frame itself"}|design,node"#}", about: "Puts an option in the place of the frame that it answers to, and moves the others to the page Set aside. Do it only when a person chose." }
         Tool { name: "delete_nodes", reads: false, args: "$DESIGN,${r#""ids":{"type":"array","items":{"type":"string"}}|design,ids"#}", about: "Deletes nodes with all that is in them." }
         Tool { name: "find_nodes", reads: true, args: "$DESIGN,${r#""text":{"type":"string"}|design,text"#}", about: "Finds nodes by a part of their name, words, address or style value." }
@@ -41,7 +43,7 @@ priv fn tools() -> Vec<Tool> {
         Tool { name: "set_values", reads: false, args: "$DESIGN,${r#""values":{"type":"array","items":{"type":"object","properties":{"name":{"type":"string","description":"Lower-case with dashes, such as brand-600"},"value":{"type":"string"},"dark":{"type":"string"},"kind":{"type":"string","enum":["color","size","number","font","shadow","text"]},"label":{"type":"string"},"min":{"type":"number"},"max":{"type":"number"},"step":{"type":"number"}},"required":["name","value"]}},"remove":{"type":"array","items":{"type":"string"}}|design"#}", about: "Sets the shared values of a design, which styles use as var(--name). With min and max a value also gets a slider, so that people can try variants." }
         Tool { name: "make_component", reads: false, args: "$DESIGN,${r#""id":{"type":"string"},"on":{"type":"boolean","description":"false makes it a plain frame again"}|design,id"#}", about: "Turns a frame into a component that instances can show." }
         Tool { name: "look", reads: true, args: "$DESIGN,${r#""node":{"type":"string","description":"A frame or a page"},"scale":{"type":"number","description":"Default 1"}|design,node"#}", about: "Takes a picture of a frame or a page as people see it. Use it to check your work." }
-        Tool { name: "get_code", reads: true, args: "$DESIGN,${r#""node":{"type":"string"},"format":{"type":"string","enum":["html","react","godot"]},"fonts":{"type":"boolean","description":"godot: use font files. The src of such a file is the address of a style sheet that names the font"}|design,node"#}", about: "Gives a frame as code: a complete HTML page, a React component with a CSS file, or JSON with a scene for Godot 4 (scene is the text of NAME.tscn, files go next to it, notes tell what differs)." }
+        Tool { name: "get_code", reads: true, args: "$DESIGN,${r#""node":{"type":"string"},"format":{"type":"string","enum":["html","react","godot"]},"fonts":{"type":"boolean","description":"godot: use font files. The src of such a file is the address of a style sheet that names the font"}|design,node"#}", about: "Gives a frame as code. With its versions for phone and tablet it is one responsive page: a complete HTML page, a React component with a CSS file, or JSON with a scene for Godot 4 (scene is the text of NAME.tscn, files go next to it, notes tell what differs)." }
         Tool { name: "get_selection", reads: true, args: "$DESIGN|design", about: "Tells who has the design open, and which nodes they selected. People mean those when they say \"this\"." }
         Tool { name: "list_comments", reads: true, args: "$DESIGN|design", about: "Lists the comments that people left on the design." }
         Tool { name: "comment", reads: false, args: "$DESIGN,${r#""body":{"type":"string"},"thread":{"type":"string","description":"Answer in this thread"},"node":{"type":"string","description":"Start a thread on this node"},"resolve":{"type":"boolean","description":"Mark the thread as done"}|design"#}", about: "Starts a comment thread, answers in one, or marks one as done." }
@@ -166,7 +168,7 @@ priv fn wrong(e: bl.Fail) -> Wrong {
 
 @derive(std.Json) priv struct Args {
     design: str = "", node: str = "", name: str = "", system: str = "", format: str = "", fonts: bool = false, depth: u64 = 4, html: str = "", page: str = ""
-    parent: str = "", before: str = "", replace: str = "", option_of: str = "", id: str = "", ids: Vec<str> = [], text: str = "", scale: f64 = 1.0
+    parent: str = "", before: str = "", replace: str = "", option_of: str = "", id: str = "", ids: Vec<str> = [], text: str = "", scale: f64 = 1.0, size: str = ""
     edits: Vec<Edit> = [], moves: Vec<Shift> = [], values: Vec<engine.Token> = [], add: str = "", rename: Option<engine.Page> = .None
     on: bool = true, body: str = "", thread: str = "", resolve: bool = false, data: str = "", guide: str = "", from: str = ""
     width: f64 = 390.0, height: f64 = 600.0, changes: Vec<Swap> = [], kind: str = "", about: str = ""
@@ -370,14 +372,18 @@ priv fn in_design(caller: Caller, p: Place, name: str, a: Args, args: str) -> Go
             ops.push(.Set { id: a.node.clone(), key: "text", value: code })
         }
         "edit_nodes" => for e in a.edits {
-            if !doc.has(e.id) { fail say_no("there is no node ${e.id}. Nothing was changed.") }
-            for k in e.set.keys() { ops.push(.Set { id: e.id.clone(), key: k.clone(), value: e.set.get_cloned(k) ?? "" }) }
+            // `inst/child` is a layer as one instance, or the version for one size, shows it.
+            let way = e.id.split("/")
+            let id: str = way[0].clone()
+            let head = if way.len() == 2 { "over.${way[1]}/" } else { "" }
+            if !doc.has(id) || way.len() > 2 || (way.len() == 2 && (!doc.has(way[1].clone()) || of_none(doc, id))) { fail say_no("there is no node ${e.id}. Nothing was changed.") }
+            for k in e.set.keys() { ops.push(.Set { id: id.clone(), key: "$head$k", value: e.set.get_cloned(k) ?? "" }) }
             for (part, all) in [("style", e.style.clone()), ("hover", e.hover.clone()), ("press", e.press.clone())] {
                 for k in all.keys() {
                     let value = all.get_cloned(k) ?? ""
                     let long = Map.new<str, str>()
                     if value == "" { for l in engine.long_names(k) { long.insert(l.clone(), "") } } else { engine.push_rule(mut long, k, value) }
-                    for l in long.keys() { ops.push(.Set { id: e.id.clone(), key: "$part.$l", value: long.get_cloned(l) ?? "" }) }
+                    for l in long.keys() { ops.push(.Set { id: id.clone(), key: "$head$part.$l", value: long.get_cloned(l) ?? "" }) }
                 }
             }
         }
@@ -389,6 +395,11 @@ priv fn in_design(caller: Caller, p: Place, name: str, a: Args, args: str) -> Go
                 let parent = if a.parent == "" { doc.parent_of(id) } else { a.parent.clone() }
                 for op in engine.placed(doc, doc.paste(doc.copied([id.clone()]), parent, if a.parent == "" { doc.next_of(id) } else { "" }, mut ids)) { ops.push(op.clone()) }
             }
+            new = engine.outermost(ops)
+        }
+        "add_size" => {
+            ops = doc.add_size(a.node, a.size, mut ids)
+            if ops.len() == 0 { fail say_no("${a.node} cannot get a version for the size \"${a.size}\". It has to be a frame on a page that has none yet.") }
             new = engine.outermost(ops)
         }
         "choose_option" => {
@@ -433,6 +444,8 @@ priv fn in_design(caller: Caller, p: Place, name: str, a: Args, args: str) -> Go
 }
 
 @derive(std.Json) priv struct At { name: str, nodes: Vec<str> }
+
+priv fn of_none(doc: engine.Doc, id: str) -> bool { if doc.nodes.get_cloned(id) is .Some(n) { n.of == "" } else { true } }
 
 /// The nodes that changes are about, to show where an agent is.
 priv fn touched(ops: Vec<engine.Op>) -> Vec<str> {

@@ -37,7 +37,7 @@ export function Screens(props: { pages: Page[]; all: Screen[]; chosen: string[];
                     />
                     <span>{l.title}</span>
                     <Show when={l.w > 0}>
-                      <span class="hint">{Math.round(l.w)} px</span>
+                      <span class="hint">{[l, ...(l.sizes ?? [])].map((z) => Math.round(z.w)).join(', ')} px</span>
                     </Show>
                   </label>
                 )}

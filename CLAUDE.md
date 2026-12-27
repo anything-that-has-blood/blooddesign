@@ -13,6 +13,7 @@ what needs one, and links and files of the start page and the editor go through 
 | Logins, payments and mail, with stand-ins | `node tools/try/money.mjs` (takes `bin/`) |
 | The demo on GitHub Pages | `sh tools/build.sh`, `sh tools/demo.sh`, then `node tools/try/demo.mjs` |
 | Use the page as people do | `(cd tools/try && npm ci)`, then `SERVER=http://localhost:5180 node tools/try/page.mjs` |
+| Try one design for phone, tablet and desktop | `SERVER=http://localhost:5180 node tools/try/sizes.mjs` |
 | Try the looks of words in a text | `SERVER=http://localhost:5180 node tools/try/words.mjs` |
 
 ## How it fits together
@@ -21,6 +22,8 @@ what needs one, and links and files of the start page and the editor go through 
   WebAssembly) run the same code, so a change shows at once and both sides come to the same result.
 - `Session` is the engine in a page: it keeps what is not confirmed, puts the changes of others under one's own, and undoes
   only one's own steps. Steps with the same `group` are undone together.
+- `engine/sizes.blood`: the phone or tablet version of a frame is an instance with a `size`. It shows the frame's own layers, and
+  `over` keeps what is different there. `export.blood` turns the versions into `@media` rules of one page.
 - `server/rooms.blood` keeps open designs in memory. `Rooms.change` is the only way to change one: it writes the change,
   applies it and tells everyone over server-sent events.
 - `Member` and `Place` are the only ways to a workspace and a design, and only `enter` and `open_place` make them. A new

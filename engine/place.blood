@@ -2,7 +2,7 @@
 namespace engine
 
 /// The place of a frame on a page.
-priv struct Plot { id: str, x: f64, y: f64, w: f64, h: f64 }
+pub struct Plot { id: str, x: f64, y: f64, w: f64, h: f64 }
 
 priv fn plot_of(doc: Doc, n: Node) -> Plot {
     let look = doc.look_of(n)
@@ -12,10 +12,10 @@ priv fn plot_of(doc: Doc, n: Node) -> Plot {
 
 priv fn length_in(look: Map<str, str>, key: str, other: f64) -> f64 { px(look.get_cloned(key) ?? "", other) }
 
-priv fn Plot.is_on(s: Plot, o: Plot) -> bool { s.x < o.x + o.w && o.x < s.x + s.w && s.y < o.y + o.h && o.y < s.y + s.h }
+pub fn Plot.is_on(s: Plot, o: Plot) -> bool { s.x < o.x + o.w && o.x < s.x + s.w && s.y < o.y + o.h && o.y < s.y + s.h }
 
 /// The first free place in the row of `from`, to the right of it.
-priv fn Plot.beside(s: Plot, from: Plot, all: Vec<Plot>) -> Plot {
+pub fn Plot.beside(s: Plot, from: Plot, all: Vec<Plot>) -> Plot {
     let at = Plot { id: s.id.clone(), x: from.x + from.w + 120.0, y: from.y, w: s.w, h: s.h }
     for _ in 0..all.len() {
         let next = at.x
@@ -27,7 +27,7 @@ priv fn Plot.beside(s: Plot, from: Plot, all: Vec<Plot>) -> Plot {
 }
 
 /// The first free place to the right of everything.
-priv fn Plot.after(s: Plot, all: Vec<Plot>) -> Plot {
+pub fn Plot.after(s: Plot, all: Vec<Plot>) -> Plot {
     let right: f64 = 0.0
     for o in all { right = std.f64.max(right, o.x + o.w + 120.0) }
     Plot { id: s.id.clone(), x: right, y: 0.0, w: s.w, h: s.h }
@@ -47,13 +47,15 @@ pub fn placed(doc: Doc, ops: Vec<Op>) -> Vec<Op> {
     for p in doc.pages { there.insert(p.id.clone(), doc.plots(p.id)) }
     for op in ops {
         if op is .Remove { id } { for p in doc.pages { if there.remove(p.id) is .Some(spots) {
-            spots.retain { s => s.id != id }
+            let versions = doc.views_outside(id)
+            spots.retain { s => s.id != id && !versions.contains(s.id) }
             there.insert(p.id.clone(), move spots)
         } } }
         if op is .Add { node, before } { if there.remove(node.parent) is .Some(spots) {
             let n = node.clone()
             let spot = plot_of(doc, n)
-            if spots.find({ s => s.id == n.option }) is .Some(first) { n.stand(spot.beside(first, spots)) }
+            let kin = if n.size != "" { n.of.clone() } else { n.option.clone() }
+            if spots.find({ s => s.id == kin }) is .Some(first) { n.stand(spot.beside(first, spots)) }
             else if !n.style.contains("left") || spots.any({ s => s.is_on(spot) }) { n.stand(spot.after(spots)) }
             n.style.insert("position", "absolute")
             spots.push(plot_of(doc, n))
@@ -75,7 +77,7 @@ priv fn Node.stand(mut n: Node, at: Plot) {
 pub fn as_options(ops: Vec<Op>, of: str) -> Vec<Op> {
     let roots = outermost(ops)
     ops.map { op =>
-        if op is .Add { node, before } { if roots.contains(node.id) {
+        if op is .Add { node, before } { if roots.contains(node.id) && node.size == "" {
             let n = node.clone()
             n.option = of.clone()
             return .Add { node: n, before: before.clone() }
@@ -136,7 +138,14 @@ pub fn Doc.choose(d: Doc, id: str, mut ids: Ids) -> Vec<Op> {
         out.push(.Set { id: k.clone(), key: "option", value: id.clone() })
         out.push(.Move { id: k.clone(), parent: page.clone(), before: "" })
         for (side, v) in [("left", at.x), ("top", at.y)] { out.push(.Set { id: k.clone(), key: "style.$side", value: "${number(v)}px" }) }
-        spots.push(at)
+        spots.push(at.clone())
+        // Its versions for other sizes stay next to it.
+        for v in d.views_of(k) {
+            let there = plot_of(d, v).beside(at, spots)
+            out.push(.Move { id: v.id.clone(), parent: page.clone(), before: "" })
+            for (side, x) in [("left", there.x), ("top", there.y)] { out.push(.Set { id: v.id.clone(), key: "style.$side", value: "${number(x)}px" }) }
+            spots.push(there)
+        }
     }
     out
 }

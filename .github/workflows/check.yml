@@ -65,6 +65,7 @@ jobs:
           (cd tools/try && npm ci --no-audit --no-fund)
           SERVER=http://localhost:8080 node tools/try/page.mjs
           SERVER=http://localhost:8080 node tools/try/words.mjs
+          SERVER=http://localhost:8080 node tools/try/sizes.mjs
 
       - name: Build the demo and try it
         run: |

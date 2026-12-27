@@ -4,6 +4,7 @@ import { crop, imageOf } from './crop'
 import { saveGodot } from './godot'
 import { openOptions } from './Options'
 import { copyStyle, hasStyle, pasteStyle } from './restyle'
+import { sizeChoices } from './Sizes'
 import type { Studio } from './studio'
 import { isDrawing, saveSvg } from './svg'
 
@@ -26,7 +27,8 @@ export const nodeMenu = (s: Studio): Choice[] => {
     { text: 'Duplicate', keys: keys('Ctrl D'), do: () => todo.duplicate(s) },
     { text: 'Copy style', keys: keys('Ctrl Alt C'), do: () => copyStyle(s) },
     ...(hasStyle() ? [{ text: 'Paste style', keys: keys('Ctrl Alt V'), do: () => pasteStyle(s) }] : []),
-    ...(layer?.depth === 0 ? [{ text: 'Options to choose from', do: () => openOptions(s, id) }] : []),
+    ...sizeChoices(s, id),
+    ...(layer?.depth === 0 && !layer.size ? [{ text: 'Options to choose from', do: () => openOptions(s, id) }] : []),
     { text: 'Bring to the front', keys: ']', line: true, do: () => todo.order(s, 'front') },
     { text: 'Send to the back', keys: '[', do: () => todo.order(s, 'back') },
     { text: 'Put in a frame', keys: keys('Ctrl G'), line: true, do: () => todo.group(s) },

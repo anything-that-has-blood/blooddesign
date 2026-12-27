@@ -19,6 +19,7 @@ import {
   MessageCircle,
   MessagesSquare,
   Minus,
+  MonitorSmartphone,
   Moon,
   MousePointer2,
   MoveUpRight,
@@ -63,6 +64,7 @@ import { Pages } from './Pages'
 import { PenBar } from './Pen'
 import { Play } from './Play'
 import { type Fresh, heads, NewRemark, Remarks, spotOf } from './Remarks'
+import { badgeOf, missing, sizeChoices } from './Sizes'
 import { Studio, type Tool } from './studio'
 import { isDrawing, saveSvg } from './svg'
 import { Values } from './Values'
@@ -162,9 +164,9 @@ export function Board(props: {
   })
   const boards = createMemo(() => {
     s.beat.see()
-    return s.layers
-      .see()
-      .filter((l) => l.depth === 0 && !l.hidden)
+    const tops = s.layers.see().filter((l) => l.depth === 0)
+    return tops
+      .filter((l) => !l.hidden)
       .flatMap((l) => {
         const box = s.canvas.box(l.id)
         return box
@@ -173,6 +175,9 @@ export function Board(props: {
                 id: l.id,
                 title: l.title,
                 part: l.component,
+                size: l.size,
+                badge: badgeOf(tops, l, box.w),
+                more: s.may && !l.component && missing(tops, l, box.w).length > 0,
                 live: l.kind === 'live',
                 letter: letterOf(s.layers.see(), l),
                 ...box,
@@ -199,14 +204,19 @@ export function Board(props: {
         <For each={boards()} keyed={(b) => b.id}>
           {(b) => (
             <div
-              class={['note label', { on: s.picked.see().includes(b().id), part: b().part }]}
+              class={['note label', { on: s.picked.see().includes(b().id), part: b().part, sized: b().size !== '' }]}
               data-of={b().id}
               style={{ '--x': b().x, '--y': b().y, '--w': b().w }}
             >
               <Show when={b().letter}>
                 <b>{b().letter}</b>
               </Show>
-              <span>{b().title}</span>
+              <Show when={b().size === ''}>
+                <span>{b().title}</span>
+              </Show>
+              <Show when={b().badge}>
+                <i>{b().badge}</i>
+              </Show>
             </div>
           )}
         </For>
@@ -229,7 +239,17 @@ export function Board(props: {
                   >
                     <Icon of={Download} size={14} />
                   </button>
-                  <Show when={s.may}>
+                  <Show when={b().more}>
+                    <button
+                      type="button"
+                      title="Add a phone or tablet size"
+                      aria-label={`Sizes of ${b().title}`}
+                      onClick={(e) => menuUnder(e, sizeChoices(s, b().id))}
+                    >
+                      <Icon of={MonitorSmartphone} size={14} />
+                    </button>
+                  </Show>
+                  <Show when={s.may && b().size === ''}>
                     <button
                       type="button"
                       title="Options to choose from"

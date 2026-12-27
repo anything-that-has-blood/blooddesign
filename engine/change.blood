@@ -89,6 +89,7 @@ priv fn clean_node(n: Node) -> Node {
         link: clean_link(n.link)
         of: if is_id(n.of) { n.of.clone() } else { "" }
         theme: clean_theme(n.theme)
+        size: if n.kind == .Instance { clean_size(n.size) } else { "" }
         style, hover, press, over
         ..n.clone()
     }
@@ -147,7 +148,8 @@ priv fn Doc.drop_kid(mut d: Doc, parent: str, id: str) {
 priv fn Doc.set(mut d: Doc, id: str, key: str, value: str) -> Vec<Op> fails { Refused } {
     if key == "of" {
         let there = d.nodes.get_view(value) ?? fail Refused { why: "there is no component $value" }
-        if !there.component || d.leads(value, id) { fail Refused { why: "$value cannot be shown here" } }
+        let is_size = if d.nodes.get_view(id) is .Some(n) { n.is_view() } else { false }
+        if !(there.component || is_size) || d.leads(value, id) { fail Refused { why: "$value cannot be shown here" } }
     }
     let n = d.nodes.remove(id) ?? fail Refused { why: "there is no node $id" }
     let r = try n.set(key, value)
@@ -187,6 +189,7 @@ priv fn Node.set(mut n: Node, key: str, value: str) -> Vec<(str, str)> fails { R
         "locked" => n.locked = value == "true"
         "component" => n.component = value == "true"
         "of" => n.of = value.clone()
+        "size" => n.size = if n.kind == .Instance { clean_size(value) } else { "" }
         "option" => n.option = if is_id(value) { value.clone() } else { "" }
         "family" => n.family = cut_line(value)
         "variant" => n.variant = tidy_variant(value)
@@ -216,6 +219,7 @@ pub fn Node.get(n: Node, key: str) -> Option<str> {
         "family" => .Some(n.family.clone())
         "variant" => .Some(n.variant.clone())
         "of" => .Some(n.of.clone())
+        "size" => .Some(n.size.clone())
         "backdrop" => .Some(flag(n.backdrop))
         _ => .None
     }
@@ -275,6 +279,9 @@ priv fn Doc.move_to(mut d: Doc, id: str, parent: str, before: str) -> Vec<Op> fa
 
 priv fn Doc.remove(mut d: Doc, id: str) -> Vec<Op> fails { Refused } {
     if !d.has(id) { fail Refused { why: "there is no node $id" } }
+    // The versions for other sizes are nothing without their frame. They come back after it.
+    let versions: Vec<Vec<Op>> = []
+    for v in d.views_outside(id) { if d.has(v) { versions.push(d.remove(v)?) } }
     let next = d.next_of(id)
     let all = d.subtree(id)
     d.drop_kid(d.parent_of(id), id)
@@ -285,6 +292,7 @@ priv fn Doc.remove(mut d: Doc, id: str) -> Vec<Op> fails { Refused } {
         let before = if n.id == id { next.clone() } else { "" }
         back.push(.Add { node: move n, before })
     }
+    while versions.len() > 0 { for op in versions.pop() ?? [] { back.push(op.clone()) } }
     back
 }
 
@@ -320,6 +328,8 @@ priv fn Doc.name_page(mut d: Doc, id: str, name: str) -> Vec<Op> fails { Refused
 priv fn Doc.remove_page(mut d: Doc, id: str) -> Vec<Op> fails { Refused } {
     if !d.is_page(id) { fail Refused { why: "there is no page $id" } }
     if id != STORE && !d.pages.any({ p => p.id != id && p.id != STORE }) { fail Refused { why: "a design needs a page" } }
+    let versions: Vec<Vec<Op>> = []
+    for v in d.views_outside(id) { if d.has(v) { versions.push(d.remove(v)?) } }
     let back: Vec<Op> = []
     for i in 0..d.pages.len() {
         if d.pages[i].id == id {
@@ -336,6 +346,7 @@ priv fn Doc.remove_page(mut d: Doc, id: str) -> Vec<Op> fails { Refused } {
         back.push(.Add { node: move n, before: "" })
     }
     d.pages.retain { p => p.id != id }
+    while versions.len() > 0 { for op in versions.pop() ?? [] { back.push(op.clone()) } }
     back
 }
 

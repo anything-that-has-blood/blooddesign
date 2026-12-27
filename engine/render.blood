@@ -62,7 +62,7 @@ pub fn Doc.patch_of(d: Doc, id: str) -> Patch {
         css: d.css_of(n.to_owned())
         kind: kind_name(n.kind)
         src: n.src.clone()
-        theme: n.theme.clone()
+        theme: d.theme_of(n.to_owned())
         html
     }
 }
@@ -166,6 +166,7 @@ priv fn Doc.push_html(d: Doc, id: str, depth: u64, mut out: str) {
     let head = " data-id=\"$id\""
     if n.name != "" { head.push(" data-name=\"${escape_attr(n.name)}\"") }
     if n.of != "" { head.push(" of=\"${n.of}\"") }
+    if n.size != "" { head.push(" data-size=\"${n.size}\"") }
     if n.src != "" { head.push(" src=\"${escape_attr(if n.src.starts_with("data:") { "data:…" } else { n.src.clone() })}\"") }
     if n.component { head.push(" data-component=\"true\"") }
     if n.family != "" { head.push(" data-family=\"${escape_attr(n.family)}\"") }
@@ -226,6 +227,7 @@ priv fn Doc.push_line(d: Doc, id: str, depth: u64, levels: u64, mut out: str) {
     if n.component { out.push(" component") }
     if n.family != "" { out.push(" of the family \"${n.family}\" with ${n.variant}") }
     if n.option != "" { out.push(" option of ${n.option}") }
+    if n.size != "" { out.push(" ${n.size} version") }
     if n.of != "" { out.push(" of ${n.of}") }
     if n.hidden { out.push(" hidden") }
     if n.backdrop { out.push(" backdrop") }

@@ -410,3 +410,141 @@ test "the address of a link is one that is known" {
     for bad in ["javascript:alert(1)", " JavaScript:alert(1)", "data:text/html,x", "http://a.b", "//a.b", "https://a.b/\"onclick=", "https://a.b/<b>", "vbscript:x", ""] { std.test.assert_eq(bad, clean_link(bad), "") }
     for good in ["https://a.b/c?d=1#e", "mailto:a@b.c", "#n1", "back"] { std.test.assert_eq(good, clean_link(good), good) }
 }
+
+// ── One design for several sizes ──
+
+const LANDING: str = "<div data-name=\"Landing\" style=\"width:1440px;height:900px;padding:80px 120px;display:flex;flex-direction:column;gap:64px;background:#fff\"><nav data-name=\"Bar\" style=\"display:flex;justify-content:space-between;align-items:center;height:72px\"><p style=\"font-weight:700\">Ferry</p><a>Timetable</a><a>Tickets</a><a>Harbours</a><a>Help and contact</a></nav><div data-name=\"Hero\" style=\"display:flex;gap:48px;height:420px\"><div data-name=\"Words\" style=\"flex:1;display:flex;flex-direction:column\"><h1 style=\"font-size:88px\">Cross the bay in ten minutes</h1></div><img data-name=\"Boat\" src=\"https://a.b/c.png\" style=\"flex:1\"></div><div data-name=\"Cards\" style=\"display:grid;grid-template-columns:repeat(3,1fr);gap:24px\"><p>The first card has quite a lot to say about it</p><p>The second one says about as much as the first</p><p>And the last one closes the row with a few words</p></div></div>"
+
+priv fn id_of(d: Doc, name: str) -> str {
+    for n in d.nodes.values_view() { if n.name == name { return n.id.clone() } }
+    ""
+}
+
+priv fn sized_landing() -> Doc {
+    let d = drawn(LANDING)
+    let ids = Ids { prefix: "v" }
+    let _ = d.apply_all(d.add_size("n1", "tablet", mut ids))
+    let _ = d.apply_all(d.add_size("n1", "phone", mut ids))
+    d
+}
+
+test "a frame gets a version for a phone that fits there" {
+    let d = sized_landing()
+    let views = d.views_of("n1")
+    assert views.len() == 2 && views[0].size == "tablet" && views[1].size == "phone"
+    let phone = views[1].clone()
+    let look = d.look_of(phone)
+    assert look.get("width")? == "390px" && look.get("height")? == "auto" && look.get("padding-left")? == "20px" && look.get("background-color")? == "#fff"
+    // The bar goes on in the next line, the hero becomes a column, and its picture keeps a height.
+    std.test.assert_eq("bar", phone.over.get("${id_of(d, "Bar")}/style.flex-wrap")?, "wrap")
+    std.test.assert_eq("hero", phone.over.get("${id_of(d, "Hero")}/style.flex-direction")?, "column")
+    std.test.assert_eq("hero height", phone.over.get("${id_of(d, "Hero")}/style.height")?, "auto")
+    std.test.assert_eq("picture", phone.over.get("${id_of(d, "Boat")}/style.aspect-ratio")?, "4 / 3")
+    std.test.assert_eq("basis", phone.over.get("${id_of(d, "Boat")}/style.flex-basis")?, "auto")
+    std.test.assert_eq("cards", phone.over.get("${id_of(d, "Cards")}/style.grid-template-columns")?, "repeat(1, minmax(0, 1fr))")
+    // They lie next to their frame, and not on each other.
+    assert views[0].style.get("left")? == "1560px" && phone.style.get("left")? == "2514px"
+    // Once is enough, and a version has none itself.
+    let ids = Ids { prefix: "w" }
+    assert d.add_size("n1", "phone", mut ids).len() == 0 && d.add_size(phone.id, "tablet", mut ids).len() == 0
+}
+
+test "layers that lie freely become a column, unless they lie on each other" {
+    let d = drawn("<div style=\"width:1440px\"><p style=\"position:absolute;left:900px;top:300px;width:400px\">Second</p><p style=\"position:absolute;left:80px;top:80px;width:600px\">First</p></div>")
+    let ids = Ids { prefix: "v" }
+    let _ = d.apply_all(d.add_size("n1", "phone", mut ids))
+    let v = d.views_of("n1")[0].clone()
+    assert v.style.get("display")? == "flex" && v.over.get("n2/style.order")? == "1" && v.over.get("n3/style.order")? == "0"
+    let e = drawn("<div style=\"width:1440px\"><div style=\"position:absolute;left:0px;top:0px;width:1440px;height:600px\"></div><p style=\"position:absolute;left:80px;top:80px;width:600px\">On it</p></div>")
+    let _ = e.apply_all(e.add_size("n1", "phone", mut ids))
+    assert e.views_of("n1")[0].style.get_cloned("display") is .None
+}
+
+test "a change of the frame reaches all of its sizes" {
+    let s = Session.open(sized_landing(), 0, "a")
+    let _ = s.picture()
+    let words = s.doc.children(id_of(s.doc, "Words"))[0].clone()
+    let views = s.doc.views_of("n1")
+    s.change([.Set { id: words.clone(), key: "text", value: "Sail now" }], "")
+    let p = s.picture()
+    for v in views { assert p.patches.any({ x => x.id == v.id && (x.html ?? "").contains("Sail now") }) }
+    s.change([.Remove { id: words.clone() }], "")
+    p = s.picture()
+    for v in views { assert p.patches.any({ x => x.id == v.id && !(x.html ?? "").contains("Sail now") }) }
+    assert s.screens().len() == 1 && s.screens()[0].sizes.map({ z => "${z.size} ${number(z.w)}" }) == ["tablet 834", "phone 390"]
+}
+
+test "sizes go and come back with their frame" {
+    let s = Session.open(sized_landing(), 0, "a")
+    let before = s.doc.save()
+    let _ = s.picture()
+    s.change([.Remove { id: "n1" }], "")
+    assert s.doc.nodes.len() == 0 && s.picture().patches.filter({ p => p.gone }).len() >= 3
+    let _ = s.step(false)
+    std.test.assert_eq("back", s.doc.save(), before)
+    // The same when their page goes, or when the frame is drawn anew.
+    let d = sized_landing()
+    let ids = Ids { prefix: "z" }
+    let undo = d.apply_all(d.draw("<div data-id=\"n1\" data-name=\"New\" style=\"width:1440px;display:flex\"><h1 style=\"font-size:72px\">Other</h1></div>", "page1", "", "n1", mut ids))
+    assert d.views_of("n1").len() == 2 && d.views_of("n1")[1].over.keys().len() == 1
+    let _ = d.apply_all(undo)
+    std.test.assert_eq("undone", d.save(), before)
+}
+
+test "a copy of a size alone is a frame of its own" {
+    let d = sized_landing()
+    let phone = d.views_of("n1")[1].id.clone()
+    let ids = Ids { prefix: "c" }
+    let alone = d.copied([phone.clone()])
+    assert alone[0].kind == .Frame && alone[0].name == "Landing, phone" && alone.len() == d.subtree("n1").len()
+    let _ = d.apply_all(d.paste(d.copied(["n1", phone]), "page1", "", mut ids))
+    let made = d.views_of("c1")
+    assert made.len() == 1 && made[0].size == "phone" && made[0].over.keys().all({ k => k.starts_with("c") })
+}
+
+test "what a size changes can go to all sizes, or away" {
+    let d = sized_landing()
+    let phone = d.views_of("n1")[1].id.clone()
+    let words = d.children(id_of(d, "Words"))[0].clone()
+    let _ = d.apply(.Set { id: phone.clone(), key: "over.$words/text", value: "Short" })?
+    assert d.nodes.get(phone)?.differs(words) == ["style.font-size", "text"]
+    let _ = d.apply_all(d.settle_size(phone, words, true))
+    assert d.nodes.get(words)?.text == "Short" && d.nodes.get(words)?.style.get("font-size")? == "49px" && d.nodes.get(phone)?.differs(words).len() == 0
+    let _ = d.apply_all(d.settle_size(phone, "", false))
+    assert d.look_of(d.nodes.get(phone)?).get("padding-left")? == "120px" && d.look_of(d.nodes.get(phone)?).get("width")? == "390px"
+}
+
+test "code is one page for all sizes" {
+    let d = sized_landing()
+    let phone = d.views_of("n1")[1].id.clone()
+    let words = d.children(id_of(d, "Words"))[0].clone()
+    let _ = d.apply(.Set { id: phone.clone(), key: "over.$words/text", value: "Short" })?
+    let _ = d.apply(.Set { id: phone.clone(), key: "over.${id_of(d, "Cards")}/hidden", value: "true" })?
+    let html = d.export_html(["n1", phone.clone()], "", "", .Code)
+    std.test.assert_eq("once", "${html.split("class=\"landing\"").len()}", "2")
+    assert html.contains(".landing {\n  width: 100%;") && html.contains("@media (max-width: 767.98px) {\n") && html.contains("@media (min-width: 768px) and (max-width: 1099.98px) {\n")
+    let small = html.split("@media (max-width: 767.98px)")[1].clone()
+    assert small.contains("  .hero {\n") && small.contains("    flex-direction: column;\n") && small.contains("  .cards {\n") && small.contains("    display: none;\n")
+    assert html.contains(">Cross the bay in ten minutes</h1>") && html.contains(">Short</h1>")
+    // The version itself gives the same page, and a picture shows only one size.
+    assert d.export_react(phone).name == "Landing" && d.export_react(phone).css.contains("@media")
+    let shot = d.export_html([phone.clone()], "", "", .Picture)
+    assert !shot.contains("@media") && shot.contains("width: 390px") && shot.contains(">Short<") && !shot.contains("Cross the bay")
+    assert html.contains("class=\"phone-")
+    // One that is hidden on the canvas does not take the page away from phones.
+    let _ = d.apply(.Set { id: phone.clone(), key: "hidden", value: "true" })?
+    assert !d.export_html(["n1"], "", "", .Code).contains("max-width: 767.98px")
+    // Without versions code is as it always was.
+    assert !drawn(LANDING).export_html(["n1"], "", "", .Code).contains("@media") && drawn(LANDING).export_html(["n1"], "", "", .Code).contains("width: 1440px")
+}
+
+test "agents read a size and write it back" {
+    let d = sized_landing()
+    let phone = d.views_of("n1")[1].id.clone()
+    assert d.outline("page1", 1).contains("phone version of n1")
+    let html = d.html_of(phone)
+    assert html.contains("data-size=\"phone\"")
+    let ids = Ids { prefix: "q" }
+    let again = d.import(html, "page1", phone, mut ids)[0].clone()
+    assert again.size == "phone" && again.of == "n1" && again.over.len() == d.nodes.get(phone)?.over.len()
+}

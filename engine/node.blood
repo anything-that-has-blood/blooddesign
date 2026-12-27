@@ -21,8 +21,10 @@ pub struct Node {
     @std.Json(omit_empty: true) pub src: str = ""
     /// Where a click leads in a prototype: `#id` of a frame, `back`, or a web address.
     @std.Json(omit_empty: true) pub link: str = ""
-    /// The component that an instance shows.
+    /// The component that an instance shows, or the frame that it is a version of.
     @std.Json(omit_empty: true) pub of: str = ""
+    /// `phone` or `tablet`, for an instance that is a version of a frame for that size.
+    @std.Json(omit_empty: true) pub size: str = ""
     /// CSS properties. Only what `clean_rule` lets through gets here.
     @std.Json(omit_empty: true) pub style: Map<str, str> = Map.new<str, str>()
     @std.Json(omit_empty: true) pub hover: Map<str, str> = Map.new<str, str>()
@@ -195,6 +197,7 @@ pub fn Doc.depth_of(d: Doc, id: str) -> u64 {
 /// The name that people see: the one it was given, or what it is.
 pub fn Doc.title_of(d: Doc, id: str) -> str {
     let n = d.nodes.get_view(id) ?? return id.clone()
+    if n.name == "" && n.size != "" && d.has(n.of) { return "${d.title_of(n.of)}, ${n.size}" }
     if n.name != "" { return n.name.clone() }
     match n.kind {
         .Text => cut(plain(n.text), 40)

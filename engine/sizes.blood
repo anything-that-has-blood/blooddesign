@@ -1,0 +1,367 @@
+/// One design for several screens. A phone or a tablet version is an instance of the frame that it belongs to: it shows
+/// the same layers, and keeps only what is different at its size.
+namespace engine
+
+/// A kind of screen that a frame can have a version for.
+pub struct Size { pub name: str, pub title: str, pub wide: f64, pub high: f64 }
+
+/// From the largest to the smallest.
+pub fn sizes() -> Vec<Size> {
+    [Size { name: "tablet", title: "Tablet", wide: 834.0, high: 1194.0 }, Size { name: "phone", title: "Phone", wide: 390.0, high: 844.0 }]
+}
+
+priv fn clean_size(text: str) -> str { if text == "phone" || text == "tablet" { text.clone() } else { "" } }
+
+/// Whether a node is the phone or the tablet version of another one.
+pub fn Node.is_view(n: Node) -> bool { n.kind == .Instance && n.size != "" }
+
+/// The versions of a frame for other sizes, the largest first and each size once.
+pub fn Doc.views_of(d: Doc, id: str) -> Vec<Node> {
+    let all: Vec<Node> = []
+    for n in d.nodes.values_view() { if n.size != "" && n.of == id && n.is_view() { all.push(n.clone()) } }
+    let out: Vec<Node> = []
+    for z in sizes() { if all.find({ n => n.size == z.name }) is .Some(n) { out.push(n.clone()) } }
+    out
+}
+
+/// The versions of frames that are `id` or in it, but that are not in it themselves.
+pub fn Doc.views_outside(d: Doc, id: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for n in d.nodes.values_view() { if n.size != "" && n.is_view() && d.is_in(n.of, id) && !d.is_in(n.id, id) { out.push(n.id.clone()) } }
+    out
+}
+
+/// The frame that a version belongs to, or the node itself.
+pub fn Doc.original_of(d: Doc, id: str) -> str { if d.nodes.get_view(id) is .Some(n) { if n.is_view() && d.has(n.of) { return n.of.clone() } }; id.clone() }
+
+/// `light` or `dark`. A version for another size follows its frame.
+pub fn Doc.theme_of(d: Doc, n: Node) -> str {
+    if n.theme == "" && n.is_view() { if d.nodes.get_view(n.of) is .Some(main) { return main.theme.clone() } }
+    n.theme.clone()
+}
+
+/// The changes that give a frame a version for another size, next to it and arranged for its width.
+pub fn Doc.add_size(d: Doc, id: str, size: str, mut ids: Ids) -> Vec<Op> {
+    let main = d.nodes.get_cloned(d.original_of(id)) ?? return []
+    let z = sizes().find({ s => s.name == size }) ?? return []
+    if main.kind != .Frame || !d.is_page(main.parent) || d.views_of(main.id).any({ n => n.size == size }) { return [] }
+    let fresh = ids.fresh()
+    while d.has(fresh) { fresh = ids.fresh() }
+    let n = Node { id: fresh, kind: .Instance, parent: main.parent.clone(), of: main.id.clone(), size: size.clone() }
+    let fit = d.fitted(main, z)
+    n.style = fit.root
+    n.over = fit.over
+    n.style.insert("position", "absolute")
+    n.style.insert("width", "${number(z.wide)}px")
+    n.style.insert("height", "auto")
+    n.style.insert("min-height", "${number(z.high)}px")
+    placed(d, [.Add { node: move n, before: "" }])
+}
+
+/// The changes that arrange what came to a frame after its version was made. What somebody set there stays.
+pub fn Doc.fit_again(d: Doc, id: str) -> Vec<Op> {
+    let n = d.nodes.get_cloned(id) ?? return []
+    if !n.is_view() { return [] }
+    let fit = d.fit_for(n)
+    let out: Vec<Op> = []
+    for k in fit.root.keys_view() { if !n.style.contains(k) { out.push(.Set { id: id.clone(), key: "style.$k", value: fit.root.get_cloned(k) ?? "" }) } }
+    for k in fit.over.keys_view() { if !n.over.contains(k) { out.push(.Set { id: id.clone(), key: "over.$k", value: fit.over.get_cloned(k) ?? "" }) } }
+    out
+}
+
+pub fn Doc.fit_for(d: Doc, n: Node) -> Fit {
+    let wide = if n.size == "phone" { sizes()[1].clone() } else { sizes()[0].clone() }
+    d.fitted(d.nodes.get_cloned(n.of) ?? Node { id: n.of.clone(), parent: "" }, wide)
+}
+
+/// What a version changes in one of its layers, or in its frame when `child` is empty: the keys, without the layer.
+pub fn Node.differs(n: Node, child: str) -> Vec<str> {
+    let out: Vec<str> = []
+    if child == "" {
+        for k in n.style.keys_view() { if !OWN.contains(" $k ") { out.push("style.$k") } }
+        return out
+    }
+    let head = "$child/"
+    for k in n.over.keys_view() { if k.starts_with(head) { out.push(k[head.len()..].clone()) } }
+    out
+}
+
+/// What belongs to the frame of a version itself: where it is, and how large.
+const OWN: str = " position left top right bottom width height min-height "
+
+/// Takes away what a version changes in a layer. With `keep` its frame gets it first, and so do all sizes.
+pub fn Doc.settle_size(d: Doc, id: str, child: str, keep: bool) -> Vec<Op> {
+    let n = d.nodes.get_cloned(id) ?? return []
+    if !n.is_view() { return [] }
+    let to = if child == "" { n.of.clone() } else { child.clone() }
+    let out: Vec<Op> = []
+    for k in n.differs(child) {
+        let key = if child == "" { k.clone() } else { "over.$child/$k" }
+        if keep {
+            let value = n.get(key) ?? ""
+            out.push(.Set { id: to.clone(), key: k.clone(), value: if k == "hidden" && value != "true" { "" } else { value } })
+        }
+        out.push(.Set { id: id.clone(), key, value: "" })
+    }
+    out
+}
+
+// ── Arranging a frame for a smaller screen ──
+
+/// How narrow a column with words can be before it looks squeezed.
+const COLUMN: f64 = 220.0
+
+pub struct Fit {
+    d: Doc
+    phone: bool
+    main: str
+    root: Map<str, str>
+    over: Map<str, str>
+    /// How wide each node would like to be, as far as one can tell without drawing it.
+    wants: Map<str, f64>
+}
+
+priv fn Doc.fitted(d: Doc, main: Node, z: Size) -> Fit {
+    let f = Fit { d: d.clone(), phone: z.name == "phone", main: main.id.clone(), root: Map.new<str, str>(), over: Map.new<str, str>(), wants: Map.new<str, f64>() }
+    let _ = f.want(main.id, 16.0, 0)
+    let _ = f.arrange(main, z.wide, 0)
+    // Something that is still too wide does not make the whole page move sideways.
+    if !main.style.contains("overflow") { f.root.insert("overflow", "hidden") }
+    f
+}
+
+priv fn Fit.put(mut f: Fit, id: str, key: str, value: str) {
+    if id == f.main { f.root.insert(key.clone(), value.clone()) } else { f.over.insert("$id/style.$key", value.clone()) }
+}
+
+priv fn style_in(n: Node, key: str) -> str { n.style.get_cloned(key) ?? "" }
+priv fn is_free(n: Node) -> bool { style_in(n, "position") == "absolute" }
+priv fn grows(n: Node) -> bool { (std.num.parse_f64(style_in(n, "flex-grow")) ?? 0.0) > 0.0 }
+priv fn gap_of(n: Node, key: str) -> f64 { px(style_in(n, key), px(words(style_in(n, "gap")).get_cloned(0) ?? "", 0.0)) }
+
+/// The children that take part in the layout of a frame.
+priv fn Fit.flow(f: Fit, id: str) -> Vec<Node> {
+    let out: Vec<Node> = []
+    for k in f.d.children(id) { if f.d.nodes.get_view(k) is .Some(n) { if !n.hidden && !is_free(n.to_owned()) { out.push(n.to_owned()) } } }
+    out
+}
+
+priv fn Fit.want(mut f: Fit, id: str, letters: f64, depth: u64) -> f64 {
+    if f.wants.get_cloned(id) is .Some(w) { return w }
+    let n = f.d.nodes.get_cloned(id) ?? return 0.0
+    if depth > 60 { return 0.0 }
+    let size = px(style_in(n, "font-size"), letters)
+    let kids: Vec<f64> = []
+    for k in f.d.children(id) {
+        let w = f.want(k, size, depth + 1)
+        if f.d.nodes.get_view(k) is .Some(kid) { if !kid.hidden && !is_free(kid.to_owned()) { kids.push(w) } }
+    }
+    let inner: f64 = 0.0
+    match n.kind {
+        .Text => inner = plain(n.text).len().to_f64() * size * 0.55
+        .Svg => inner = 24.0
+        .Image => inner = 240.0
+        .Live => inner = 390.0
+        .Instance => inner = f.want(n.of, size, depth + 1)
+        .Frame => {
+            if style_in(n, "display") == "flex" && !style_in(n, "flex-direction").starts_with("column") {
+                for w in kids { inner += w }
+                if kids.len() > 1 { inner += gap_of(n, "column-gap") * (kids.len() - 1).to_f64() }
+            } else if style_in(n, "display") == "grid" {
+                let most: f64 = 0.0
+                for w in kids { most = std.f64.max(most, std.f64.min(w, COLUMN)) }
+                let cols = columns(style_in(n, "grid-template-columns")).to_f64()
+                inner = most * cols + gap_of(n, "column-gap") * (cols - 1.0)
+            } else { for w in kids { inner = std.f64.max(inner, w) } }
+            // An empty one that is as high as a picture stands for one.
+            if kids.len() == 0 && (grows(n) || px(style_in(n, "height"), 0.0) > 120.0) { inner = 240.0 }
+        }
+    }
+    inner += px(style_in(n, "padding-left"), 0.0) + px(style_in(n, "padding-right"), 0.0)
+    let out = std.f64.min(px(style_in(n, "width"), inner), px(style_in(n, "max-width"), 100_000.0))
+    f.wants.insert(id.clone(), out)
+    out
+}
+
+/// How many columns a grid has.
+priv fn columns(v: str) -> u64 {
+    if v.starts_with("repeat(") {
+        let rest: str = v[7..].clone()
+        let count: str = rest.split(",")[0].trim().clone()
+        return std.num.max(std.num.parse_u64(count) ?? 1, 1)
+    }
+    std.num.max(words(v).filter({ w => w != "" }).len(), 1)
+}
+
+/// Whether something stays on one line, such as a link, a button or a logo. A row of these goes on in the next line.
+priv fn Fit.is_line(f: Fit, n: Node, depth: u64) -> bool {
+    match n.kind {
+        .Text => (f.wants.get_cloned(n.id) ?? 0.0) < 200.0
+        .Svg => true
+        .Frame => {
+            let kids = f.flow(n.id)
+            if depth > 6 || (kids.len() > 1 && (style_in(n, "display") != "flex" || style_in(n, "flex-direction").starts_with("column"))) { return false }
+            if kids.len() == 0 { return px(style_in(n, "width"), 0.0) > 0.0 && px(style_in(n, "height"), 1000.0) <= 80.0 }
+            for k in kids { if !f.is_line(k, depth + 1) { return false } }
+            true
+        }
+        .Instance => (f.wants.get_cloned(n.id) ?? 0.0) < 200.0
+        _ => px(style_in(n, "height"), 1000.0) <= 80.0
+    }
+}
+
+/// Fits a node into `room`, and says whether it may get higher by that.
+priv fn Fit.arrange(mut f: Fit, n: Node, room: f64, depth: u64) -> bool {
+    if depth > 60 { return false }
+    let id = n.id.clone()
+    let top = id == f.main
+    let higher = false
+    let free = is_free(n) && !top
+    if !top && !free {
+        if px(style_in(n, "width"), 0.0) > room { f.put(id, "width", "100%") }
+        if px(style_in(n, "flex-basis"), 0.0) > room { f.put(id, "flex-basis", "auto") }
+    }
+    if px(style_in(n, "min-width"), 0.0) > room { f.put(id, "min-width", "0px") }
+    if n.kind == .Text {
+        let size = px(style_in(n, "font-size"), 16.0)
+        // Large words shrink more than small ones.
+        let from: f64 = if f.phone { 32.0 } else { 48.0 }
+        let share: f64 = if f.phone { 0.3 } else { 0.5 }
+        if size > from { f.put(id, "font-size", "${number(std.f64.round(from + (size - from) * share))}px") }
+        return (f.wants.get_cloned(id) ?? 0.0) > room
+    }
+    if n.kind != .Frame { return false }
+    let side: f64 = if f.phone { 20.0 } else { 40.0 }
+    let over_under: f64 = if f.phone { 48.0 } else { 72.0 }
+    let inner = if free { px(style_in(n, "width"), room) } else { std.f64.min(px(style_in(n, "width"), room), room) }
+    if top { inner = room }
+    for k in ["padding-left", "padding-right"] {
+        let p = px(style_in(n, k), 0.0)
+        if p > side { f.put(id, k, "${number(side)}px") }
+        inner -= std.f64.min(p, side)
+    }
+    for k in ["padding-top", "padding-bottom"] { if px(style_in(n, k), 0.0) > over_under { f.put(id, k, "${number(over_under)}px") } }
+    let kids = f.flow(id)
+    let display = style_in(n, "display")
+    if display == "flex" && !style_in(n, "flex-direction").starts_with("column") && !style_in(n, "flex-wrap").starts_with("wrap") { higher = f.fit_row(n, kids, inner) }
+    else if display == "grid" { higher = f.fit_grid(n, kids, inner) }
+    else if display != "flex" && kids.len() == 0 { higher = f.fit_loose(n, inner) }
+    let most = if f.phone { 32.0 } else { 56.0 }
+    for k in ["gap", "row-gap", "column-gap"] { if px(style_in(n, k), 0.0) > most && !f.over.contains("$id/style.$k") { f.put(id, k, "${number(most)}px") } }
+    for k in f.d.children(id) {
+        let kid = f.d.nodes.get_cloned(k) ?? continue
+        let more = f.arrange(kid, inner, depth + 1)
+        higher = higher || (more && !is_free(kid) && !kid.hidden)
+    }
+    let high = px(style_in(n, "height"), 0.0)
+    if higher && high > 0.0 && !top {
+        f.put(id, "height", "auto")
+        if high <= 120.0 { f.put(id, "min-height", "${number(high)}px") }
+    }
+    higher
+}
+
+/// A row that is too wide goes on in the next line when it has only short things, and becomes a column otherwise.
+priv fn Fit.fit_row(mut f: Fit, n: Node, kids: Vec<Node>, room: f64) -> bool {
+    if kids.len() < 2 { return false }
+    let id = n.id.clone()
+    let gap = gap_of(n, "column-gap")
+    let sum = gap * (kids.len() - 1).to_f64()
+    let big: u64 = 0
+    let small = sum
+    for k in kids {
+        let w = f.wants.get_cloned(k.id) ?? 0.0
+        // What shares the room has words that go on in the next line.
+        if grows(k) { w = std.f64.min(w, COLUMN) }
+        sum += w
+        if w > room * 0.4 { big += 1 } else { small += w }
+    }
+    if sum <= room { return false }
+    // A picture or a sign with words next to it: the words take the room that is left.
+    if big == 1 && small <= room * 0.35 { return false }
+    let lines = true
+    for k in kids { lines = lines && f.is_line(k, 0) }
+    if lines || big == 0 {
+        f.put(id, "flex-wrap", "wrap")
+        if gap == 0.0 { f.put(id, "row-gap", "8px") }
+        for k in kids { if grows(k) && style_in(k, "flex-basis") != "auto" { f.put(k.id, "flex-basis", "auto") } }
+        return true
+    }
+    f.put(id, "flex-direction", "column")
+    f.put(id, "align-items", if style_in(n, "justify-content") == "center" { "center" } else { "flex-start" })
+    for k in kids {
+        let wide = (f.wants.get_cloned(k.id) ?? 0.0) > room * 0.4 && k.kind != .Svg
+        // In a column these two would set the height, and nothing would be left of a picture.
+        if grows(k) || style_in(k, "flex-basis") != "" {
+            f.put(k.id, "flex-grow", "0")
+            f.put(k.id, "flex-basis", "auto")
+        }
+        if wide || grows(k) || style_in(k, "width").ends_with("%") { f.put(k.id, "width", "100%") }
+        f.keep_shape(k, room)
+    }
+    true
+}
+
+/// Gives a picture, or an empty frame that stands for one, a height of its own when only its row gave it one, and
+/// not much more height than width.
+priv fn Fit.keep_shape(mut f: Fit, k: Node, wide: f64) {
+    let empty = k.kind == .Image || (k.kind == .Frame && f.flow(k.id).len() == 0)
+    let high = px(style_in(k, "height"), 0.0)
+    if empty && high > wide && px(style_in(k, "width"), wide) >= wide * 0.6 { f.put(k.id, "height", "${number(std.f64.round(wide * 0.75))}px") }
+    if !empty || px(style_in(k, "height"), 0.0) > 0.0 || px(style_in(k, "min-height"), 0.0) > 0.0 || style_in(k, "aspect-ratio") != "" { return }
+    f.put(k.id, "height", "auto")
+    f.put(k.id, "aspect-ratio", "4 / 3")
+}
+
+/// As many columns as there is room for.
+priv fn Fit.fit_grid(mut f: Fit, n: Node, kids: Vec<Node>, room: f64) -> bool {
+    let had = columns(style_in(n, "grid-template-columns"))
+    if had < 2 || style_in(n, "grid-template-columns").contains("auto-fi") { return false }
+    let need: f64 = 1.0
+    for k in kids { need = std.f64.max(need, std.f64.min(f.wants.get_cloned(k.id) ?? 0.0, COLUMN)) }
+    let gap = std.f64.min(gap_of(n, "column-gap"), 32.0)
+    let fit = std.num.max(((room + gap) / (need + gap)).to_u64(), 1)
+    if fit >= had { return false }
+    // One left alone in the last row looks like a mistake.
+    if fit == 3 && had == 4 { fit = 2 }
+    f.put(n.id, "grid-template-columns", "repeat($fit, minmax(0, 1fr))")
+    for k in kids {
+        if style_in(k, "grid-column") != "" { f.put(k.id, "grid-column", "auto") }
+        if style_in(k, "grid-row") != "" { f.put(k.id, "grid-row", "auto") }
+        f.keep_shape(k, room / fit.to_f64())
+    }
+    true
+}
+
+/// A frame whose layers lie where somebody put them becomes a column, from the top to the bottom. When they lie on each
+/// other their places mean something, so they stay.
+priv fn Fit.fit_loose(mut f: Fit, n: Node, room: f64) -> bool {
+    let all: Vec<Plot> = []
+    let right: f64 = 0.0
+    for k in f.d.children(n.id) {
+        let kid = f.d.nodes.get_cloned(k) ?? continue
+        if kid.hidden { continue }
+        let w = f.wants.get_cloned(k) ?? 0.0
+        let tall = px(style_in(kid, "font-size"), 16.0) * 1.2
+        let p = Plot { id: k.clone(), x: px(style_in(kid, "left"), -1.0), y: px(style_in(kid, "top"), -1.0), w, h: px(style_in(kid, "height"), tall) }
+        if p.x < 0.0 || p.y < 0.0 || all.any({ o => o.is_on(p) }) { return false }
+        right = std.f64.max(right, p.x + p.w)
+        all.push(p)
+    }
+    if all.len() == 0 || right <= room { return false }
+    all.sort_by({ (a: Plot, b: Plot) -> Ordering => (a.y * 100_000.0 + a.x).to_i64().cmp((b.y * 100_000.0 + b.x).to_i64()) })
+    let edge = if n.id == f.main { if f.phone { "20px" } else { "40px" } } else { "" }
+    f.put(n.id, "display", "flex")
+    f.put(n.id, "flex-direction", "column")
+    f.put(n.id, "align-items", "flex-start")
+    f.put(n.id, "gap", "20px")
+    if edge != "" { for side in ["top", "right", "bottom", "left"] { f.put(n.id, "padding-$side", edge) } }
+    for i in 0..all.len() {
+        let k = all[i].id.clone()
+        f.put(k, "position", "relative")
+        for side in ["left", "top"] { f.put(k, side, "auto") }
+        f.put(k, "order", "$i")
+        if all[i].w > room { f.put(k, "width", "100%") }
+    }
+    true
+}

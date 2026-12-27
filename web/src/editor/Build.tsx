@@ -41,6 +41,11 @@ const taskFor = (s: Studio, pages: Page[], screens: Screen[], goal: (typeof goal
           `Screens that show the same content at another width are one responsive page. The widths are ${wide.join(', ')} px.`,
         ]
       : []),
+    ...(goal.id !== 'godot' && screens.some((l) => l.sizes?.length)
+      ? [
+          'Screens with versions for a tablet or a phone are one responsive page each. get_code gives it with the rules for each width; compare the picture of each version, too.',
+        ]
+      : []),
     'Links between the screens become real navigation. Copy pictures into the project.',
     'At the end, take a picture of each screen that you built at the same width, compare it with look, and correct what differs.',
   ]
@@ -49,7 +54,12 @@ const taskFor = (s: Studio, pages: Page[], screens: Screen[], goal: (typeof goal
     '',
     ...used.flatMap((p) => [
       used.length > 1 ? `Screens on the page “${p.name}”:` : 'Screens:',
-      ...screens.filter((l) => l.page === p.id).map((l) => `- ${l.title}: ${location.origin}/d/${s.file}?node=${l.id}`),
+      ...screens
+        .filter((l) => l.page === p.id)
+        .map(
+          (l) =>
+            `- ${l.title}: ${location.origin}/d/${s.file}?node=${l.id}${(l.sizes ?? []).map((z) => `, ${z.size} version: ${z.id}`).join('')}`,
+        ),
     ]),
     '',
     ...steps.map((step, i) => `${i + 1}. ${step}`),

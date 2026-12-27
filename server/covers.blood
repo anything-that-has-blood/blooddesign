@@ -26,12 +26,12 @@ priv fn order_cover() needs { sql.Db, Rooms, Settings, std.sys.Clock, std.sys.Ra
     let _ = new_job("look", f.workspace, f.id, "", std.json.encode(shot))?
 }
 
-/// The first frames of the first page that has any, without the options.
+/// The first frames of the first page that has any, without the options and the versions for other sizes.
 priv fn first_frames(doc: engine.Doc) -> Vec<str> {
     for p in doc.shown_pages() {
         let out: Vec<str> = []
         for id in doc.children(p.id) {
-            if out.len() < MOST_COVERED && doc.nodes.get_cloned(id) is .Some(n) { if n.option == "" { out.push(id.clone()) } }
+            if out.len() < MOST_COVERED && doc.nodes.get_cloned(id) is .Some(n) { if n.option == "" && n.size == "" { out.push(id.clone()) } }
         }
         if out.len() > 0 { return out }
     }

@@ -10,6 +10,8 @@ priv struct Desk { session: Option<Session>, answer: str }
 @derive(std.Json) priv struct IdArgs { id: str = "", ids: Vec<str> = [] }
 @derive(std.Json) priv struct CopiesArgs { id: str, count: u64 }
 @derive(std.Json) priv struct AdoptArgs { parts: Parts, ids: Vec<str> }
+@derive(std.Json) priv struct SizeArgs { id: str, size: str }
+@derive(std.Json) priv struct SettleArgs { id: str, child: str = "", keep: bool = false }
 @derive(std.Json) priv struct SwapArgs { id: str, to: str }
 @derive(std.Json) priv struct PasteArgs { nodes: Vec<Node>, parent: str, before: str = "" }
 @derive(std.Json) priv struct ImportArgs { html: str, parent: str, before: str = "", instead: str = "" }
@@ -26,6 +28,9 @@ priv struct Seen {
     title: str
     /// For a node inside an instance, the node of the component that it shows.
     inside: str = ""
+    /// `phone` or `tablet` in a version for that size, and what it changes in this layer.
+    size: str = ""
+    differs: Vec<str> = []
 }
 
 @derive(std.Json)
@@ -124,6 +129,22 @@ priv fn Session.answer(mut s: Session, name: str, text: str) -> str fails { std.
             s.change(ops, "")
             "true"
         }
+        "size" => {
+            let a = std.json.decode<SizeArgs>(text)?
+            let ops = s.doc.add_size(a.id, a.size, mut s.ids)
+            s.add(ops)
+        }
+        "fit" => {
+            let ops = s.doc.fit_again(std.json.decode<IdArgs>(text)?.id)
+            s.change(ops, "")
+            std.json.encode(ops.len() > 0)
+        }
+        "settle" => {
+            let a = std.json.decode<SettleArgs>(text)?
+            let ops = s.doc.settle_size(a.id, a.child, a.keep)
+            s.change(ops, "")
+            std.json.encode(ops.len() > 0)
+        }
         "swap" => {
             let a = std.json.decode<SwapArgs>(text)?
             let ops = s.doc.swap(a.id, a.to)
@@ -180,16 +201,34 @@ pub fn Doc.draw(d: Doc, html: str, parent: str, before: str, instead: str, mut i
     }
     let nodes = d.import(html, home, instead, mut ids)
     if nodes.len() == 0 { return out }
+    let later: Vec<Node> = []
+    let fresh = nodes[0].id.clone()
+    let kept = Set.new<str>()
+    for n in nodes { let _ = kept.insert(n.id.clone()) }
     if instead != "" && d.has(instead) {
         // On a page the new one goes where the old one was.
         if d.is_page(home) && d.nodes.get_cloned(instead) is .Some(old) {
             for k in ["left", "top"] { if old.style.get_cloned(k) is .Some(v) { nodes[0].style.insert(k.clone(), v) } }
         }
+        // They go with their frame, and come back for the new one.
+        if nodes[0].kind == .Frame { later = d.views_of(instead) }
         out.push(.Remove { id: instead.clone() })
     }
     for n in move nodes {
         let root = n.parent == home
         out.push(.Add { node: move n, before: if root { next.clone() } else { "" } })
+    }
+    if later.len() == 0 { return out }
+    let trial = d.clone()
+    let _ = trial.apply_all(out)
+    for v in move later {
+        v.of = fresh.clone()
+        // What it changed in layers that are gone would only be in the way.
+        for k in v.over.keys() { if !kept.contains(k.split("/")[0].clone()) { let _ = v.over.shift_remove(k) } }
+        let fit = trial.fit_for(v)
+        for k in fit.root.keys_view() { default(mut v.style, k, fit.root.get_cloned(k) ?? "") }
+        for k in fit.over.keys_view() { default(mut v.over, k, fit.over.get_cloned(k) ?? "") }
+        out.push(.Add { node: move v, before: "" })
     }
     out
 }
@@ -208,14 +247,14 @@ priv fn Session.seen(s: Session, id: str) -> Option<Seen> {
     if parts.len() == 1 {
         let parent: Option<Map<str, str>> = if s.doc.nodes.get_cloned(inst.parent) is .Some(p) { .Some(s.doc.look_of(p)) } else { .None }
         let look = s.doc.look_of(inst)
-        return .Some(Seen { title: s.doc.title_of(id), look, parent, node: inst })
+        return .Some(Seen { title: s.doc.title_of(id), look, parent, size: inst.size.clone(), differs: if inst.is_view() { inst.differs("") } else { [] }, node: inst })
     }
     let child = parts[1].clone()
     if !s.doc.has(child) { return .None }
     let n = s.doc.with_over(child, inst)
     let holder = s.doc.with_over(n.parent, inst)
     let look = s.doc.look_of(n)
-    .Some(Seen { title: s.doc.title_of(child), look, parent: .Some(s.doc.look_of(holder)), node: n, inside: child })
+    .Some(Seen { title: s.doc.title_of(child), look, parent: .Some(s.doc.look_of(holder)), node: n, size: inst.size.clone(), differs: if inst.is_view() { inst.differs(child) } else { [] }, inside: child })
 }
 
 test "the page calls through one door" {

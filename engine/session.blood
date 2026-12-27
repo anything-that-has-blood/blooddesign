@@ -62,7 +62,7 @@ priv fn Session.mark(mut s: Session, op: Op) {
             if key == "style.font-family" { s.tokens = true }
         }
         .Move { id, parent, .. } => {
-            for main in s.mains_of(id) { let _ = s.dirty.insert(main.clone()) }
+            s.mark_holder(id)
             let _ = s.dirty.insert(id.clone())
             // What comes from another page has never been drawn on this one.
             let to = if s.doc.is_page(parent) { parent.clone() } else { s.doc.page_of(parent) }
@@ -70,8 +70,9 @@ priv fn Session.mark(mut s: Session, op: Op) {
             s.tree = true
         }
         .Remove { id } => {
-            // Those who show a component have to know that something in it is gone.
-            for main in s.mains_of(id) { let _ = s.dirty.insert(main.clone()) }
+            // Those who show a frame have to know that something in it is gone.
+            s.mark_holder(id)
+            for v in s.doc.views_outside(id) { let _ = s.dirty.insert(v.clone()) }
             let _ = s.dirty.insert(id.clone())
             s.tree = true
         }
@@ -84,16 +85,19 @@ priv fn Session.mark(mut s: Session, op: Op) {
     }
 }
 
-/// The components that a node is in.
-priv fn Session.mains_of(s: Session, id: str) -> Vec<str> {
+priv fn Session.mark_holder(mut s: Session, id: str) {
+    let holder = s.doc.parent_of(id)
+    if s.doc.has(holder) { let _ = s.dirty.insert(holder) }
+}
+
+/// The node and the frames that it is in.
+priv fn Doc.holders(d: Doc, id: str) -> Vec<str> {
     let out: Vec<str> = []
     let at = id.clone()
-    let steps: u64 = 0
-    while at != "" && steps < 80 {
-        let n = s.doc.nodes.get_view(at) ?? break
-        if n.component { out.push(at.clone()) }
+    while out.len() < 80 {
+        let n = d.nodes.get_view(at) ?? break
+        out.push(at.clone())
         at = n.parent.clone()
-        steps += 1
     }
     out
 }
@@ -250,8 +254,8 @@ priv fn Session.shown_by(s: Session) -> Vec<str> {
     if instances.len() == 0 { return out }
     let at: u64 = 0
     while at < out.len() {
-        let mains = s.mains_of(out[at])
-        for i in instances { if mains.contains(i.1) && seen.insert(i.0.clone()) { out.push(i.0.clone()) } }
+        let holders = s.doc.holders(out[at])
+        for i in instances { if holders.contains(i.1) && seen.insert(i.0.clone()) { out.push(i.0.clone()) } }
         at += 1
     }
     out
@@ -304,21 +308,28 @@ pub struct Layer {
     pub locked: bool
     pub component: bool
     pub option: str
+    /// `phone` or `tablet` for a version of the frame `of`.
+    pub size: str
+    pub of: str
 }
 
 /// A frame that lies on a page, as somebody chooses it to build or to save.
 @derive(std.Json)
-pub struct Screen { pub id: str, pub title: str, pub page: str, pub w: f64 }
+pub struct Screen { pub id: str, pub title: str, pub page: str, pub w: f64, @std.Json(omit_empty: true) pub sizes: Vec<Version> = [] }
 
-/// The frames of all pages, in their order.
+/// A version of a frame for another size.
+@derive(std.Json)
+pub struct Version { pub id: str, pub size: str, pub w: f64 }
+
+/// The frames of all pages, in their order. One that has versions for other sizes is there once.
 pub fn Session.screens(s: Session) -> Vec<Screen> {
     let out: Vec<Screen> = []
     for p in s.doc.shown_pages() { for id in s.doc.children(p.id) {
         let n = s.doc.nodes.get_cloned(id) ?? continue
-        if n.hidden || n.component { continue }
+        if n.hidden || n.component || n.is_view() { continue }
         let width = s.doc.look_of(n).get_cloned("width") ?? ""
         let w = if width.ends_with("px") { std.num.parse_f64(width[0..width.len() - 2]) ?? 0.0 } else { 0.0 }
-        out.push(Screen { id: id.clone(), title: s.doc.title_of(id), page: p.id.clone(), w })
+        out.push(Screen { id: id.clone(), title: s.doc.title_of(id), page: p.id.clone(), w, sizes: s.doc.views_of(id).map({ v => Version { id: v.id.clone(), size: v.size.clone(), w: px(v.style.get_cloned("width") ?? "", 0.0) } }) })
     } }
     out
 }
@@ -337,7 +348,7 @@ priv fn Session.push_layers(s: Session, id: str, depth: u64, mut out: Vec<Layer>
         let n = s.doc.nodes.get_view(kid) ?? continue
         out.push(Layer {
             id: kid.clone(), parent: id.clone(), depth, kind: n.kind, title: s.doc.title_of(kid)
-            kids: s.doc.children(kid).len(), hidden: n.hidden, locked: n.locked, component: n.component, option: n.option.clone()
+            kids: s.doc.children(kid).len(), hidden: n.hidden, locked: n.locked, component: n.component, option: n.option.clone(), size: n.size.clone(), of: n.of.clone()
         })
         s.push_layers(kid, depth + 1, mut out)
     }

@@ -715,3 +715,26 @@ test "where nobody can pay, there are no limits" {
         }
     }
 }
+
+test "an agent gives a frame its phone version and works on it" {
+    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Fixed, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(TEST_SITE.clone()), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, SqlSessions, App("page") } {
+        let _ = sql.migrate(migrations())?
+        let ada = joined("ada")
+        let home = home_of(ada)
+        let file = part(ada.send("POST", "/api/workspaces/$home/files", r#"{"name":"Ferry"}"#).body, "id")
+        let m = enter((maybe<User>("SELECT id, email, name FROM users WHERE email = 'ada@yard.test'", [])? ?? return assert false).id, home)?
+        let key = new_key(m, "job", "x", file, "", HOUR)?
+        let first = words_of(agent(key, "draw", "{\"design\":\"$file\",\"html\":\"<div data-id='top' style='width:1440px;display:flex'><h1 data-id='head' style='font-size:80px'>Hello</h1></div>\"}")).replace("Done. New: ", "")
+        std.test.assert_eq("frame", first, "top")
+        let phone = words_of(agent(key, "add_size", "{\"design\":\"$file\",\"node\":\"top\",\"size\":\"phone\"}")).replace("Done. New: ", "")
+        assert words_of(agent(key, "add_size", "{\"design\":\"$file\",\"node\":\"top\",\"size\":\"phone\"}")).contains("has none yet")
+        assert words_of(agent(key, "add_size", "{\"design\":\"$file\",\"node\":\"head\",\"size\":\"watch\"}")).contains("cannot get a version")
+        assert words_of(agent(key, "read_design", "{\"design\":\"$file\"}")).contains("phone version of top")
+        assert words_of(agent(key, "edit_nodes", "{\"design\":\"$file\",\"edits\":[{\"id\":\"$phone/head\",\"set\":{\"text\":\"Hi\"},\"style\":{\"padding\":\"4px\"}}]}")).starts_with("Done")
+        let doc = Rooms.read(file)?.0
+        let v = doc.nodes.get(phone)?
+        assert v.over.get("head/text")? == "Hi" && v.over.get("head/style.padding-left")? == "4px" && doc.nodes.get("head")?.text == "Hello"
+        for bad in ["$phone/none", "top/head", "$phone/head/x"] { assert words_of(agent(key, "edit_nodes", "{\"design\":\"$file\",\"edits\":[{\"id\":\"$bad\",\"set\":{\"text\":\"No\"}}]}")).contains("there is no node") }
+        assert words_of(agent(key, "get_code", "{\"design\":\"$file\",\"node\":\"$phone\",\"format\":\"html\"}")).contains("@media (max-width: 767.98px)")
+    }
+}

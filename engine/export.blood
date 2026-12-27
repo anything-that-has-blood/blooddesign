@@ -21,6 +21,9 @@ priv struct Writer {
     use: Use
     /// Whether what is written now is inside a link.
     in_link: bool
+    /// The versions of the frame that is written now, and the rules that hold only at the size of each.
+    views: Vec<Node>
+    media: Vec<str>
 }
 
 /// The fonts that a design names, as one address of Google Fonts, or an empty text.
@@ -78,7 +81,9 @@ priv fn first_font(list: str) -> str {
 priv fn Writer.class_for(mut w: Writer, d: Doc, id: str) -> str {
     if w.classes.get_cloned(id) is .Some(c) { return c }
     let slug: str = ""
-    let title = std.text.lower(d.title_of(id))
+    // `id@phone` is what only a phone shows of `id`.
+    let of = id.split("@")
+    let title = std.text.lower(if of.len() == 2 { "${of[1]} ${d.title_of(of[0])}" } else { d.title_of(id) })
     let b: [u8] = title
     for c in b {
         if slug.len() > 24 { break }
@@ -109,22 +114,66 @@ priv fn pretty_rules(rules: Map<str, str>) -> str {
     out
 }
 
-priv fn Writer.node(mut w: Writer, d: Doc, n: Node, path: str, inst: Option<Node>, depth: u64, top: bool, mut out: str) {
-    if n.hidden || depth > 90 || (n.backdrop && w.use == .Code) || w.left == 0 || out.len() + w.css.len() > MOST_WRITTEN { return }
-    w.left -= 1
-    let class = w.class_for(d, path)
+/// The rules of a node as they are written.
+priv fn written(d: Doc, n: Node, top: bool, fluid: bool) -> Map<str, str> {
     let look = d.look_of(n)
     if top { for k in ["position", "left", "top"] { let _ = look.shift_remove(k) } }
+    if fluid { look.insert("width", "100%") }
     if !look.contains("position") { look.insert("position", "relative") }
     if n.link != "" { default(mut look, "cursor", "pointer") }
+    look
+}
+
+/// How a node shows itself again at a size, when the others hide it.
+priv fn shows_as(look: Map<str, str>) -> str { look.get_cloned("display") ?? "block" }
+
+/// Writes what is different at each size. `as` holds the node as each version has it.
+priv fn Writer.differences(mut w: Writer, d: Doc, class: str, base: Map<str, str>, hidden: bool, as: Vec<Node>, top: bool) {
+    for i in 0..as.len() {
+        let look = written(d, as[i], top, top)
+        let rules = Map.new<str, str>()
+        for k in look.keys_view() {
+            let v = look.get_cloned(k) ?? ""
+            if (base.get_cloned(k) ?? "") != v { rules.insert(k.clone(), v) }
+        }
+        if as[i].hidden { if hidden { let _ = rules.shift_remove("display") } else { rules.insert("display", "none") } }
+        else if hidden { rules.insert("display", shows_as(look)) }
+        if rules.len() > 0 { w.media[i].push(".$class {\n${pretty_rules(rules)}}\n") }
+    }
+}
+
+/// `as` holds the node as the version for each other size shows it, or nothing when there are none.
+priv fn Writer.node(mut w: Writer, d: Doc, n: Node, path: str, inst: Option<Node>, as: Vec<Node>, depth: u64, top: bool, mut out: str) {
+    // Other words or another picture at a size are an element of their own, and only one of them shows.
+    for i in 0..as.len() {
+        if as[i].hidden || (as[i].text == n.text && as[i].src == n.src) { continue }
+        let base = as.clone()
+        base[i].hidden = true
+        base[i].text = n.text.clone()
+        base[i].src = n.src.clone()
+        w.node(d, n, path, inst, base, depth, top, mut out)
+        let alone = as.clone()
+        for j in 0..alone.len() { if j != i { alone[j] = Node { hidden: true, ..as[i].clone() } } }
+        w.node(d, Node { hidden: true, ..as[i].clone() }, "$path@${w.views[i].size}", inst, alone, depth, top, mut out)
+        return
+    }
+    let nowhere = n.hidden
+    for a in as { nowhere = nowhere && a.hidden }
+    if nowhere || depth > 90 || (n.backdrop && w.use == .Code) || w.left == 0 || out.len() + w.css.len() > MOST_WRITTEN { return }
+    w.left -= 1
+    let class = w.class_for(d, path)
+    let look = written(d, n, top, top && as.len() > 0)
+    w.differences(d, class, look, n.hidden, as, top)
+    if n.hidden { look.insert("display", "none") }
     w.css.push(".$class {\n${pretty_rules(look)}}\n")
     if n.hover.len() > 0 { w.css.push(".$class:hover {\n${pretty_rules(n.hover)}}\n") }
     if n.press.len() > 0 { w.css.push(".$class:active {\n${pretty_rules(n.press)}}\n") }
     let pad = std.text.repeat("  ", depth)
     let jsx = w.voice == .Jsx
     let head = if jsx { " className=\"$class\"" } else { " class=\"$class\"" }
-    if w.use == .Play { head.push(" data-id=\"$path\"${if n.backdrop { " data-backdrop=\"true\"" } else { "" }}") }
-    if n.theme != "" { head.push(" data-theme=\"${n.theme}\"") }
+    if w.use == .Play { head.push(" data-id=\"${path.split("@")[0]}\"${if n.backdrop { " data-backdrop=\"true\"" } else { "" }}") }
+    let theme = d.theme_of(n)
+    if theme != "" { head.push(" data-theme=\"$theme\"") }
     if n.kind == .Image {
         out.push("$pad<img$head src=\"${escape_attr(n.src)}\" alt=\"${escape_attr(n.name)}\"${if jsx { " />" } else { ">" }}\n")
         return
@@ -164,7 +213,9 @@ priv fn Writer.node(mut w: Writer, d: Doc, n: Node, path: str, inst: Option<Node
             for kid in kids {
                 let k = if inside is .Some(i) { d.with_over(kid, i) } else { d.nodes.get_cloned(kid) ?? continue }
                 let kid_path = if n.kind == .Instance { "$path/$kid" } else if inst.is_some() { "${path[0..path.find("/") ?? path.len()]}/$kid" } else { kid.clone() }
-                w.node(d, k, kid_path, inside, depth + 1, false, mut out)
+                // Inside a component nothing differs between the sizes.
+                let kid_as = if inside.is_some() || as.len() == 0 { [] } else { w.views.map({ v => d.with_over(kid, v) }) }
+                w.node(d, k, kid_path, inside, kid_as, depth + 1, false, mut out)
             }
             out.push("$pad</$tag>\n")
         }
@@ -173,14 +224,43 @@ priv fn Writer.node(mut w: Writer, d: Doc, n: Node, path: str, inst: Option<Node
 }
 
 priv fn Doc.writer(voice: Voice, use: Use) -> Writer {
-    Writer { voice, css: "", names: Set.new<str>(), classes: Map.new<str, str>(), counts: Map.new<str, u64>(), left: MOST_SHOWN, use, in_link: false }
+    Writer { voice, css: "", names: Set.new<str>(), classes: Map.new<str, str>(), counts: Map.new<str, u64>(), left: MOST_SHOWN, use, in_link: false, views: [], media: [] }
+}
+
+/// Writes a frame. In code and in a prototype it comes with its versions for other sizes, as one page that fits all.
+priv fn Writer.frame(mut w: Writer, d: Doc, id: str, depth: u64, mut out: str) {
+    let n = d.nodes.get_cloned(id) ?? return
+    w.views = if w.use == .Picture { [] } else { d.views_of(id).filter({ v => !v.hidden }) }
+    w.media = w.views.map({ _ => "" })
+    let as = w.views.clone()
+    for i in 0..as.len() { as[i].text = n.text.clone() }
+    w.node(d, n, id, .None, as, depth, true, mut out)
+    for i in 0..w.views.len() {
+        if w.media[i] != "" { w.css.push("@media ${range_of(w.views, i)} {\n${indented(w.media[i])}}\n") }
+    }
+}
+
+/// The widths at which a version shows. Each stands for itself, so they do not overlap.
+priv fn range_of(views: Vec<Node>, i: u64) -> str {
+    if views[i].size == "phone" { return "(max-width: 767.98px)" }
+    if views.any({ v => v.size == "phone" }) { "(min-width: 768px) and (max-width: 1099.98px)" } else { "(max-width: 1099.98px)" }
+}
+
+priv fn indented(css: str) -> str {
+    let out: str = ""
+    for line in css.split("\n") { if line != "" { out.push("  $line\n") } }
+    out
 }
 
 /// A page with these frames, one below the other.
 pub fn Doc.export_html(d: Doc, ids: Vec<str>, title: str, theme: str, use: Use) -> str {
     let w = Doc.writer(.Html, use)
     let body: str = ""
-    for id in ids { if d.nodes.get_cloned(id) is .Some(n) { w.node(d, n, id, .None, 1, true, mut body) } }
+    let done = Set.new<str>()
+    for id in ids {
+        let one = if use == .Picture { id.clone() } else { d.original_of(id) }
+        if done.insert(one.clone()) { w.frame(d, one, 1, mut body) }
+    }
     let fonts = d.fonts_link()
     let link = if fonts == "" { "" } else { "${google_link(fonts)}\n" }
     let bars = if use == .Play { "html{overflow-x:hidden;scrollbar-width:none}\n" } else { "" }
@@ -191,10 +271,11 @@ pub fn Doc.export_html(d: Doc, ids: Vec<str>, title: str, theme: str, use: Use) 
 @derive(std.Json)
 pub struct ReactCode { pub name: str, pub jsx: str, pub css: str }
 
-pub fn Doc.export_react(d: Doc, id: str) -> ReactCode {
+pub fn Doc.export_react(d: Doc, asked: str) -> ReactCode {
+    let id = d.original_of(asked)
     let w = Doc.writer(.Jsx, .Code)
     let body: str = ""
-    if d.nodes.get_cloned(id) is .Some(n) { w.node(d, n, id, .None, 3, true, mut body) }
+    w.frame(d, id, 3, mut body)
     let name: str = ""
     for part in camel("-${w.classes.get_cloned(id) ?? "design"}").split("-") { name.push(part) }
     let jsx = "import \"./$name.css\";\n\nexport function $name() {\n  return (\n    <div className=\"dy\">\n$body    </div>\n  );\n}\n"

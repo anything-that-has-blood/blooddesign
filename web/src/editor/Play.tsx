@@ -4,8 +4,11 @@ import { Icon } from '../ui'
 import { placed } from './engine'
 import { type Option, Pick } from './fields'
 import { Runner } from './live'
+import { versionsOf } from './Sizes'
 import type { Studio } from './studio'
 
+const TABLET = '834x1194'
+const PHONE = '393x852'
 const own: Option = { id: '', text: 'As designed' }
 const screens: Option[] = [
   own,
@@ -14,25 +17,32 @@ const screens: Option[] = [
   { id: '3440x1440', text: '3440 × 1440, ultrawide' },
   { id: '1280x800', text: '1280 × 800, Steam Deck' },
   { id: '1024x768', text: '1024 × 768, 4:3' },
-  { id: '834x1194', text: '834 × 1194, tablet' },
-  { id: '393x852', text: '393 × 852, phone' },
+  { id: TABLET, text: '834 × 1194, tablet' },
+  { id: PHONE, text: '393 × 852, phone' },
 ]
 
 /** Plays the design: one frame at a time, and links lead from one to the next. The page inside has no scripts but
  * those of live frames, which run in frames of their own. */
 export function Play(props: { s: Studio; first: string; close: () => void }) {
   const { s } = props
-  const boards = () => s.layers.now.filter((l) => l.depth === 0 && !l.hidden).reverse()
-  const [trail, setTrail] = createSignal<string[]>([props.first || boards()[0]?.id || ''])
+  const boards = () => s.layers.now.filter((l) => l.depth === 0 && !l.hidden && !l.size).reverse()
+  /** A version for another size is played as its frame, on a screen of that size. */
+  const { first } = props
+  const asked = s.layers.now.find((l) => l.id === first && l.size)
+  const homeOf = (id: string) => s.layers.now.find((l) => l.id === id && l.size)?.of ?? id
+  const [trail, setTrail] = createSignal<string[]>([homeOf(first) || boards()[0]?.id || ''])
   const now = () => trail().at(-1) ?? ''
-  const [screen, setScreen] = createSignal('')
+  const sized = () => versionsOf(s.layers.now, now()).length > 0
+  const [screen, setScreen] = createSignal(
+    asked?.size === 'tablet' ? TABLET : asked || (sized() && innerWidth < 768) ? PHONE : '',
+  )
   let frame: HTMLIFrameElement | undefined
   let box: HTMLDivElement | undefined
   let runner: Runner | undefined
 
   const go = (to: string) => {
     if (to === 'back') setTrail((all) => (all.length > 1 ? all.slice(0, -1) : all))
-    else if (s.canvas.el(to)) setTrail((all) => [...all, to])
+    else if (s.canvas.el(to)) setTrail((all) => [...all, homeOf(to)])
   }
   const step = (by: number) => {
     const list = boards()
@@ -48,7 +58,8 @@ export function Play(props: { s: Studio; first: string; close: () => void }) {
   const fit = () => {
     const size = sizeNow()
     const top = frame?.contentDocument?.querySelector<HTMLElement>(`[data-id="${now()}"]`)
-    if (top) {
+    // A page for all sizes finds its own width and height.
+    if (top && !sized()) {
       top.style.width = screen() && size ? `${size.w}px` : ''
       top.style.height = screen() && size ? `${size.h}px` : ''
       for (const back of top.querySelectorAll<HTMLElement>('[data-backdrop]'))

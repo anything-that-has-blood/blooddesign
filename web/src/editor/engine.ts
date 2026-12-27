@@ -1,5 +1,7 @@
 import { at } from '../route'
 export type Kind = 'frame' | 'text' | 'image' | 'svg' | 'instance' | 'live'
+/** A version of a frame for another size, or nothing. */
+export type Size = '' | 'tablet' | 'phone'
 export type Style = Record<string, string>
 export type DesignNode = {
   id: string
@@ -11,6 +13,7 @@ export type DesignNode = {
   src?: string
   link?: string
   of?: string
+  size?: Size
   style?: Style
   hover?: Style
   press?: Style
@@ -71,8 +74,11 @@ export type Layer = {
   locked: boolean
   component: boolean
   option: string
+  size: Size
+  of: string
 }
-export type Screen = { id: string; title: string; page: string; w: number }
+export type Screen = { id: string; title: string; page: string; w: number; sizes?: Version[] }
+export type Version = { id: string; size: Size; w: number }
 export type About = {
   pages: Page[]
   tokens: Token[]
@@ -81,7 +87,15 @@ export type About = {
   can_undo: boolean
   can_redo: boolean
 }
-export type Seen = { node: DesignNode; look: Style; parent: Style | null; title: string; inside: string }
+export type Seen = {
+  node: DesignNode
+  look: Style
+  parent: Style | null
+  title: string
+  inside: string
+  size: Size
+  differs: string[]
+}
 export type GodotScene = {
   name: string
   scene: string
@@ -112,6 +126,11 @@ type Methods = {
   choose: [{ id: string }, boolean]
   adopt: [{ parts: Parts; ids: string[] }, string[]]
   renew: [Parts, boolean]
+  size: [{ id: string; size: Size }, string[]]
+  /** Arranges new layers of a version, and says whether there were any. */
+  fit: [{ id: string }, boolean]
+  /** Takes away what a version changes in a layer. With `keep` all sizes get it first. */
+  settle: [{ id: string; child: string; keep: boolean }, boolean]
   swap: [{ id: string; to: string }, boolean]
   detach: [{ id: string }, string[]]
   import: [{ html: string; parent: string; before: string; instead: string }, string[]]

@@ -306,6 +306,7 @@ priv fn Importer.element(mut im: Importer, i: u64, parent: str, on_page: bool, l
         "instance" => {
             n.kind = .Instance
             n.of = e.attr("of")
+            n.size = clean_size(e.attr("data-size"))
             for k in e.kids {
                 let c = im.els[k]
                 if c.tag == "set" { n.over.insert("${c.attr("target")}/${c.attr("key")}", c.attr("value")) }

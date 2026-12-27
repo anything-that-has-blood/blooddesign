@@ -1,3 +1,4 @@
+import { tell } from '../ui'
 import {
   around,
   type Box,
@@ -667,6 +668,13 @@ export const takeGestures = (s: Studio, onNote: (at: Point, node: string) => voi
   const create = (e: PointerEvent): Drag => {
     const tool = s.tool.now
     const from = canvas.point(e)
+    // The layers of a size are those of its frame, so a new one begins there.
+    const top = canvas.under(e.clientX, e.clientY, (el) => (el.dataset.id ?? '').includes('/'))?.dataset.id
+    if (top && s.layers.now.some((l) => l.id === top && l.size)) {
+      s.tool.set('move')
+      tell('Draw it on Desktop. It then shows at every size, and you can hide it here.')
+      return { move: () => {}, end: () => {} }
+    }
     const holder = tool === 'frame' && !e.shiftKey && !holderFor(e) ? null : holderFor(e)
     const parent = holder?.dataset.id ?? pageOf(s)
     const stops = stopsOf([])

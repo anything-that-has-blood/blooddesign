@@ -4,11 +4,10 @@ As of 25 December 2026. The order is a proposal; real use decides.
 
 ## Next features
 
-1. **Phone, tablet and desktop in one design.** One frame with a layout for each width, in place of three copies.
-2. **Import from Figma.** Frames, texts, styles and components become layers, values and components here.
-3. **Import from a code repository.** Today it is a task that people give to their own coding agent (Design systems, "From code").
-4. **Transitions in Play.** How one frame changes to the next: fade, slide, and layers that move from one place to the other.
-5. **PowerPoint export and own fonts.** Uploaded font files work on the canvas, in exports and in pictures.
+1. **Import from Figma.** Frames, texts, styles and components become layers, values and components here.
+2. **Import from a code repository.** Today it is a task that people give to their own coding agent (Design systems, "From code").
+3. **Transitions in Play.** How one frame changes to the next: fade, slide, and layers that move from one place to the other.
+4. **PowerPoint export and own fonts.** Uploaded font files work on the canvas, in exports and in pictures.
 
 ## Smaller improvements
 

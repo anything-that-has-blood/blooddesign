@@ -19,6 +19,7 @@ import { Icon, openMenu } from '../ui'
 import * as todo from './commands'
 import type { Kind, Layer } from './engine'
 import { nodeMenu } from './menus'
+import { sizeOf } from './Sizes'
 import type { Studio } from './studio'
 
 const ROW = 28
@@ -257,7 +258,7 @@ function Tree(props: { s: Studio }) {
                 >
                   <Icon of={ChevronRight} size={13} />
                 </button>
-                <Icon of={l().component ? Component : icons[l().kind]} size={14} />
+                <Icon of={l().component ? Component : (sizeOf(l().size)?.icon ?? icons[l().kind])} size={14} />
                 <Show when={naming() === l().id} fallback={<span class="title">{l().title}</span>}>
                   <Naming
                     value={l().title}

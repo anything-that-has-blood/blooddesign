@@ -98,7 +98,15 @@ export function ExportSheet(props: { s: Studio; only?: string; close: () => void
     const kind = far.find((f) => f.id === format())?.id
     const scale = kind === 'pdf' ? 1 : Number(size())
     let least = scale
-    const screens = all.filter((l) => chosen().includes(l.id))
+    const picked = all.filter((l) => chosen().includes(l.id))
+    // A page in code fits all sizes. Pictures and scenes are of one size each.
+    const screens =
+      format() === 'html' || format() === 'react'
+        ? picked
+        : picked.flatMap((l) => [
+            l,
+            ...(l.sizes ?? []).map((z) => ({ id: z.id, title: `${l.title}, ${z.size}`, page: l.page, w: z.w })),
+          ])
     const many = new Set(screens.map((l) => l.page)).size > 1
     const files: Entry[] = []
     const taken = new Set<string>()

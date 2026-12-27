@@ -50,6 +50,7 @@ import { drawingsOf, LinesPart } from './Lines'
 import { BlendMode, Blur, Fills, Limits, MoreFilters, Shadows } from './Looks'
 import type { Key } from './letters'
 import { fromMiddle, holdsOf, offMiddle } from './pins'
+import { SizeNote, SizesPart } from './Sizes'
 import { sizeOps } from './shapes'
 import type { Studio } from './studio'
 import { closest, familyOf, properties, readVariant } from './variants'
@@ -297,7 +298,13 @@ function Sides(props: { s: Studio; all: Seen[]; first: Seen }) {
           <Icon of={node().hidden ? EyeOff : Eye} size={15} />
         </button>
       </div>
-      <Show when={inside()}>
+      <Show when={props.all.length === 1 && props.first.size !== ''}>
+        <SizeNote s={s} seen={props.first} />
+      </Show>
+      <Show when={props.all.length === 1 && !inside()}>
+        <SizesPart s={s} layer={layer()} />
+      </Show>
+      <Show when={inside() && props.first.size === ''}>
         <p class="note-line">This is part of a component. What you change here stays in this copy.</p>
       </Show>
       <ComponentPart s={s} node={props.first} layer={layer()} />
@@ -1041,7 +1048,7 @@ function ComponentPart(props: { s: Studio; node: Seen; layer: Layer | undefined 
   const settle = (key: 'family' | 'variant', value: string) => s.set(key, value)
   return (
     <Switch>
-      <Match when={props.node.inside === '' && props.node.node.kind === 'instance'}>
+      <Match when={props.node.inside === '' && props.node.node.kind === 'instance' && props.node.size === ''}>
         <Part title="Copy of a component">
           <div class="row">
             <span class="named">
@@ -1123,7 +1130,7 @@ function ComponentPart(props: { s: Studio; node: Seen; layer: Layer | undefined 
 /** Where a click leads when somebody plays the design, and how the node looks below the pointer. */
 function LinkPart(props: { s: Studio; seen: Seen }) {
   const { s } = props
-  const boards = () => s.layers.see().filter((l) => l.depth === 0)
+  const boards = () => s.layers.see().filter((l) => l.depth === 0 && l.size === '')
   const rules = () =>
     (['hover', 'press'] as const).flatMap((state) =>
       Object.entries(props.seen.node[state] ?? {}).map(([key, value]) => ({ state, key, value })),
