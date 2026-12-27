@@ -2,6 +2,7 @@
 
 Each release has a file of its own, the latest first. blooddesign has no version numbers yet, so they go by date.
 
+- 27 December 2026: [A whole travel app to try](2026-12-27-travel-app.md)
 - 27 December 2026: [Even faster to open](2026-12-27-faster-still.md)
 - 27 December 2026: [Designs open much faster](2026-12-27-faster.md)
 - 27 December 2026: [Copies from Figma stay linked](2026-12-27-linked-copies.md)

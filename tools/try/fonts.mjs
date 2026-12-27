@@ -274,7 +274,7 @@ try {
     const other = await guest.newPage()
     other.on('pageerror', (error) => troubles.push(error.stack ?? error.message))
     other.setDefaultTimeout(8000)
-    await other.goto(`${home}/try`)
+    await other.goto(`${home}/try?sample=ferry`)
     await other.locator('.world >> text=Hold my seats').waitFor()
     const data = await other.evaluateHandle(
       ([text, name]) => {

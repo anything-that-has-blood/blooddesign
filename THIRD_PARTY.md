@@ -9,6 +9,7 @@ blooddesign itself is under the MIT licence in [LICENSE](LICENSE). The works bel
 | [Geist and Geist Mono](https://github.com/vercel/geist-font) | SIL OFL 1.1, The Geist Project Authors | fonts in the built page, from Fontsource |
 | [Bloodline](https://github.com/anything-that-has-blood/bloodline) | MIT | linked into the programs |
 | [Blood and its packages](https://github.com/anomalyco/blood) | MIT | linked into the programs |
+| [Photos of the travel app](web/public/sample/CREDITS.txt) | CC0, each with its source | in the design of `/try` |
 
 The other typefaces in [`web/src/editor/fonts.ts`](web/src/editor/fonts.ts) come from [Fontsource](https://fontsource.org) too, each under the SIL OFL 1.1 of its
 authors, but Permanent Marker and Roboto Slab under Apache 2.0. The page loads a typeface that is not in this list from Google Fonts. The image also contains Debian packages, such as Chromium and Noto Color Emoji.

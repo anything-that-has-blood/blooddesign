@@ -1,14 +1,14 @@
 import { createSignal, onSettled, Show } from 'solid-js'
-import { type Opened, post, Refused, remove, why } from '../api'
+import { type Opened, post, Refused, remove, why, words } from '../api'
 import { DEMO, SOURCE } from '../brand'
 import { ConnectSheet, type Guest } from '../editor/Connect'
 import { Bench } from '../editor/Editor'
 import { Studio } from '../editor/studio'
 import { me } from '../me'
+import { at } from '../route'
 import { tellWhy } from '../ui'
 import { sample, values } from './sample'
 
-const KEPT = 'try'
 const GUEST = 'try-guest'
 const BLANK = JSON.stringify({ pages: [{ id: 'page1', name: 'Page 1' }] })
 
@@ -17,12 +17,22 @@ const keptGuest = (): Guest | undefined => {
   return guest && guest.until > Date.now() ? guest : undefined
 }
 
+/** The travel app that the demo begins with. It is a design as the editor saves it, and its pictures lie beside it. */
+const travel = async () => {
+  const res = await fetch(at('/sample/travel.json')).catch(() => undefined)
+  if (!res?.ok) throw new Refused(res?.status ?? 0, words[res?.status ?? 0] ?? '')
+  return (await res.text()).replaceAll('"/sample/', `"${at('/sample/')}`)
+}
+
 /** The real editor without an account. The design stays in this browser, until somebody connects their agent. */
 export function Try() {
   const [studio, setStudio] = createSignal<Studio>()
   const [trouble, setTrouble] = createSignal('')
   const [guest, setGuest] = createSignal<Guest>()
   const [connecting, setConnecting] = createSignal(new URLSearchParams(location.search).has('connect') && me()?.guests)
+  // The small sample: `/try?sample=ferry`. Each keeps its own changes.
+  const small = new URLSearchParams(location.search).get('sample') === 'ferry'
+  const KEPT = small ? 'try' : 'try-travel'
   let open: Studio | undefined
   let gone = false
   const show = (next: Studio) => {
@@ -70,7 +80,7 @@ export function Try() {
       card: {
         id: '',
         workspace: '',
-        name: 'Night ferry',
+        name: small ? 'Night ferry' : 'Sandpiper, a travel app',
         system: '',
         rules: '',
         share: '',
@@ -80,14 +90,14 @@ export function Try() {
         source: '',
       },
       role: 'editor',
-      doc: kept ?? BLANK,
+      doc: kept ?? (small ? BLANK : await travel()),
       seq: 0,
       run: null,
       models: [],
       me: { id: '', email: '', name: '' },
     }
     open = await Studio.show('', opened)
-    if (kept === null) {
+    if (kept === null && small) {
       open.engine('change', { ops: values.map((token) => ({ op: 'set_token', token })), group: '' })
       open.engine('import', { html: sample, parent: open.about.now.page || 'page1', before: '', instead: '' })
       // Opened anew, so that the sample is where undo ends, and not a step that it takes away.

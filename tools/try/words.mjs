@@ -311,7 +311,7 @@ try {
 
   await step('on a phone, in the dark', async () => {
     const phone = watch(await (await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, colorScheme: 'dark' })).newPage())
-    await phone.goto(`${home}/try`)
+    await phone.goto(`${home}/try?sample=ferry`)
     const text = phone.locator('.world >> text=Hold my seats').first()
     await text.waitFor()
     await phone.waitForTimeout(500)

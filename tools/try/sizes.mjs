@@ -67,7 +67,7 @@ let phone
 let tablet
 
 await step('a frame from desktop', async () => {
-  await page.goto(`${home}/try`)
+  await page.goto(`${home}/try?sample=ferry`)
   await page.locator('.world [data-id]').first().waitFor()
   await page.waitForTimeout(400)
   await page.locator('.stage').focus()

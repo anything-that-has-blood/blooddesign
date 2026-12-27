@@ -41,7 +41,7 @@ const drag = async (page, ...points) => {
 }
 /** Opens the demo, and waits until the editor has fitted it into the window. */
 const demo = async (page) => {
-  await page.goto(`${home}/try`)
+  await page.goto(`${home}/try?sample=ferry`)
   await page.locator('.world >> text=Hold my seats').waitFor()
   await page.waitForFunction(() => !['', 'scale(1)'].includes(document.querySelector('.world').style.transform.match(/scale.*/)?.[0] ?? ''))
 }
@@ -61,7 +61,7 @@ try {
   const page = watch(await context.newPage())
 
   await step('without an account, a look changes the whole design', async () => {
-    await page.goto(`${home}/try`)
+    await page.goto(`${home}/try?sample=ferry`)
     await page.locator('.world >> text=Hold my seats').waitFor()
     const ground = () => page.evaluate(() => getComputedStyle(document.querySelector('.world .n')).backgroundColor)
     const before = await ground()
@@ -138,7 +138,7 @@ try {
       await page.locator('.menu button', { hasText: choice }).click()
       assert.equal(await now(), look)
     }
-    await page.goto(`${home}/try`)
+    await page.goto(`${home}/try?sample=ferry`)
     await page.click('.top [aria-label="Light or dark"]')
     await page.locator('.menu button', { hasText: /: dark/ }).click()
     assert.equal(await now(), 'dark')
@@ -146,7 +146,7 @@ try {
   })
 
   await step('an agent of a visitor without an account', async () => {
-    await page.goto(`${home}/try?connect`)
+    await page.goto(`${home}/try?connect&sample=ferry`)
     await page.click('text=Make a key for my agent')
     const line = await page.locator('[aria-label="How to connect it"]').inputValue()
     const key = line.match(/Bearer (dy_\w+)/)?.[1]
@@ -175,7 +175,7 @@ try {
     assert.ok((await tool('find_nodes', { design, text: 'From outside' })).text.startsWith('Nothing'))
     await tool('draw', { design, html: '<p>Again</p>' })
     await page.locator('.world >> text=Again').waitFor()
-    await page.goto(`${home}/try`)
+    await page.goto(`${home}/try?sample=ferry`)
     await page.locator('.world >> text=Again').waitFor()
     page.once('dialog', (d) => d.accept())
     await page.click('[aria-label="Start the demo again"]')
@@ -557,7 +557,7 @@ try {
 
   await step('on a phone', async () => {
     const phone = watch(await (await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })).newPage())
-    await phone.goto(`${home}/try`)
+    await phone.goto(`${home}/try?sample=ferry`)
     await phone.locator('.drawer >> text=Library').tap()
     await phone.locator('.skill').first().waitFor()
     assert.ok(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'the page scrolls sideways')

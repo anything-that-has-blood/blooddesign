@@ -102,6 +102,7 @@ priv fn soon(parts: Vec<str>, page: str, early: bool) -> str needs { Pantry, std
     out.push("<meta name=\"engine\" content=\"$runs\">")
     if early { out.push("<link rel=\"preload\" href=\"$runs\" as=\"fetch\" crossorigin>") }
     if early && parts.len() == 3 && parts[1] == "d" && engine.is_id(parts[2]) { out.push("<link rel=\"preload\" href=\"/api/files/${parts[2]}\" as=\"fetch\" crossorigin>") }
+    if early && parts[1] == "try" { out.push("<link rel=\"preload\" href=\"/sample/travel.json\" as=\"fetch\" crossorigin>") }
     for f in std.sys.Fs.list("$page/built") ?? [] {
         if !files.any({ p => f.name.starts_with(p) }) { continue }
         if f.name.ends_with(".js") { out.push("<link rel=\"modulepreload\" href=\"/built/${f.name}\" crossorigin>") }

@@ -133,7 +133,7 @@ export class Refused extends Error {
   }
 }
 
-const words: Record<number, string> = {
+export const words: Record<number, string> = {
   0: 'There is no connection to the server.',
   401: 'Log in first.',
   403: 'You may not do that here.',

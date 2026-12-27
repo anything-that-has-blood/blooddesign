@@ -86,7 +86,7 @@ priv fn Line.cmd(mut l: Line, method: str, params: str) -> str needs { Web } fai
 priv fn Line.answer(mut l: Line, paused: str) needs { Web } fails { Trouble } {
     let request = raw(paused, "request")
     let (id, url) = (text(paused, "requestId"), text(request, "url"))
-    if !is_allowed(url, l.server) || (l.closed && !is_font(url)) || text(request, "method") != "GET" { return l.refuse(id)? }
+    if !is_allowed(url, l.server) || (l.closed && !is_for_guests(url, l.server)) || text(request, "method") != "GET" { return l.refuse(id)? }
     if !url.starts_with("https://") {
         let _ = l.send("Fetch.continueRequest", "{\"requestId\":${std.json.encode(id)}}")?
         return
@@ -123,7 +123,7 @@ priv fn host_of(url: str) -> str {
 /// Pictures and fonts from the open web, and uploaded pictures. Nothing else in the network of the server.
 priv fn is_allowed(url: str, server: str) -> bool {
     if url.starts_with("data:") || url.starts_with("about:") { return true }
-    if url.starts_with("$server/assets/") { return !url.contains("..") }
+    if url.starts_with("$server/assets/") || url.starts_with("$server/sample/") { return !url.contains("..") }
     if !url.starts_with("https://") { return false }
     let host = host_of(url)
     if host.contains("@") || host.contains(":") || host.contains("[") || !host.contains(".") { return false }
@@ -133,8 +133,8 @@ priv fn is_allowed(url: str, server: str) -> bool {
     last != "" && !(last.byte(0) >= '0' && last.byte(0) <= '9')
 }
 
-/// What a picture for a guest may still load.
-priv fn is_font(url: str) -> bool { url.starts_with("data:") || url.starts_with("about:") || url.starts_with("https://fonts.googleapis.com/") || url.starts_with("https://fonts.gstatic.com/") }
+/// What a picture for a guest may still load: fonts, and the photos of the sample design, which are files of the page.
+priv fn is_for_guests(url: str, server: str) -> bool { url.starts_with("$server/sample/") || url.starts_with("data:") || url.starts_with("about:") || url.starts_with("https://fonts.googleapis.com/") || url.starts_with("https://fonts.gstatic.com/") }
 
 priv fn raw(json: str, name: str) -> str {
     try { match std.json.Cursor.new(json).get_field(name)? { .Some(c) => std.text.from_utf8_lossy(c.raw()?), .None => "" } } catch { _ => "" }
@@ -206,8 +206,8 @@ priv fn Line.expose(mut l: Line, shot: Shot, server: str, mut done: Done) -> str
 
 test "the camera asks for nothing inside the network" {
     let home = "http://127.0.0.1:8080"
-    for good in ["https://images.unsplash.com/a.jpg", "https://fonts.gstatic.com/s/x.woff2", "$home/assets/abc.png", "data:image/png;base64,AA"] { assert is_allowed(good, home) }
-    for bad in ["http://example.com/a.png", "$home/internal/claim", "$home/assets/../internal", "https://127.0.0.1/", "https://10.0.0.1/x", "https://0x7f.1/", "https://router/", "https://nas.local/x", "https://a@b.com/", "https://x.com:8443/", "https://[::1]/", "file:///etc/passwd"] {
+    for good in ["https://images.unsplash.com/a.jpg", "https://fonts.gstatic.com/s/x.woff2", "$home/assets/abc.png", "$home/sample/lisbon.webp", "data:image/png;base64,AA"] { assert is_allowed(good, home) }
+    for bad in ["http://example.com/a.png", "$home/internal/claim", "$home/assets/../internal", "$home/sample/../internal", "https://127.0.0.1/", "https://10.0.0.1/x", "https://0x7f.1/", "https://router/", "https://nas.local/x", "https://a@b.com/", "https://x.com:8443/", "https://[::1]/", "file:///etc/passwd"] {
         std.test.assert_eq(bad, is_allowed(bad, home), false)
     }
 }
@@ -223,9 +223,10 @@ test "no picture is larger than the memory allows" {
 /// Every name leads to the computer itself, as when somebody changes where a name leads after a check.
 priv layer Inside: http.HostLookup { fn resolve(host: str) -> Vec<str> { ["127.0.0.1"] } }
 
-test "a picture for a guest loads fonts and nothing else" {
-    for good in ["https://fonts.googleapis.com/css2?family=Inter", "https://fonts.gstatic.com/s/x.woff2", "data:image/png;base64,AA"] { assert is_font(good) }
-    for bad in ["https://images.unsplash.com/a.jpg", "https://fonts.gstatic.com.evil.test/x", "http://127.0.0.1:8080/assets/abc.png"] { assert !is_font(bad) }
+test "a picture for a guest loads fonts and the photos of the sample" {
+    let home = "http://127.0.0.1:8080"
+    for good in ["https://fonts.googleapis.com/css2?family=Inter", "https://fonts.gstatic.com/s/x.woff2", "data:image/png;base64,AA", "$home/sample/lisbon.webp"] { assert is_for_guests(good, home) }
+    for bad in ["https://images.unsplash.com/a.jpg", "https://fonts.gstatic.com.evil.test/x", "$home/assets/abc.png", "https://example.com/sample/a.webp"] { assert !is_for_guests(bad, home) }
 }
 
 test "a name that leads into the network is not fetched" {

@@ -8,7 +8,7 @@ import { chromium } from 'playwright-core'
 const folder = new URL('../../web/demo/', import.meta.url).pathname
 const kinds = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json',
-  '.wasm': 'application/wasm', '.svg': 'image/svg+xml', '.jpg': 'image/jpeg', '.woff2': 'font/woff2',
+  '.wasm': 'application/wasm', '.svg': 'image/svg+xml', '.jpg': 'image/jpeg', '.woff2': 'font/woff2', '.webp': 'image/webp',
 }
 const server = createServer((req, res) => {
   const path = new URL(req.url, 'http://x').pathname
@@ -43,8 +43,23 @@ try {
   await shoot(page, 'demo-home')
   assert.equal(await page.locator('a[href*="login"], a[href*="signup"], #plans').count(), 0, 'nothing leads to accounts')
   await page.locator('.hero a', { hasText: 'Try it without an account' }).click()
-  await ticket(page).waitFor()
+  await page.locator('.world >> text=Where to next?').first().waitFor()
   assert.equal(new URL(page.url()).pathname, `${new URL(home).pathname}/try`)
+  // The travel app: every page has its frames, and every picture comes from here.
+  for (const [name, least] of [['When plans change', 11], ['Website', 5], ['At night', 10], ['Parts', 10], ['The app', 33]]) {
+    await page.locator(`text="${name}"`).first().click()
+    await page.waitForFunction((n) => document.querySelectorAll('.world > [data-id]').length >= n, least)
+    const lost = await page.evaluate(async () => {
+      const all = [...document.querySelectorAll('.world img')]
+      await Promise.all(all.map((i) => i.decode().catch(() => undefined)))
+      return all.filter((i) => i.naturalWidth === 0 || new URL(i.src).origin !== location.origin).map((i) => i.src)
+    })
+    assert.deepEqual(lost, [], `the pictures of ${name}`)
+  }
+  await shoot(page, 'demo-travel')
+  console.log('the travel app: ok')
+  await page.goto(`${home}/try?sample=ferry`)
+  await ticket(page).waitFor()
   assert.equal(await page.locator('.top a[href*="login"]').count(), 0)
   // The seats are a live frame.
   await page.frameLocator('.world iframe').locator('text=1A').waitFor()
@@ -121,11 +136,11 @@ try {
   console.log('live code only in a closed frame: ok')
 
   const phone = await open({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })
-  for (const path of ['/', '/try']) {
+  for (const path of ['/', '/try', '/try?sample=ferry']) {
     await phone.goto(home + path)
-    await (path === '/' ? phone.locator('h1') : ticket(phone)).waitFor({ state: 'attached' })
+    await (path === '/' ? phone.locator('h1') : path === '/try' ? phone.locator('.world >> text=Where to next?').first() : ticket(phone)).waitFor({ state: 'attached' })
     assert.ok(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${path} fits a phone`)
-    await shoot(phone, `demo-phone${path === '/' ? '-home' : '-try'}`)
+    await shoot(phone, `demo-phone${path === '/' ? '-home' : path === '/try' ? '-travel' : '-try'}`)
   }
   assert.deepEqual(troubles, [])
 

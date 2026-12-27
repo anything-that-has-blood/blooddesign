@@ -42,6 +42,8 @@ what needs one, and links and files of the start page and the editor go through 
   `covers.blood` names what a view needs next, so that it loads at once. Safari would load data twice that way, so it gets fewer names.
 - `Member` and `Place` are the only ways to a workspace and a design, and only `enter` and `open_place` make them. A new
   function takes one of them instead of an id. What belongs to somebody else is `.NotFound`.
+- `/try` begins with `web/public/sample/travel.json`, a design as the editor saves it, with its pictures beside it: `is_sample` in
+  `css.blood` lets only those through. `/try?sample=ferry` is the small one that the tests use, from `sample.ts`.
 - `server/guests.blood` has the designs of `/try` whose visitor connected an agent. A key of the kind `guest` is all that opens
   one, for the page and for the agent. Whatever such a key may reach is open to strangers: keep it bounded.
 - `worker/` is another process. It takes jobs from `/internal/claim`: `chat` runs a model with the tools of the MCP server,

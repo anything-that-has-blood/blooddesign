@@ -41,7 +41,7 @@ const start = async (options = {}) => {
   const page = await context.newPage()
   page.on('pageerror', (error) => troubles.push(error.stack ?? error.message))
   page.setDefaultTimeout(8000)
-  await page.goto(`${home}/try`)
+  await page.goto(`${home}/try?sample=ferry`)
   await page.locator('.world >> text=Hold my seats').waitFor()
   await page.locator('.stage').focus()
   await page.keyboard.press(`${process.platform === 'darwin' ? 'Meta' : 'Control'}+a`)

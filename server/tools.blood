@@ -453,7 +453,7 @@ priv fn in_design(caller: Caller, p: Place, name: str, a: Args, args: str) -> Go
 /// Code that is taken elsewhere has to find the pictures and fonts that are kept here.
 priv fn reachable(code: str) -> str needs { Settings } {
     let home = Settings.site().origin
-    code.replace("src=\"/assets/", "src=\"$home/assets/").replace("url(/assets/", "url($home/assets/")
+    code.replace("src=\"/assets/", "src=\"$home/assets/").replace("src=\"/sample/", "src=\"$home/sample/").replace("url(/assets/", "url($home/assets/")
 }
 
 priv fn of_none(doc: engine.Doc, id: str) -> bool { if doc.nodes.get_cloned(id) is .Some(n) { n.of == "" } else { true } }

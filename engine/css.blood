@@ -95,7 +95,18 @@ pub fn clean_src(src: str) -> str {
     let b: [u8] = s
     for c in b { if c <= 32 || c == '"' || c == '\'' || c == '<' || c == '>' || c == '\\' || c == '(' || c == ')' { return "" } }
     let picture = s.starts_with("data:image/png;base64,") || s.starts_with("data:image/jpeg;base64,") || s.starts_with("data:image/webp;base64,") || s.starts_with("data:image/gif;base64,")
-    if (picture && s.len() < 200_000) || (s.len() < 2000 && (s.starts_with("/assets/") || s.starts_with("https://"))) { s } else { "" }
+    if (picture && s.len() < 200_000) || (s.len() < 2000 && (s.starts_with("/assets/") || s.starts_with("https://") || is_sample(s))) { s } else { "" }
+}
+
+/// A picture of the sample design, which comes with the page. The demo has the page in a folder.
+priv fn is_sample(s: str) -> bool {
+    let home = if s.starts_with("/blooddesign/") { "/blooddesign/sample/" } else { "/sample/" }
+    s.starts_with(home) && s.ends_with(".webp") && s.len() > home.len() + 5 && is_id(s[home.len()..s.len() - 5])
+}
+
+test "only pictures of our own sample may come from the page" {
+    for good in ["/sample/lisbon.webp", "/blooddesign/sample/lisbon.webp", "/assets/a.png", "https://example.com/a.png"] { assert clean_src(good) == good }
+    for bad in ["/sample/../api/me.webp", "//sample/a.webp", "/sample/.webp", "/sample/a/b.webp", "/sample/a.webp?x", "/api/me", "/x/sample/a.webp"] { assert clean_src(bad) == "" }
 }
 
 pub fn clean_link(link: str) -> str {

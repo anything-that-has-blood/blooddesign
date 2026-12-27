@@ -30,7 +30,7 @@ pub fn begin_guest(visitor: str, doc: str) -> GuestKey needs { sql.Db, Settings,
     let _ = run("INSERT INTO users (id, email, name, password, created) VALUES (?, ?, 'Guest', '', ?)", [sql.text(user), sql.text("$user@guest.invalid"), sql.int(now)])?
     let _ = run("INSERT INTO workspaces (id, name, plan, created) VALUES (?, 'Guest', 'guest', ?)", [sql.text(workspace), sql.int(now)])?
     let _ = run("INSERT INTO members (workspace, user, role) VALUES (?, ?, 'editor')", [sql.text(workspace), sql.text(user)])?
-    let _ = run("INSERT INTO files (id, workspace, name, doc, created, updated) VALUES (?, ?, 'Night ferry', ?, ?, ?)", [sql.text(file), sql.text(workspace), sql.text(clean.save()), sql.int(now), sql.int(now)])?
+    let _ = run("INSERT INTO files (id, workspace, name, doc, created, updated) VALUES (?, ?, 'Demo', ?, ?, ?)", [sql.text(file), sql.text(workspace), sql.text(clean.save()), sql.int(now), sql.int(now)])?
     let _ = run("INSERT INTO guests (file, workspace, user, visitor, room, until) VALUES (?, ?, ?, ?, ?, ?)", [sql.text(file), sql.text(workspace), sql.text(user), sql.text(whose), sql.int(GUEST_ROOM), sql.int(now + DAY)])?
     GuestKey { key: new_key(enter(user, workspace)?, "guest", "Your agent", file, "", DAY)?, until: now + DAY }
 }
