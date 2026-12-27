@@ -233,7 +233,7 @@ test "a name that leads into the network is not fetched" {
         provide { http.Client.Reactor(http.ClientReactorConfig {}) } {
             let refused = try http.Client.execute(http.ClientRequest.get("https://pictures.example.com/a.png"))
             match refused {
-                .Err(.Request { kind, .. }) => assert "$kind".contains("private")
+                .Err(.Request { kind: .PrivateAddress { addr, .. }, .. }) => assert addr == "127.0.0.1"
                 _ => assert false
             }
         }

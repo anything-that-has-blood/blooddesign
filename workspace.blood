@@ -1,6 +1,6 @@
 Workspace {
     members: ["cli", "engine", "server", "worker"]
-    toolchain: "0.0.23"
+    toolchain: "0.0.25"
     grants: [
         Grant { via: ["bl.auth", "bl.db"], caps: [.Clock, .Net, .Scheduler] }
         Grant { via: ["http", "schedule"], caps: [.Clock] }
