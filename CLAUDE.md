@@ -13,6 +13,7 @@ what needs one, and links and files of the start page and the editor go through 
 | Logins, payments and mail, with stand-ins | `node tools/try/money.mjs` (takes `bin/`) |
 | The demo on GitHub Pages | `sh tools/build.sh`, `sh tools/demo.sh`, then `node tools/try/demo.mjs` |
 | Use the page as people do | `(cd tools/try && npm ci)`, then `SERVER=http://localhost:5180 node tools/try/page.mjs` |
+| Try the looks of words in a text | `SERVER=http://localhost:5180 node tools/try/words.mjs` |
 
 ## How it fits together
 
@@ -31,7 +32,7 @@ what needs one, and links and files of the start page and the editor go through 
   fonts for it, through a client that refuses private addresses.
 - `server/tools.blood` has the tools for agents. The agent in the page uses the same ones, with a key for one design.
 - `web/src/editor/canvas.ts` draws and measures, `studio.ts` holds what is open, `gestures.ts` and `keys.ts` listen, and
-  `commands.ts` does things. The engine decides which elements change; the page does not compare anything.
+  `commands.ts` does things. `words.ts` is there while somebody writes in a text, and `letters.ts` keeps its markup tidy. The engine decides which elements change; the page does not compare anything.
 
 ## Rules
 

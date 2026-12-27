@@ -652,6 +652,12 @@ priv fn spoken(text: str) -> str {
     std.text.join(out, "\n")
 }
 
+/// The words of a node. One in Godot shows all of them in the same way.
+priv fn Godot.said(mut g: Godot, text: str, name: str) -> str {
+    if text.replace("<br>", "").contains("<") { g.note("$name: some of its words have a look or a link of their own. Godot shows them like the others.") }
+    spoken(text)
+}
+
 /// About how wide words are.
 priv fn guess(words: str, letters: Map<str, str>) -> f64 {
     let most: u64 = 0
@@ -663,7 +669,7 @@ priv fn guess(words: str, letters: Map<str, str>) -> f64 {
 priv fn Godot.label(mut g: Godot, d: Doc, n: Node, mut look: Map<str, str>, spot: Spot, name: str) {
     let laid = lay(look, spot)
     let letters = spot.letters.clone()
-    let words = spoken(n.text)
+    let words = g.said(n.text, name)
     let pads = four(look, "padding-", "")
     let size = font_size(letters)
     let tall_line = line_height(letters)
@@ -756,7 +762,7 @@ priv fn Godot.button(mut g: Godot, d: Doc, n: Node, look: Map<str, str>, words: 
     props.push("mouse_default_cursor_shape = 2\n")
     props.push(g.states(d, n, plain_look, pads, letters, spot.dark, name))
     props.push("theme_override_fonts/font = ${g.font(letters)}\ntheme_override_font_sizes/font_size = ${whole(font_size(letters))}\n")
-    let said = spoken(words.text)
+    let said = g.said(words.text, name)
     props.push("text = ${quoted(if of(letters, "text-transform") == "uppercase" { std.text.upper(said) } else { said })}\n")
     let middle = n.id == words.id && text_side(letters) == 0
     let row = of(look, "justify-content")

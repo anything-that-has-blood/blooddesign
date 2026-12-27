@@ -116,6 +116,8 @@ type Methods = {
   detach: [{ id: string }, string[]]
   import: [{ html: string; parent: string; before: string; instead: string }, string[]]
   html: [{ ids: string[]; title: string; theme: string; use: 'code' | 'picture' | 'play' }, string]
+  /** The address of a link as a design keeps it, or an empty text. */
+  link: [{ id: string }, string]
   react: [{ id: string }, { name: string; jsx: string; css: string }]
   godot: [{ id: string; dark: boolean }, GodotScene]
   save: [null, string]

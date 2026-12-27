@@ -1,5 +1,5 @@
 import * as todo from './commands'
-import { isField, write } from './gestures'
+import { isField, isText, write } from './gestures'
 import type { Studio, Tool } from './studio'
 
 const tools: Record<string, Tool> = { v: 'move', h: 'hand', f: 'frame', r: 'box', o: 'oval', t: 'text', c: 'note' }
@@ -59,7 +59,7 @@ export const takeKeys = (
       if (e.target !== canvas.stage && e.target !== document.body) return undefined
       return () => {
         if (e.shiftKey) return s.pick([canvas.parent(id)].filter((one) => one !== ''))
-        if (canvas.el(id)?.dataset.kind === 'text') return write(s, id)
+        if (isText(s, id)) return write(s, id)
         const [kid] = todo.kidsOf(s, id)
         if (kid) s.pick(todo.kidsOf(s, id))
       }

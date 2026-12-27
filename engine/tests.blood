@@ -317,3 +317,39 @@ test "the frames of all pages can be chosen, in their order" {
     ], "")
     std.test.assert_eq("screens", std.json.encode(s.screens()), r#"[{"id":"b","title":"First","page":"page1","w":0.0},{"id":"a","title":"Late","page":"page2","w":390.0}]"#)
 }
+
+test "words of a text have looks of their own" {
+    let styled = "Buy <b>two <span style=\"color:var(--ink);\">red</span></b> or <a href=\"https://a.b/c?d=1&amp;e=2\"><u>read</u></a>"
+    std.test.assert_eq("kept", clean_inline(styled), styled)
+    let d = drawn("<div data-name=\"Card\" data-component=\"true\" style=\"width:200px\"><p data-name=\"Line\">One</p></div>")
+    let _ = d.apply(.Set { id: "n2", key: "text", value: styled.clone() })?
+    assert d.export_html(["n1"], "", "", .Code).contains(">$styled</p>")
+    let code = d.export_react("n1").jsx
+    assert code.contains("<b>two <span style={{ color: \"var(--ink)\" }}>red</span></b>") && code.contains("<a href=\"https://a.b/c?d=1&amp;e=2\"><u>read</u></a>")
+    let scene = d.export_godot("n1", false, false)
+    assert scene.scene.contains("text = \"Buy two red or read\"") && scene.notes.any({ n => n.contains("a look or a link of their own") })
+
+    // A copy of a component has its own words, with the same rules.
+    let _ = d.apply(.Add { node: Node { id: "copy", kind: .Instance, parent: "page1", of: "n1" } })?
+    let _ = d.apply(.Set { id: "copy", key: "over.n2/text", value: "<i>Mine</i><a href=\"javascript:bad()\" onclick=\"bad()\" style=\"color:red;background:url(javascript:bad())\">x</a>" })?
+    std.test.assert_eq("copy", d.nodes.get("copy")?.over.get("n2/text")?, "<i>Mine</i><a style=\"color:red;\">x</a>")
+    assert d.export_html(["copy"], "", "", .Code).contains("<i>Mine</i>") && d.export_react("copy").jsx.contains("<i>Mine</i>")
+    let fresh = Ids { prefix: "z" }
+    let _ = d.apply_all(d.detach("copy", mut fresh))
+    assert d.save().contains("<i>Mine</i>")
+}
+
+test "a link never holds another one" {
+    let d = drawn("<div style=\"width:200px\"><p>x</p></div>")
+    let _ = d.apply(.Set { id: "n2", key: "text", value: "Go <a href=\"https://a.b\"><b>there</b></a>" })?
+    assert d.export_html(["n1"], "", "", .Code).contains("Go <a href=\"https://a.b\"><b>there</b></a>")
+    let _ = d.apply(.Set { id: "n1", key: "link", value: "https://c.d" })?
+    let html = d.export_html(["n1"], "", "", .Code)
+    assert html.contains("Go <b>there</b>") && !html.contains("https://a.b") && html.contains("href=\"https://c.d\"")
+    assert !d.export_react("n1").jsx.contains("https://a.b")
+}
+
+test "the address of a link is one that is known" {
+    for bad in ["javascript:alert(1)", " JavaScript:alert(1)", "data:text/html,x", "http://a.b", "//a.b", "https://a.b/\"onclick=", "https://a.b/<b>", "vbscript:x", ""] { std.test.assert_eq(bad, clean_link(bad), "") }
+    for good in ["https://a.b/c?d=1#e", "mailto:a@b.c", "#n1", "back"] { std.test.assert_eq(good, clean_link(good), good) }
+}

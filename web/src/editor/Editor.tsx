@@ -61,6 +61,7 @@ import { Play } from './Play'
 import { type Fresh, heads, NewRemark, Remarks, spotOf } from './Remarks'
 import { Studio, type Tool } from './studio'
 import { Values } from './Values'
+import { WordBar } from './WordBar'
 import './editor.css'
 
 export function Editor(props: { file: string }) {
@@ -281,6 +282,9 @@ export function Board(props: {
         </For>
         <Show when={props.fresh} keyed>
           {(fresh) => <NewRemark s={s} fresh={fresh} close={() => props.closeNote()} />}
+        </Show>
+        <Show when={s.words.see()} keyed>
+          {(words) => <WordBar s={s} words={words} />}
         </Show>
         <For each={others()} keyed={(v) => v.visit}>
           {(v) => (
