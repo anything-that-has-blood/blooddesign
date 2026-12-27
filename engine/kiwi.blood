@@ -1,0 +1,223 @@
+/// Reads the encoding called Kiwi, in which Figma keeps its files. Each file brings the description of its own records, so
+/// a field that is new to us is read all the same, or passed over.
+namespace engine
+
+/// A value as it was read.
+pub enum Val { Bool { on: bool }, Num { n: f64 }, Text { s: str }, Bytes { b: Vec<u8> }, List { all: Vec<Val> }, Rec { of: Map<str, Val> } }
+
+pub fn Val.empty() -> Val { .Rec { of: Map.new<str, Val>() } }
+
+pub fn Val.has(v: Val, key: str) -> bool { match v { .Rec { of } => of.contains(key), _ => false } }
+
+pub fn Val.at(v: Val, key: str) -> Option<view Val> { match v { .Rec { of } => of.get_view(key), _ => .None } }
+
+pub fn Val.rec(v: Val, key: str) -> Val { if v.at(key) is .Some(x) { x.to_owned() } else { Val.empty() } }
+
+pub fn Val.num(v: Val, key: str, other: f64) -> f64 {
+    if v.at(key) is .Some(x) { match x { .Num { n } => if std.f64.is_finite(n) { n } else { other }, _ => other } } else { other }
+}
+
+pub fn Val.text(v: Val, key: str) -> str { if v.at(key) is .Some(x) { match x { .Text { s } => s.clone(), _ => "" } } else { "" } }
+
+pub fn Val.flag(v: Val, key: str, other: bool) -> bool { if v.at(key) is .Some(x) { match x { .Bool { on } => on, _ => other } } else { other } }
+
+pub fn Val.list(v: Val, key: str) -> Vec<Val> { if v.at(key) is .Some(x) { match x { .List { all } => all.clone(), _ => [] } } else { [] } }
+
+pub fn Val.put(mut v: Val, key: str, move x: Val) {
+    let of = match move std.mem.replace(mut v, .Bool { on: false }) { .Rec { of } => of, _ => Map.new<str, Val>() }
+    of.insert(key.clone(), x)
+    v = .Rec { of }
+}
+
+/// The two numbers of a Figma id as one. Zero stands for none.
+pub fn Val.id(v: Val, key: str) -> u64 { if v.at(key) is .Some(x) { x.as_id() } else { 0 } }
+
+pub fn Val.as_id(v: Val) -> u64 {
+    if !v.has("localID") { return 0 }
+    (v.num("sessionID", 0.0).to_u64() << 32) | v.num("localID", 0.0).to_u64()
+}
+
+@derive(Copy)
+priv struct Field { name: u32, type: i32, many: bool, id: u64 }
+
+priv struct Def { name: str, kind: u8, fields: Vec<Field>, by_id: Vec<i32> }
+
+/// The description of the records in a file.
+pub struct Schema { defs: Vec<Def>, names: Vec<str>, wanted: Vec<bool> }
+
+const MOST_ID: u64 = 4096
+
+pub struct Reader { pub at: u64 }
+
+pub fn Reader.byte(mut r: Reader, b: [u8]) -> u8 fails { Broken } {
+    if r.at >= b.len() { fail torn() }
+    r.at += 1
+    b[r.at - 1]
+}
+
+pub fn Reader.uint(mut r: Reader, b: [u8]) -> u64 fails { Broken } {
+    let v: u64 = 0
+    let shift: u64 = 0
+    loop {
+        let x = r.byte(b)?.to_u64()
+        if shift < 64 { v = v | ((x & 127) << shift) }
+        if x < 128 { return v }
+        shift += 7
+        if shift > 70 { fail torn() }
+    }
+}
+
+priv fn Reader.int(mut r: Reader, b: [u8]) -> i64 fails { Broken } {
+    let v = r.uint(b)?
+    if v & 1 == 1 { -((v >> 1).to_i64()) - 1 } else { (v >> 1).to_i64() }
+}
+
+priv fn Reader.float(mut r: Reader, b: [u8]) -> f64 fails { Broken } {
+    if r.byte(b)? == 0 { return 0.0 }
+    if r.at + 3 > b.len() { fail torn() }
+    let v = std.bytes.load_u32_le(b, r.at - 1)
+    r.at += 3
+    std.f32.from_bits((v << 23) | (v >> 9)).to_f64()
+}
+
+priv fn Reader.string(mut r: Reader, b: [u8]) -> str fails { Broken } {
+    let from = r.at
+    while r.byte(b)? != 0 {}
+    std.text.from_utf8_lossy(b[from..r.at - 1])
+}
+
+pub fn Schema.read(b: [u8]) -> Schema fails { Broken } {
+    let r = Reader { at: 0 }
+    let s = Schema { defs: [], names: [], wanted: [] }
+    let known = Map.new<str, u32>()
+    let count = r.uint(b)?
+    if count > 20000 { fail torn() }
+    for _ in 0..count {
+        let name = r.string(b)?
+        let kind = r.byte(b)?
+        let d = Def { name, kind, fields: [], by_id: [] }
+        let n = r.uint(b)?
+        if n > 20000 { fail torn() }
+        for i in 0..n {
+            let field = r.string(b)?
+            let type = r.int(b)?
+            let many = r.byte(b)? != 0
+            let id = r.uint(b)?
+            if type < -8 || type >= count.to_i64() || id > MOST_ID && kind != 0 { fail torn() }
+            let place = known.get_cloned(field) ?? s.names.len().to_u32()
+            if place.to_u64() == s.names.len() {
+                known.insert(field.clone(), place)
+                s.names.push(field)
+                s.wanted.push(true)
+            }
+            d.fields.push(Field { name: place, type: type.to_i32(), many, id })
+            if id <= MOST_ID {
+                while d.by_id.len() <= id { d.by_id.push(-1) }
+                d.by_id[id] = i.to_i32()
+            }
+        }
+        s.defs.push(d)
+    }
+    s
+}
+
+pub fn Schema.find(s: Schema, name: str) -> i32 fails { Broken } {
+    for i in 0..s.defs.len() { if s.defs[i].name == name { return i.to_i32() } }
+    fail Broken { why: "This file has no $name in it." }
+}
+
+/// Passes over a field of this name wherever a record is read.
+pub fn Schema.leave_out(mut s: Schema, name: str) {
+    for i in 0..s.names.len() { if s.names[i] == name { s.wanted[i] = false } }
+}
+
+/// The next field of the message `def`, or nothing at its end.
+pub fn Schema.next(s: Schema, def: i32, mut r: Reader, b: [u8]) -> Option<Field> fails { Broken } {
+    let id = r.uint(b)?
+    if id == 0 { return .None }
+    let d = s.defs[def.to_u64()]
+    if id >= d.by_id.len() || d.by_id[id] < 0 { fail torn() }
+    .Some(d.fields[d.by_id[id].to_u64()])
+}
+
+pub fn Schema.name_of(s: Schema, f: Field) -> str { s.names[f.name.to_u64()].clone() }
+
+pub fn Schema.value(s: Schema, f: Field, mut r: Reader, b: [u8], depth: u64) -> Val fails { Broken } {
+    if !f.many { return s.one(f.type, mut r, b, depth)? }
+    let n = r.uint(b)?
+    if n > b.len() - r.at { fail torn() }
+    if f.type == -2 {
+        r.at += n
+        return .Bytes { b: std.slice.to_vec(b[r.at - n..r.at]) }
+    }
+    let all: Vec<Val> = []
+    for _ in 0..n { all.push(s.one(f.type, mut r, b, depth)?) }
+    .List { all }
+}
+
+/// Reads one value of a type. Types below zero are plain ones.
+pub fn Schema.one(s: Schema, type: i32, mut r: Reader, b: [u8], depth: u64) -> Val fails { Broken } {
+    if depth > 60 { fail torn() }
+    match type {
+        -1 => return .Bool { on: r.byte(b)? != 0 }
+        -2 => return .Num { n: r.byte(b)?.to_f64() }
+        -3 | -7 => return .Num { n: r.int(b)?.to_f64() }
+        -4 | -8 => return .Num { n: r.uint(b)?.to_f64() }
+        -5 => return .Num { n: r.float(b)? }
+        -6 => return .Text { s: r.string(b)? }
+        _ => {}
+    }
+    let d = s.defs[type.to_u64()]
+    if d.kind == 0 {
+        let v = r.uint(b)?
+        for f in d.fields { if f.id == v { return .Text { s: s.names[f.name.to_u64()].clone() } } }
+        return .Text { s: "" }
+    }
+    let of = Map.new<str, Val>()
+    if d.kind == 1 {
+        for f in d.fields { of.insert(s.names[f.name.to_u64()].clone(), s.value(f, mut r, b, depth + 1)?) }
+        return .Rec { of }
+    }
+    loop {
+        let f = s.next(type, mut r, b)? ?? break
+        if s.wanted[f.name.to_u64()] { of.insert(s.names[f.name.to_u64()].clone(), s.value(f, mut r, b, depth + 1)?) } else { s.pass(f, mut r, b, depth + 1)? }
+    }
+    .Rec { of }
+}
+
+/// Goes past a field without keeping it.
+pub fn Schema.pass(s: Schema, f: Field, mut r: Reader, b: [u8], depth: u64) fails { Broken } {
+    if !f.many { return s.pass_one(f.type, mut r, b, depth)? }
+    let n = r.uint(b)?
+    if n > b.len() - r.at { fail torn() }
+    if f.type == -2 {
+        r.at += n
+        return
+    }
+    for _ in 0..n { s.pass_one(f.type, mut r, b, depth)? }
+}
+
+priv fn Schema.pass_one(s: Schema, type: i32, mut r: Reader, b: [u8], depth: u64) fails { Broken } {
+    if depth > 60 { fail torn() }
+    match type {
+        -1 | -2 => { let _ = r.byte(b)? }
+        -3 | -4 | -7 | -8 => { let _ = r.uint(b)? }
+        -5 => { if r.byte(b)? != 0 { r.at += 3 } }
+        -6 => { while r.byte(b)? != 0 {} }
+        _ => {
+            let kind = s.defs[type.to_u64()].kind
+            if kind == 0 {
+                let _ = r.uint(b)?
+                return
+            }
+            if kind == 1 {
+                for f in s.defs[type.to_u64()].fields { s.pass(f, mut r, b, depth + 1)? }
+                return
+            }
+            loop {
+                let f = s.next(type, mut r, b)? ?? break
+                s.pass(f, mut r, b, depth + 1)?
+            }
+        }
+    }
+}

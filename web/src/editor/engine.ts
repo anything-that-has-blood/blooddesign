@@ -1,4 +1,6 @@
 import { at } from '../route'
+import { openDesk } from './wasm'
+
 export type Kind = 'frame' | 'text' | 'image' | 'svg' | 'instance' | 'live'
 /** A version of a frame for another size, or nothing. */
 export type Size = '' | 'tablet' | 'phone'
@@ -117,6 +119,22 @@ export type GodotScene = {
 }
 export type Tx = { tag: string; ops: Op[] }
 
+export type FigmaPage = { id: string; name: string; layers: number }
+/** A page of a Figma file as the engine took it. Only the engine looks into the rest. */
+export type FigmaTaken = { name: string; pictures: string[]; fonts: string[] }
+type FigmaPlacing = {
+  taken: FigmaTaken[]
+  /** Where the pictures are kept. */
+  pictures: Record<string, string>
+  /** Fonts that nobody here has, and whether Google may be asked for them. */
+  fonts: Record<string, boolean>
+  parent: string
+  before: string
+  flows: boolean
+  group: string
+}
+type FigmaPlaced = { ids: string[]; lost: number; notes: string[]; trouble: string }
+
 /** The methods of the engine: what each takes and gives. */
 type Methods = {
   open: [{ doc: string; seq: number; me: string }, boolean]
@@ -148,6 +166,8 @@ type Methods = {
   /** Gives the design those of these files that it names and does not have. Undo leaves them alone. */
   faces: [{ faces: Face[] }, boolean]
   detach: [{ id: string }, string[]]
+  /** Puts what came from Figma on pages of its own, or beside other layers. */
+  place_figma: [FigmaPlacing, FigmaPlaced]
   import: [{ html: string; parent: string; before: string; instead: string }, string[]]
   html: [{ ids: string[]; title: string; theme: string; use: 'code' | 'picture' | 'play' }, string]
   /** The address of a link as a design keeps it, or an empty text. */
@@ -158,45 +178,13 @@ type Methods = {
 }
 export type Engine = <M extends keyof Methods>(method: M, args: Methods[M][0]) => Methods[M][1]
 
-type Wasm = {
-  memory: WebAssembly.Memory
-  blood_alloc: (size: number, align: number) => number
-  blood_free: (at: number, size: number) => void
-  dy_new: () => bigint
-  dy_call: (desk: bigint, name: number, nameSize: number, args: number, argsSize: number) => number
-  dy_answer: (desk: bigint, out: number, size: number) => void
-  __wasm_call_ctors: () => void
-}
-const parts = ['blood_alloc', 'blood_free', 'dy_new', 'dy_call', 'dy_answer', '__wasm_call_ctors']
-const isWasm = (it: WebAssembly.Exports): it is WebAssembly.Exports & Wasm =>
-  it.memory instanceof WebAssembly.Memory && parts.every((name) => typeof it[name] === 'function')
-
-const code = WebAssembly.compileStreaming(fetch(at('/engine.wasm')))
-const write = new TextEncoder()
-const read = new TextDecoder()
+/** The compiled engine. A worker gets it from here too. */
+export const code = WebAssembly.compileStreaming(fetch(at('/engine.wasm')))
 
 export const openEngine = async (doc: string, seq: number, me: string): Promise<Engine> => {
-  const { exports: wasm } = await WebAssembly.instantiate(await code)
-  if (!isWasm(wasm)) throw new Error('The design engine does not fit this page. Load the page again.')
-  wasm.__wasm_call_ctors()
-  const desk = wasm.dy_new()
-  const put = (text: string): [number, number] => {
-    const bytes = write.encode(text)
-    const at = wasm.blood_alloc(bytes.length || 1, 16) >>> 0
-    new Uint8Array(wasm.memory.buffer).set(bytes, at)
-    return [at, bytes.length]
-  }
+  const desk = await openDesk(await code)
   const engine: Engine = (method, args) => {
-    const name = put(method)
-    const given = put(JSON.stringify(args))
-    const size = wasm.dy_call(desk, ...name, ...given)
-    wasm.blood_free(name[0], name[1] || 1)
-    wasm.blood_free(given[0], given[1] || 1)
-    const out = wasm.blood_alloc(size || 1, 16) >>> 0
-    wasm.dy_answer(desk, out, size)
-    const text = read.decode(new Uint8Array(wasm.memory.buffer, out, size))
-    wasm.blood_free(out, size || 1)
-    const answer = JSON.parse(text)
+    const answer = JSON.parse(desk.call(method, args))
     if (answer && typeof answer === 'object' && 'error' in answer) throw new Error(`${method}: ${answer.error}`)
     return answer
   }

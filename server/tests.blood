@@ -776,3 +776,53 @@ test "a workspace keeps typefaces, and designs get them by name" {
         assert ada.send("POST", "/api/workspaces/$home/fonts", body).status == 201
     }
 }
+
+/// `tools/try/ticket.fig`, as the command sends it.
+const TICKET: str = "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"
+
+test "an agent brings a Figma file into a design" {
+    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Test, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(TEST_SITE.clone()), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, SqlSessions, App("page") } {
+        let _ = sql.migrate(migrations())?
+        std.sys.Fs.make_dir_all("${TEST_SITE.data}/assets")?
+        let ada = joined("ada")
+        let home = home_of(ada)
+        let key = part(ada.send("POST", "/api/workspaces/$home/keys", r#"{"name":"cli"}"#).body, "link")
+        let file = part(words_of(agent(key, "create_design", r#"{"name":"App"}"#)), "design")
+        let said = words_of(agent(key, "import_figma", "{\"design\":\"$file\",\"pages\":[\"Parts\"]}"))
+        assert said.contains("https://yard.test/figma?pages=Parts\"")
+        let ticket = said.split("Bearer ")[1].split("\"")[0].clone()
+
+        // The key of the command is good for nothing else, and other keys are no good for the command.
+        assert agent(ticket, "list_designs", "{}").status == 401
+        assert send_figma(key, "", TICKET).status == 401 && send_figma("", "", TICKET).status == 401
+
+        // What does not work says why, and the command can be run again.
+        for (ask, body, why) in [("", "", "empty"), ("", "??", "base64"), ("", "aGVsbG8gd29ybGQgaGVsbG8gd29ybGQ=", "not a Figma file"), ("pages=Nope", TICKET, "- Tickets (")] {
+            let r = send_figma(ticket, ask, body)
+            assert r.status == 422 && r.body.starts_with("Nothing was imported.") && r.body.contains(why)
+        }
+        let done = send_figma(ticket, "", TICKET)
+        assert done.status == 200 && done.body.contains("\"Tickets\"") && done.body.contains("\"Parts\"")
+        assert done.body.contains("Components: 1.") && done.body.contains("Inter takes their place: Lora")
+        let (doc, _) = Rooms.read(file)?
+        assert doc.shown_pages().len() == 2 && doc.components().len() == 1
+        assert doc.nodes.values().any({ n => n.src.starts_with("/assets/") })
+        assert count("SELECT count(*) FROM assets", [])? == 1
+        assert send_figma(ticket, "", TICKET).status == 401
+
+        // The component is there to build with.
+        let button = doc.components()[0].id
+        assert words_of(agent(key, "draw", "{\"design\":\"$file\",\"html\":\"<div style='width:390px'><instance of='$button'></instance></div>\"}")).starts_with("Done. New: ")
+
+        // The agent in the page has no files, and a command ends after a while.
+        let m = enter((maybe<User>("SELECT id, email, name FROM users WHERE email = 'ada@yard.test'", [])? ?? return assert false).id, home)?
+        assert words_of(agent(new_key(m, "job", "x", file, "", HOUR)?, "import_figma", "{\"design\":\"$file\"}")).contains("Ask the person to drop")
+        let late = new_key(m, "figma", "x", file, "", FIGMA_TIME)?
+        std.sys.Clock.Test.advance(std.time.seconds(960))
+        assert send_figma(late, "", TICKET).status == 401
+    }
+}
+
+priv fn send_figma(key: str, ask: str, body: str) -> bl.Resp needs { bl.Web } {
+    bl.Web.respond(bl.Req { raw_query: ask.clone(), ..bl.Req.post("/figma", body.clone()) }.with_header("authorization", "Bearer $key"))
+}

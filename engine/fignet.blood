@@ -1,0 +1,103 @@
+/// The points and lines of a drawing as Figma keeps them for editing. Most files have the finished outlines beside them.
+/// This makes outlines for layers that come without.
+namespace engine
+
+struct Leg { from: u64, a: (f64, f64), to: u64, b: (f64, f64) }
+
+pub struct Net {
+    points: Vec<(f64, f64)>
+    legs: Vec<Leg>
+    /// Each closed area, as an outline, and whether its inner parts are holes by the even-odd rule.
+    pub areas: Vec<(str, bool)>
+}
+
+priv fn number_at(b: [u8], at: u64) -> u64 { std.bytes.load_u32_le(b, at).to_u64() }
+
+priv fn length_at(b: [u8], at: u64, scale: f64) -> f64 {
+    let n = std.f32.from_bits(std.bytes.load_u32_le(b, at)).to_f64()
+    if std.f64.is_finite(n) { n * scale } else { 0.0 }
+}
+
+/// Reads a network, scaled from the size that it was drawn in. Nothing when it is torn.
+pub fn Net.read(b: [u8], x: f64, y: f64) -> Option<Net> {
+    if b.len() < 12 { return .None }
+    let points = number_at(b, 0)
+    let legs = number_at(b, 4)
+    let areas = number_at(b, 8)
+    if points > b.len() / 12 || legs > b.len() / 28 || 12 + points * 12 + legs * 28 > b.len() { return .None }
+    let n = Net { points: [], legs: [], areas: [] }
+    let at: u64 = 12
+    for _ in 0..points {
+        n.points.push((length_at(b, at + 4, x), length_at(b, at + 8, y)))
+        at += 12
+    }
+    for _ in 0..legs {
+        let l = Leg { from: number_at(b, at + 4), a: (length_at(b, at + 8, x), length_at(b, at + 12, y)), to: number_at(b, at + 16), b: (length_at(b, at + 20, x), length_at(b, at + 24, y)) }
+        if l.from >= points || l.to >= points { return .None }
+        n.legs.push(l)
+        at += 28
+    }
+    for _ in 0..areas {
+        if at + 8 > b.len() { return .None }
+        let rule = number_at(b, at)
+        let loops = number_at(b, at + 4)
+        at += 8
+        let d = ""
+        for _ in 0..loops {
+            if at + 4 > b.len() { return .None }
+            let count = number_at(b, at)
+            at += 4
+            if count > (b.len() - at) / 4 { return .None }
+            let round: Vec<u64> = []
+            for i in 0..count {
+                let leg = number_at(b, at + i * 4)
+                if leg >= legs { return .None }
+                round.push(leg)
+            }
+            at += count * 4
+            d.push(n.trace(round))
+        }
+        n.areas.push((d, rule % 2 == 0))
+    }
+    .Some(n)
+}
+
+/// Goes along legs, each in the direction in which it continues the one before it.
+pub fn Net.trace(n: Net, round: Vec<u64>) -> str {
+    let out = ""
+    let start: u64 = 0
+    let here: Option<u64> = .None
+    for i in 0..round.len() {
+        let l = n.legs[round[i]].clone()
+        let back = match here {
+            .Some(p) => p != l.from && p == l.to
+            .None => i + 1 < round.len() && n.touches(round[i + 1], l.from) && !n.touches(round[i + 1], l.to)
+        }
+        if back { l = Leg { from: l.to, a: l.b, to: l.from, b: l.a } }
+        let p = n.points[l.from]
+        let q = n.points[l.to]
+        let goes_on = match here { .Some(h) => h == l.from, .None => false }
+        if !goes_on {
+            out.push("M${fine_or_whole(p.0)} ${fine_or_whole(p.1)}")
+            start = l.from
+        }
+        if l.a.0 == 0.0 && l.a.1 == 0.0 && l.b.0 == 0.0 && l.b.1 == 0.0 { out.push("L${fine_or_whole(q.0)} ${fine_or_whole(q.1)}") } else {
+            out.push("C${fine_or_whole(p.0 + l.a.0)} ${fine_or_whole(p.1 + l.a.1)} ${fine_or_whole(q.0 + l.b.0)} ${fine_or_whole(q.1 + l.b.1)} ${fine_or_whole(q.0)} ${fine_or_whole(q.1)}")
+        }
+        here = .Some(l.to)
+        if l.to == start {
+            out.push("Z")
+            here = .None
+        }
+    }
+    out
+}
+
+priv fn Net.touches(n: Net, leg: u64, point: u64) -> bool { n.legs[leg].from == point || n.legs[leg].to == point }
+
+/// All lines, for a stroke along them.
+pub fn Net.lines(n: Net) -> str {
+    let all: Vec<u64> = []
+    for i in 0..n.legs.len() { all.push(i) }
+    n.trace(all)
+}

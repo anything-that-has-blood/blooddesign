@@ -369,7 +369,7 @@ priv fn Doc.set_token(mut d: Doc, token: Token) -> Vec<Op> fails { Refused } {
             return [.SetToken { token: old }]
         }
     }
-    if d.tokens.len() >= 400 { fail Refused { why: "a design has at most 400 tokens" } }
+    if d.tokens.len() >= MOST_TOKENS { fail Refused { why: "a design has at most $MOST_TOKENS tokens" } }
     d.tokens.push(move fresh)
     [.RemoveToken { name: token.name.clone() }]
 }

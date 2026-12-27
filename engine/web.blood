@@ -2,7 +2,8 @@
 /// `dy_answer` copies it out.
 namespace engine
 
-priv struct Desk { session: Option<Session>, answer: str }
+/// `file` is a Figma file that is open, to take pages from it.
+priv struct Desk { session: Option<Session>, file: Option<FigSource>, answer: str }
 
 @derive(std.Json) priv struct OpenArgs { doc: str, seq: u64, me: str }
 @derive(std.Json) priv struct ChangeArgs { ops: Vec<Op>, group: str = "" }
@@ -38,7 +39,7 @@ priv struct Seen {
 priv struct About { pages: Vec<Page>, tokens: Vec<Token>, faces: Vec<Face>, components: Vec<Part>, page: str, can_undo: bool, can_redo: bool }
 
 @export("dy_new")
-pub fn dy_new() -> u64 { std.hot.box_new<Desk>(Desk { session: .None, answer: "" }) }
+pub fn dy_new() -> u64 { std.hot.box_new<Desk>(Desk { session: .None, file: .None, answer: "" }) }
 
 @export("dy_call")
 pub fn dy_call(desk: u64, method: [u8], args: [u8]) -> u32 {
@@ -49,6 +50,23 @@ pub fn dy_call(desk: u64, method: [u8], args: [u8]) -> u32 {
         d.answer = match move r {
             .Ok(a) => a
             .Err(e) => "{\"error\":${std.json.encode(e.format())}}"
+        }
+        d.answer.len().to_u32()
+    }
+    long ?? 0
+}
+
+/// Opens a Figma file, or what Figma put on the clipboard. The answer has its pages.
+@export("dy_file")
+pub fn dy_file(desk: u64, data: [u8]) -> u32 {
+    let long = std.hot.try_with_box_mut<Desk, u32>(desk) { mut d =>
+        d.answer = match (try FigSource.open(data)) {
+            .Ok(f) => {
+                let pages = std.json.encode(f.file.pages().filter({ p => p.layers > 0 }))
+                d.file = .Some(f)
+                pages
+            }
+            .Err(e) => "{\"error\":${std.json.encode(e.why)}}"
         }
         d.answer.len().to_u32()
     }
@@ -66,6 +84,14 @@ priv fn Desk.call(mut d: Desk, name: str, text: str) -> str fails { std.json.Bad
         let a = std.json.decode<OpenArgs>(text)?
         d.session = .Some(Session.open(Doc.load(a.doc)?, a.seq, a.me))
         return "true"
+    }
+    if name == "figma" {
+        if d.file is .Some(f) { return std.json.encode(f.file.take(std.json.decode<IdArgs>(text)?.id)) }
+        return "null"
+    }
+    if name == "figma_picture" {
+        if d.file is .Some(f) { return std.json.encode(f.picture(std.json.decode<IdArgs>(text)?.id)) }
+        return "null"
     }
     let s = std.mem.take(mut d.session) ?? return "null"
     let r = try s.answer(name, text)
@@ -105,6 +131,7 @@ priv fn Session.answer(mut s: Session, name: str, text: str) -> str fails { std.
             let ops = s.doc.paste(a.nodes, a.parent, a.before, mut s.ids)
             s.add(ops)
         }
+        "place_figma" => std.json.encode(s.place_figma(std.json.decode<FigPlacing>(text)?))
         "detach" => {
             let ops = s.doc.detach(std.json.decode<IdArgs>(text)?.id, mut s.ids)
             s.add(ops)
@@ -260,7 +287,7 @@ priv fn Session.seen(s: Session, id: str) -> Option<Seen> {
 }
 
 test "the page calls through one door" {
-    let desk = Desk { session: .None, answer: "" }
+    let desk = Desk { session: .None, file: .None, answer: "" }
     let doc = std.json.encode(r##"{"pages":[{"id":"page1","name":"One"}],"nodes":[{"id":"n1","parent":"page1"},{"id":"n2","parent":"n1","kind":"text","text":"one"}]}"##)
     let _ = desk.call("open", "{\"doc\":$doc,\"seq\":4,\"me\":\"a\"}")?
     let _ = desk.call("change", r#"{"ops":[{"op":"set","id":"n2","key":"text","value":"two"}],"group":""}"#)?

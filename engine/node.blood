@@ -87,6 +87,7 @@ pub struct Saved {
 }
 
 pub const MOST_NODES: u64 = 20_000
+pub const MOST_TOKENS: u64 = 400
 const MOST_DEPTH: u64 = 64
 /// The page for components that came from design systems. People see them in the library and not among the pages.
 pub const STORE: str = "store"

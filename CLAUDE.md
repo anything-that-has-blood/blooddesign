@@ -16,6 +16,7 @@ what needs one, and links and files of the start page and the editor go through 
 | Try one design for phone, tablet and desktop | `SERVER=http://localhost:5180 node tools/try/sizes.mjs` |
 | Bring a typeface into a design | `SERVER=http://localhost:5180 node tools/try/fonts.mjs` |
 | Play frames that give way to each other with motion | `SERVER=http://localhost:5180 node tools/try/motion.mjs` |
+| Bring in a Figma file, by hand and by an agent | `SERVER=http://localhost:5180 node tools/try/figma.mjs` |
 | Try the looks of words in a text | `SERVER=http://localhost:5180 node tools/try/words.mjs` |
 
 ## How it fits together
@@ -26,6 +27,9 @@ what needs one, and links and files of the start page and the editor go through 
   only one's own steps. Steps with the same `group` are undone together.
 - `engine/sizes.blood`: the phone or tablet version of a frame is an instance with a `size`. It shows the frame's own layers, and
   `over` keeps what is different there. `export.blood` turns the versions into `@media` rules of one page.
+- Figma files: `figopen.blood` opens a `.fig` or what Figma copies, `kiwi.blood` and `figfile.blood` read its records,
+  `figma.blood` turns instances into layers, and `figlook.blood` and `fignet.blood` give them styles and drawings. The page
+  runs it in a worker, and `server/figma.blood` for agents. Files come from strangers: a damaged one must fail with words.
 - `server/rooms.blood` keeps open designs in memory. `Rooms.change` is the only way to change one: it writes the change,
   applies it and tells everyone over server-sent events.
 - `Member` and `Place` are the only ways to a workspace and a design, and only `enter` and `open_place` make them. A new

@@ -34,6 +34,7 @@ const tools: Record<string, string> = {
   comment: 'Added a comment',
   list_comments: 'Read the comments',
   add_image: 'Added an image',
+  import_figma: 'Asked for a Figma file',
   get_design_system: 'Read the design system',
   save_version: 'Saved a version',
   list_skills: 'Looked in the library',

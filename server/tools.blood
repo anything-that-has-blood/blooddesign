@@ -16,6 +16,7 @@ How to work:
 9. When people want options, variants or ideas for a page, draw each with option_of: the id of the frame that is there, or of the first one that you draw. Give all of them the same width, and a name after the idea. They must differ in what the person wants to find out, and not in small things. Then people compare them side by side, vote, and choose; you call choose_option only when they tell you to.
 10. A design for a phone and a tablet is no second drawing. Draw the frame for desktop, then call add_size: its version for that size shows the same layers and follows every change, and keeps only what is different there. Change the version with edit_nodes and the id VERSION/LAYER, for example {"id":"abc-1/n4","style":{"flex-direction":"column"}}. Hide what a phone does not need with set hidden true. New layers go into the desktop frame. get_code then gives one responsive page.
 11. People can bring typefaces of their own. read_design lists those of the workspace: use them by name in font-family, and the design gets their files by itself.
+12. When a person has a design in Figma, call import_figma with their .fig file instead of drawing it again. Its components come in as components: build new screens from instances of them and from its values, so that they fit what is there.
 
 Styles that are not safe or not known are left out, and scripts in drawn layers do not work. There are two ways to make a design interactive. Links between screens: data-link="#ID" on a layer. ID names a frame: one that is there, or one that you draw in the same call and give that id attribute, or data-link="back". data-motion="KIND MS" beside it says how the next frame comes: fade, from-right, from-left, from-bottom, from-top, or move, which takes layers that have the same name in both frames from one place to the other. 200 to 500 ms feels right, and going back plays it the other way round. They keep every layer editable by hand, so use them first. For behaviour inside a screen, such as tabs, forms, menus or charts, use draw_live, and edit_live to change it. The look tool shows a live frame as it is before its scripts have run.
 
@@ -49,6 +50,7 @@ priv fn tools() -> Vec<Tool> {
         Tool { name: "list_comments", reads: true, args: "$DESIGN|design", about: "Lists the comments that people left on the design." }
         Tool { name: "comment", reads: false, args: "$DESIGN,${r#""body":{"type":"string"},"thread":{"type":"string","description":"Answer in this thread"},"node":{"type":"string","description":"Start a thread on this node"},"resolve":{"type":"boolean","description":"Mark the thread as done"}|design"#}", about: "Starts a comment thread, answers in one, or marks one as done." }
         Tool { name: "add_image", reads: false, args: r#""data":{"type":"string","description":"PNG, JPEG, WebP or GIF as base64"},"name":{"type":"string"}|data"#, about: "Keeps a picture and gives the address to use in <img src>." }
+        Tool { name: "import_figma", reads: false, args: "$DESIGN,${r#""pages":{"type":"array","items":{"type":"string"},"description":"The names of the pages. Without it: all"},"google_fonts":{"type":"boolean","description":"Browsers may ask Google for fonts that the workspace does not have. Only when the person agrees"}|design"#}", about: "Brings a Figma file (.fig, from File > Save local copy) into a design, with layers, components, values and pictures. Gives a command for your shell that sends the file. Its answer has the ids of what came in." }
         Tool { name: "list_design_systems", reads: true, args: "", about: "Lists the design systems of the workspace and the looks of the library." }
         Tool { name: "get_design_system", reads: true, args: r#""id":{"type":"string"}|id"#, about: "Gives the values, the components and the rules of a design system." }
         Tool { name: "save_design_system", reads: false, args: r#""id":{"type":"string","description":"Change this one. Without it: a new one"},"name":{"type":"string"},"guide":{"type":"string","description":"Rules in Markdown: tone, spacing, when to use what"},"from":{"type":"string","description":"The design that is its source: other designs take its values and its components"}|name,guide,from"#, about: "Makes a design the source of a design system, with written rules. Call it again with the id to publish what changed there: the values and components in a new edition." }
@@ -172,6 +174,7 @@ priv fn wrong(e: bl.Fail) -> Wrong {
     parent: str = "", before: str = "", replace: str = "", option_of: str = "", id: str = "", ids: Vec<str> = [], text: str = "", scale: f64 = 1.0, size: str = ""
     edits: Vec<Edit> = [], moves: Vec<Shift> = [], values: Vec<engine.Token> = [], add: str = "", rename: Option<engine.Page> = .None
     on: bool = true, body: str = "", thread: str = "", resolve: bool = false, data: str = "", guide: str = "", from: str = ""
+    pages: Vec<str> = [], google_fonts: bool = false
     width: f64 = 390.0, height: f64 = 600.0, changes: Vec<Swap> = [], kind: str = "", about: str = ""
 }
 @derive(std.Json) priv struct Swap { old: str, new: str }
@@ -295,6 +298,7 @@ priv fn in_design(caller: Caller, p: Place, name: str, a: Args, args: str) -> Go
             use_rules(p, a.ids)?
             return .Words("Done.${rules_text(p.member(), card_of(p)?.rules)?}")
         }
+        "import_figma" => return .Words(figma_command(p, caller, a.pages, a.google_fonts)?)
         "save_version" => {
             let v = save_version(p, a.name)?
             return .Words("Kept as \"${v.name}\".")

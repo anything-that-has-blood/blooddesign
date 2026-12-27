@@ -131,7 +131,7 @@ export const takeKeys = (
     const files = [...(e.clipboardData?.files ?? [])]
     e.preventDefault()
     if (files.length > 0) todo.addPictures(s, files)
-    else todo.paste(s, e.clipboardData?.getData('text/plain') ?? '')
+    else todo.paste(s, e.clipboardData?.getData('text/plain') ?? '', e.clipboardData?.getData('text/html') ?? '')
   }
   const drop = (e: DragEvent) => {
     const files = [...(e.dataTransfer?.files ?? [])]

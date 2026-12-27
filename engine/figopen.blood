@@ -1,0 +1,177 @@
+/// The ways a Figma design comes here: as a `.fig`, which is a ZIP with the design and its pictures, as such a file in
+/// another ZIP, or as the HTML that Figma puts on the clipboard, which has the design in base64 and no pictures.
+namespace engine
+
+const NOT_FIGMA: str = "This is not a Figma file. In Figma, choose “Save local copy” in the File menu to get one."
+const TOO_LARGE: str = "This file is too large to import. In Figma, copy the pages that you need into a new file, and save that one."
+const MOST_PICTURE: u64 = 15_000_000
+/// A light grey dot, for where a picture is missing.
+const NO_PICTURE: str = "data:image/gif;base64,R0lGODlhAQABAIAAANnZ2QAAACwAAAAAAQABAAACAkQBADs="
+
+/// Where the bytes of a file in a ZIP are.
+pub struct Zipped { from: u64, size: u64, full: u64, packed: bool }
+pub struct Zip { data: Vec<u8>, files: Map<str, Zipped> }
+
+/// A design that is open, and the ZIP with its pictures when it came in one.
+pub struct FigSource { pub file: FigFile, zip: Option<Zip> }
+
+/// A picture as the server takes it.
+@derive(std.Json)
+pub struct FigPicture { pub name: str, pub data: str }
+
+/// Reads the list at the end of a ZIP. Nothing when it is not one.
+pub fn Zip.open(b: [u8]) -> Option<Zip> {
+    if b.len() < 22 { return .None }
+    let end = b.len() - 22
+    let last = if end > 65_535 { end - 65_535 } else { 0 }
+    while std.bytes.load_u32_le(b, end) != 0x06054b50 {
+        if end == last { return .None }
+        end -= 1
+    }
+    let at = std.bytes.load_u32_le(b, end + 16).to_u64()
+    let files = Map.new<str, Zipped>()
+    while at + 46 <= b.len() && std.bytes.load_u32_le(b, at) == 0x02014b50 {
+        let long = std.bytes.load_u16_le(b, at + 28).to_u64()
+        let size = std.bytes.load_u32_le(b, at + 20).to_u64()
+        let head = std.bytes.load_u32_le(b, at + 42).to_u64()
+        if at + 46 + long > b.len() || head + 30 > b.len() { return .None }
+        let from = head + 30 + std.bytes.load_u16_le(b, head + 26).to_u64() + std.bytes.load_u16_le(b, head + 28).to_u64()
+        if from + size > b.len() { return .None }
+        files.insert(std.text.from_utf8_lossy(b[at + 46..at + 46 + long]), Zipped { from, size, full: std.bytes.load_u32_le(b, at + 24).to_u64(), packed: std.bytes.load_u16_le(b, at + 10) != 0 })
+        at += 46 + long + std.bytes.load_u16_le(b, at + 30).to_u64() + std.bytes.load_u16_le(b, at + 32).to_u64()
+    }
+    .Some(Zip { data: b.to_vec(), files })
+}
+
+pub fn Zip.read(z: Zip, name: str) -> Option<Vec<u8>> {
+    let f = z.files.get_cloned(name) ?? return .None
+    let b = z.data[f.from..f.from + f.size]
+    if !f.packed { return .Some(b.to_vec()) }
+    (try std.compress.deflate.inflate(b, std.compress.deflate.Options { max_out: f.full, max_blocks: 1u64 << 40, size_hint: f.full })).ok()
+}
+
+/// Opens what somebody chose or pasted. `most` says how large the design may be once it is unpacked.
+pub fn FigSource.open(b: [u8], most: u64 = MOST_UNPACKED) -> FigSource fails { Broken } {
+    if b.starts_with(b"fig-") { return FigSource { file: FigFile.open(b, most)?, zip: .None } }
+    let at = if b.starts_with(b"PK") { b.len() } else { std.bytes.find(b, 0, b.len(), b"(figma)") }
+    if at < b.len() {
+        let end = std.bytes.find(b, at + 7, b.len(), b"(/figma)")
+        let raw = std.enc.base64_decode_vec(b[at + 7..end], .Standard) catch { _ => fail torn() }
+        return FigSource { file: FigFile.open(raw, most)?, zip: .None }
+    }
+    let zip = Zip.open(b) ?? fail Broken { why: NOT_FIGMA }
+    if !zip.files.contains("canvas.fig") {
+        // Mail programs and archives of macOS put the file into another one, with a folder of their own beside it.
+        let inner = ""
+        for name in zip.files.keys_view() { if std.text.lower(name).ends_with(".fig") && !name.starts_with("_") { inner = name.clone() } }
+        let file = zip.read(inner) ?? fail Broken { why: NOT_FIGMA }
+        zip = Zip.open(file) ?? fail Broken { why: NOT_FIGMA }
+    }
+    if (zip.files.get_cloned("canvas.fig") ?? fail Broken { why: NOT_FIGMA }).full > most { fail Broken { why: TOO_LARGE } }
+    let canvas = zip.read("canvas.fig") ?? fail Broken { why: NOT_FIGMA }
+    FigSource { file: FigFile.open(canvas, most)?, zip: .Some(zip) }
+}
+
+/// The bytes of a picture, or nothing when it is not there or is too large.
+pub fn FigSource.picture_data(s: FigSource, name: str) -> Option<Vec<u8>> {
+    let .Some(zip) = s.zip else { return .None }
+    let place = zip.files.get_cloned("images/$name") ?? return .None
+    if place.full > MOST_PICTURE { return .None }
+    zip.read("images/$name")
+}
+
+/// A picture as the server takes it from the page, or nothing when it is of a kind that browsers do not show.
+pub fn FigSource.picture(s: FigSource, name: str) -> Option<FigPicture> {
+    let all = s.picture_data(name) ?? return .None
+    let b = all[0..all.len()]
+    let kind = if b.starts_with(b"\x89PNG") { "png" } else if b.starts_with(b"\xff\xd8\xff") { "jpg" } else if b.starts_with(b"GIF8") { "gif" } else if b.len() > 12 && b.starts_with(b"RIFF") && b[8..12] == b"WEBP" { "webp" } else { return .None }
+    let data = Vec.filled<u8>(std.enc.base64_encoded_len(b.len(), .Standard), 0)
+    let _ = std.enc.base64_encode_into(b, .Standard, mut data)
+    .Some(FigPicture { name: "${name[0..std.num.min(name.len(), 8)]}.$kind", data: std.text.from_utf8_lossy(data) })
+}
+
+/// What to put into a design, and what the page knows of it: where it kept the pictures, and what somebody said about
+/// the fonts that nobody has.
+@derive(std.Json)
+pub struct FigPlacing {
+    pub taken: Vec<FigTaken>
+    pub pictures: Map<str, str>
+    /// Fonts that nobody here has, and whether Google may be asked for them.
+    pub fonts: Map<str, bool>
+    /// Where layers go. Without it each page becomes a page.
+    pub parent: str = ""
+    pub before: str = ""
+    /// Whether the frame there lays out what is in it.
+    pub flows: bool = false
+    pub group: str = ""
+}
+
+@derive(std.Json)
+pub struct FigPlaced {
+    /// The pages, or the outer layers.
+    pub ids: Vec<str>
+    /// How many pictures are missing.
+    pub lost: u64
+    /// What looks different here.
+    pub notes: Vec<str>
+    pub trouble: str = ""
+}
+
+/// Gives layers the pictures and the fonts that there are here.
+priv fn FigPlacing.ready(p: FigPlacing, taken: FigTaken) -> Vec<Node> {
+    let out = taken.nodes.clone()
+    let addresses: Vec<(str, str)> = []
+    for name in taken.pictures { addresses.push(("fig-image:$name", p.pictures.get_cloned(name) ?? NO_PICTURE)) }
+    for i in 0..out.len() {
+        for a in addresses {
+            if out[i].src == a.0 { out[i].src = a.1.clone() }
+            rename_in(mut out[i], a.0, a.1)
+        }
+        if out[i].style.get_cloned("font-family") is .Some(font) {
+            if p.fonts.get_cloned(font) is .Some(ask) { out[i].style.insert("font-family", if ask { "\"$font\", sans-serif" } else { "Inter" }) }
+        }
+        if p.flows && out[i].parent == "" { for k in ["position", "left", "top"] { let _ = out[i].style.remove(k) } }
+    }
+    out
+}
+
+/// The changes that put what was taken into a design. None of them when there is trouble.
+pub fn Doc.figma(d: Doc, p: FigPlacing, mut ids: Ids) -> (Vec<Op>, FigPlaced) {
+    let out = FigPlaced { ids: [], lost: 0, notes: [] }
+    let all: Vec<Op> = []
+    let trial = d.clone()
+    let times = Map.new<str, u64>()
+    let names = Set.new<str>()
+    for i in 0..p.taken.len() {
+        let t = p.taken[i]
+        for n in t.notes { times.insert(n.what.clone(), (times.get_cloned(n.what) ?? 0) + n.times) }
+        for name in t.pictures { let _ = names.insert(name.clone()) }
+        let nodes = p.ready(t)
+        let ops = if p.parent == "" { trial.place_page(t.name, nodes, t.tokens, mut ids) } else { trial.place_layers(nodes, t.tokens, p.parent, p.before, mut ids) }
+        if ops.len() == 0 { return ([], FigPlaced { ids: [], lost: 0, notes: [], trouble: "This has more layers than one design holds." }) }
+        for op in ops {
+            match op {
+                .AddPage { page, .. } => out.ids.push(page.id.clone())
+                .NamePage { id, .. } => out.ids.push(id.clone())
+                .Add { node, .. } => { if p.parent != "" && node.parent == p.parent { out.ids.push(node.id.clone()) } }
+                _ => {}
+            }
+            all.push(op.clone())
+        }
+        if i + 1 < p.taken.len() { let _ = trial.apply_all(ops) }
+    }
+    for name in names.items_view() { if !p.pictures.contains(name) { out.lost += 1 } }
+    for what in times.keys_view() {
+        let n = times.get_cloned(what) ?? 1
+        out.notes.push(if n > 1 { "$what ($n times)." } else { "$what." })
+    }
+    if out.lost > 0 { out.notes.push("${out.lost} of ${names.len()} pictures could not be read.") }
+    (all, out)
+}
+
+/// Puts what was taken into the design, all of it in one step.
+pub fn Session.place_figma(mut s: Session, p: FigPlacing) -> FigPlaced {
+    let (ops, out) = s.doc.figma(p, mut s.ids)
+    if ops.len() > 0 { s.change(ops, p.group) }
+    out
+}

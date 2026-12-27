@@ -5,7 +5,8 @@
 /// The rest comes from the environment: see tools/start.sh.
 namespace server
 
-const MOST_BODY: u64 = 24_000_000
+/// A Figma file of 30 MB, in base64.
+const MOST_BODY: u64 = 41_000_000
 
 /// Fonts of designs come from Google. Styles are set by the page itself, on elements.
 const POLICY: str = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https:; connect-src 'self'; frame-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
@@ -64,6 +65,7 @@ priv fn answer(req: bl.Req, page: str) -> bl.Resp needs { Shop, bl.Sessions } fa
     let path = req.path.clone()
     if path.starts_with("/api/") { return api(req)? }
     if path == "/mcp" { return answer_agent(req)? }
+    if path == "/figma" && req.method == "POST" { return take_figma(req, page)? }
     if path == "/oauth/register" || path == "/oauth/token" {
         if req.method == "OPTIONS" { return open_to_all(bl.Resp.empty(204)) }
         if req.method != "POST" { fail .MethodNotAllowed("POST") }

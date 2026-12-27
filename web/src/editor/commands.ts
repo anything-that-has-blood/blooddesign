@@ -3,9 +3,11 @@ import { accent } from '../brand'
 import { track } from '../insights'
 import { isFont } from '../typeface'
 import { copyText, tell, tellWhy } from '../ui'
+import { isFigma } from '../waiting'
 import { around, type Box, bottom, right } from './canvas'
 import { isWindow } from './crop'
 import { type DesignNode, type Op, px, round, type Style } from './engine'
+import { placed, readCopied, strangeFonts } from './figfile'
 import { reachable } from './files'
 import { type Hold, type Holds, holdsOf, isPinned, type Place, pinned } from './pins'
 import { type Studio, setOp } from './studio'
@@ -159,13 +161,14 @@ const landing = (s: Studio): { parent: string; before: string } => {
 }
 
 /** Puts new nodes into the middle of what is seen, or leaves them to the layout of their frame. */
-const settle = (s: Studio, ids: string[], parent: string) => {
+const settle = (s: Studio, ids: string[], parent: string, group = '') => {
   s.changed()
   s.drawNow()
   const holder = s.canvas.el(parent)
   if (!(holder && flows(holder))) {
     s.change(
       ids.filter((id) => !isLooseId(s, id)).map((id) => ({ op: 'set', id, key: 'style.position', value: 'absolute' })),
+      group,
     )
     s.drawNow()
   }
@@ -181,6 +184,7 @@ const settle = (s: Studio, ids: string[], parent: string) => {
         x += box.w + 80
         return ops
       }),
+      group,
     )
     s.drawNow()
   }
@@ -211,6 +215,7 @@ const settle = (s: Studio, ids: string[], parent: string) => {
         if (!box) return []
         return placeOps(s, id, { x: box.x + dx, y: box.y + dy })
       }),
+      group,
     )
   } else if (holder) {
     s.change(ids.flatMap((id) => looseOps(id)))
@@ -232,8 +237,13 @@ const looseOps = (id: string): Op[] =>
     (k): Op => ({ op: 'set', id, key: `style.${k}`, value: '' }),
   )
 
-export const paste = (s: Studio, text: string) => {
-  if (!s.may || text.trim() === '') return
+export const paste = (s: Studio, text: string, html = '') => {
+  if (!s.may) return
+  if (html.includes('(figma)')) {
+    pasteFigma(s, html)
+    return
+  }
+  if (text.trim() === '') return
   track('paste')
   if (text.startsWith(HEAD)) {
     const nodes: DesignNode[] = JSON.parse(text.slice(HEAD.length))
@@ -260,6 +270,32 @@ export const paste = (s: Studio, text: string) => {
   words.textContent = text.trim()
   const node = { kind: 'text' as const, parent, text: words.innerHTML.replaceAll('\n', '<br>'), style: {} }
   settle(s, [add(s, node, before)], parent)
+}
+
+/** Pastes layers that somebody copied in Figma. */
+const pasteFigma = async (s: Studio, html: string) => {
+  track('paste from figma')
+  const slow = setTimeout(() => tell('Reading what you copied in Figma…'), 500)
+  try {
+    const taken = await readCopied(html)
+    const put = () => {
+      const { parent, before } = landing(s)
+      const holder = s.canvas.el(parent)
+      const group = `figma ${s.fresh()}`
+      const place = { parent, before, flows: holder instanceof Element && flows(holder), group }
+      const { ids, lost, trouble } = placed(s, [taken], place)
+      if (trouble) return tell(trouble)
+      settle(s, ids, parent, group)
+      if (lost > 0) tell('Figma does not copy pictures, so they are grey here. Import the .fig file to get them.')
+    }
+    const fonts = strangeFonts(s, [taken])
+    if (fonts.length > 0) s.strange.set({ fonts, go: put })
+    else put()
+  } catch (error) {
+    tellWhy(error)
+  } finally {
+    clearTimeout(slow)
+  }
 }
 
 const addLive = (s: Studio, code: string, parent: string, before = '') =>
@@ -365,11 +401,19 @@ const inside = (file: File): Promise<string> =>
     reader.readAsDataURL(file)
   })
 
+/** Asks what of a Figma file to take. */
+export const importFigma = (s: Studio, file: File) => {
+  if (s.stays) s.figma.set(file)
+  else tell('Importing from Figma needs an account, because the pictures of the file have to be kept somewhere.')
+}
+
 export const addPictures = async (s: Studio, all: File[]) => {
   if (!s.may) return
   const letters = all.filter(isFont)
   if (letters.length > 0) s.bring.set({ files: letters })
-  const files = all.filter((file) => !isFont(file))
+  const figma = all.find(isFigma)
+  if (figma) importFigma(s, figma)
+  const files = all.filter((file) => !isFont(file) && !isFigma(file))
   if (files.length === 0) return
   track('add pictures', { files: files.length })
   for (const file of files) {

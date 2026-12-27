@@ -22,6 +22,7 @@ Or [run your own](#run-it), with one container.
 
 - **Any model**: Anthropic, OpenAI, Gemini, Mistral, OpenRouter, or a model on your own computer.
 - **Your coding agent too**: Claude Code, Codex and Cursor read and draw designs over MCP.
+- **From Figma**: import a `.fig` file, or copy in Figma and paste here. Agents can import, too.
 - **Together**: live changes, comments, versions, shared links, and options to vote on.
 - **Out again**: HTML, React, PNG, PDF, or a scene for Godot 4 with real `Control` nodes.
 - **On your server**: one container, and all data in one folder. [Your own name, logo and colours](HOSTING.md#your-own-name-logo-and-colours) if you like.

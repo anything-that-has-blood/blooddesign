@@ -48,11 +48,13 @@ import { me } from '../me'
 import { at, go } from '../route'
 import { TypefaceSheet } from '../Typefaces'
 import { type Choice, colorOf, download, Face, Icon, looks, menuUnder, openMenu, tell, tellWhy } from '../ui'
+import { takeWaiting } from '../waiting'
 import { BuildSheet } from './Build'
 import { Chat } from './Chat'
 import * as todo from './commands'
 import { Help, ShareSheet, Versions } from './dialogs'
 import { ExportSheet, type Far, pictureName, pictureOf, saidOf } from './Export'
+import { FigmaSheet, FontsSheet } from './Figma'
 import { carried } from './files'
 import { isField, takeGestures } from './gestures'
 import { saveGodot } from './godot'
@@ -86,6 +88,8 @@ export function Editor(props: { file: string }) {
           open = s
           if (gone) s.end()
           else setStudio(s)
+          const figma = takeWaiting(file)
+          if (figma && !gone && s.may) s.figma.set(figma)
         },
         (error) => setTrouble(why(error)),
       )
@@ -494,6 +498,7 @@ export function Bench(props: { s: Studio; join?: string; restart?: () => void; c
     { text: s.dark.now ? 'Show the design in light' : 'Show the design in dark', do: () => s.setDark(!s.dark.now) },
     ...looks().map((l, i) => ({ ...l, text: `${NAME}: ${l.text.toLowerCase()}`, line: i === 0 })),
   ]
+  let figma: HTMLInputElement | undefined
   const more = (e: { currentTarget: Element }) => {
     const { currentTarget } = e
     const more: Choice[] = [
@@ -505,7 +510,8 @@ export function Bench(props: { s: Studio; join?: string; restart?: () => void; c
       { text: 'Show everything', line: more.length > 0, do: () => todo.showAll(s) },
       ...lights(),
       ...(s.stays ? [{ text: 'Versions', do: () => setSheet('versions') }] : []),
-      { text: 'Export', line: true, do: () => exports({ currentTarget }) },
+      ...(s.stays && s.may ? [{ text: 'Import from Figma', line: true, do: () => figma?.click() }] : []),
+      { text: 'Export', line: !s.stays || !s.may, do: () => exports({ currentTarget }) },
       ...(s.stays ? [{ text: 'Share', do: () => setSheet('share') }] : []),
       ...(s.stays ? [{ text: 'Build it', do: () => setSheet('build') }] : []),
       ...(props.connect ? [{ text: 'Connect your agent', do: props.connect }] : []),
@@ -690,6 +696,18 @@ export function Bench(props: { s: Studio; join?: string; restart?: () => void; c
             accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml"
             onChange={(e) => {
               todo.addPictures(s, [...(e.currentTarget.files ?? [])])
+              e.currentTarget.value = ''
+            }}
+          />
+          <input
+            ref={figma}
+            type="file"
+            hidden
+            accept=".fig,.zip"
+            aria-label="Figma file"
+            onChange={(e) => {
+              const [file] = e.currentTarget.files ?? []
+              if (file) todo.importFigma(s, file)
               e.currentTarget.value = ''
             }}
           />
@@ -1052,6 +1070,10 @@ export function Bench(props: { s: Studio; join?: string; restart?: () => void; c
             close={() => s.bring.set(undefined)}
           />
         )}
+      </Show>
+      <FontsSheet s={s} />
+      <Show when={s.figma.see()} keyed>
+        {(file) => <FigmaSheet s={s} file={file} close={() => s.figma.set(undefined)} />}
       </Show>
       <Show when={sheet() === 'build'}>
         <BuildSheet s={s} close={() => setSheet('')} />

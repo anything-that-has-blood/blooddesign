@@ -1,0 +1,78 @@
+/// Figma files. The sample is `tools/try/ticket.fig`, a design of our own: two tickets, one of them with the dark values,
+/// each with a picture and a button that is an instance of a component on the other page.
+namespace engine
+
+const TICKET: str = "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"
+
+priv fn ticket() -> Vec<u8> fails { std.Malformed } { std.enc.base64_decode_vec(TICKET, .Standard)? }
+
+priv fn why(b: [u8]) -> str { match (try FigSource.open(b)) { .Ok(_) => "", .Err(e) => e.why } }
+
+priv fn Doc.found(d: Doc, name: str) -> Node {
+    for n in d.nodes.values_view() { if n.name == name { return n.clone() } }
+    Node { id: "", kind: .Frame, parent: "" }
+}
+
+test "a Figma file becomes layers, values and pictures" {
+    let s = FigSource.open(ticket()?)?
+    let pages = s.file.pages()
+    assert pages.len() == 2 && pages[0].name == "Tickets" && pages[1].name == "Parts"
+    let t = s.file.take(pages[0].id) ?? fail torn()
+    assert t.nodes.len() == 18 && t.fonts == ["Lora", "Inter"] && t.notes.len() == 0
+    assert t.nodes[0].name == "Ticket" && t.nodes[0].style.get("background-color")? == "var(--paper)"
+    assert t.nodes[0].style.get("flex-direction")? == "column" && t.nodes[0].style.get("gap")? == "16px"
+    let words = t.nodes.filter({ n => n.kind == .Text }).map({ n => n.text.clone() })
+    assert words.contains("Buy the ticket") && words.contains("Show the ticket") && !words.contains("Button")
+    assert t.nodes[9].theme == "dark" && t.nodes[0].theme == ""
+    let paper = t.tokens.filter({ k => k.name == "paper" })[0]
+    assert paper.value == "#fffaf0" && paper.dark == "#14202e"
+    assert t.pictures.len() == 1
+    let picture = s.picture(t.pictures[0]) ?? fail torn()
+    assert picture.name.ends_with(".png") && picture.data.starts_with("iVBORw0KGgo")
+    assert s.picture("0000") is .None
+}
+
+test "what Figma puts on the clipboard opens as a file does" {
+    let zip = Zip.open(ticket()?) ?? fail torn()
+    let raw = zip.read("canvas.fig") ?? fail torn()
+    let data = Vec.filled<u8>(std.enc.base64_encoded_len(raw.len(), .Standard), 0)
+    let _ = std.enc.base64_encode_into(raw, .Standard, mut data)
+    let html = "<meta charset='utf-8'><span data-metadata=\"<!--(figmeta)e30=(/figmeta)-->\"></span><span data-buffer=\"<!--(figma)${std.text.from_utf8_lossy(data)}(/figma)-->\"></span>"
+    let s = FigSource.open(html)?
+    assert s.file.pages().len() == 2 && (s.file.take(s.file.pages()[0].id) ?? fail torn()).nodes.len() == 18
+}
+
+test "a file that is torn or of another kind says so" {
+    let all = ticket()?
+    assert why(b"hello") == NOT_FIGMA && why(b"") == NOT_FIGMA && why(all[0..900]) == NOT_FIGMA
+    assert why(b"<p>(figma)????(/figma)</p>") != "" && why(b"(figma)") != ""
+    let zip = Zip.open(all) ?? fail torn()
+    let raw = zip.read("canvas.fig") ?? fail torn()
+    for n in [8u64, 12, 20, 400, 1000, raw.len() - 1] { assert why(raw[0..n]) != "" }
+}
+
+test "a page of a Figma file goes into a design in one step" {
+    let s = Session.open(Doc.empty(), 0, "v")
+    let f = FigSource.open(ticket()?)?
+    let all: Vec<FigTaken> = []
+    for p in f.file.pages() { all.push(f.file.take(p.id) ?? fail torn()) }
+    let pictures = Map.new<str, str>()
+    pictures.insert(all[0].pictures[0].clone(), "/assets/bay.png")
+    let fonts = Map.new<str, bool>()
+    fonts.insert("Lora", true)
+    let _ = s.doc.apply(.SetToken { token: Token { name: "ink", value: "#000000", kind: "color" } })?
+    let done = s.place_figma(FigPlacing { taken: all, pictures, fonts, group: "figma 1" })
+    assert done.trouble == "" && done.lost == 0 && done.ids.len() == 2
+    let pages = s.doc.shown_pages()
+    assert pages.len() == 2 && pages[0].name == "Tickets" && pages[1].name == "Parts"
+    // The design had another `ink`, so this one has a new name wherever it is used.
+    assert s.doc.tokens.any({ t => t.name == "ink-2" && t.value == "#12263a" })
+    let title = s.doc.found("Title")
+    assert title.style.get("color")? == "var(--ink-2)" && title.style.get("font-family")? == "\"Lora\", sans-serif"
+    let bay = s.doc.found("The bay")
+    assert bay.src == "/assets/bay.png"
+    // A component stays one, so that people and agents can place copies of it.
+    let parts = s.doc.components()
+    assert parts.len() == 1 && parts[0].name == "Button" && s.doc.found("Button").kind == .Frame
+    assert s.step(false) && s.doc.nodes.len() == 0 && s.doc.shown_pages().len() == 1
+}

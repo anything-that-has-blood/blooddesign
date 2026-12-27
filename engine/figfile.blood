@@ -1,0 +1,163 @@
+/// A Figma file that is open: an index of its records, which stay packed until somebody wants them. A file of a design
+/// system holds hundreds of thousands, and people want one page of it.
+namespace engine
+
+/// What the index knows about a record.
+pub struct Entry { id: u64, parent: u64, order: str, type: str, name: str, from: u64 }
+
+pub struct FigFile {
+    schema: Schema
+    node_type: i32
+    data: Vec<u8>
+    entries: Vec<Entry>
+    by_id: Map<u64, u64>
+    /// Styles and variables that came from a library are named by a key.
+    by_key: Map<str, u64>
+    kids: Map<u64, Vec<u64>>
+    blobs: Vec<(u64, u64)>
+}
+
+@derive(std.Json)
+pub struct FigPage { pub id: str, pub name: str, pub layers: u64 }
+
+const MOST_UNPACKED: u64 = 1_000_000_000
+
+/// Fields that take room and that no design here can hold.
+const UNUSED: Vec<str> = ["pluginData", "pluginRelaunchData", "exportSettings", "editInfo", "prototypeInteractions", "thumbHash", "imageThumbnail", "authoredStops", "authoredColor", "description", "fontVariantCommonLigatures", "fontVariantContextualLigatures", "toggledOnOTFeatures", "toggledOffOTFeatures", "glyphs", "decorations", "fontMetaData", "truncatedHeight", "logicalIndexToCharacterOffsetMap", "derivedLines", "variantPropSpecs", "nodeGenerationData", "variableConsumptionMap", "layoutGrids", "guides"]
+
+priv fn unpacked(b: [u8], most: u64) -> Vec<u8> fails { Broken } {
+    if b.len() >= 4 && std.bytes.load_u32_le(b, 0) == 0xfd2fb528 { return unzstd(b, most)? }
+    match (try std.compress.deflate.inflate(b, std.compress.deflate.Options { max_out: most, max_blocks: 1u64 << 40, size_hint: b.len() * 5 })) {
+        .Ok(out) => out
+        .Err(_) => fail torn()
+    }
+}
+
+/// Opens what `canvas.fig` holds.
+pub fn FigFile.open(b: [u8], most: u64) -> FigFile fails { Broken } {
+    if b.len() < 20 { fail Broken { why: NOT_FIGMA } }
+    let kind = std.text.from_utf8_lossy(b[0..8])
+    if kind != "fig-kiwi" { fail Broken { why: if kind.starts_with("fig-") { "Only design files can be imported, not FigJam boards or slides." } else { NOT_FIGMA } } }
+    let parts: Vec<Vec<u8>> = []
+    let at: u64 = 12
+    while at + 4 <= b.len() && parts.len() < 2 {
+        let n = std.bytes.load_u32_le(b, at).to_u64()
+        at += 4
+        if n > b.len() - at { fail torn() }
+        parts.push(unpacked(b[at..at + n], most)?)
+        at += n
+    }
+    if parts.len() < 2 { fail torn() }
+    let schema = Schema.read(parts[0])?
+    for name in UNUSED { schema.leave_out(name) }
+    let node_type = schema.find("NodeChange")?
+    let f = FigFile { schema, node_type, data: parts.pop() ?? [], entries: [], by_id: Map.new<u64, u64>(), by_key: Map.new<str, u64>(), kids: Map.new<u64, Vec<u64>>(), blobs: [] }
+    f.index()?
+    f
+}
+
+pub fn FigFile.index(mut f: FigFile) fails { Broken } {
+    let top = f.schema.find("Message")?
+    let r = Reader { at: 0 }
+    loop {
+        let field = f.schema.next(top, mut r, f.data)? ?? break
+        let name = f.schema.name_of(field)
+        if name == "nodeChanges" {
+            let count = r.uint(f.data)?
+            for _ in 0..count { f.entry(mut r)? }
+        } else if name == "blobs" {
+            let count = r.uint(f.data)?
+            for _ in 0..count {
+                // A blob is nothing but its bytes.
+                let long = r.uint(f.data)?
+                if long > f.data.len() - r.at { fail torn() }
+                f.blobs.push((r.at, r.at + long))
+                r.at += long
+            }
+        } else { f.schema.pass(field, mut r, f.data, 0)? }
+    }
+    for i in 0..f.entries.len() {
+        let e = f.entries[i]
+        let all = f.kids.remove(e.parent) ?? []
+        all.push(i)
+        f.kids.insert(e.parent, all)
+    }
+    for id in f.kids.keys() {
+        let all = f.kids.remove(id) ?? []
+        all.sort_by({ a, b => f.entries[a].order.cmp(f.entries[b].order) })
+        f.kids.insert(id, all)
+    }
+}
+
+pub fn FigFile.entry(mut f: FigFile, mut r: Reader) fails { Broken } {
+    let e = Entry { id: 0, parent: 0, order: "", type: "", name: "", from: r.at }
+    let gone = false
+    let key = ""
+    loop {
+        let field = f.schema.next(f.node_type, mut r, f.data)? ?? break
+        match f.schema.names[field.name.to_u64()] {
+            "guid" => e.id = f.schema.value(field, mut r, f.data, 0)?.as_id()
+            "parentIndex" => {
+                let p = f.schema.value(field, mut r, f.data, 0)?
+                e.parent = p.id("guid")
+                e.order = p.text("position")
+            }
+            "type" => { if f.schema.value(field, mut r, f.data, 0)? is .Text { s } { e.type = s.clone() } }
+            "name" => { if f.schema.value(field, mut r, f.data, 0)? is .Text { s } { e.name = s.clone() } }
+            "key" => { if f.schema.value(field, mut r, f.data, 0)? is .Text { s } { key = s.clone() } }
+            "phase" => { if f.schema.value(field, mut r, f.data, 0)? is .Text { s } { gone = gone || s == "REMOVED" } }
+            "isSoftDeleted" => { if f.schema.value(field, mut r, f.data, 0)? is .Bool { on } { gone = gone || on } }
+            "internalOnly" => { if f.schema.value(field, mut r, f.data, 0)? is .Bool { on } { if on { e.type = "INTERNAL" } } }
+            _ => f.schema.pass(field, mut r, f.data, 0)?
+        }
+    }
+    if gone { return }
+    if key != "" { f.by_key.insert(key, e.id) }
+    f.by_id.insert(e.id, f.entries.len())
+    f.entries.push(e)
+}
+
+pub fn FigFile.children(f: FigFile, id: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    if f.kids.get_view(id) is .Some(all) { for i in all { if f.entries[i].id != id { out.push(f.entries[i].id) } } }
+    out
+}
+
+/// A record with all its fields but the unused ones.
+pub fn FigFile.record(f: FigFile, id: u64) -> Option<Val> {
+    let i = f.by_id.get_cloned(id) ?? return .None
+    let r = Reader { at: f.entries[i].from }
+    (try f.schema.one(f.node_type, mut r, f.data, 0)).ok()
+}
+
+pub fn FigFile.blob(f: FigFile, n: f64) -> [u8] {
+    if n < 0.0 || n.to_u64() >= f.blobs.len() { return f.data[0..0] }
+    let place = f.blobs[n.to_u64()]
+    f.data[place.0..place.1]
+}
+
+/// The record that a style or a variable is named by: with its id, or with the key that it has in a library.
+pub fn FigFile.named(f: FigFile, v: Val) -> u64 {
+    let id = v.id("guid")
+    if id != 0 { return id }
+    f.by_key.get_cloned(v.rec("assetRef").text("key")) ?? 0
+}
+
+pub fn FigFile.pages(f: FigFile) -> Vec<FigPage> {
+    let out: Vec<FigPage> = []
+    let all: Vec<u64> = []
+    for e in f.entries { if e.type == "DOCUMENT" { for id in f.children(e.id) { all.push(id) } } }
+    for id in all {
+        let e = f.entries[f.by_id.get_cloned(id) ?? continue]
+        if e.type != "CANVAS" { continue }
+        out.push(FigPage { id: "$id", name: e.name.clone(), layers: f.count(id, 0) })
+    }
+    out
+}
+
+pub fn FigFile.count(f: FigFile, id: u64, depth: u64) -> u64 {
+    if depth > 200 { return 0 }
+    let n: u64 = 0
+    for kid in f.children(id) { n += 1 + f.count(kid, depth + 1) }
+    n
+}

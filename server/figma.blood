@@ -1,0 +1,156 @@
+/// Figma files that an agent brings into a design. Such a file is too large for the message of a tool, so the tool
+/// `import_figma` gives a command, which sends the file here with a key that is good for this one import.
+namespace server
+
+/// How large a design may be once it is unpacked. Nothing else is answered while it is read.
+const MOST_FIGMA: u64 = 250_000_000
+const MOST_FIGMA_PICTURES: u64 = 300_000_000
+const FIGMA_TIME: i64 = 15 * 60_000
+/// Fonts that every computer has.
+const USUAL_FONTS: Vec<str> = ["Inter", "Arial", "Helvetica", "Georgia", "Times New Roman", "Courier New", "Verdana"]
+
+/// The command with which an agent sends a file for this design.
+priv fn figma_command(p: Place, caller: Caller, pages: Vec<str>, google: bool) -> str needs { sql.Db, Settings, std.sys.Random, std.sys.Clock } fails { bl.Fail } {
+    p.need_edit()?
+    // The agent in the page has no files. The person has.
+    if caller.kind == "job" { return "You cannot reach files from here. Ask the person to drop the .fig file on the canvas, or to choose \"Import from Figma\" in the menu. In Figma, File > Save local copy makes such a file. They can also copy layers in Figma and paste them here." }
+    let _ = run("DELETE FROM keys WHERE kind = 'figma' AND expires < ?", [sql.int(now_ms())])?
+    let key = new_key(p.member(), "figma", caller.name, p.file(), "", FIGMA_TIME)?
+    let ask = ""
+    if pages.len() > 0 {
+        ask.push("?pages=")
+        std.enc.push_percent(mut ask, std.text.join(pages, "|"), .Component)
+    }
+    if google { ask.push("${if ask == "" { "?" } else { "&" }}google_fonts=true") }
+    "Run this with the path of the .fig file. It takes up to 30 MB, works once, within 15 minutes, and answers with what came in.\n\nbase64 < \"FILE.fig\" | curl -sS -H \"Authorization: Bearer $key\" --data-binary @- \"${Settings.site().origin}/figma$ask\"\n\nWithout a shell, ask the person to drop the file on the canvas instead."
+}
+
+/// Answers the command, in words for the agent that ran it.
+priv fn take_figma(req: bl.Req, page: str) -> bl.Resp needs { Shop } fails { bl.Fail } {
+    need_calm("figma-in", visitor_of(req), 20, 20)?
+    let head = req.header("authorization") ?? ""
+    let secret = if head.starts_with("Bearer ") { head[7..].clone() } else { "" }
+    match (try import_figma(req, secret, page)) {
+        .Ok(text) => bl.Resp.text(200, text.clone())
+        .Err(.Unauthorized) => bl.Resp.text(401, "This command was used already, or it is older than 15 minutes. Call import_figma for a new one.\n")
+        .Err(.TooManyRequests) => bl.Resp.text(429, "That was too much at once. Wait a minute, then run the same command again.\n")
+        .Err(e) => bl.Resp.text(422, "Nothing was imported. ${wrong(e).why}\n")
+    }
+}
+
+priv fn import_figma(req: bl.Req, secret: str, page: str) -> str needs { Shop } fails { bl.Fail } {
+    let k = maybe<KeyRow>("SELECT id, workspace, user, kind, name, file, used, expires FROM keys WHERE secret = ? AND kind = 'figma' AND expires >= ?", [sql.text(hash_of(secret)), sql.int(now_ms())])? ?? fail .Unauthorized
+    let p = open_place(k.user, k.file)?
+    if p.member().workspace() != k.workspace { fail .NotFound }
+    p.need_edit()?
+    need_calm("figma", k.user, 6, 6)?
+    if req.body.len() == 0 { fail say_no("The file is empty, or its path is wrong.") }
+    // What Figma puts on the clipboard comes as it is.
+    let raw = if req.body.contains("(figma)") { std.slice.to_vec(std.bytes.of_str(req.body)) } else { from_base64(req.body.replace("\n", "").replace("\r", ""), .Standard) ?? fail say_no("The file has to come as base64, as in the command.") }
+    let source = engine.FigSource.open(raw, MOST_FIGMA) catch { e => fail say_no(e.why) }
+    let all = source.file.pages().filter({ x => x.layers > 0 })
+    let named = (req.query("pages") ?? "").split("|").filter({ x => x.trim() != "" })
+    let list = std.text.join(all.map({ x => "- ${x.name} (${x.layers} layers)" }), "\n")
+    if all.len() == 0 { fail say_no("The file has no layers.") }
+    for n in named { if !all.any({ x => x.name == n.trim() }) { fail say_no("The file has no page \"${engine.cut(n, 100)}\". It has:\n$list") } }
+
+    let (doc, _) = Rooms.read(p.file())?
+    let too_many = "This is more than one design holds. Add ?pages=NAME to the address, or more names with | between them. The pages are:\n$list"
+    let taken: Vec<engine.FigTaken> = []
+    let layers = doc.nodes.len()
+    for x in all {
+        if named.len() > 0 && !named.any({ n => n.trim() == x.name }) { continue }
+        // Few layers in Figma can stand for many here, so the count is only known afterwards.
+        if layers + x.layers > engine.MOST_NODES * 2 { fail say_no(too_many) }
+        let t = source.file.take(x.id) ?? continue
+        layers += t.nodes.len()
+        if layers > engine.MOST_NODES { fail say_no(too_many) }
+        taken.push(t)
+    }
+    let google = req.query("google_fonts") == .Some("true")
+    let fonts = Map.new<str, bool>()
+    let own = fonts_in(p.member())?
+    for t in taken {
+        for f in t.fonts {
+            if USUAL_FONTS.contains(f) || own.any({ o => o.family == f }) || (!f.contains("/") && (std.sys.Fs.exists("$page/fonts/${f.replace(" ", "-")}.css") ?? false)) { continue }
+            fonts.insert(f.clone(), google)
+        }
+    }
+    let kept = keep_figma(p.member(), source, taken)?
+    let ids = engine.Ids { prefix: "${new_id(5)?}-" }
+    let (ops, done) = doc.figma(engine.FigPlacing { taken, pictures: kept.clone(), fonts: fonts.clone() }, mut ids)
+    let sent: Result<u64, bl.Fail> = if done.trouble != "" { .Err(say_no(done.trouble)) } else { try Rooms.change(p.file(), "agent", "agent:${k.name}", ops) }
+    if sent is .Err(e) {
+        drop_kept(p.member(), kept)
+        fail e
+    }
+    let _ = run("DELETE FROM keys WHERE id = ?", [sql.text(k.id)])?
+    tell_file(p.file(), "agent-at", std.json.encode(At { name: k.name.clone(), nodes: touched(ops) }))
+    told(Rooms.read(p.file())?.0, ops, done, fonts)
+}
+
+/// Keeps the pictures of these pages, all of them or none.
+priv fn keep_figma(m: Member, source: engine.FigSource, taken: Vec<engine.FigTaken>) -> Map<str, str> needs { Shop } fails { bl.Fail } {
+    let out = Map.new<str, str>()
+    let size: u64 = 0
+    for t in taken {
+        for name in t.pictures {
+            if out.contains(name) { continue }
+            let raw = source.picture_data(name) ?? continue
+            let kind = kind_of_picture(raw) ?? continue
+            size += raw.len()
+            let kept: Result<Asset, bl.Fail> = if size > MOST_FIGMA_PICTURES { .Err(say_no("The pictures of these pages are too large together. Import fewer pages at once.")) } else { try keep_asset(m, engine.cut(name, 8), kind, raw) }
+            match kept {
+                .Ok(a) => out.insert(name.clone(), "/assets/${a.id}")
+                .Err(e) => {
+                    drop_kept(m, out)
+                    fail e
+                }
+            }
+        }
+    }
+    out
+}
+
+priv fn drop_kept(m: Member, kept: Map<str, str>) needs { Shop } {
+    for at in kept.values_view() { let _ = try delete_picture(m, at["/assets/".len()..].clone()) }
+}
+
+/// What came in, with the ids that an agent needs to go on.
+priv fn told(doc: engine.Doc, ops: Vec<engine.Op>, done: engine.FigPlaced, fonts: Map<str, bool>) -> str {
+    let out = "Imported.\n"
+    for x in doc.pages {
+        if !done.ids.contains(x.id) { continue }
+        let tops = doc.children(x.id)
+        out.push("\nPage ${x.id} \"${x.name}\"\n")
+        for i in 0..std.num.min(tops.len(), 40) { out.push("  ${tops[i]} ${engine.cut(doc.title_of(tops[i]), 80)}\n") }
+        if tops.len() > 40 { out.push("  and ${tops.len() - 40} more, see read_design\n") }
+    }
+    let parts: Vec<str> = []
+    let values: u64 = 0
+    let layers: u64 = 0
+    for op in ops {
+        match op {
+            .Add { node, .. } => {
+                layers += 1
+                if node.component { parts.push("  ${node.id} ${if node.family == "" { engine.cut(node.name, 80) } else { "${node.family} (${node.variant})" }}") }
+            }
+            .SetToken { .. } => values += 1
+            _ => {}
+        }
+    }
+    out.push("\n$layers layers${if values == 0 { "" } else { " and $values values, which styles use as var(--name)" }}.\n")
+    if parts.len() > 0 {
+        out.push("\nComponents: ${parts.len()}. Place copies with <instance of=\"ID\"></instance> instead of drawing the same again:\n")
+        out.push("${std.text.join(parts[0..std.num.min(parts.len(), 100)].to_vec(), "\n")}\n")
+        if parts.len() > 100 { out.push("  and ${parts.len() - 100} more, see read_design\n") }
+    }
+    if fonts.len() > 0 {
+        let names = std.text.join(fonts.keys(), ", ")
+        let google = fonts.values_view().any({ g => g })
+        out.push(if google { "\nThese fonts come from Google Fonts, if it has them: $names\n" } else { "\nThe workspace does not have these fonts, so Inter takes their place: $names. Tell the person: they can add the files under Typefaces, or you import again with google_fonts true if they agree that browsers ask Google for them.\n" })
+    }
+    if done.notes.len() > 0 { out.push("\nThis looks different from Figma:\n${std.text.join(done.notes.map({ n => "- $n" }), "\n")}\n") }
+    out.push("\nCall look on a frame to see it.\n")
+    out
+}

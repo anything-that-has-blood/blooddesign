@@ -19,6 +19,7 @@ import { askAgain, offered } from '../insights'
 import { me, refresh } from '../me'
 import { go } from '../route'
 import { Face, Icon, look, looks, menuUnder, openMenu, Sheet, tell, tellWhy } from '../ui'
+import { figmaName, letWait, looksRight } from '../waiting'
 import { Agents, Models, Money, Team } from './settings'
 import { Systems } from './systems'
 import './desk.css'
@@ -159,6 +160,17 @@ function Files(props: { home: Home; trashed: boolean }) {
       return load()
     }, tellWhy)
 
+  let figma: HTMLInputElement | undefined
+  /** Makes a design for a Figma file. It asks which pages to take when it is open. */
+  const bring = async (file: File) => {
+    if (!(await looksRight(file)))
+      return tell('This is not a Figma file. In Figma, choose “Save local copy” in the File menu to get one.')
+    return post<Card>(`${base()}/files`, { name: figmaName(file), system: '' }).then((card) => {
+      letWait(card.id, file)
+      go(`/d/${card.id}`)
+    }, tellWhy)
+  }
+
   const items = (c: Card) =>
     props.trashed
       ? [
@@ -203,6 +215,23 @@ function Files(props: { home: Home; trashed: boolean }) {
               onInput={(e) => setWant(e.currentTarget.value)}
             />
           </label>
+        </Show>
+        <Show when={!props.trashed && may()}>
+          <button type="button" class="btn plain" onClick={() => figma?.click()}>
+            Import from Figma
+          </button>
+          <input
+            ref={figma}
+            type="file"
+            hidden
+            accept=".fig,.zip"
+            aria-label="Figma file"
+            onChange={(e) => {
+              const [file] = e.currentTarget.files ?? []
+              e.currentTarget.value = ''
+              if (file) bring(file)
+            }}
+          />
         </Show>
         <Show when={!props.trashed && may() && !none()}>
           <button type="button" class="btn main" onClick={() => setMaking(true)}>

@@ -13,7 +13,7 @@ const MOST_FOR_ONE: i64 = 3
 pub struct GuestKey { pub key: str, pub until: i64 }
 
 /// What an agent may not use here, because it would keep something outside of the design.
-priv fn is_for_guests(tool: str) -> bool { match tool { "add_image" | "save_design_system" | "save_skill" | "save_version" | "comment" => false, _ => true } }
+priv fn is_for_guests(tool: str) -> bool { match tool { "add_image" | "import_figma" | "save_design_system" | "save_skill" | "save_version" | "comment" => false, _ => true } }
 
 pub fn begin_guest(visitor: str, doc: str) -> GuestKey needs { sql.Db, Settings, bl.Live, std.sys.Random, std.sys.Clock } fails { bl.Fail } {
     let most = Settings.site().guests

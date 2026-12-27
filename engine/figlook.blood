@@ -1,0 +1,761 @@
+/// Says in CSS how a layer of Figma looks. Auto layout becomes flex, and what Figma places by hand keeps its place.
+namespace engine
+
+/// What a layer has to know about the one that it is in.
+pub struct Home {
+    /// `page`, `free`, `row` or `column`.
+    mode: str
+    /// The border of the frame, from whose inner edge places are counted.
+    left: f64
+    top: f64
+    /// Whether the frame is as large as what is in it, along its direction.
+    hugs: bool
+    /// Layers that overlap have a gap below zero, which CSS only has as a margin.
+    overlap: f64, wraps: bool
+}
+
+pub fn Home.page() -> Home { Home { mode: "page", left: 0.0, top: 0.0, hugs: false, overlap: 0.0, wraps: false } }
+
+priv fn len(n: f64) -> str {
+    let s = number(n)
+    if s == "0" { "0px" } else { "${s}px" }
+}
+
+/// A part of 255 as two hexadecimal digits.
+priv fn hex(n: f64) -> str {
+    let v = std.f64.round(std.num.clamp(n, 0.0, 1.0) * 255.0).to_u64()
+    let digits = "0123456789abcdef"
+    "${digits[v / 16..v / 16 + 1]}${digits[v % 16..v % 16 + 1]}"
+}
+
+priv fn color_text(c: Val, opacity: f64) -> str {
+    let a = c.num("a", 1.0) * opacity
+    let head = "#${hex(c.num("r", 0.0))}${hex(c.num("g", 0.0))}${hex(c.num("b", 0.0))}"
+    if a >= 0.998 { head } else { "$head${hex(a)}" }
+}
+
+priv fn paint_color(p: Val) -> str {
+    let o = p.num("opacity", 1.0)
+    if o >= 0.998 && p.text("token") != "" { "var(--${p.text("token")})" } else { color_text(p.rec("color"), o) }
+}
+
+/// The paints that show, from the lowest to the highest.
+priv fn visible(rec: Val, key: str) -> Vec<Val> { rec.list(key).filter({ p => p.flag("visible", true) && p.num("opacity", 1.0) > 0.0 }) }
+
+priv fn wide(rec: Val) -> f64 { rec.rec("size").num("x", 0.0) }
+priv fn high(rec: Val) -> f64 { rec.rec("size").num("y", 0.0) }
+
+/// From the numbers of a box to those of another one, as Figma writes it.
+@derive(Copy)
+pub struct Turn { a: f64, b: f64, c: f64, d: f64, x: f64, y: f64 }
+
+priv fn turn_of(t: Val) -> Turn { Turn { a: t.num("m00", 1.0), b: t.num("m10", 0.0), c: t.num("m01", 0.0), d: t.num("m11", 1.0), x: t.num("m02", 0.0), y: t.num("m12", 0.0) } }
+
+pub fn Turn.back(t: Turn) -> Option<Turn> {
+    let det = t.a * t.d - t.b * t.c
+    if std.f64.abs(det) < 0.0000000001 { return .None }
+    .Some(Turn { a: t.d / det, b: -t.b / det, c: -t.c / det, d: t.a / det, x: (t.c * t.y - t.d * t.x) / det, y: (t.b * t.x - t.a * t.y) / det })
+}
+
+pub fn Turn.is_plain(t: Turn) -> bool { std.f64.abs(t.a - 1.0) + std.f64.abs(t.b) + std.f64.abs(t.c) + std.f64.abs(t.d - 1.0) < 0.0005 }
+
+// ── Paints ──
+
+priv fn stops_text(p: Val, place: |f64| -> str) -> str {
+    let o = p.num("opacity", 1.0)
+    std.text.join(p.list("stops").map({ s => "${color_text(s.rec("color"), o)} ${place(s.num("position", 0.0))}" }), ", ")
+}
+
+/// A gradient of CSS that looks like one of Figma in a box of this size.
+priv fn gradient(p: Val, w: f64, h: f64) -> str {
+    let t = turn_of(p.rec("transform"))
+    let type = p.text("type")
+    if type == "GRADIENT_LINEAR" {
+        // The place on the gradient grows along this direction, counted in pixels.
+        let gx = t.a / std.num.max(w, 0.01)
+        let gy = t.c / std.num.max(h, 0.01)
+        let steep = std.f64.sqrt(gx * gx + gy * gy)
+        if steep < 0.0000001 { return "linear-gradient(${stops_text(p, { at => "${number(at * 100.0)}%" })})" }
+        let angle = std.f64.atan2(gx, -gy)
+        let long = std.f64.abs(w * std.f64.sin(angle)) + std.f64.abs(h * std.f64.cos(angle))
+        let middle = t.a * 0.5 + t.c * 0.5 + t.x
+        return "linear-gradient(${number(degrees(angle))}deg, ${stops_text(p, { at => "${number((0.5 + (at - middle) / (steep * long)) * 100.0)}%" })})"
+    }
+    let b = t.back() ?? return "linear-gradient(transparent, transparent)"
+    let cx = (b.a * 0.5 + b.c * 0.5 + b.x) * w
+    let cy = (b.b * 0.5 + b.d * 0.5 + b.y) * h
+    if type == "GRADIENT_ANGULAR" {
+        let from = std.f64.atan2(b.b * h, b.a * w)
+        return "conic-gradient(from ${number(degrees(from) + 90.0)}deg at ${len(cx)} ${len(cy)}, ${stops_text(p, { at => "${number(at * 100.0)}%" })})"
+    }
+    let rx = std.f64.sqrt(b.a * w * b.a * w + b.c * w * b.c * w) * 0.5
+    let ry = std.f64.sqrt(b.b * h * b.b * h + b.d * h * b.d * h) * 0.5
+    "radial-gradient(${len(rx)} ${len(ry)} at ${len(cx)} ${len(cy)}, ${stops_text(p, { at => "${number(at * 100.0)}%" })})"
+}
+
+priv fn degrees(r: f64) -> f64 { r * 180.0 / 3.141592653589793 }
+
+/// The name of a picture in the file, which is that of what is in it.
+priv fn picture_name(p: Val) -> str {
+    let out: str = ""
+    if p.rec("image").at("hash") is .Some(h) { match h { .Bytes { b } => for x in b { out.push(hex(x.to_f64() / 255.0)) }, _ => {} } }
+    out
+}
+
+pub fn Taker.picture(mut t: Taker, p: Val) -> str {
+    let name = picture_name(p)
+    if name == "" { return "" }
+    if !t.pictures.contains(name) { t.pictures.push(name.clone()) }
+    "fig-image:$name"
+}
+
+/// One layer of a background, or an empty text for what cannot be shown.
+pub fn Taker.background(mut t: Taker, p: Val, w: f64, h: f64) -> str {
+    let type = p.text("type")
+    if type == "SOLID" { return "linear-gradient(${paint_color(p)}, ${paint_color(p)})" }
+    if type.starts_with("GRADIENT_") {
+        if type == "GRADIENT_DIAMOND" { t.note("A diamond gradient is a round one here") }
+        return gradient(p, w, h)
+    }
+    if type == "IMAGE" {
+        let src = t.picture(p)
+        if src == "" { return "" }
+        let m = turn_of(p.rec("transform"))
+        let place = match p.text("imageScaleMode") {
+            "FIT" => "center / contain no-repeat"
+            "TILE" => "0 0 / ${len(p.num("originalImageWidth", 100.0) * p.num("scale", 1.0))} auto repeat"
+            // A part of the picture fills the box.
+            "STRETCH" => if m.a > 0.0 && m.d > 0.0 && std.f64.abs(m.b) + std.f64.abs(m.c) < 0.001 { "${part_at(m.a, m.x)} ${part_at(m.d, m.y)} / ${number(100.0 / m.a)}% ${number(100.0 / m.d)}% no-repeat" } else { "center / 100% 100% no-repeat" }
+            _ => "center / cover no-repeat"
+        }
+        return "url($src) $place"
+    }
+    t.note("A fill with a pattern or a video is left out")
+    ""
+}
+
+priv fn part_at(size: f64, from: f64) -> str { if std.f64.abs(1.0 - size) < 0.0005 { "0%" } else { "${number(from / (1.0 - size) * 100.0)}%" } }
+
+pub fn Taker.fill(mut t: Taker, mut s: Map<str, str>, rec: Val, alone: bool) {
+    let paints = visible(rec, "fillPaints")
+    if paints.len() == 0 { return }
+    if paints.len() == 1 && paints[0].text("type") == "SOLID" {
+        s.insert("background-color", paint_color(paints[0]))
+        return
+    }
+    if paints.any({ p => p.text("blendMode") != "" && p.text("blendMode") != "NORMAL" }) { t.note("A fill that mixes with the one below it lies on it here") }
+    if paints.any({ p => p.text("type") == "IMAGE" && p.num("opacity", 1.0) < 0.998 }) {
+        if alone && paints.len() == 1 { s.insert("opacity", number(paints[0].num("opacity", 1.0) * rec.num("opacity", 1.0))) } else { t.note("A picture that lets a colour through is solid here") }
+    }
+    let all: Vec<str> = []
+    for i in 0..paints.len() {
+        let p = paints[paints.len() - 1 - i]
+        let one = if i + 1 == paints.len() && p.text("type") == "SOLID" { paint_color(p) } else { t.background(p, wide(rec), high(rec)) }
+        if one != "" { all.push(one) }
+    }
+    if all.len() > 0 { s.insert("background", std.text.join(all, ", ")) }
+}
+
+/// The four borders, when there are any inside: top, right, bottom and left.
+priv fn edges(rec: Val) -> (f64, f64, f64, f64) {
+    if visible(rec, "strokePaints").len() == 0 { return (0.0, 0.0, 0.0, 0.0) }
+    let w = rec.num("strokeWeight", 1.0)
+    if rec.flag("borderStrokeWeightsIndependent", false) { return (rec.num("borderTopWeight", 0.0), rec.num("borderRightWeight", 0.0), rec.num("borderBottomWeight", 0.0), rec.num("borderLeftWeight", 0.0)) }
+    (w, w, w, w)
+}
+
+priv fn middle_color(p: Val) -> str {
+    let stops = p.list("stops")
+    if stops.len() == 0 { return "transparent" }
+    color_text(stops[stops.len() / 2].rec("color"), p.num("opacity", 1.0))
+}
+
+/// Draws the stroke of a box, and says how much of its room a border takes on the top and on the left.
+pub fn Taker.stroke(mut t: Taker, mut s: Map<str, str>, rec: Val) {
+    let paints = visible(rec, "strokePaints")
+    let (top, right, bottom, left) = edges(rec)
+    if top + right + bottom + left == 0.0 { return }
+    let p = paints[paints.len() - 1]
+    let color = if p.text("type") == "SOLID" { paint_color(p) } else {
+        t.note("A line with a gradient has one colour here")
+        middle_color(p)
+    }
+    let kind = if rec.list("dashPattern").len() > 0 { "dashed" } else { "solid" }
+    let same = top == right && right == bottom && bottom == left
+    if rec.text("strokeAlign") == "INSIDE" || !same {
+        if same {
+            s.insert("border-width", len(top))
+            s.insert("border-style", kind)
+            s.insert("border-color", color)
+            return
+        }
+        for one in [("top", top), ("right", right), ("bottom", bottom), ("left", left)] { if one.1 > 0.0 { s.insert("border-${one.0}", "${len(one.1)} $kind $color") } }
+        return
+    }
+    s.insert("outline", "${len(top)} $kind $color")
+    if rec.text("strokeAlign") != "OUTSIDE" { s.insert("outline-offset", len(-top / 2.0)) }
+}
+
+/// What the border takes from the inside of a box.
+priv fn taken(rec: Val) -> (f64, f64, f64, f64) {
+    let (a, b, c, d) = edges(rec)
+    let same = a == b && b == c && c == d
+    if rec.text("strokeAlign") == "INSIDE" || !same { (a, b, c, d) } else { (0.0, 0.0, 0.0, 0.0) }
+}
+
+priv fn round_off(mut s: Map<str, str>, rec: Val, type: str) {
+    if type == "ELLIPSE" {
+        s.insert("border-radius", "50%")
+        return
+    }
+    let r = rec.num("cornerRadius", 0.0)
+    let all = CORNERS.map({ k => rec.num(k, r) })
+    if all.all({ x => x == 0.0 }) { return }
+    if all.all({ x => x == all[0] }) { s.insert("border-radius", len(all[0])) } else { s.insert("border-radius", std.text.join(all.map({ x => len(x) }), " ")) }
+}
+
+/// Shadows and blurs. A box has its own shadow, and for anything else the shadow follows what is drawn.
+priv fn effects(mut s: Map<str, str>, rec: Val, form: str) {
+    let shadows: Vec<str> = []
+    let filters: Vec<str> = []
+    let all = visible(rec, "effects")
+    for i in 0..all.len() {
+        let e = all[all.len() - 1 - i]
+        let blur = e.num("radius", 0.0)
+        let color = paint_color(e)
+        let at = "${len(e.rec("offset").num("x", 0.0))} ${len(e.rec("offset").num("y", 0.0))} ${len(blur)}"
+        match e.text("type") {
+            "DROP_SHADOW" => if form == "box" { shadows.push("$at ${len(e.num("spread", 0.0))} $color") } else if form == "text" { shadows.push("$at $color") } else { filters.push("drop-shadow($at $color)") }
+            "INNER_SHADOW" => if form == "box" { shadows.push("inset $at ${len(e.num("spread", 0.0))} $color") }
+            "FOREGROUND_BLUR" => filters.push("blur(${len(blur / 2.0)})")
+            "BACKGROUND_BLUR" => s.insert("backdrop-filter", "blur(${len(blur / 2.0)})")
+            _ => {}
+        }
+    }
+    if shadows.len() > 0 { s.insert(if form == "text" { "text-shadow" } else { "box-shadow" }, std.text.join(shadows, ", ")) }
+    if filters.len() > 0 { s.insert("filter", std.text.join(filters, " ")) }
+}
+
+// ── Place and size ──
+
+priv fn is_row(rec: Val) -> bool { rec.text("stackMode") == "HORIZONTAL" }
+priv fn is_stack(rec: Val) -> bool { rec.text("stackMode") == "HORIZONTAL" || rec.text("stackMode") == "VERTICAL" }
+priv fn floats(l: Lay) -> bool { l.rec.text("stackPositioning") == "ABSOLUTE" }
+
+/// Whether a layer is as wide, or as high, as what is in it.
+priv fn hugs(l: Lay, row: bool) -> bool {
+    if l.type == "TEXT" {
+        let how = l.rec.text("textAutoResize")
+        return how == "WIDTH_AND_HEIGHT" || (how == "HEIGHT" && !row)
+    }
+    if !is_stack(l.rec) || !l.kids.any({ k => !floats(k) && k.rec.flag("visible", true) }) { return false }
+    l.rec.text(if is_row(l.rec) == row { "stackPrimarySizing" } else { "stackCounterSizing" }).starts_with("RESIZE_TO_FIT")
+}
+
+/// Where a layer is, how large it is, and how it is turned.
+priv fn place(l: Lay, home: Home) -> Map<str, str> {
+    let s = Map.new<str, str>()
+    let w = wide(l.rec)
+    let h = high(l.rec)
+    let t = turn_of(l.rec.rec("transform"))
+    let flows = (home.mode == "row" || home.mode == "column") && !floats(l)
+    if !flows {
+        // CSS turns a box around its middle, and Figma says where its corner goes.
+        let (x, y) = if t.is_plain() { (t.x, t.y) } else { (t.a * w / 2.0 + t.c * h / 2.0 + t.x - w / 2.0, t.b * w / 2.0 + t.d * h / 2.0 + t.y - h / 2.0) }
+        s.insert("position", "absolute")
+        s.insert("left", len(x - home.left))
+        s.insert("top", len(y - home.top))
+    }
+    let row = home.mode == "row"
+    let grows = flows && l.rec.num("stackChildPrimaryGrow", 0.0) > 0.0 && !home.hugs && !home.wraps
+    let fills = flows && l.rec.text("stackChildAlignSelf") == "STRETCH"
+    for across in [true, false] {
+        let name = if across { "width" } else { "height" }
+        let along = flows && across == row
+        if along && grows {
+            s.insert("flex-grow", "1")
+            s.insert("flex-shrink", "1")
+            s.insert("flex-basis", "0px")
+            s.insert("min-$name", "0px")
+        } else if flows && !along && fills { s.insert("align-self", "stretch") }
+        else if !hugs(l, across) { s.insert(name, len(if across { w } else { h })) }
+    }
+    if flows && !grows { s.insert("flex-shrink", "0") }
+    if flows && !fills {
+        match l.rec.text("stackChildAlignSelf") {
+            "MIN" => s.insert("align-self", "flex-start")
+            "CENTER" => s.insert("align-self", "center")
+            "MAX" => s.insert("align-self", "flex-end")
+            _ => {}
+        }
+    }
+    for edge in ["min", "max"] {
+        let v = l.rec.rec("${edge}Size").rec("value")
+        if v.num("x", 0.0) > 0.0 && !s.contains("$edge-width") { s.insert("$edge-width", len(v.num("x", 0.0))) }
+        if v.num("y", 0.0) > 0.0 && !s.contains("$edge-height") { s.insert("$edge-height", len(v.num("y", 0.0))) }
+    }
+    if !t.is_plain() {
+        if std.f64.abs(t.a - t.d) + std.f64.abs(t.b + t.c) < 0.001 { s.insert("rotate", "${number(degrees(std.f64.atan2(t.b, t.a)))}deg") } else { s.insert("transform", "matrix(${precise(t.a)}, ${precise(t.b)}, ${precise(t.c)}, ${precise(t.d)}, 0, 0)") }
+        if flows {
+            let more_x = (std.f64.abs(t.a) * w + std.f64.abs(t.c) * h - w) / 2.0
+            let more_y = (std.f64.abs(t.b) * w + std.f64.abs(t.d) * h - h) / 2.0
+            for side in ["left", "right"] { if std.f64.abs(more_x) > 0.01 { s.insert("margin-$side", len(more_x)) } }
+            for side in ["top", "bottom"] { if std.f64.abs(more_y) > 0.01 { s.insert("margin-$side", len(more_y)) } }
+        }
+    }
+    if flows && home.overlap < 0.0 { s.insert(if row { "margin-left" } else { "margin-top" }, len(home.overlap)) }
+    s
+}
+
+/// A number with four decimals, for directions.
+priv fn precise(x: f64) -> str {
+    let whole = std.f64.round(std.f64.abs(x) * 10000.0).to_u64()
+    let rest = "${10000 + whole % 10000}"
+    "${if x < 0.0 && whole > 0 { "-" } else { "" }}${whole / 10000}.${rest[1..]}"
+}
+
+priv fn stack(mut s: Map<str, str>, rec: Val) {
+    let row = is_row(rec)
+    s.insert("display", "flex")
+    s.insert("flex-direction", if row { "row" } else { "column" })
+    let between = rec.text("stackPrimaryAlignItems").starts_with("SPACE_")
+    let gap = rec.num("stackSpacing", 0.0)
+    if rec.text("stackWrap") == "WRAP" {
+        s.insert("flex-wrap", "wrap")
+        s.insert("align-content", "flex-start")
+        let other = rec.num("stackCounterSpacing", gap)
+        if other > 0.0 { s.insert(if row { "row-gap" } else { "column-gap" }, len(other)) }
+        if gap > 0.0 && !between { s.insert(if row { "column-gap" } else { "row-gap" }, len(gap)) }
+    } else if gap > 0.0 && !between { s.insert("gap", len(gap)) }
+    s.insert("justify-content", if between { "space-between" } else { match rec.text("stackPrimaryAlignItems") { "CENTER" => "center", "MAX" => "flex-end", _ => "flex-start" } })
+    s.insert("align-items", match rec.text("stackCounterAlignItems") { "CENTER" => "center", "MAX" => "flex-end", "BASELINE" => "baseline", _ => "flex-start" })
+    // A border of CSS takes room, and one of Figma does so only when somebody asks for it.
+    let none: (f64, f64, f64, f64) = (0.0, 0.0, 0.0, 0.0)
+    let (a, b, c, d) = if rec.flag("bordersTakeSpace", false) { none } else { taken(rec) }
+    let x = rec.num("stackHorizontalPadding", 0.0)
+    let y = rec.num("stackVerticalPadding", 0.0)
+    for one in [("top", y, a), ("right", rec.num("stackPaddingRight", 0.0), b), ("bottom", rec.num("stackPaddingBottom", 0.0), c), ("left", x, d)] {
+        let v = std.num.max(one.1 - one.2, 0.0)
+        if v > 0.0 { s.insert("padding-${one.0}", len(v)) }
+    }
+}
+
+// ── Drawings ──
+
+const SHAPES: str = " VECTOR BOOLEAN_OPERATION STAR REGULAR_POLYGON LINE "
+
+/// Whether only an outline can show a layer, and no box.
+priv fn is_shape(l: Lay) -> bool {
+    if SHAPES.contains(" ${l.type} ") { return true }
+    if l.type != "ELLIPSE" || !l.rec.has("arcData") { return false }
+    let a = l.rec.rec("arcData")
+    a.num("innerRadius", 0.0) > 0.0 || std.f64.abs(a.num("endingAngle", 6.2831853) - a.num("startingAngle", 0.0)) < 6.28
+}
+
+priv fn has_picture(rec: Val) -> bool { visible(rec, "fillPaints").any({ p => !(p.text("type") == "SOLID" || p.text("type") == "GRADIENT_LINEAR" || p.text("type") == "GRADIENT_RADIAL") }) }
+
+/// Whether a layer and all in it can be one drawing.
+priv fn can_draw(l: Lay) -> bool {
+    if l.type == "TEXT" || l.type == "TEXT_PATH" || has_picture(l.rec) || l.rec.flag("mask", false) { return false }
+    if visible(l.rec, "effects").len() > 0 { return false }
+    let mix = l.rec.text("blendMode")
+    if mix != "" && mix != "NORMAL" && mix != "PASS_THROUGH" { return false }
+    // A button without words is a layer of its own, and not a part of a drawing.
+    if l.type == "FRAME" && is_stack(l.rec) && l.kids.len() > 0 && visible(l.rec, "fillPaints").len() > 0 { return false }
+    l.kids.all({ k => can_draw(k) })
+}
+
+priv fn has_shape(l: Lay) -> bool { is_shape(l) || l.kids.any({ k => has_shape(k) }) }
+
+/// An outline as SVG writes it: one letter for each step, and its numbers.
+priv fn outline(b: [u8]) -> str {
+    let out: str = ""
+    let at: u64 = 0
+    while at < b.len() {
+        let step = b[at]
+        at += 1
+        let count: u64 = match step { 1 | 2 => 2, 3 => 4, 4 => 6, _ => 0 }
+        if step > 4 || at + count * 4 > b.len() { break }
+        out.push(match step { 0 => "Z", 1 => "M", 2 => "L", 3 => "Q", _ => "C" })
+        for i in 0..count {
+            let n = std.f32.from_bits(std.bytes.load_u32_le(b, at)).to_f64()
+            at += 4
+            if i > 0 { out.push(" ") }
+            out.push(if std.f64.is_finite(n) { fine_or_whole(n) } else { "0" })
+        }
+    }
+    out
+}
+
+/// Three decimals at most, so that small icons keep their curves.
+pub fn fine_or_whole(n: f64) -> str {
+    let v = std.f64.round(std.f64.abs(n) * 1000.0).to_u64()
+    let sign = if n < 0.0 && v > 0 { "-" } else { "" }
+    if v % 1000 == 0 { return "$sign${v / 1000}" }
+    let rest = "${1000 + v % 1000}"
+    let tail = rest[1..].clone()
+    while tail.ends_with("0") { tail = tail[0..tail.len() - 1].clone() }
+    "$sign${v / 1000}.$tail"
+}
+
+pub fn Taker.outlines(t: Taker, f: FigFile, rec: Val, key: str) -> Vec<(str, bool)> {
+    let out: Vec<(str, bool)> = []
+    for g in rec.list(key) {
+        let d = outline(f.blob(g.num("commandsBlob", -1.0)))
+        if d != "" { out.push((d, g.text("windingRule") == "ODD")) }
+    }
+    out
+}
+
+pub struct Sheet { defs: str, body: str, count: u64, prefix: str }
+
+/// Fills outlines with each paint, from the lowest to the highest.
+pub fn Sheet.paint(mut p: Sheet, outlines: Vec<(str, bool)>, paints: Vec<Val>, w: f64, h: f64) {
+    for paint in paints {
+        let type = paint.text("type")
+        let how: str = if type == "SOLID" {
+            let a = paint.rec("color").num("a", 1.0) * paint.num("opacity", 1.0)
+            let solid = paint.rec("color")
+            solid.put("a", .Num { n: 1.0 })
+            "fill=\"${color_text(solid, 1.0)}\"${if a < 0.998 { " fill-opacity=\"${number(a)}\"" } else { "" }}"
+        } else if type == "GRADIENT_LINEAR" || type == "GRADIENT_RADIAL" || type == "GRADIENT_DIAMOND" || type == "GRADIENT_ANGULAR" {
+            let b = turn_of(paint.rec("transform")).back() ?? continue
+            p.count += 1
+            let id = "${p.prefix}-${p.count}"
+            let tag = if type == "GRADIENT_LINEAR" { "linearGradient" } else { "radialGradient" }
+            let form = if type == "GRADIENT_LINEAR" { "x1=\"0\" y1=\"0\" x2=\"1\" y2=\"0\"" } else { "cx=\"0.5\" cy=\"0.5\" r=\"0.5\"" }
+            p.defs.push("<$tag id=\"$id\" gradientUnits=\"userSpaceOnUse\" $form gradientTransform=\"matrix(${precise(b.a * w)} ${precise(b.b * h)} ${precise(b.c * w)} ${precise(b.d * h)} ${precise(b.x * w)} ${precise(b.y * h)})\">")
+            for s in paint.list("stops") {
+                let a = s.rec("color").num("a", 1.0) * paint.num("opacity", 1.0)
+                let solid = s.rec("color")
+                solid.put("a", .Num { n: 1.0 })
+                p.defs.push("<stop offset=\"${fine_or_whole(s.num("position", 0.0))}\" stop-color=\"${color_text(solid, 1.0)}\"${if a < 0.998 { " stop-opacity=\"${number(a)}\"" } else { "" }}/>")
+            }
+            p.defs.push("</$tag>")
+            "fill=\"url(#$id)\""
+        } else { continue }
+        for o in outlines { p.body.push("<path d=\"${o.0}\" $how${if o.1 { " fill-rule=\"evenodd\"" } else { "" }}/>") }
+    }
+}
+
+priv fn pair(x: f64, y: f64) -> str { "${fine_or_whole(x)} ${fine_or_whole(y)}" }
+
+/// The outline of a box, with its corners, or of an ellipse.
+priv fn box_outline(rec: Val, type: str, w: f64, h: f64) -> str {
+    let r = rec.num("cornerRadius", 0.0)
+    let most = std.num.min(w, h) / 2.0
+    let all: Vec<f64> = if type == "ELLIPSE" { Vec.filled<f64>(4, w / 2.0) } else { CORNERS.map({ k => std.num.min(rec.num(k, r), most) }) }
+    let high: Vec<f64> = if type == "ELLIPSE" { Vec.filled<f64>(4, h / 2.0) } else { all.clone() }
+    let out = "M${pair(all[0], 0.0)}L${pair(w - all[1], 0.0)}"
+    let ends = [(w, high[1]), (w - all[2], h), (0.0, h - high[3]), (all[0], 0.0)]
+    let next = [(w, h - high[2]), (all[3], h), (0.0, high[0]), (all[0], 0.0)]
+    for i in 0..4 {
+        let k = (i + 1) % 4
+        if all[k] > 0.0 { out.push("A${pair(all[k], high[k])} 0 0 1 ${pair(ends[i].0, ends[i].1)}") }
+        if i < 3 { out.push("L${pair(next[i].0, next[i].1)}") }
+    }
+    out.push("Z")
+    out
+}
+
+/// Draws a layer and what is in it. The box of the outermost one has its own style, unless it is a shape itself.
+pub fn Taker.sketch(mut t: Taker, f: FigFile, l: Lay, top: bool, mut p: Sheet) {
+    let w = wide(l.rec)
+    let h = high(l.rec)
+    if !top {
+        let m = turn_of(l.rec.rec("transform"))
+        let o = l.rec.num("opacity", 1.0)
+        let turn = if m.is_plain() { if m.x == 0.0 && m.y == 0.0 { "" } else { " transform=\"translate(${fine_or_whole(m.x)} ${fine_or_whole(m.y)})\"" } } else { " transform=\"matrix(${precise(m.a)} ${precise(m.b)} ${precise(m.c)} ${precise(m.d)} ${fine_or_whole(m.x)} ${fine_or_whole(m.y)})\"" }
+        p.body.push("<g$turn${if o < 0.998 { " opacity=\"${number(o)}\"" } else { "" }}>")
+    }
+    if l.rec.flag("visible", true) || top {
+        if !top || is_shape(l) {
+            let lines = ""
+            let inside = t.outlines(f, l.rec, "fillGeometry")
+            let bare = !l.rec.has("fillGeometry") && !l.rec.has("strokeGeometry") && l.rec.has("vectorData")
+            if bare {
+                let v = l.rec.rec("vectorData")
+                let size = v.rec("normalizedSize")
+                let x = size.num("x", 0.0)
+                let y = size.num("y", 0.0)
+                if Net.read(f.blob(v.num("vectorNetworkBlob", -1.0)), if x > 0.0 { w / x } else { 1.0 }, if y > 0.0 { h / y } else { 1.0 }) is .Some(net) {
+                    inside = net.areas.clone()
+                    for paint in visible(l.rec, "strokePaints") {
+                        let cap = match l.rec.text("strokeCap") { "ROUND" => " stroke-linecap=\"round\"", "SQUARE" => " stroke-linecap=\"square\"", _ => "" }
+                        let join = match l.rec.text("strokeJoin") { "ROUND" => " stroke-linejoin=\"round\"", "BEVEL" => " stroke-linejoin=\"bevel\"", _ => "" }
+                        let color = if paint.text("type") == "SOLID" { paint_color(paint) } else { middle_color(paint) }
+                        lines.push("<path d=\"${net.lines()}\" fill=\"none\" stroke=\"$color\" stroke-width=\"${number(l.rec.num("strokeWeight", 1.0))}\"$cap$join/>")
+                    }
+                }
+            }
+            if inside.len() == 0 && !SHAPES.contains(" ${l.type} ") { inside.push((box_outline(l.rec, l.type, w, h), false)) }
+            p.paint(inside, visible(l.rec, "fillPaints"), w, h)
+            p.paint(t.outlines(f, l.rec, "strokeGeometry"), visible(l.rec, "strokePaints"), w, h)
+            p.body.push(lines)
+        }
+        for k in l.kids { t.sketch(f, k, false, mut p) }
+    }
+    if !top { p.body.push("</g>") }
+}
+
+pub fn Taker.drawing(mut t: Taker, f: FigFile, l: Lay) -> str {
+    let p = Sheet { defs: "", body: "", count: 0, prefix: "p${l.id % 100000000}n${t.out.len()}" }
+    t.sketch(f, l, true, mut p)
+    if p.body == "" { return "" }
+    let w = std.num.max(wide(l.rec), 1.0)
+    let h = std.num.max(high(l.rec), 1.0)
+    "<svg viewBox=\"0 0 ${fine_or_whole(w)} ${fine_or_whole(h)}\" preserveAspectRatio=\"none\" fill=\"none\" overflow=\"visible\">${if p.defs == "" { "" } else { "<defs>${p.defs}</defs>" }}${p.body}</svg>"
+}
+
+// ── Texts ──
+
+/// How thick the letters of a style are, by its name.
+priv fn weight_named(style: str) -> str {
+    let s = std.text.lower(style).replace(" ", "").replace("-", "")
+    for one in [("extralight", "200"), ("ultralight", "200"), ("semibold", "600"), ("demibold", "600"), ("extrabold", "800"), ("ultrabold", "800"), ("thin", "100"), ("hairline", "100"), ("light", "300"), ("medium", "500"), ("bold", "700"), ("black", "900"), ("heavy", "900")] { if s.contains(one.0) { return one.1.clone() } }
+    "400"
+}
+
+/// The styles of letters that a record has. For a whole text `usual` fills in what it does not say.
+pub fn Taker.letters(mut t: Taker, rec: Val, whole: bool) -> Map<str, str> {
+    let s = Map.new<str, str>()
+    if rec.has("fontName") {
+        let n = rec.rec("fontName")
+        let family = n.text("family")
+        if family != "" {
+            if !t.fonts.contains(family) { t.fonts.push(family.clone()) }
+            s.insert("font-family", family.replace("\"", ""))
+        }
+        let weight = weight_named(n.text("style"))
+        for v in rec.list("fontVariations") { if v.text("axisName") == "Weight" { weight = number(v.num("value", 400.0)) } }
+        s.insert("font-weight", weight)
+        let low = std.text.lower(n.text("style"))
+        if low.contains("italic") || low.contains("oblique") { s.insert("font-style", "italic") } else if !whole { s.insert("font-style", "normal") }
+    }
+    if rec.has("fontSize") || whole { s.insert("font-size", len(rec.num("fontSize", 12.0))) }
+    if rec.has("lineHeight") || whole {
+        let v = rec.rec("lineHeight")
+        let n = v.num("value", 100.0)
+        s.insert("line-height", match v.text("units") {
+            "PIXELS" => len(n)
+            "RAW" => number(n)
+            _ => {
+                // The height that the letters ask for. Figma wrote down how much that is.
+                let lines = rec.rec("derivedTextData").list("baselines")
+                let high = if lines.len() > 0 { lines[0].num("lineHeight", 0.0) } else { 0.0 }
+                let size = rec.num("fontSize", 12.0)
+                if high > 0.0 && size > 0.0 && whole { number(high / size) } else { number(1.21 * n / 100.0) }
+            }
+        })
+    }
+    let gap = rec.rec("letterSpacing")
+    if gap.num("value", 0.0) != 0.0 { s.insert("letter-spacing", if gap.text("units") == "PIXELS" { len(gap.num("value", 0.0)) } else { "${precise(gap.num("value", 0.0) / 100.0)}em" }) } else if gap.has("value") && !whole { s.insert("letter-spacing", "0px") }
+    match rec.text("textCase") { "UPPER" => s.insert("text-transform", "uppercase"), "LOWER" => s.insert("text-transform", "lowercase"), "TITLE" => s.insert("text-transform", "capitalize"), _ => {} }
+    match rec.text("textDecoration") { "UNDERLINE" => s.insert("text-decoration", "underline"), "STRIKETHROUGH" => s.insert("text-decoration", "line-through"), _ => {} }
+    let paints = visible(rec, "fillPaints")
+    if paints.len() > 0 {
+        let p = paints[paints.len() - 1]
+        if p.text("type") == "SOLID" { s.insert("color", paint_color(p)) } else if p.text("type").starts_with("GRADIENT_") {
+            let long = rec.rec("size")
+            s.insert("background", gradient(p, std.num.max(long.num("x", 100.0), 1.0), std.num.max(long.num("y", 20.0), 1.0)))
+            s.insert("-webkit-background-clip", "text")
+            s.insert("background-clip", "text")
+            s.insert("-webkit-text-fill-color", "transparent")
+        }
+    } else if whole { s.insert("color", "transparent") }
+    s
+}
+
+/// The words of a text, with the looks that parts of it have.
+pub fn Taker.words(mut t: Taker, rec: Val) -> str {
+    let data = rec.rec("textData")
+    let text = data.text("characters")
+    let marks = data.list("characterStyleIDs").map({ v => match v { .Num { n } => n.to_u64(), _ => 0u64 } })
+    let looks = Map.new<u64, str>()
+    for style in data.list("styleOverrideTable") {
+        let css = css_text(t.letters(style, false))
+        if css != "" { looks.insert(style.num("styleID", 0.0).to_u64(), css) }
+    }
+    let kinds = data.list("lines").map({ l => l.text("lineType") })
+    let out: str = ""
+    let now: u64 = 0
+    let open = false
+    let at: u64 = 0
+    let line: u64 = 0
+    let number_in_list: u64 = 0
+    let run: str = ""
+    let starts = true
+    for c in text.chars() {
+        let look = if at < marks.len() { marks[at] } else { 0u64 }
+        // Places in a text are counted as JavaScript does it.
+        at += if c >= 0x10000 { 2 } else { 1 }
+        if c == 10 || c == 0x2028 {
+            out.push(escape(run))
+            run = ""
+            out.push("<br>")
+            line += if c == 10 { 1 } else { 0 }
+            starts = c == 10
+            continue
+        }
+        if look != now {
+            out.push(escape(run))
+            run = ""
+            if open { out.push("</span>") }
+            open = looks.contains(look)
+            if open { out.push("<span style=\"${escape_attr(looks.get_cloned(look) ?? "")}\">") }
+            now = look
+        }
+        if starts {
+            starts = false
+            let kind = if line < kinds.len() { kinds[line].clone() } else { "" }
+            if kind == "ORDERED_LIST" {
+                number_in_list += 1
+                run.push("$number_in_list. ")
+            } else {
+                number_in_list = 0
+                if kind == "UNORDERED_LIST" { run.push("• ") }
+            }
+        }
+        std.text.push_char(mut run, c)
+    }
+    out.push(escape(run))
+    if open { out.push("</span>") }
+    out
+}
+
+pub fn Taker.text_style(mut t: Taker, mut s: Map<str, str>, l: Lay) {
+    let letters = t.letters(l.rec, true)
+    for k in letters.keys_view() { s.insert(k.clone(), letters.get_cloned(k) ?? "") }
+    match l.rec.text("textAlignHorizontal") { "CENTER" => s.insert("text-align", "center"), "RIGHT" => s.insert("text-align", "right"), "JUSTIFIED" => s.insert("text-align", "justify"), _ => {} }
+    let how = l.rec.text("textAutoResize")
+    if how != "WIDTH_AND_HEIGHT" && how != "HEIGHT" { match l.rec.text("textAlignVertical") { "CENTER" => s.insert("align-content", "center"), "BOTTOM" => s.insert("align-content", "end"), _ => {} } }
+    let lines = l.rec.rec("derivedTextData").list("baselines").len()
+    let own = l.rec.rec("textData").list("lines").len()
+    // Letters are a little wider in one browser than in another. What was one line stays one.
+    if how == "WIDTH_AND_HEIGHT" || (lines > 0 && lines <= std.num.max(own, 1)) { s.insert("white-space", "nowrap") }
+    if l.rec.text("textTruncation") == "ENDING" {
+        s.insert("overflow", "hidden")
+        s.insert("text-overflow", "ellipsis")
+        let most = l.rec.num("maxLines", 0.0)
+        if most > 1.0 {
+            s.insert("display", "-webkit-box")
+            s.insert("-webkit-box-orient", "vertical")
+            s.insert("-webkit-line-clamp", number(most))
+            let _ = s.shift_remove("white-space")
+        } else { s.insert("white-space", "nowrap") }
+    }
+}
+
+// ── Layers ──
+
+pub fn Taker.add(mut t: Taker, l: Lay, kind: Kind, parent: str, style: Map<str, str>) -> str {
+    let id = "f${t.out.len() + 1}"
+    t.out.push(Node { id: id.clone(), kind, parent: parent.clone(), name: l.rec.text("name"), style: style.clone(), theme: l.theme.clone(), hidden: !l.rec.flag("visible", true), locked: l.rec.flag("locked", false), component: l.part, family: l.family.clone(), variant: if l.family == "" { "" } else { l.rec.text("name") } })
+    id
+}
+
+/// Makes nodes of a layer and of what is in it.
+pub fn Taker.draw(mut t: Taker, f: FigFile, l: Lay, parent: str, home: Home) {
+    let s = place(l, home)
+    let o = l.rec.num("opacity", 1.0)
+    if o < 0.998 { s.insert("opacity", number(o)) }
+    let mix = l.rec.text("blendMode")
+    if mix != "" && mix != "NORMAL" && mix != "PASS_THROUGH" && !mix.starts_with("LINEAR_") { s.insert("mix-blend-mode", std.text.lower(mix).replace("_", "-")) }
+    if l.type == "TEXT" || l.type == "TEXT_PATH" {
+        t.text_style(mut s, l)
+        effects(mut s, l.rec, "text")
+        let words = t.words(l.rec)
+        let _ = t.add(l, .Text, parent, s)
+        let i = t.out.len() - 1
+        t.out[i].text = words
+        // Figma calls a text after its words, and so do we.
+        if l.rec.text("textData").len() == 0 && l.rec.rec("textData").text("characters").starts_with(t.out[i].name) { t.out[i].name = "" }
+        return
+    }
+    let paints = visible(l.rec, "fillPaints")
+    if is_shape(l) && has_picture(l.rec) {
+        // A picture in the form of an outline.
+        let form = t.outlines(f, l.rec, "fillGeometry")
+        t.fill(mut s, l.rec, true)
+        if form.len() > 0 { s.insert("clip-path", "path(\"${form[0].0}\")") }
+        let _ = t.add(l, .Frame, parent, s)
+        return
+    }
+    if is_shape(l) || (home.mode != "page" && l.type == "FRAME" && l.kids.len() > 0 && l.kids.all({ k => can_draw(k) }) && l.kids.any({ k => has_shape(k) })) {
+        let svg = t.drawing(f, l)
+        // A straight line has no height, and in a box without one nothing would show.
+        for one in [("width", wide(l.rec)), ("height", high(l.rec))] { if one.1 < 1.0 && s.contains(one.0) { s.insert(one.0.clone(), "1px") } }
+        let boxed = !is_shape(l)
+        if boxed {
+            t.fill(mut s, l.rec, false)
+            t.stroke(mut s, l.rec)
+            round_off(mut s, l.rec, l.type)
+            if !l.rec.flag("frameMaskDisabled", true) { s.insert("overflow", "hidden") }
+        } else if svg == "" { return }
+        effects(mut s, l.rec, if boxed && paints.len() > 0 { "box" } else { "drawing" })
+        if !s.contains("width") && !s.contains("flex-grow") && !s.contains("align-self") { s.insert("width", len(wide(l.rec))) }
+        if !s.contains("height") && !(s.contains("align-self") && home.mode == "row") && !(s.contains("flex-grow") && home.mode == "column") { s.insert("height", len(high(l.rec))) }
+        if l.part {
+            // Instances show what is in a frame, so a component is one, also when it is only a drawing.
+            let id = t.add(l, .Frame, parent, s)
+            let whole = Map.new<str, str>()
+            for k in ["width", "height"] { whole.insert(k.clone(), "100%") }
+            t.out.push(Node { id: "f${t.out.len() + 1}", kind: .Svg, parent: id, name: "Drawing", style: whole, text: svg })
+            return
+        }
+        let _ = t.add(l, .Svg, parent, s)
+        let i = t.out.len() - 1
+        t.out[i].text = svg
+        return
+    }
+    round_off(mut s, l.rec, l.type)
+    t.stroke(mut s, l.rec)
+    effects(mut s, l.rec, if paints.len() > 0 { "box" } else { "drawing" })
+    let mode = if paints.len() == 1 && paints[0].text("type") == "IMAGE" { paints[0].text("imageScaleMode") } else { "" }
+    if l.kids.len() == 0 && l.type != "FRAME" && (mode == "FILL" || mode == "FIT") {
+        let src = t.picture(paints[0])
+        let through = paints[0].num("opacity", 1.0) * o
+        if through < 0.998 { s.insert("opacity", number(through)) }
+        s.insert("object-fit", if mode == "FIT" { "contain" } else { "cover" })
+        let _ = t.add(l, .Image, parent, s)
+        let i = t.out.len() - 1
+        t.out[i].src = src
+        return
+    }
+    t.fill(mut s, l.rec, l.kids.len() == 0)
+    if l.type == "FRAME" && !l.rec.flag("frameMaskDisabled", true) && !l.rec.flag("resizeToFit", false) { s.insert("overflow", "hidden") }
+    let laid = is_stack(l.rec)
+    if laid { stack(mut s, l.rec) }
+    let id = t.add(l, .Frame, parent, s)
+    let (top, _, _, left) = taken(l.rec)
+    let inner = Home { mode: if !laid { "free" } else if is_row(l.rec) { "row" } else { "column" }, left, top, hugs: laid && hugs(l, is_row(l.rec)), overlap: 0.0, wraps: laid && l.rec.text("stackWrap") == "WRAP" }
+    t.inside(f, l.kids, id, inner, if laid { std.num.min(l.rec.num("stackSpacing", 0.0), 0.0) } else { 0.0 })
+}
+
+/// Makes nodes of the layers in a frame. A mask cuts all that lie above it, so these go into a frame of its form.
+pub fn Taker.inside(mut t: Taker, f: FigFile, kids: Vec<Lay>, parent: str, home: Home, overlap: f64) {
+    let first = true
+    let into = parent.clone()
+    let at = home.clone()
+    for k in kids {
+        if k.rec.flag("mask", false) && home.mode == "free" {
+            let m = turn_of(k.rec.rec("transform"))
+            let s = place(k, home)
+            for x in ["rotate", "transform"] { let _ = s.shift_remove(x) }
+            if is_shape(k) {
+                let form = t.outlines(f, k.rec, "fillGeometry")
+                if form.len() > 0 { s.insert("clip-path", "path(\"${form[0].0}\")") }
+            } else {
+                round_off(mut s, k.rec, k.type)
+                s.insert("overflow", "hidden")
+            }
+            into = t.add(k, .Frame, parent, s)
+            at = Home { mode: "free", left: m.x, top: m.y, hugs: false, overlap: 0.0, wraps: false }
+            continue
+        }
+        let one = at.clone()
+        if overlap < 0.0 && !first && !floats(k) { one.overlap = overlap }
+        if !floats(k) { first = false }
+        t.draw(f, k, into, one)
+    }
+}

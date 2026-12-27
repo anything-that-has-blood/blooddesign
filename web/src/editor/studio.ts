@@ -83,6 +83,10 @@ export class Studio {
   readonly words = cell<Words | undefined>(undefined)
   /** The files of typefaces that somebody is about to add, and who wants to use them. */
   readonly bring = cell<{ files: File[]; use?: (font: string) => void } | undefined>(undefined)
+  /** The Figma file that somebody is about to import. */
+  readonly figma = cell<File | undefined>(undefined)
+  /** Fonts that nobody here has, and what goes on when somebody said whether Google may be asked for them. */
+  readonly strange = cell<{ fonts: string[]; go: () => void } | undefined>(undefined)
   /** The typefaces that this workspace has. */
   readonly fonts = cell<Font[]>([])
   readonly may: boolean

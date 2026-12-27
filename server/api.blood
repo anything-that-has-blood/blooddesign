@@ -299,7 +299,8 @@ priv fn in_workspace(route: Route, req: bl.Req, m: Member) -> bl.Resp needs { Sh
         }
         .Pictures => bl.Resp.json(200, pictures_in(m)?)
         .KeepPicture => {
-            need_calm("picture", m.user(), 60, 60)?
+            // An import from Figma brings hundreds.
+            need_calm("picture", m.user(), 300, 300)?
             let b = req.json<PictureBody>()?
             bl.Resp.json(201, keep_picture(m, b.name, b.data)?)
         }
