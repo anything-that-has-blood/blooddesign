@@ -2,6 +2,7 @@
 
 Each release has a file of its own, the latest first. blooddesign has no version numbers yet, so they go by date.
 
+- 27 December 2026: [Cards that open](2026-12-27-opening-cards.md)
 - 27 December 2026: [Smoother motion](2026-12-27-smoother-motion.md)
 - 27 December 2026: [Motion between frames](2026-12-27-motion-in-play.md)
 - 27 December 2026: [Your own typefaces](2026-12-27-own-typefaces.md)
