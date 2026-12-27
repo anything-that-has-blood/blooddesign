@@ -26,7 +26,7 @@ As of 25 December 2026. The order is a proposal; real use decides.
 - Editor with layers, auto layout, values, live frames, comments, versions and work together in real time
 - Any AI model, MCP for coding agents, CLI, library of skills, looks and rules
 - Workspaces, roles, plans, payments (optional), demo at `/try`
-- Import from Figma, as a file, by paste and for agents
+- Import from Figma, as a file, by paste and for agents, with copies linked to their components
 - Cropping images on the canvas
 - Motion between frames in Play: fade, slide, and layers that move from one place to the other
 - Own typefaces: upload them once, and use them on the canvas, in pictures and in exported code

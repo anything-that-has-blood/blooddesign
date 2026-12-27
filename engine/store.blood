@@ -116,9 +116,9 @@ priv fn Node.as_adopted(n: Node, system: str, origin: str, known: Map<str, Node>
     }
     let over = Map.new<str, str>()
     for k in n.over.keys_view() {
-        let p = std.text.split_once(k, "/") ?? continue
-        let child = p.before.clone()
-        over.insert("${if known.contains(child) { adopted(system, child) } else { child }}/${p.after}", n.over.get_cloned(k) ?? "")
+        let steps = k.split("/")
+        for i in 0..steps.len() - 1 { if known.contains(steps[i]) { steps[i] = adopted(system, steps[i]) } }
+        over.insert(std.text.join(steps, "/"), n.over.get_cloned(k) ?? "")
     }
     own.over = move over
     if head {

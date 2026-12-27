@@ -1,0 +1,283 @@
+/// Keeps copies of components linked. Each component is drawn once, as a mold. A copy that has the same layers becomes an
+/// instance with what is different in it, so it looks as before. One that has other layers stays layers of its own.
+namespace engine
+
+/// How many layers one component may have, and all of them together. Beyond that copies stay layers.
+const MOST_MOLD: u64 = 4000
+const MOST_MOLDS: u64 = 60_000
+/// How deep components may show each other.
+const MOST_NESTED: u64 = 40
+/// Where an instance is does not come from its component.
+const PLACED: Vec<str> = ["position", "left", "top", "right", "bottom"]
+
+/// The nodes from `from` to `to` are a copy of the component `of`.
+@derive(Copy)
+priv struct Span { from: u64, to: u64, of: u64 }
+
+/// What was drawn. For each node there are the layer in the file, and how the ids in its drawing begin.
+pub struct Drawn { nodes: Vec<Node>, marks: Vec<u64>, tags: Vec<str>, spans: Vec<Span> }
+
+pub fn Drawn.new() -> Drawn { Drawn { nodes: [], marks: [], tags: [], spans: [] } }
+
+/// A component. `flat` has all layers that it shows, and `nodes` has instances for the components in it. `own` and `says`
+/// are the keys with which an instance of it reaches each layer of `flat`, and the words or the drawing there.
+pub struct Mold { ok: bool, flat: Drawn, kids: Vec<Vec<u64>>, own: Vec<str>, says: Vec<str>, nodes: Vec<Node> }
+
+/// A component that a page shows and that is on none of the chosen pages.
+@derive(std.Json)
+pub struct FigPart { pub nodes: Vec<Node>, pub w: f64, pub h: f64 }
+
+priv struct Link { style: Map<str, str>, over: Map<str, str>, pairs: Vec<(u64, u64)> }
+
+priv fn mold_id(of: u64, at: u64) -> str { "c${of}x$at" }
+
+/// Makes the mold of a component, when there is none yet, and says whether copies can be instances of it.
+pub fn Taker.mold(mut t: Taker, f: FigFile, of: u64) -> bool {
+    if t.molds.get_view(of) is .Some(m) { return m.ok }
+    if t.making.contains(of) || t.making.len() > MOST_NESTED || t.mold_left == 0 || !t.is_here(f, of) { return false }
+    let _ = t.making.insert(of)
+    let m = t.new_mold(f, of)
+    let _ = t.making.remove(of)
+    let ok = m.ok
+    t.molds.insert(of, m)
+    ok
+}
+
+/// The clipboard may name components that were not copied. Copies of those stay layers.
+priv fn Taker.is_here(t: Taker, f: FigFile, id: u64) -> bool {
+    let i = f.by_id.get_cloned(id) ?? return false
+    if f.entries[i].type != "SYMBOL" { return false }
+    if !t.copied { return true }
+    let at = id
+    for _ in 0..60 {
+        if at == t.page { return true }
+        at = f.entries[f.by_id.get_cloned(at) ?? return false].parent
+    }
+    false
+}
+
+priv fn Taker.new_mold(mut t: Taker, f: FigFile, of: u64) -> Mold {
+    let none = Mold { ok: false, flat: Drawn.new(), kids: [], own: [], says: [], nodes: [] }
+    let around = t.base.clone()
+    around.keep = true
+    let was = std.mem.replace(mut t.out, Drawn.new())
+    let notes = t.notes.clone()
+    let left = t.left
+    let most = std.num.min(MOST_MOLD, t.mold_left)
+    t.left = most
+    let scope = Scope { parts: Map.new<u64, Vec<Aim>>(), given: Map.new<u64, Val>(), parents: Map.new<u64, u64>() }
+    let said: Vec<Claim> = []
+    if t.walk(f, of, mut said, scope, around) is .Some(l) { t.draw_one(f, l, "", t.home_of(f, of)) }
+    let flat = std.mem.replace(mut t.out, was)
+    let full = t.left == 0
+    t.mold_left -= most - t.left
+    t.left = left
+    t.notes = notes
+    if full || flat.nodes.len() == 0 || flat.nodes[0].kind != .Frame || flat.nodes.any({ n => n.parent == "" && n.id != flat.nodes[0].id }) { return none }
+    let names = Map.new<str, str>()
+    for i in 0..flat.nodes.len() { names.insert(flat.nodes[i].id.clone(), mold_id(of, i)) }
+    for i in 0..flat.nodes.len() {
+        flat.nodes[i].id = mold_id(of, i)
+        flat.nodes[i].parent = names.get_cloned(flat.nodes[i].parent) ?? ""
+        flat.nodes[i].style = tidy_rules(flat.nodes[i].style)
+    }
+    for k in PLACED { let _ = flat.nodes[0].style.shift_remove(k) }
+    let (nodes, own, says) = t.link(f, flat)
+    let kids = kids_of(flat.nodes)
+    Mold { ok: true, flat, kids, own, says, nodes }
+}
+
+/// What the frame around a component does with it.
+priv fn Taker.home_of(mut t: Taker, f: FigFile, of: u64) -> Home {
+    let out = Home { mode: "free", left: 0.0, top: 0.0, hugs: false, overlap: 0.0, wraps: false }
+    let rec = t.record(f, f.entries[f.by_id.get_cloned(of) ?? return out].parent) ?? return out
+    if !is_stack(rec) { return out }
+    out.mode = if is_row(rec) { "row" } else { "column" }
+    out.hugs = rec.text("stackPrimarySizing").starts_with("RESIZE_TO_FIT")
+    out.wraps = rec.text("stackWrap") == "WRAP"
+    out
+}
+
+priv fn kids_of(nodes: Vec<Node>) -> Vec<Vec<u64>> {
+    let at = Map.new<str, u64>()
+    let out: Vec<Vec<u64>> = []
+    for i in 0..nodes.len() {
+        at.insert(nodes[i].id.clone(), i)
+        out.push([])
+    }
+    for i in 0..nodes.len() { if at.get_cloned(nodes[i].parent) is .Some(p) { out[p].push(i) } }
+    out
+}
+
+/// The nodes with an instance for each copy that fits its component, and the keys that lead to each of them.
+pub fn Taker.link(mut t: Taker, f: FigFile, d: Drawn) -> (Vec<Node>, Vec<str>, Vec<str>) {
+    let own = d.nodes.map({ n => n.id.clone() })
+    let says = own.clone()
+    let kids = kids_of(d.nodes)
+    let links = Map.new<u64, Link>()
+    let gone = Vec.filled<bool>(d.nodes.len(), false)
+    let spans = d.spans.clone()
+    spans.sort_by({ a, b => a.from.cmp(b.from) })
+    for s in spans {
+        if gone[s.from] || !t.mold(f, s.of) { continue }
+        let m = t.molds.get_view(s.of) ?? continue
+        let l = Link { style: Map.new<str, str>(), over: Map.new<str, str>(), pairs: [] }
+        if !fits(d, kids, s.from, m, 0, mut l) { continue }
+        for i in s.from + 1..s.to { gone[i] = true }
+        let head = own[s.from].clone()
+        for p in l.pairs {
+            if p.0 != s.from { own[p.0] = "$head/${m.own[p.1]}" }
+            says[p.0] = "$head/${m.says[p.1]}"
+        }
+        links.insert(s.from, l)
+    }
+    let ofs = Map.new<u64, u64>()
+    for s in spans { ofs.insert(s.from, s.of) }
+    let out: Vec<Node> = []
+    for i in 0..d.nodes.len() {
+        if gone[i] { continue }
+        let n = d.nodes[i].clone()
+        if links.remove(i) is .Some(l) {
+            n.kind = .Instance
+            n.of = mold_id(ofs.get_cloned(i) ?? 0, 0)
+            n.text = ""
+            n.src = ""
+            n.style = l.style.clone()
+            n.over = l.over.clone()
+        }
+        out.push(n)
+    }
+    (out, own, says)
+}
+
+/// Whether node `i` and all in it have the layers of node `j` of a component. Notes what is different.
+priv fn fits(d: Drawn, kids: Vec<Vec<u64>>, i: u64, m: Mold, j: u64, mut l: Link) -> bool {
+    let root = j == 0
+    let style = tidy_rules(d.nodes[i].style)
+    let usual = m.flat.nodes[j].style
+    let head = m.own[j].clone()
+    for k in style.keys_view() {
+        let v = style.get_cloned(k) ?? ""
+        if usual.get_cloned(k) == .Some(v.clone()) { continue }
+        if root { l.style.insert(k.clone(), v) } else { l.over.insert("$head/style.$k", v) }
+    }
+    for k in usual.keys_view() {
+        if style.contains(k) { continue }
+        if root { l.style.insert(k.clone(), without(k)) } else { l.over.insert("$head/style.$k", without(k)) }
+    }
+    // A component that is only a drawing has it in a frame, and its copy is the drawing itself.
+    if root && d.nodes[i].kind == .Svg {
+        if m.flat.nodes.len() != 2 || m.flat.nodes[1].kind != .Svg { return false }
+        l.pairs.push((i, 1))
+        if !same_drawing(d, i, m.flat, 1) { l.over.insert("${m.says[1]}/text", d.nodes[i].text.clone()) }
+        return true
+    }
+    if d.nodes[i].kind != m.flat.nodes[j].kind || (!root && d.nodes[i].theme != m.flat.nodes[j].theme) { return false }
+    l.pairs.push((i, j))
+    if !root && m.flat.nodes[j].hidden != d.nodes[i].hidden { l.over.insert("$head/hidden", if d.nodes[i].hidden { "true" } else { "false" }) }
+    match d.nodes[i].kind {
+        .Text => if d.nodes[i].text != m.flat.nodes[j].text { l.over.insert("$head/text", d.nodes[i].text.clone()) }
+        .Svg => if !same_drawing(d, i, m.flat, j) { l.over.insert("${m.says[j]}/text", d.nodes[i].text.clone()) }
+        .Image => if d.nodes[i].src != m.flat.nodes[j].src { l.over.insert("$head/src", d.nodes[i].src.clone()) }
+        _ => {}
+    }
+    let at: u64 = 0
+    for q in m.kids[j] {
+        if at < kids[i].len() && d.marks[kids[i][at]] == m.flat.marks[q] {
+            if !fits(d, kids, kids[i][at], m, q, mut l) { return false }
+            at += 1
+        } else if !m.flat.nodes[q].hidden { l.over.insert("${m.own[q]}/hidden", "true") }
+    }
+    at == kids[i].len()
+}
+
+priv fn same_drawing(a: Drawn, i: u64, b: Drawn, j: u64) -> bool { a.nodes[i].text == b.nodes[j].text || a.plain_drawing(i) == b.plain_drawing(j) }
+
+priv fn Drawn.plain_drawing(d: Drawn, i: u64) -> str { if d.tags[i] == "" { d.nodes[i].text.clone() } else { d.nodes[i].text.replace(d.tags[i], "") } }
+
+/// Rules with the names under which a design keeps them.
+priv fn tidy_rules(s: Map<str, str>) -> Map<str, str> {
+    let out = Map.new<str, str>()
+    for k in s.keys_view() {
+        let v = s.get_cloned(k) ?? ""
+        // A picture has no address yet, and a design would not take that.
+        if v.contains("fig-image:") { out.insert(k.clone(), v) } else { push_rule(mut out, k, v) }
+    }
+    out
+}
+
+/// What takes a style of a component away again.
+priv fn without(name: str) -> str {
+    if name.starts_with("padding-") || name.starts_with("margin-") || name.ends_with("gap") || name.ends_with("radius") || name.ends_with("-width") && name.starts_with("border") { return "0px" }
+    match name {
+        "width" | "height" | "min-width" | "min-height" | "flex-basis" | "align-self" => "auto"
+        "max-width" | "max-height" | "background" | "box-shadow" | "filter" | "backdrop-filter" | "transform" | "rotate" | "clip-path" | "text-decoration" | "text-transform" => "none"
+        "background-color" => "transparent"
+        "opacity" | "flex-shrink" => "1"
+        "flex-grow" => "0"
+        "display" => "block"
+        "overflow" => "visible"
+        "position" => "relative"
+        "white-space" | "letter-spacing" | "mix-blend-mode" | "font-style" | "align-content" => "normal"
+        _ => "unset"
+    }
+}
+
+/// Puts a component from its mold on the page where it is in the file.
+pub fn Taker.draw_part(mut t: Taker, l: Lay, parent: str, home: Home) {
+    let m = t.molds.get_view(l.id) ?? return
+    let nodes = m.nodes.clone()
+    let s = place(l, home)
+    for k in PLACED { if s.get_cloned(k) is .Some(v) { nodes[0].style.insert(k.clone(), v) } }
+    nodes[0].parent = parent.clone()
+    nodes[0].theme = l.theme.clone()
+    for n in move nodes {
+        t.out.marks.push(0)
+        t.out.tags.push("")
+        t.out.nodes.push(n)
+    }
+}
+
+/// The components that these nodes show, with those that they show in turn, without the ones that are here.
+pub fn Taker.parts_for(t: Taker, nodes: Vec<Node>) -> Vec<FigPart> {
+    let done = Set.new<str>()
+    for n in nodes { if n.component { let _ = done.insert(n.id.clone()) } }
+    let next: Vec<str> = []
+    for n in nodes { if n.of != "" { next.push(n.of.clone()) } }
+    let out: Vec<FigPart> = []
+    while next.len() > 0 {
+        let id = next.pop() ?? ""
+        if !done.insert(id.clone()) { continue }
+        let of = std.num.parse_u64(id[1..id.find("x") ?? 1]) ?? continue
+        let m = t.molds.get_view(of) ?? continue
+        for n in m.nodes { if n.of != "" { next.push(n.of.clone()) } }
+        let rec = t.recs.get_cloned(of) ?? Val.empty()
+        out.push(FigPart { nodes: m.nodes.clone(), w: rec.num("size/x", 100.0), h: rec.num("size/y", 100.0) })
+    }
+    out
+}
+
+/// Lays out components in rows, as the layers of a page.
+pub fn part_sheet(parts: Vec<FigPart>) -> Vec<Node> {
+    let all = parts.clone()
+    all.sort_by({ a, b => "${a.nodes[0].family}/${a.nodes[0].name}".cmp("${b.nodes[0].family}/${b.nodes[0].name}") })
+    let out: Vec<Node> = []
+    let x: f64 = 0.0
+    let y: f64 = 0.0
+    let high_row: f64 = 0.0
+    for p in all {
+        if x > 0.0 && x + p.w > 1600.0 {
+            y += high_row + 40.0
+            x = 0.0
+            high_row = 0.0
+        }
+        let nodes = p.nodes.clone()
+        nodes[0].style.insert("position", "absolute")
+        nodes[0].style.insert("left", len(x))
+        nodes[0].style.insert("top", len(y))
+        x += p.w + 40.0
+        high_row = std.num.max(high_row, p.h)
+        for n in move nodes { out.push(n) }
+    }
+    out
+}

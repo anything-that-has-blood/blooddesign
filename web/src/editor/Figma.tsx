@@ -145,8 +145,8 @@ export function FigmaSheet(props: { s: Studio; file: File; close: () => void }) 
           {(all) => (
             <form class="stack" onSubmit={take}>
               <p class="hint">
-                Each page becomes a page of this design. Components stay components, and their copies become plain
-                layers.
+                Each page becomes a page of this design. Components stay components, and their copies stay linked to
+                them.
               </p>
               <div class="screens">
                 <div class="stack">

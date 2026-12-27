@@ -123,7 +123,8 @@ pub fn Doc.with_over(d: Doc, id: str, inst: Node) -> Node {
             "text" => n.text = v
             "src" => n.src = v
             "hidden" => n.hidden = v == "true"
-            _ => if what.starts_with("style.") { n.style.insert(what[6..].clone(), v) }
+            // The rest leads into the component of an instance in it.
+            _ => if what.starts_with("style.") { n.style.insert(what[6..].clone(), v) } else if what.contains("/") { n.over.insert(what, v) }
         }
     }
     n

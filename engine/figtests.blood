@@ -18,12 +18,13 @@ test "a Figma file becomes layers, values and pictures" {
     let pages = s.file.pages()
     assert pages.len() == 2 && pages[0].name == "Tickets" && pages[1].name == "Parts"
     let t = s.file.take(pages[0].id) ?? fail torn()
-    assert t.nodes.len() == 18 && t.fonts == ["Lora", "Inter"] && t.notes.len() == 0
+    assert t.nodes.len() == 16 && t.fonts == ["Lora", "Inter"] && t.notes.len() == 0
     assert t.nodes[0].name == "Ticket" && t.nodes[0].style.get("background-color")? == "var(--paper)"
     assert t.nodes[0].style.get("flex-direction")? == "column" && t.nodes[0].style.get("gap")? == "16px"
-    let words = t.nodes.filter({ n => n.kind == .Text }).map({ n => n.text.clone() })
-    assert words.contains("Buy the ticket") && words.contains("Show the ticket") && !words.contains("Button")
-    assert t.nodes[9].theme == "dark" && t.nodes[0].theme == ""
+    // The buttons are instances of the component on the other page, each with its own words.
+    for i in [7u64, 15] { assert t.nodes[i].kind == .Instance }
+    assert t.nodes[7].over.values_view().any({ v => v == "Buy the ticket" }) && t.nodes[15].over.values_view().any({ v => v == "Show the ticket" })
+    assert t.nodes[8].theme == "dark" && t.nodes[0].theme == ""
     let paper = t.tokens.filter({ k => k.name == "paper" })[0]
     assert paper.value == "#fffaf0" && paper.dark == "#14202e"
     assert t.pictures.len() == 1
@@ -39,7 +40,7 @@ test "what Figma puts on the clipboard opens as a file does" {
     let _ = std.enc.base64_encode_into(raw, .Standard, mut data)
     let html = "<meta charset='utf-8'><span data-metadata=\"<!--(figmeta)e30=(/figmeta)-->\"></span><span data-buffer=\"<!--(figma)${std.text.from_utf8_lossy(data)}(/figma)-->\"></span>"
     let s = FigSource.open(html)?
-    assert s.file.pages().len() == 2 && (s.file.take(s.file.pages()[0].id) ?? fail torn()).nodes.len() == 18
+    assert s.file.pages().len() == 2 && (s.file.take(s.file.pages()[0].id) ?? fail torn()).nodes.len() == 16
 }
 
 test "a file that is torn or of another kind says so" {
@@ -73,7 +74,7 @@ test "a page of a Figma file goes into a design in one step" {
     assert bay.src == "/assets/bay.png"
     // A component stays one, so that people and agents can place copies of it.
     let parts = s.doc.components()
-    assert parts.len() == 1 && parts[0].name == "Button" && s.doc.found("Button").kind == .Frame
+    assert parts.len() == 1 && parts[0].name == "Button" && s.doc.nodes.get(parts[0].id)?.kind == .Frame
     assert s.step(false) && s.doc.nodes.len() == 0 && s.doc.shown_pages().len() == 1
 }
 
@@ -131,10 +132,61 @@ test "an import says when pictures have no room, and stops without a connection"
     let beside = d.place(mut s, FigPut { turn: pasted.turn, parent: "page1" })
     assert beside.ids.len() == 2 && beside.lost == 1 && beside.notes[0].contains("does not copy pictures")
     let done = d.place(mut s, FigPut { turn: held.turn })
-    assert done.trouble == "" && done.notes[0] == "No room." && done.ids.len() == 1
+    assert done.trouble == "" && done.notes[0] == "No room." && done.ids.len() == 2
 
     let torn = d.hold(text)
     let _ = d.next(FigSent { turn: torn.turn, name, status: 0, said: "No connection." })
     let before = s.doc.nodes.len()
     assert d.place(mut s, FigPut { turn: torn.turn }).trouble == "No connection." && s.doc.nodes.len() == before
+}
+
+test "copies of a component stay linked to it, with what is different in them" {
+    let s = Session.open(Doc.empty(), 0, "v")
+    let f = FigSource.open(ticket()?)?
+    let all: Vec<FigTaken> = []
+    for p in f.file.pages() { all.push(f.file.take(p.id) ?? fail torn()) }
+    assert all[0].nodes.filter({ n => n.kind == .Instance }).len() == 2 && all[0].parts.len() == 1 && all[1].parts.len() == 0
+    let done = s.place_figma(FigPlacing { taken: all, pictures: Map.new<str, str>(), fonts: Map.new<str, bool>() })
+    // Both pages were chosen, so the component is where it is in the file.
+    assert done.trouble == "" && done.ids.len() == 2
+    let button = s.doc.components()[0].id.clone()
+    let copies = s.doc.subtree(s.doc.shown_pages()[0].id).filter({ n => n.kind == .Instance })
+    assert copies.len() == 2 && copies.all({ n => n.of == button })
+    let page = s.mount(s.doc.shown_pages()[0].id)
+    assert page.contains("Show the ticket") && !page.contains(">Button<")
+    // A change of the component shows in its copies.
+    s.change([.Set { id: button.clone(), key: "style.border-radius", value: "3px" }], "")
+    assert s.mount(s.doc.shown_pages()[0].id).split("border-radius:3px").len() == 3
+}
+
+test "a component from a page that nobody chose gets a page of its own, and a paste leaves it out" {
+    let s = Session.open(Doc.empty(), 0, "v")
+    let f = FigSource.open(ticket()?)?
+    let first = f.file.pages()[0].id.clone()
+    let done = s.place_figma(FigPlacing { taken: [f.file.take(first) ?? fail torn()], pictures: Map.new<str, str>(), fonts: Map.new<str, bool>() })
+    let pages = s.doc.shown_pages()
+    assert done.ids.len() == 2 && pages.len() == 2 && pages[1].name == "Components"
+    assert s.doc.components().len() == 1 && s.doc.page_of(s.doc.components()[0].id) == pages[1].id
+    let pasted = f.file.take(first, true) ?? fail torn()
+    assert pasted.parts.len() == 0 && !pasted.nodes.any({ n => n.kind == .Instance }) && pasted.nodes.len() == 18
+}
+
+test "an instance changes what is in the component of an instance in it" {
+    let d = Doc.empty()
+    for n in [
+        Node { id: "icon", parent: "page1", component: true }
+        Node { id: "dot", parent: "icon", kind: .Text, text: "a" }
+        Node { id: "button", parent: "page1", component: true }
+        Node { id: "inner", parent: "button", kind: .Instance, of: "icon" }
+        Node { id: "copy", parent: "page1", kind: .Instance, of: "button" }
+    ] { let _ = d.apply(.Add { node: n.clone(), before: "" })? }
+    let _ = d.apply(.Set { id: "copy", key: "over.inner/dot/text", value: "b" })?
+    assert d.patch_of("copy").html == .Some("<div data-id=\"copy/inner\" class=\"n\" style=\"position:relative;\"><div data-id=\"copy/inner/dot\" class=\"n\" style=\"position:relative;\">b</div></div>")
+    assert d.patch_of("button").html is .None
+    // A copy of all of it leads to the new ids.
+    let ids = Ids { prefix: "x" }
+    let ops = d.paste(d.subtree("page1"), "page1", "", mut ids)
+    for op in ops { let _ = d.apply(op)? }
+    let again = d.nodes.get(d.children("page1")[5])?
+    assert again.over.len() == 1 && !again.over.contains("inner/dot/text") && d.patch_of(again.id).html.unwrap_or("").contains(">b</div>")
 }

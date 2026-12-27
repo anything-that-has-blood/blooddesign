@@ -252,6 +252,7 @@ priv fn change_rules(mut rules: Map<str, str>, head: str, name: str, value: str)
 }
 
 /// What an instance may change in its component. The key is the id of a node there, a slash, and a key as `Set` takes it.
+/// When that node is an instance too, another such key can follow, for a node of its component.
 priv fn clean_over(key: str, value: str) -> Option<str> {
     let parts = std.text.split_once(key, "/") ?? return .None
     if !is_id(parts.before) { return .None }
@@ -262,10 +263,10 @@ priv fn clean_over(key: str, value: str) -> Option<str> {
         return rules.get_cloned(what[6..].clone())
     }
     match what {
-        "text" => .Some(clean_inline(value))
+        "text" => .Some(if value.starts_with("<svg") { clean_svg(value) } else { clean_inline(value) })
         "src" => .Some(clean_src(value))
         "hidden" => .Some(if value == "true" { "true" } else { "false" })
-        _ => .None
+        _ => if what.contains("/") && what.split("/").len() < 24 { clean_over(what, value) } else { .None }
     }
 }
 

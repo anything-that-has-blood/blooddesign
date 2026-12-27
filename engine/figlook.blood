@@ -356,16 +356,19 @@ priv fn has_picture(rec: Val) -> bool { visible(rec, "fillPaints").any({ p => !(
 
 /// Whether a layer and all in it can be one drawing.
 priv fn can_draw(l: Lay) -> bool {
+    if l.part { return false }
     if l.type == "TEXT" || l.type == "TEXT_PATH" || has_picture(l.rec) || l.rec.flag("mask", false) { return false }
     if visible(l.rec, "effects").len() > 0 { return false }
     let mix = l.rec.text("blendMode")
     if mix != "" && mix != "NORMAL" && mix != "PASS_THROUGH" { return false }
     // A button without words is a layer of its own, and not a part of a drawing.
-    if l.type == "FRAME" && is_stack(l.rec) && l.kids.len() > 0 && visible(l.rec, "fillPaints").len() > 0 { return false }
-    l.kids.all({ k => can_draw(k) })
+    if l.type == "FRAME" && is_stack(l.rec) && l.has_kids() && visible(l.rec, "fillPaints").len() > 0 { return false }
+    l.kids.all({ k => k.extra || can_draw(k) })
 }
 
-priv fn has_shape(l: Lay) -> bool { is_shape(l) || l.kids.any({ k => has_shape(k) }) }
+priv fn Lay.has_kids(l: Lay) -> bool { l.kids.any({ k => !k.extra }) }
+
+priv fn has_shape(l: Lay) -> bool { is_shape(l) || l.kids.any({ k => !k.extra && has_shape(k) }) }
 
 /// An outline as SVG writes it: one letter for each step, and its numbers.
 priv fn outline(b: [u8]) -> str {
@@ -493,13 +496,14 @@ pub fn Taker.sketch(mut t: Taker, f: FigFile, l: Lay, top: bool, mut p: Sheet) {
             p.paint(t.outlines(f, l.rec, "strokeGeometry"), visible(l.rec, "strokePaints"), w, h)
             p.body.push(lines)
         }
-        for k in l.kids { t.sketch(f, k, false, mut p) }
+        for k in l.kids { if !k.extra { t.sketch(f, k, false, mut p) } }
     }
     if !top { p.body.push("</g>") }
 }
 
 pub fn Taker.drawing(mut t: Taker, f: FigFile, l: Lay) -> str {
-    let p = Sheet { defs: "", body: "", count: 0, prefix: "p${l.id % 100000000}n${t.out.len()}" }
+    let p = Sheet { defs: "", body: "", count: 0, prefix: "p${l.id % 100000000}n${t.count}" }
+    t.count += 1
     t.sketch(f, l, true, mut p)
     if p.body == "" { return "" }
     let w = std.num.max(wide(l.rec), 1.0)
@@ -649,13 +653,22 @@ pub fn Taker.text_style(mut t: Taker, mut s: Map<str, str>, l: Lay) {
 // ── Layers ──
 
 pub fn Taker.add(mut t: Taker, l: Lay, kind: Kind, parent: str, style: Map<str, str>) -> str {
-    let id = "f${t.out.len() + 1}"
-    t.out.push(Node { id: id.clone(), kind, parent: parent.clone(), name: l.rec.text("name"), style: style.clone(), theme: l.theme.clone(), hidden: !l.rec.flag("visible", true), locked: l.rec.flag("locked", false), component: l.part, family: l.family.clone(), variant: if l.family == "" { "" } else { l.rec.text("name") } })
+    let id = "f${t.out.nodes.len() + 1}"
+    t.out.marks.push(l.id)
+    t.out.tags.push("")
+    t.out.nodes.push(Node { id: id.clone(), kind, parent: parent.clone(), name: l.rec.text("name"), style: style.clone(), theme: l.theme.clone(), hidden: !l.rec.flag("visible", true), locked: l.rec.flag("locked", false), component: l.part, family: l.family.clone(), variant: if l.family == "" { "" } else { l.rec.text("name") } })
     id
 }
 
 /// Makes nodes of a layer and of what is in it.
 pub fn Taker.draw(mut t: Taker, f: FigFile, l: Lay, parent: str, home: Home) {
+    if l.part && t.mold(f, l.id) { return t.draw_part(l, parent, home) }
+    let from = t.out.nodes.len()
+    t.draw_one(f, l, parent, home)
+    if l.of != 0 && t.out.nodes.len() > from { t.out.spans.push(Span { from, to: t.out.nodes.len(), of: l.of }) }
+}
+
+pub fn Taker.draw_one(mut t: Taker, f: FigFile, l: Lay, parent: str, home: Home) {
     let s = place(l, home)
     let o = l.rec.num("opacity", 1.0)
     if o < 0.998 { s.insert("opacity", number(o)) }
@@ -666,10 +679,10 @@ pub fn Taker.draw(mut t: Taker, f: FigFile, l: Lay, parent: str, home: Home) {
         effects(mut s, l.rec, "text")
         let words = t.words(l.rec)
         let _ = t.add(l, .Text, parent, s)
-        let i = t.out.len() - 1
-        t.out[i].text = words
+        let i = t.out.nodes.len() - 1
+        t.out.nodes[i].text = words
         // Figma calls a text after its words, and so do we.
-        if l.rec.text("textData").len() == 0 && l.rec.text("textData/characters").starts_with(t.out[i].name) { t.out[i].name = "" }
+        if l.rec.text("textData").len() == 0 && l.rec.text("textData/characters").starts_with(t.out.nodes[i].name) { t.out.nodes[i].name = "" }
         return
     }
     let paints = visible(l.rec, "fillPaints")
@@ -681,7 +694,7 @@ pub fn Taker.draw(mut t: Taker, f: FigFile, l: Lay, parent: str, home: Home) {
         let _ = t.add(l, .Frame, parent, s)
         return
     }
-    if is_shape(l) || (home.mode != "page" && l.type == "FRAME" && l.kids.len() > 0 && l.kids.all({ k => can_draw(k) }) && l.kids.any({ k => has_shape(k) })) {
+    if is_shape(l) || (home.mode != "page" && l.type == "FRAME" && l.has_kids() && l.kids.all({ k => k.extra || can_draw(k) }) && l.kids.any({ k => !k.extra && has_shape(k) })) {
         let svg = t.drawing(f, l)
         // A straight line has no height, and in a box without one nothing would show.
         for one in [("width", wide(l.rec)), ("height", high(l.rec))] { if one.1 < 1.0 && s.contains(one.0) { s.insert(one.0.clone(), "1px") } }
@@ -700,12 +713,15 @@ pub fn Taker.draw(mut t: Taker, f: FigFile, l: Lay, parent: str, home: Home) {
             let id = t.add(l, .Frame, parent, s)
             let whole = Map.new<str, str>()
             for k in ["width", "height"] { whole.insert(k.clone(), "100%") }
-            t.out.push(Node { id: "f${t.out.len() + 1}", kind: .Svg, parent: id, name: "Drawing", style: whole, text: svg })
+            t.out.marks.push(l.id)
+            t.out.tags.push("p${l.id % 100000000}n${t.count - 1}")
+            t.out.nodes.push(Node { id: "f${t.out.nodes.len() + 1}", kind: .Svg, parent: id, name: "Drawing", style: whole, text: svg })
             return
         }
         let _ = t.add(l, .Svg, parent, s)
-        let i = t.out.len() - 1
-        t.out[i].text = svg
+        let i = t.out.nodes.len() - 1
+        t.out.nodes[i].text = svg
+        t.out.tags[i] = "p${l.id % 100000000}n${t.count - 1}"
         return
     }
     round_off(mut s, l.rec, l.type)
@@ -718,11 +734,11 @@ pub fn Taker.draw(mut t: Taker, f: FigFile, l: Lay, parent: str, home: Home) {
         if through < 0.998 { s.insert("opacity", number(through)) }
         s.insert("object-fit", if mode == "FIT" { "contain" } else { "cover" })
         let _ = t.add(l, .Image, parent, s)
-        let i = t.out.len() - 1
-        t.out[i].src = src
+        let i = t.out.nodes.len() - 1
+        t.out.nodes[i].src = src
         return
     }
-    t.fill(mut s, l.rec, l.kids.len() == 0)
+    t.fill(mut s, l.rec, !l.has_kids())
     if l.type == "FRAME" && !l.rec.flag("frameMaskDisabled", true) && !l.rec.flag("resizeToFit", false) { s.insert("overflow", "hidden") }
     let laid = is_stack(l.rec)
     if laid { stack(mut s, l.rec) }
@@ -738,6 +754,7 @@ pub fn Taker.inside(mut t: Taker, f: FigFile, kids: Vec<Lay>, parent: str, home:
     let into = parent.clone()
     let at = home.clone()
     for k in kids {
+        if k.extra && k.rec.flag("mask", false) { continue }
         if k.rec.flag("mask", false) && home.mode == "free" {
             let m = turn_of(k.rec.rec("transform"))
             let s = place(k, home)
@@ -755,7 +772,7 @@ pub fn Taker.inside(mut t: Taker, f: FigFile, kids: Vec<Lay>, parent: str, home:
         }
         let one = at.clone()
         if overlap < 0.0 && !first && !floats(k) { one.overlap = overlap }
-        if !floats(k) { first = false }
+        if !floats(k) && !k.extra { first = false }
         t.draw(f, k, into, one)
     }
 }

@@ -60,7 +60,7 @@ priv fn import_figma(req: bl.Req, secret: str, page: str) -> str needs { Shop } 
         if named.len() > 0 && !named.any({ n => n.trim() == x.name }) { continue }
         // Few layers in Figma can stand for many here, so the count is only known afterwards.
         if layers + x.layers > engine.MOST_NODES * 2 { fail say_no(too_many) }
-        let t = source.file.take(x.id) ?? continue
+        let t = source.file.take(x.id, source.copied) ?? continue
         layers += t.nodes.len()
         if layers > engine.MOST_NODES { fail say_no(too_many) }
         taken.push(t)
@@ -127,10 +127,12 @@ priv fn told(doc: engine.Doc, ops: Vec<engine.Op>, done: engine.FigPlaced, fonts
     let parts: Vec<str> = []
     let values: u64 = 0
     let layers: u64 = 0
+    let copies: u64 = 0
     for op in ops {
         match op {
             .Add { node, .. } => {
                 layers += 1
+                if node.kind == .Instance { copies += 1 }
                 if node.component { parts.push("  ${node.id} ${if node.family == "" { engine.cut(node.name, 80) } else { "${node.family} (${node.variant})" }}") }
             }
             .SetToken { .. } => values += 1
@@ -143,6 +145,7 @@ priv fn told(doc: engine.Doc, ops: Vec<engine.Op>, done: engine.FigPlaced, fonts
         out.push("${std.text.join(parts[0..std.num.min(parts.len(), 100)].to_vec(), "\n")}\n")
         if parts.len() > 100 { out.push("  and ${parts.len() - 100} more, see read_design\n") }
     }
+    if copies > 0 { out.push("\n$copies copies are instances of these components. Change a component, and they follow.\n") }
     if fonts.len() > 0 {
         let names = std.text.join(fonts.keys(), ", ")
         let google = fonts.values_view().any({ g => g })

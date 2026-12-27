@@ -13,7 +13,8 @@ pub struct Zipped { from: u64, size: u64, full: u64, packed: bool }
 pub struct Zip { data: Vec<u8>, files: Map<str, Zipped> }
 
 /// A design that is open, and the ZIP with its pictures when it came in one.
-pub struct FigSource { pub file: FigFile, zip: Option<Zip> }
+/// `copied` is what Figma put on the clipboard.
+pub struct FigSource { pub file: FigFile, zip: Option<Zip>, pub copied: bool = false }
 
 /// A picture as the server takes it.
 @derive(std.Json)
@@ -57,7 +58,7 @@ pub fn FigSource.open(b: [u8], most: u64 = MOST_UNPACKED) -> FigSource fails { B
     if at < b.len() {
         let end = std.bytes.find(b, at + 7, b.len(), b"(/figma)")
         let raw = std.enc.base64_decode_vec(b[at + 7..end], .Standard) catch { _ => fail torn() }
-        return FigSource { file: FigFile.open(raw, most)?, zip: .None }
+        return FigSource { file: FigFile.open(raw, most)?, zip: .None, copied: true }
     }
     let zip = Zip.open(b) ?? fail Broken { why: NOT_FIGMA }
     if !zip.files.contains("canvas.fig") {
@@ -123,12 +124,23 @@ priv fn FigPlacing.ready(p: FigPlacing, mut nodes: Vec<Node>, pictures: Vec<str>
     for name in pictures { addresses.push(("fig-image:$name", p.pictures.get_cloned(name) ?? NO_PICTURE)) }
     for i in 0..nodes.len() {
         if nodes[i].src != "" { for a in addresses { if nodes[i].src == a.0 { nodes[i].src = a.1.clone() } } }
-        if nodes[i].style.values_view().any({ v => v.contains("fig-image:") }) { for a in addresses { rename_in(mut nodes[i], a.0, a.1) } }
+        if nodes[i].style.values_view().any({ v => v.contains("fig-image:") }) || nodes[i].over.values_view().any({ v => v.contains("fig-image:") }) { for a in addresses { rename_in(mut nodes[i], a.0, a.1) } }
         if nodes[i].style.get_cloned("font-family") is .Some(font) {
             if p.fonts.get_cloned(font) is .Some(ask) { nodes[i].style.insert("font-family", if ask { "\"$font\", sans-serif" } else { "Inter" }) }
         }
+        for k in nodes[i].over.keys() {
+            if !k.ends_with("/style.font-family") { continue }
+            let font = nodes[i].over.get_cloned(k) ?? ""
+            if p.fonts.get_cloned(font) is .Some(ask) { nodes[i].over.insert(k.clone(), if ask { "\"$font\", sans-serif" } else { "Inter" }) }
+        }
         if p.flows && nodes[i].parent == "" { for k in ["position", "left", "top"] { let _ = nodes[i].style.remove(k) } }
     }
+}
+
+priv fn names_of(taken: Vec<FigTaken>) -> Vec<str> {
+    let out: Vec<str> = []
+    for t in taken { for p in t.pictures { if !out.contains(p) { out.push(p.clone()) } } }
+    out
 }
 
 /// The changes that put what was taken into a design. None of them when there is trouble.
@@ -138,6 +150,22 @@ pub fn Doc.figma(d: Doc, move p: FigPlacing, mut ids: Ids) -> (Vec<Op>, FigPlace
     let times = Map.new<str, u64>()
     let names = Set.new<str>()
     let taken = std.mem.take(mut p.taken)
+    let here = Set.new<str>()
+    for t in taken { for n in t.nodes { if n.component { let _ = here.insert(n.id.clone()) } } }
+    // Components from pages that nobody chose get a page of their own, where people can change them.
+    let more: Vec<FigPart> = []
+    for t in taken { for x in t.parts { if here.insert(x.nodes[0].id.clone()) { more.push(x.clone()) } } }
+    if more.len() > 0 && p.parent == "" { taken.push(FigTaken { name: "Components", nodes: part_sheet(more), tokens: taken[0].tokens.clone(), pictures: names_of(taken), fonts: [], notes: [] }) }
+    // Instances on one page name components on another, so these have their ids before all else.
+    let known = Map.new<str, str>()
+    for t in taken {
+        for n in t.nodes {
+            if !n.id.starts_with("c") { continue }
+            let id = ids.fresh()
+            while d.has(id) { id = ids.fresh() }
+            known.insert(n.id.clone(), id)
+        }
+    }
     let many = taken.len()
     // Each page goes into a design that has those before it.
     let trial = if many > 1 { d.clone() } else { Doc.empty() }
@@ -148,7 +176,7 @@ pub fn Doc.figma(d: Doc, move p: FigPlacing, mut ids: Ids) -> (Vec<Op>, FigPlace
         for name in t.pictures { let _ = names.insert(name.clone()) }
         let nodes = std.mem.take(mut t.nodes)
         p.ready(mut nodes, t.pictures)
-        let ops = if p.parent != "" { if many > 1 { trial.place_layers(move nodes, t.tokens, p.parent, p.before, mut ids) } else { d.place_layers(move nodes, t.tokens, p.parent, p.before, mut ids) } } else if many > 1 { trial.place_page(t.name, move nodes, t.tokens, mut ids) } else { d.place_page(t.name, move nodes, t.tokens, mut ids) }
+        let ops = if p.parent != "" { if many > 1 { trial.place_layers(move nodes, t.tokens, p.parent, p.before, known, mut ids) } else { d.place_layers(move nodes, t.tokens, p.parent, p.before, known, mut ids) } } else if many > 1 { trial.place_page(t.name, move nodes, t.tokens, known, mut ids) } else { d.place_page(t.name, move nodes, t.tokens, known, mut ids) }
         if ops.len() == 0 { return ([], FigPlaced { ids: [], lost: 0, notes: [], trouble: "This has more layers than one design holds." }) }
         if i < many { let _ = trial.apply_all(ops) }
         for op in move ops {

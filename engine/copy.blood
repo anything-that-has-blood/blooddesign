@@ -19,9 +19,13 @@ pub fn Doc.copied(d: Doc, ids: Vec<str>) -> Vec<Node> {
 }
 
 /// The changes that put copied nodes into `parent`, with new ids. Nodes that hold or show each other still do.
-pub fn Doc.paste(d: Doc, nodes: Vec<Node>, parent: str, before: str, mut ids: Ids) -> Vec<Op> {
-    let names = Map.new<str, str>()
+pub fn Doc.paste(d: Doc, nodes: Vec<Node>, parent: str, before: str, mut ids: Ids) -> Vec<Op> { d.paste_as(nodes, parent, before, Map.new<str, str>(), mut ids) }
+
+/// The same, with the ids that some nodes have already been given.
+pub fn Doc.paste_as(d: Doc, nodes: Vec<Node>, parent: str, before: str, known: Map<str, str>, mut ids: Ids) -> Vec<Op> {
+    let names = known.clone()
     for n in nodes {
+        if known.contains(n.id) { continue }
         let id = ids.fresh()
         while d.has(id) { id = ids.fresh() }
         names.insert(n.id.clone(), id)
@@ -37,8 +41,9 @@ pub fn Doc.paste(d: Doc, nodes: Vec<Node>, parent: str, before: str, mut ids: Id
         if n.link.starts_with("#") && names.get_cloned(n.link[1..].clone()) is .Some(to) { fresh.link = "#$to" }
         let over = Map.new<str, str>()
         for k in n.over.keys_view() {
-            let p = std.text.split_once(k, "/") ?? continue
-            over.insert("${names.get_cloned(p.before.clone()) ?? p.before.clone()}/${p.after}", n.over.get_cloned(k) ?? "")
+            let steps = k.split("/")
+            for i in 0..steps.len() - 1 { if names.get_cloned(steps[i]) is .Some(to) { steps[i] = to } }
+            over.insert(std.text.join(steps, "/"), n.over.get_cloned(k) ?? "")
         }
         fresh.over = move over
         out.push(.Add { node: move fresh, before: if root { before.clone() } else { "" } })

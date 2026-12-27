@@ -91,7 +91,7 @@ priv fn Desk.call(mut d: Desk, name: str, text: str) -> str fails { std.json.Bad
         let a = std.json.decode<IdArgs>(text)?
         if name == "figma_picture" { return if f.picture(a.id) is .Some(p) { std.json.encode(p) } else { "" } }
         let all: Vec<FigTaken> = []
-        for id in a.ids { all.push(f.file.take(id) ?? return "") }
+        for id in a.ids { all.push(f.file.take(id, f.copied) ?? return "") }
         return std.json.encode(all)
     }
     match name {

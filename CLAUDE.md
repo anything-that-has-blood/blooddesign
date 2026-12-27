@@ -25,11 +25,14 @@ what needs one, and links and files of the start page and the editor go through 
   WebAssembly) run the same code, so a change shows at once and both sides come to the same result.
 - `Session` is the engine in a page: it keeps what is not confirmed, puts the changes of others under one's own, and undoes
   only one's own steps. Steps with the same `group` are undone together.
+- What an instance changes is in `over`, by the id of a node of its component. When that node is an instance too, the key goes on
+  into its component: `inner/dot/text`.
 - `engine/sizes.blood`: the phone or tablet version of a frame is an instance with a `size`. It shows the frame's own layers, and
   `over` keeps what is different there. `export.blood` turns the versions into `@media` rules of one page.
 - Figma files: `figopen.blood` opens a `.fig` or what Figma copies, `kiwi.blood` and `figfile.blood` read its records,
-  `figma.blood` turns instances into layers, and `figlook.blood` and `fignet.blood` give them styles and drawings. The page
-  runs it in a worker, `figbring.blood` leads it through fonts and pictures, and `server/figma.blood` does it for agents. Files come from strangers: a damaged one must fail with words.
+  `figma.blood` turns instances into layers, and `figlook.blood` and `fignet.blood` give them styles and drawings.
+  `figlink.blood` then compares each copy with its component: one that has the same layers becomes an instance with its
+  differences, and any other one stays layers, so nothing looks different. The page runs it in a worker, `figbring.blood` leads it through fonts and pictures, and `server/figma.blood` does it for agents. Files come from strangers: a damaged one must fail with words.
 - `server/rooms.blood` keeps open designs in memory. `Rooms.change` is the only way to change one: it writes the change,
   applies it and tells everyone over server-sent events.
 - `Member` and `Place` are the only ways to a workspace and a design, and only `enter` and `open_place` make them. A new

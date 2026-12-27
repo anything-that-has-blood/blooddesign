@@ -3,8 +3,9 @@
 namespace engine
 
 /// A layer as Figma shows it, with everything that instances change already in its record. A `part` is a component, and
-/// `family` is the set that it is a variant of.
-pub struct Lay { id: u64, type: str, rec: Val, kids: Vec<Lay>, theme: str, part: bool = false, family: str = "" }
+/// `family` is the set that it is a variant of. `of` is the component that an instance shows.
+/// An `extra` one is hidden and only there because a copy may show it, so nothing else depends on it.
+pub struct Lay { id: u64, type: str, rec: Val, kids: Vec<Lay>, theme: str, part: bool = false, family: str = "", of: u64 = 0, extra: bool = false }
 
 /// What an instance says about a layer in it. `path` leads there, with one step for each instance on the way.
 /// `saved` is what Figma worked out from the rest.
@@ -25,7 +26,8 @@ pub struct Scope {
     parents: Map<u64, u64>
 }
 
-pub struct Around { modes: Map<u64, u64>, dark: bool, inside: bool, scale: f64, depth: u64 }
+/// `keep` also takes hidden layers of instances, because another copy may show them.
+pub struct Around { modes: Map<u64, u64>, dark: bool, inside: bool, scale: f64, depth: u64, keep: bool = false }
 
 /// What layers ask of a variable: its set, and for each mode a colour or the variable that it stands for.
 priv struct Shade { set: u64, modes: Vec<(u64, Option<Val>, u64)> }
@@ -41,7 +43,15 @@ pub struct Taker {
     tokens: Map<u64, Token>
     names: Set<str>
     left: u64
-    out: Vec<Node>
+    out: Drawn
+    /// How many drawings there are, for the ids in them.
+    count: u64 = 0
+    page: u64
+    copied: bool
+    base: Around
+    molds: Map<u64, Mold>
+    making: Set<u64>
+    mold_left: u64
     pictures: Vec<str>
     fonts: Vec<str>
     notes: Map<str, u64>
@@ -55,6 +65,8 @@ pub struct FigTaken {
     /// The names of the pictures that the layers show as `fig-image:NAME`.
     pub pictures: Vec<str>
     pub fonts: Vec<str>
+    /// The components that are not on this page.
+    pub parts: Vec<FigPart> = []
     /// What looks different here, and how often.
     pub notes: Vec<FigNote>
 }
@@ -63,7 +75,7 @@ pub struct FigTaken {
 pub struct FigNote { pub what: str, pub times: u64 }
 
 /// The changes that put what was taken into a design, as a page of its own. Nothing when it has no room for it.
-pub fn Doc.place_page(d: Doc, name: str, move nodes: Vec<Node>, tokens: Vec<Token>, mut ids: Ids) -> Vec<Op> {
+pub fn Doc.place_page(d: Doc, name: str, move nodes: Vec<Node>, tokens: Vec<Token>, known: Map<str, str>, mut ids: Ids) -> Vec<Op> {
     if d.nodes.len() + nodes.len() > MOST_NODES { return [] }
     let out = d.new_tokens(tokens, mut nodes)
     let pages = d.shown_pages()
@@ -73,16 +85,16 @@ pub fn Doc.place_page(d: Doc, name: str, move nodes: Vec<Node>, tokens: Vec<Toke
         while d.has(page) || d.is_page(page) { page = ids.fresh() }
         out.push(.AddPage { page: Page { id: page.clone(), name: name.clone() }, before: "" })
     }
-    let adds = d.paste(nodes, page, "", mut ids)
+    let adds = d.paste_as(nodes, page, "", known, mut ids)
     for op in move adds { out.push(op) }
     out
 }
 
 /// The changes that put what was taken beside the layers that are there.
-pub fn Doc.place_layers(d: Doc, move nodes: Vec<Node>, tokens: Vec<Token>, parent: str, before: str, mut ids: Ids) -> Vec<Op> {
+pub fn Doc.place_layers(d: Doc, move nodes: Vec<Node>, tokens: Vec<Token>, parent: str, before: str, known: Map<str, str>, mut ids: Ids) -> Vec<Op> {
     if d.nodes.len() + nodes.len() > MOST_NODES { return [] }
     let out = d.new_tokens(tokens, mut nodes)
-    let adds = d.paste(nodes, parent, before, mut ids)
+    let adds = d.paste_as(nodes, parent, before, known, mut ids)
     for op in move adds { out.push(op) }
     out
 }
@@ -117,6 +129,20 @@ priv fn Doc.new_tokens(d: Doc, tokens: Vec<Token>, mut nodes: Vec<Node>) -> Vec<
 priv fn rename_in(mut n: Node, from: str, to: str) {
     for k in n.style.keys() { if n.style.get_cloned(k) is .Some(v) { if v.contains(from) { n.style.insert(k.clone(), v.replace(from, to)) } } }
     if n.kind == .Text { n.text = n.text.replace(from, to) }
+    for k in n.over.keys() { if n.over.get_cloned(k) is .Some(v) { if v.contains(from) { n.over.insert(k.clone(), v.replace(from, to)) } } }
+}
+
+/// The names of the pictures that a node shows.
+priv fn Node.push_pictures(n: Node, mut out: Set<str>) {
+    push_names(n.src, mut out)
+    for v in n.style.values_view() { push_names(v, mut out) }
+    for v in n.over.values_view() { push_names(v, mut out) }
+}
+
+priv fn push_names(v: str, mut out: Set<str>) {
+    if !v.contains("fig-image:") { return }
+    let parts = v.split("fig-image:")
+    for i in 1..parts.len() { let _ = out.insert(parts[i][0..std.num.min(parts[i].len(), 40)].clone()) }
 }
 
 /// The styles that a record can name instead of having the values itself, and the fields that come with each.
@@ -133,12 +159,13 @@ const LENGTHS: Vec<str> = ["fontSize", "strokeWeight", "borderTopWeight", "borde
 const NOT_DRAWN: str = " SLICE VARIABLE VARIABLE_SET BRUSH WIDGET CODE_FILE MODULE INTERNAL "
 
 /// The layers of a page, or nothing when there is no such page.
-pub fn FigFile.take(f: FigFile, page: str) -> Option<FigTaken> {
+/// Of the clipboard only what was `copied` is known to be wanted, so nothing else comes along.
+pub fn FigFile.take(f: FigFile, page: str, copied: bool = false) -> Option<FigTaken> {
     let id = std.num.parse_u64(page) ?? return .None
     let i = f.by_id.get_cloned(id) ?? return .None
     let t = Taker {
         recs: Map.new<u64, Val>(), shades: Map.new<u64, Shade>(), first_mode: Map.new<u64, u64>(), dark_mode: Map.new<u64, u64>(), usually_dark: Set.new<u64>(), tokens: Map.new<u64, Token>(), names: Set.new<str>()
-        left: MOST_NODES, out: [], pictures: [], fonts: [], notes: Map.new<str, u64>()
+        left: MOST_NODES, out: Drawn.new(), page: id, copied, base: Around { modes: Map.new<u64, u64>(), dark: false, inside: false, scale: 1.0, depth: 0 }, molds: Map.new<u64, Mold>(), making: Set.new<u64>(), mold_left: MOST_MOLDS, pictures: [], fonts: [], notes: Map.new<str, u64>()
     }
     let scope = Scope { parts: Map.new<u64, Vec<Aim>>(), given: Map.new<u64, Val>(), parents: Map.new<u64, u64>() }
     let around = Around { modes: Map.new<u64, u64>(), dark: false, inside: false, scale: 1.0, depth: 0 }
@@ -152,6 +179,7 @@ pub fn FigFile.take(f: FigFile, page: str) -> Option<FigTaken> {
         }
     }
     t.learn(f, f.record(id) ?? Val.empty(), mut around)
+    t.base = around.clone()
     let said: Vec<Claim> = []
     for kid in f.children(id) {
         if t.walk(f, kid, mut said, scope, around) is .Some(l) {
@@ -162,11 +190,18 @@ pub fn FigFile.take(f: FigFile, page: str) -> Option<FigTaken> {
         if t.left == 0 { break }
     }
     if t.left == 0 { t.note("This page has more layers than a design holds. The rest is left out") }
+    let drawn = std.mem.replace(mut t.out, Drawn.new())
+    let (nodes, _, _) = t.link(f, drawn)
+    let parts = t.parts_for(nodes)
+    let shown = Set.new<str>()
+    for n in nodes { n.push_pictures(mut shown) }
+    for p in parts { for n in p.nodes { n.push_pictures(mut shown) } }
+    t.pictures.retain { p => shown.contains(p) }
     let tokens: Vec<Token> = []
     for k in t.tokens.keys_view() { if t.tokens.get_cloned(k) is .Some(x) { tokens.push(x) } }
     let notes: Vec<FigNote> = []
     for k in t.notes.keys_view() { notes.push(FigNote { what: k.clone(), times: t.notes.get_cloned(k) ?? 0 }) }
-    .Some(FigTaken { name: f.entries[i].name.clone(), nodes: std.mem.take(mut t.out), tokens, pictures: std.mem.take(mut t.pictures), fonts: std.mem.take(mut t.fonts), notes })
+    .Some(FigTaken { name: f.entries[i].name.clone(), nodes, parts, tokens, pictures: std.mem.take(mut t.pictures), fonts: std.mem.take(mut t.fonts), notes })
 }
 
 pub fn Taker.note(mut t: Taker, what: str) { t.notes.insert(what.clone(), (t.notes.get_cloned(what) ?? 0) + 1) }
@@ -292,7 +327,7 @@ pub fn Taker.walk(mut t: Taker, f: FigFile, id: u64, mut said: Vec<Claim>, scope
     for p in mine { if !said[p.at].saved && p.step > 0 { t.put_over(f, mut claims, said[p.at].rec) } }
     // Most hidden layers of a component wait for a property that shows them. Here nothing could.
     let shows = if claims.has("visible") { claims.flag("visible", true) } else { rec.flag("visible", true) }
-    if !shows && outer.inside { return .None }
+    if !shows && outer.inside && !outer.keep { return .None }
     if around.scale != 1.0 { scale_all(mut rec, around.scale) }
     let kids: Vec<Lay> = []
     if type == "INSTANCE" {
@@ -334,7 +369,7 @@ pub fn Taker.walk(mut t: Taker, f: FigFile, id: u64, mut said: Vec<Claim>, scope
             t.left -= 1
             for kid in f.children(of) { if t.walk(f, kid, mut said, next, around) is .Some(l) { kids.push(l) } }
             said.truncate(base)
-            return .Some(Lay { id, type: "FRAME", theme: theme_of(before, around.dark), rec, kids })
+            return .Some(Lay { id, type: "FRAME", theme: theme_of(before, around.dark), rec, kids, of, extra: !shows && outer.inside })
         }
         t.note("A component is not in the file, so its instance is empty")
     }
@@ -345,11 +380,15 @@ pub fn Taker.walk(mut t: Taker, f: FigFile, id: u64, mut said: Vec<Claim>, scope
     t.tint(f, mut rec, around)
     t.left -= 1
     // What is joined into one shape has the outline of the whole already.
-    if type != "BOOLEAN_OPERATION" { for kid in f.children(slot_of(f, rec, scope) ?? id) { if t.walk(f, kid, mut said, scope, around) is .Some(l) { kids.push(l) } } }
     let part = type == "SYMBOL" && !outer.inside
+    if part && !outer.keep && t.mold(f, id) {
+        // Its layers come from the mold.
+        let count = if t.molds.get_view(id) is .Some(m) { m.nodes.len() } else { 0u64 }
+        t.left -= std.num.min(t.left, count)
+    } else if type != "BOOLEAN_OPERATION" { for kid in f.children(slot_of(f, rec, scope) ?? id) { if t.walk(f, kid, mut said, scope, around) is .Some(l) { kids.push(l) } } }
     let set = if part { t.fresh(f, f.entries[f.by_id.get_cloned(id) ?? 0].parent) ?? Val.empty() } else { Val.empty() }
     let family = if set.flag("isStateGroup", false) { set.text("name") } else { "" }
-    .Some(Lay { id, type: match type { "SYMBOL" | "SECTION" | "INSTANCE" => "FRAME", _ => type }, theme: theme_of(before, around.dark), rec, kids, part, family })
+    .Some(Lay { id, type: match type { "SYMBOL" | "SECTION" | "INSTANCE" => "FRAME", _ => type }, theme: theme_of(before, around.dark), rec, kids, part, family, extra: !shows && outer.inside })
 }
 
 priv fn theme_of(before: bool, now: bool) -> str { if before == now { "" } else if now { "dark" } else { "light" } }

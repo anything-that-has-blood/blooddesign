@@ -77,12 +77,25 @@ try {
 
   await step('it looks as it did, with its pictures and its dark values', async () => {
     const seen = await world.evaluate((el) => {
-      const words = (text) => [...el.querySelectorAll('[data-kind=text]')].filter((e) => e.textContent === text)
+      const words = (text) => [...el.querySelectorAll('[data-id]')].filter((e) => e.childElementCount === 0 && e.textContent === text)
       const paper = [...el.querySelectorAll('[data-id]')].filter((e) => e.offsetHeight === 520).map((e) => getComputedStyle(e).backgroundColor)
       return { paper, title: getComputedStyle(words('Tonight across the bay')[0]).fontFamily, button: words('Show the ticket').length, picture: [...el.querySelectorAll('img')].map((e) => [e.getAttribute('src').startsWith('/assets/'), e.naturalWidth]) }
     })
     assert.deepEqual(seen, { paper: ['rgb(255, 250, 240)', 'rgb(20, 32, 46)'], title: 'Lora', button: 1, picture: [[true, 300], [true, 300]] })
     await shoot('imported')
+  })
+
+  await step('a change of a component shows in its copies', async () => {
+    const corners = () => world.evaluate((el) => [...el.querySelectorAll('[data-kind=instance]')].map((e) => getComputedStyle(e).borderTopLeftRadius))
+    const [before] = await corners()
+    await page.getByRole('tab', { name: 'Parts' }).or(page.locator('.pages button', { hasText: 'Parts' })).first().click()
+    await world.locator('[data-kind=frame]').filter({ hasText: /^Button$/ }).last().click({ position: { x: 20, y: 26 } })
+    await page.getByLabel('Corner radius').fill('3')
+    await page.getByLabel('Corner radius').press('Enter')
+    await page.getByRole('tab', { name: 'Tickets' }).or(page.locator('.pages button', { hasText: 'Tickets' })).first().click()
+    await until(corners, (all) => all.length === 2 && all.every((r) => r === '3px' && r !== before), 'corners of the copies')
+    await shoot('changed')
+    await page.keyboard.press(`${mod}+z`)
   })
 
   await step('one step takes all of it back, and another brings it again', async () => {
