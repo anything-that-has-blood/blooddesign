@@ -229,7 +229,10 @@ priv fn change_rules(mut rules: Map<str, str>, head: str, name: str, value: str)
     let names: Vec<str> = if value == "" { long_names(name) } else { fresh.keys() }
     if names.len() == 0 { fail Refused { why: "$name cannot be \"${cut(value, 80)}\"" } }
     let before: Vec<(str, str)> = []
-    for k in names {
+    // In the order that they have, because what one style says can depend on what comes after it.
+    let order = rules.keys().filter({ k => names.contains(k) })
+    for k in names { if !rules.contains(k) { order.push(k.clone()) } }
+    for k in order {
         before.push(("$head$k", rules.get_cloned(k) ?? ""))
         if fresh.get_cloned(k) is .Some(v) { rules.insert(k.clone(), v.clone()) } else { let _ = rules.shift_remove(k) }
     }

@@ -5,6 +5,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
+    "test": "node --test tests/*.mjs",
     "check": "tsc --noEmit && biome check src",
     "format": "biome check --write src"
   },

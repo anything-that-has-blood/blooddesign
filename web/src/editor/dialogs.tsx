@@ -153,6 +153,7 @@ export function Help(props: { close: () => void }) {
     ['Ctrl G  Ctrl Shift G', 'Put in a frame, take out of it'],
     ['Ctrl Alt K', 'Make a component'],
     ['Ctrl D', 'Duplicate'],
+    ['Ctrl Alt C  Ctrl Alt V', 'Copy the style, paste it'],
     ['[  ]', 'To the back, to the front'],
     ['1 to 9', 'Opacity'],
     ['Ctrl Enter', 'Play'],

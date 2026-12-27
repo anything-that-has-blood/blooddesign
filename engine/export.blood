@@ -98,7 +98,12 @@ priv fn Writer.class_for(mut w: Writer, d: Doc, id: str) -> str {
 
 priv fn pretty_rules(rules: Map<str, str>) -> str {
     let out: str = ""
-    for k in rules.keys_view() { out.push("  $k: ${rules.get_cloned(k) ?? ""};\n") }
+    for k in rules.keys_view() {
+        let v = rules.get_cloned(k) ?? ""
+        // Safari knows it without the prefix only since version 18.
+        if k == "backdrop-filter" { out.push("  -webkit-$k: $v;\n") }
+        out.push("  $k: $v;\n")
+    }
     out
 }
 
