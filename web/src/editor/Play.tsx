@@ -1,4 +1,4 @@
-import { ArrowLeft, ArrowRight, X } from 'lucide'
+import { ArrowLeft, ArrowRight, ChevronDown, X } from 'lucide'
 import { createEffect, createSignal, onSettled, Show } from 'solid-js'
 import { Icon } from '../ui'
 import { placed } from './engine'
@@ -261,12 +261,12 @@ export function Play(props: { s: Studio; first: string; close: () => void }) {
             <Icon of={ArrowLeft} />
           </button>
         </Show>
-        <span>
-          {boards()[at()]?.title}{' '}
-          <Show when={boards().length > 1}>
-            · {at() + 1} of {boards().length}
-          </Show>
-        </span>
+        <span class="play-name">{boards()[at()]?.title}</span>
+        <Show when={boards().length > 1}>
+          <span class="play-count">
+            {at() + 1} of {boards().length}
+          </span>
+        </Show>
         <Show when={boards().length > 1}>
           <button
             type="button"
@@ -280,8 +280,14 @@ export function Play(props: { s: Studio; first: string; close: () => void }) {
         </Show>
         <div class="play-size">
           <Pick title="Show it on a screen of this size" value={screen()} options={screens} set={setScreen} />
+          <Icon of={ChevronDown} size={14} />
         </div>
-        <button type="button" class="btn plain icon small" aria-label="Stop playing" onClick={() => props.close()}>
+        <button
+          type="button"
+          class="btn plain icon small play-end"
+          aria-label="Stop playing"
+          onClick={() => props.close()}
+        >
           <Icon of={X} />
         </button>
       </div>

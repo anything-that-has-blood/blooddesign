@@ -2420,8 +2420,44 @@
   color-scheme: dark;
 }
 
+.play-name {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.play-count {
+  color: #a3a19e;
+  white-space: nowrap;
+}
+
+/* The select looks the same in each browser, and has an arrow of ours. */
 .play-size {
-  width: 190px;
+  position: relative;
+  flex: 0 1 190px;
+  min-width: 0;
+}
+
+.play-size .field {
+  border-color: transparent;
+  background: #2c2b2a;
+}
+
+.play-size .field:hover {
+  background: #383735;
+}
+
+.play-size select {
+  appearance: none;
+  padding: 0 28px 0 10px;
+}
+
+.play-size svg {
+  position: absolute;
+  top: calc(50% - 7px);
+  right: 9px;
+  pointer-events: none;
 }
 
 .play-bar button:hover {
@@ -2432,9 +2468,46 @@
   opacity: 0.35;
 }
 
-.play-bar > button:last-child {
+.play-end {
   position: absolute;
   right: 10px;
+}
+
+/* On a phone there is no room beside the row, so the way out is a part of it. */
+@media (width < 760px) {
+  .play {
+    grid-template-rows: 52px minmax(0, 1fr);
+  }
+
+  .play-bar {
+    gap: 4px;
+    justify-content: flex-start;
+    padding: 0 6px;
+  }
+
+  .play-bar .btn {
+    flex: none;
+    width: 40px;
+    height: 40px;
+  }
+
+  .play-size {
+    flex: 0 1 150px;
+    margin-left: auto;
+  }
+
+  .play-size .field {
+    height: 36px;
+  }
+
+  /* A phone zooms the page for anything smaller. */
+  .play-size select {
+    font-size: 16px;
+  }
+
+  .play-end {
+    position: static;
+  }
 }
 
 .play-room {

@@ -415,6 +415,8 @@ ${was('*')},${is('*')}{mix-blend-mode:normal}${was('*')}{animation-name:gone;ani
     } catch {
       // The browser gave the motion up, and the new page is there.
     }
+    // Safari keeps those that ended early.
+    for (const a of all) a.cancel()
     all = []
     await move.finished.catch(() => undefined)
     if (!stage.isOver()) tidy(page)

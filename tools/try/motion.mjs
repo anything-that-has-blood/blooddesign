@@ -1,11 +1,12 @@
-// Plays a design whose frames give way to each other with motion, in a real browser: the server has to run. CHROME_BIN names the browser.
+// Plays a design whose frames give way to each other with motion, in a real browser: the server has to run. CHROME_BIN names the browser, or BROWSER=firefox and BROWSER=webkit take those of Playwright.
 import assert from 'node:assert/strict'
 import { globSync } from 'node:fs'
-import { chromium } from 'playwright-core'
+import { chromium, firefox, webkit } from 'playwright-core'
 
 const home = process.env.SERVER ?? 'http://localhost:8080'
 const kept = ['.cache', 'Library/Caches'].map((at) => `${process.env.HOME}/${at}/ms-playwright/chromium_headless_shell-*/*/chrome-headless-shell`)
-const browser = await chromium.launch({
+const other = { firefox, webkit }[process.env.BROWSER]
+const browser = other ? await other.launch() : await chromium.launch({
   executablePath: process.env.CHROME_BIN ?? ['/usr/bin/google-chrome', ...kept.flatMap((path) => globSync(path))].findLast((path) => globSync(path).length > 0),
 })
 const troubles = []
@@ -255,6 +256,25 @@ try {
     assert.ok(!names.some((one) => one.includes('l-')), `only the frame: ${names}`)
     await calm('A quiet crossing', quiet)
     await quiet.context().close()
+  })
+
+  await step('on a phone nothing in the bar lies on something else', async () => {
+    const phone = await start({ viewport: { width: 390, height: 700 } })
+    await phone.getByRole('button', { name: /^Play/ }).first().click()
+    await phone.locator('.play iframe').waitFor()
+    await shoot('phone', phone)
+    for (const width of [390, 320]) {
+      await phone.setViewportSize({ width, height: 700 })
+      const boxes = await phone.locator('.play-bar > *').evaluateAll((all) => all.map((el) => { const { left, right } = el.getBoundingClientRect(); return [el.className, left, right] }))
+      boxes.forEach(([name, left, right], i) => {
+        assert.ok(left >= 0 && right <= width, `${name} in ${width}: ${left} to ${right}`)
+        if (i > 0) assert.ok(left >= boxes[i - 1][2] - 0.5, `${boxes[i - 1][0]} and ${name} at ${width}`)
+      })
+      const picks = boxes.find(([name]) => name === 'play-size')
+      assert.ok(picks[2] - picks[1] >= 80, `room for the size: ${picks}`)
+    }
+    await shoot('phone-small', phone)
+    await phone.context().close()
   })
   assert.deepEqual(troubles, [])
 } catch (error) {
