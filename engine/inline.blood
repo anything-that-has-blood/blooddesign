@@ -55,6 +55,16 @@ pub fn push_inline(els: Vec<El>, i: u64, voice: Voice, mut out: str) {
     }
 }
 
+/// The same words with their looks, but without links. `text` is what `clean_inline` gave.
+pub fn without_links(text: str) -> str {
+    if !text.contains("<a") { return text.clone() }
+    let els = parse_html(text)
+    for i in 0..els.len() { if els[i].tag == "a" { els[i].tag = "span" } }
+    let out: str = ""
+    push_inline(els, 0, .Html, mut out)
+    out
+}
+
 /// `background-color` as React wants it: `backgroundColor`.
 pub fn camel(name: str) -> str {
     let out: str = ""

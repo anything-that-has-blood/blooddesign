@@ -84,8 +84,8 @@ export function Play(props: { s: Studio; first: string; close: () => void }) {
           : null
       if (!hit) return
       e.preventDefault()
-      const link = hit.getAttribute('data-link')
-      if (link) go(link.replace(/^#/, ''))
+      const link = hit.getAttribute('data-link') ?? hit.getAttribute('href')
+      if (link?.startsWith('#') || link === 'back') go(link.replace(/^#/, ''))
       else open(hit.getAttribute('href') ?? '', '_blank', 'noopener')
     })
     page.addEventListener('keydown', keys)

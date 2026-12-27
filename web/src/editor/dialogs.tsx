@@ -149,6 +149,7 @@ export function Help(props: { close: () => void }) {
     ['Ctrl click', 'Pick the innermost thing'],
     ['Double click', 'Go one deeper, write in a text, or change the points of a path'],
     ['Enter  Shift Enter', 'Go in, go out'],
+    ['Ctrl B  I  U  K', 'In a text: bold, italic, underlined, link'],
     ['Alt ←  Alt →', 'Pick the previous or the next layer'],
     ['Alt and drag', 'Take a copy'],
     ['Alt and point', 'Measure the distance'],

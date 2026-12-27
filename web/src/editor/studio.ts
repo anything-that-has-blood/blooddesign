@@ -17,6 +17,7 @@ import { around, type Box, Canvas, type Line, type View } from './canvas'
 import { type Cell, cell } from './cell'
 import { type About, type Engine, type Layer, type Op, openEngine, type Style } from './engine'
 import type { Shapes, Sketch } from './shapes'
+import type { Words } from './words'
 
 export type Tool = 'move' | 'hand' | 'frame' | 'box' | 'oval' | 'text' | 'line' | 'arrow' | 'pen' | 'note'
 export type Visitor = {
@@ -75,6 +76,8 @@ export class Studio {
   readonly card: Cell<Card>
   /** The styles that a gesture gives something before it ends. */
   readonly trial = cell<Style>({})
+  /** The text that somebody writes in, and its selected words. */
+  readonly words = cell<Words | undefined>(undefined)
   readonly may: boolean
   marquee: Box | undefined
   home = ''
@@ -359,7 +362,7 @@ export class Studio {
   /** What the server may not have yet goes with the last breath of the page, also the words that are being typed. */
   private flush() {
     if (!this.place || !this.may) return
-    if (this.canvas.typing && document.activeElement instanceof HTMLElement) document.activeElement.blur()
+    this.words.now?.end()
     const tx = this.engine('last', null)
     if (tx) postLast(`${this.place}/changes`, tx)
   }

@@ -46,10 +46,12 @@ import { fonts } from './fonts'
 import { saveGodot } from './godot'
 import { drawingsOf, LinesPart } from './Lines'
 import { BlendMode, Blur, Fills, Limits, MoreFilters, Shadows } from './Looks'
+import type { Key } from './letters'
 import { fromMiddle, holdsOf, offMiddle } from './pins'
 import { sizeOps } from './shapes'
 import type { Studio } from './studio'
 import { closest, familyOf, properties, readVariant } from './variants'
+import { MIXED } from './words'
 
 const option = (id: string, text = id): Option => ({ id, text })
 const weights = ['100', '200', '300', '400', '500', '600', '700', '800', '900'].map((w, i) =>
@@ -184,6 +186,22 @@ function Sides(props: { s: Studio; all: Seen[]; first: Seen }) {
     (key: string) =>
     (to: string, group = '') =>
       s.set(`style.${key}`, to === 'Mixed' ? css(key) : to, group)
+  /** While a part of a text is selected, these belong to its words. Otherwise to the whole text. */
+  const part = () => {
+    const chosen = s.words.see()?.chosen.see()
+    return chosen?.part ? chosen : undefined
+  }
+  const setWords = (key: Key, name: string) => (to: string, group?: string) =>
+    s.words.now?.chosen.now?.part ? s.words.now.set(key, to, group) : set(name)(to, group)
+  const linesNow = () => {
+    const look = part()?.look
+    if (!look) return css('text-decoration')
+    return look.under && look.strike ? MIXED : look.under || look.strike
+  }
+  const setLines = (to: string) => {
+    if (s.words.now?.chosen.now?.part) s.words.now.setLines(to)
+    else set('text-decoration')(to)
+  }
   const setAll = (rules: Record<string, string>, group = '') =>
     s.change(
       s.picked.now.flatMap((id) => {
@@ -337,12 +355,14 @@ function Sides(props: { s: Studio; all: Seen[]; first: Seen }) {
             <For each={fonts}>{(f) => <option value={f} />}</For>
           </datalist>
           <div class="pair">
-            <Pick
-              title="Weight"
-              value={val('font-weight') || real('font-weight')}
-              options={weights}
-              set={set('font-weight')}
-            />
+            <div class="for-words" data-words="">
+              <Pick
+                title="Weight"
+                value={part()?.look.weight ?? (val('font-weight') || real('font-weight'))}
+                options={weights}
+                set={setWords('weight', 'font-weight')}
+              />
+            </div>
             <Num
               label="A"
               title="Font size"
@@ -385,29 +405,33 @@ function Sides(props: { s: Studio; all: Seen[]; first: Seen }) {
               ]}
               set={set('text-align')}
             />
-            <Choices
-              title="Italic"
-              value={css('font-style')}
-              options={[{ id: 'italic', text: 'Italic', icon: Italic }]}
-              set={set('font-style')}
-            />
-            <Choices
-              title="Lines"
-              value={css('text-decoration')}
-              options={[
-                { id: 'underline', text: 'Underline', icon: Underline },
-                { id: 'line-through', text: 'Strike through', icon: Strikethrough },
-              ]}
-              set={set('text-decoration')}
+            <div class="for-words" data-words="">
+              <Choices
+                title="Italic"
+                value={part()?.look.slope ?? css('font-style')}
+                options={[{ id: 'italic', text: 'Italic', icon: Italic }]}
+                set={setWords('slope', 'font-style')}
+              />
+              <Choices
+                title="Lines"
+                value={linesNow()}
+                options={[
+                  { id: 'underline', text: 'Underline', icon: Underline },
+                  { id: 'line-through', text: 'Strike through', icon: Strikethrough },
+                ]}
+                set={setLines}
+              />
+            </div>
+          </div>
+          <div class="for-words" data-words="">
+            <Color
+              label="Colour of the letters"
+              value={part()?.look.color ?? val('color')}
+              empty={real('color')}
+              tokens={tokens()}
+              set={setWords('color', 'color')}
             />
           </div>
-          <Color
-            label="Colour of the letters"
-            value={val('color')}
-            empty={real('color')}
-            tokens={tokens()}
-            set={set('color')}
-          />
           <Pick
             title="Letter case"
             value={css('text-transform')}

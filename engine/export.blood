@@ -19,6 +19,8 @@ priv struct Writer {
     /// The class of each node, by its id.
     classes: Map<str, str>
     use: Use
+    /// Whether what is written now is inside a link.
+    in_link: bool
 }
 
 /// The fonts that a design names, as one address of Google Fonts, or an empty text.
@@ -140,8 +142,14 @@ priv fn Writer.node(mut w: Writer, d: Doc, n: Node, path: str, inst: Option<Node
         tag = "a"
         head.push(" href=\"${escape_attr(n.link)}\"")
     } else if n.link != "" { head.push(" data-link=\"${n.link}\"") }
+    // A link cannot hold another one: a browser would take the page apart there.
+    let was_in_link = w.in_link
+    w.in_link = was_in_link || tag == "a"
     match n.kind {
-        .Text => out.push("$pad<$tag$head>${if jsx { inline_as(n.text, .Jsx) } else { n.text.clone() }}</$tag>\n")
+        .Text => {
+            let text = if w.in_link { without_links(n.text) } else { n.text.clone() }
+            out.push("$pad<$tag$head>${if jsx { inline_as(text, .Jsx) } else { text }}</$tag>\n")
+        }
         .Svg => out.push("$pad<div$head>${if jsx { svg_text_as(n.text, .Jsx) } else { n.text.clone() }}</div>\n")
         _ => {
             let from = if n.kind == .Instance { n.of.clone() } else { n.id.clone() }
@@ -149,6 +157,7 @@ priv fn Writer.node(mut w: Writer, d: Doc, n: Node, path: str, inst: Option<Node
             let kids = if n.kind == .Instance && d.is_in(n.id, n.of) { [] } else { d.children(from) }
             if kids.len() == 0 {
                 out.push("$pad<$tag$head></$tag>\n")
+                w.in_link = was_in_link
                 return
             }
             out.push("$pad<$tag$head>\n")
@@ -160,10 +169,11 @@ priv fn Writer.node(mut w: Writer, d: Doc, n: Node, path: str, inst: Option<Node
             out.push("$pad</$tag>\n")
         }
     }
+    w.in_link = was_in_link
 }
 
 priv fn Doc.writer(voice: Voice, use: Use) -> Writer {
-    Writer { voice, css: "", names: Set.new<str>(), classes: Map.new<str, str>(), counts: Map.new<str, u64>(), left: MOST_SHOWN, use }
+    Writer { voice, css: "", names: Set.new<str>(), classes: Map.new<str, str>(), counts: Map.new<str, u64>(), left: MOST_SHOWN, use, in_link: false }
 }
 
 /// A page with these frames, one below the other.

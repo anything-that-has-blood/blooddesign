@@ -29,6 +29,7 @@ import { type Op, px, round, type Style } from './engine'
 import { holdsOf, isPinned } from './pins'
 import { Shapes, sizer, thinAt } from './shapes'
 import { type Studio, setOp } from './studio'
+import { Words } from './words'
 
 /** Something that goes on while a button is held down. */
 type Drag = { move: (e: PointerEvent) => void; end: (e: PointerEvent) => void; drop?: () => void }
@@ -773,6 +774,7 @@ export const takeGestures = (s: Studio, onNote: (at: Point, node: string) => voi
   const down = (e: PointerEvent) => {
     if (canvas.typing) {
       if (canvas.el(canvas.typing)?.contains(e.target instanceof Node ? e.target : null)) return
+      if (e.target instanceof Element && e.target.closest('.word-bar')) return
       stage.focus({ preventScroll: true })
     }
     if (drag || !(e.target instanceof Element) || e.target.closest('.live-note')) return
@@ -849,7 +851,8 @@ export const takeGestures = (s: Studio, onNote: (at: Point, node: string) => voi
   }
 
   const twice = (e: MouseEvent) => {
-    if (s.tool.now !== 'move') return
+    // In a text that somebody writes in, it selects a word.
+    if (s.tool.now !== 'move' || canvas.typing) return
     const thin = thinAt(s, e)
     const chain = thin ? canvas.chain(thin) : chainAt(e)
     const [picked = ''] = s.picked.now
@@ -859,10 +862,10 @@ export const takeGestures = (s: Studio, onNote: (at: Point, node: string) => voi
     if (canvas.el(last)?.dataset.kind === 'live' && (last === picked || last === id)) {
       s.pick([last])
       canvas.use(last)
-    } else if (canvas.el(picked)?.dataset.kind === 'text' && chain.includes(picked)) write(s, picked)
+    } else if (chain.includes(picked) && isText(s, picked)) write(s, picked)
     else {
       s.pick([id])
-      if (chain.at(-1) === id && canvas.el(id)?.dataset.kind === 'text') write(s, id)
+      if (chain.at(-1) === id && isText(s, id)) write(s, id)
     }
   }
 
@@ -874,6 +877,8 @@ export const takeGestures = (s: Studio, onNote: (at: Point, node: string) => voi
     if (e.target === stage || e.target === document.body) e.preventDefault()
   }
   const leave = () => s.point('')
+  /** A link in a text is something to design here, and leads nowhere. */
+  const stay = (e: MouseEvent) => e.target instanceof Element && e.target.closest('.world a') && e.preventDefault()
   const focused = () => canvas.using && canvas.use('')
   const dropFiles = (e: DragEvent) => {
     e.preventDefault()
@@ -891,6 +896,7 @@ export const takeGestures = (s: Studio, onNote: (at: Point, node: string) => voi
   stage.addEventListener('pointercancel', stop)
   stage.addEventListener('pointerleave', leave)
   stage.addEventListener('dblclick', twice)
+  stage.addEventListener('click', stay)
   stage.addEventListener('wheel', wheel, { passive: false })
   stage.addEventListener('drop', dropFiles)
   stage.addEventListener('focus', focused)
@@ -910,12 +916,17 @@ export const isField = (target: EventTarget | null) =>
   target instanceof HTMLElement &&
   (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName))
 
+/** The canvas does not know of what kind the things in a copy of a component are, but the engine does. */
+export const isText = (s: Studio, id: string) =>
+  s.canvas.el(id)?.dataset.kind === 'text' || (id.includes('/') && s.engine('seen', { id })?.node.kind === 'text')
+
 /** Lets somebody type in a text, right where it is. */
 export const write = (s: Studio, id: string, fresh = false) => {
   const el = s.canvas.el(id)
-  if (!s.may || (el?.dataset.kind !== 'text' && !id.includes('/'))) return
+  if (!s.may || !isText(s, id)) return
   if (!el || el.querySelector('[data-id]')) return
   const { canvas } = s
+  s.words.now?.end()
   const was = el.innerHTML
   canvas.typing = id
   el.contentEditable = 'true'
@@ -926,21 +937,24 @@ export const write = (s: Studio, id: string, fresh = false) => {
   const grow = new ResizeObserver(() => {
     canvas.stale()
     s.draw()
+    words.show()
   })
-  grow.observe(el)
   const keys = (e: KeyboardEvent) => {
     e.stopPropagation()
-    if (e.key === 'Escape' || (e.key === 'Enter' && (e.ctrlKey || e.metaKey))) {
+    if (words.key(e)) e.preventDefault()
+    else if (e.key === 'Escape' || (e.key === 'Enter' && (e.ctrlKey || e.metaKey))) {
       e.preventDefault()
       canvas.stage.focus({ preventScroll: true })
     } else if (e.key === 'Enter') {
       e.preventDefault()
+      words.remember()
       document.execCommand('insertLineBreak')
     }
   }
   const plain = (e: ClipboardEvent) => {
     e.preventDefault()
     e.stopPropagation()
+    words.remember()
     document.execCommand('insertText', false, e.clipboardData?.getData('text/plain') ?? '')
   }
   const done = () => {
@@ -951,14 +965,18 @@ export const write = (s: Studio, id: string, fresh = false) => {
     el.classList.remove('typing')
     getSelection()?.removeAllRanges()
     canvas.typing = ''
-    const now = el.innerHTML.replace(/(<br>)+$/, '')
+    const same = el.innerHTML === was
+    const { html: now, style } = same ? { html: was, style: [] } : words.written()
+    const looks = style.map(([key, value]) => setOp(id, `style.${key}`, value))
     // What a new text says belongs to the step that made it.
     const step = fresh ? `new ${id}` : ''
     if (now === '' && !id.includes('/')) s.change([{ op: 'remove', id }], step)
-    else if (now !== was || fresh) s.change([setOp(id, 'text', now)], step)
+    else if (now !== was || looks.length > 0 || fresh) s.change([setOp(id, 'text', now), ...looks], step)
     s.drawNow()
   }
   el.addEventListener('keydown', keys)
   el.addEventListener('paste', plain)
-  el.addEventListener('blur', done, { once: true })
+  const words = new Words(s, el, done)
+  s.words.set(words)
+  grow.observe(el)
 }

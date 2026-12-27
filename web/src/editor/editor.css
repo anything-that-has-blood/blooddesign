@@ -327,6 +327,94 @@
   font-variant-numeric: tabular-nums;
 }
 
+.for-words {
+  display: contents;
+}
+
+/* Over the selected words of a text, or below them. */
+.note.word-bar {
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  width: max-content;
+  height: 36px;
+  margin: -44px 0 0 -128px;
+  padding: 3px;
+  border-radius: 9px;
+  outline: none;
+  background: var(--raised);
+  color: var(--ink);
+  font-size: 13px;
+  box-shadow: var(--shade);
+}
+
+.note.word-bar.below {
+  margin-top: 8px;
+}
+
+.word-bar button:not(.swatch) {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+
+.word-bar button:not(.swatch):hover {
+  background: var(--field);
+  color: var(--ink);
+}
+
+.word-bar button[aria-pressed="true"]:not(.swatch) {
+  background: var(--mat-soft);
+  color: var(--mat-text);
+}
+
+.word-bar button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.word-bar > input {
+  width: 186px;
+  height: 30px;
+  padding: 0 8px;
+  border: 0;
+  outline: 0;
+  background: none;
+}
+
+/* The swatch alone: its window has the value as text. */
+.word-bar .color {
+  width: 34px;
+  height: 30px;
+  border: 0;
+}
+
+.word-bar .color > input {
+  display: none;
+}
+
+.word-bar .swatch {
+  margin-left: 7px;
+}
+
+/* The size of the text would lie on it. */
+.stage:has(.word-bar) .badge {
+  display: none;
+}
+
+::highlight(words) {
+  background-color: Highlight;
+  color: HighlightText;
+}
+
 /* ── The canvas ── */
 
 .stage-host {
