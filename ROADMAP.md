@@ -14,7 +14,6 @@ As of 25 December 2026. The order is a proposal; real use decides.
 
 - Small pictures of components in the Library, in place of names only.
 - Votes on options for guests with a link. Today only members of the workspace can vote.
-- A pen tool for drawings.
 - Export for Unity UI Toolkit, next to Godot.
 - The CLI for macOS, Windows and Linux on ARM. Today it is Linux x86-64 only.
 
@@ -30,9 +29,11 @@ As of 25 December 2026. The order is a proposal; real use decides.
 - Editor with layers, auto layout, values, live frames, comments, versions and work together in real time
 - Any AI model, MCP for coding agents, CLI, library of skills, looks and rules
 - Workspaces, roles, plans, payments (optional), demo at `/try`
-- Export as PNG, PDF, HTML, React and Godot
+- Cropping images on the canvas
+- Export as PNG, JPG, WebP, PDF, HTML, React and Godot, and drawings as SVG
 - Guide from a design to a build
 - Options of a page: draw, compare, vote, choose
 - Design systems with components, variants and editions
 - Automatic versions, each 15 minutes while people work
 - Shared links show a title and a picture of the design where they are pasted
+- Lines, arrows and a pen, looks for a part of a text, several fills and shadows, blur and blend, copy of a style

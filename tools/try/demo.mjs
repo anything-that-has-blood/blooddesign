@@ -55,6 +55,23 @@ try {
   await page.locator('.skill').first().waitFor()
   console.log('the start page, the editor and the library: ok')
 
+  // A drawing is saved as what it is, without a server: with its colours, and with nothing that leads out of it.
+  await page.evaluate(() => {
+    const data = new DataTransfer()
+    data.setData('text/plain', '<svg width="80" height="80" viewBox="0 0 24 24" style="color:#123456"><circle cx="12" cy="12" r="9" fill="currentColor" onclick="x()"/><path d="M1 1h9" stroke="var(--accent)"/><path d="M1 1h9" stroke="url(#a) url(https://example.com/b)"/></svg>')
+    document.querySelector('.stage').dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true }))
+  })
+  await page.locator('.world [data-kind=svg] circle[r="9"]').waitFor()
+  await page.locator('.top button', { hasText: 'Export' }).click()
+  assert.equal(await page.locator('.menu button', { hasText: 'PNG' }).count(), 0, 'no camera without a server')
+  const [drawing] = await Promise.all([page.waitForEvent('download'), page.locator('.menu button', { hasText: /^SVG$/ }).click()])
+  const svg = readFileSync(await drawing.path(), 'utf8')
+  assert.match(svg, /^<svg xmlns="http:\/\/www.w3.org\/2000\/svg"[^>]* width="80" height="80"/)
+  assert.ok(svg.includes('fill="#123456"') && /stroke="#[0-9a-f]{6}"/.test(svg), svg)
+  assert.ok(!/script|onclick|example|var\(|currentColor|foreignObject/.test(svg), svg)
+  await page.keyboard.press('ControlOrMeta+z')
+  console.log('a drawing as SVG: ok')
+
   // Changes are still there after the page is loaded anew.
   await ticket(page).click()
   await page.keyboard.press('Escape')

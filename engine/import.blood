@@ -275,7 +275,7 @@ priv fn Importer.element(mut im: Importer, i: u64, parent: str, on_page: bool, l
         style
     }
     if e.attr("id") != "" { im.named.insert(e.attr("id"), n.id.clone()) }
-    if on_page { place_on_page(mut n) }
+    if on_page { place_on_page(mut n, e.tag != "svg" && e.tag != "img" && e.tag != "iframe") }
     match e.tag {
         "svg" => {
             n.kind = .Svg
@@ -337,12 +337,12 @@ priv fn Importer.element(mut im: Importer, i: u64, parent: str, on_page: bool, l
     }
 }
 
-/// An outermost frame needs a place on the page and a width.
-priv fn place_on_page(mut n: Node) {
+/// An outermost frame needs a place on the page and a width. Drawings, pictures and live frames have a size of their own.
+priv fn place_on_page(mut n: Node, wide: bool) {
     n.style.insert("position", "absolute")
     default(mut n.style, "left", "0px")
     default(mut n.style, "top", "0px")
-    if n.kind == .Frame { default(mut n.style, "width", "1440px") }
+    if wide { default(mut n.style, "width", "1440px") }
 }
 
 /// Blocks inside a block lie below each other, and words with links and buttons beside each other.

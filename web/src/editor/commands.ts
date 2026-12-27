@@ -3,6 +3,7 @@ import { accent } from '../brand'
 import { track } from '../insights'
 import { copyText, tell, tellWhy } from '../ui'
 import { around, type Box, bottom, right } from './canvas'
+import { isWindow } from './crop'
 import { type DesignNode, type Op, px, round, type Style } from './engine'
 import { type Hold, type Holds, holdsOf, isPinned, type Place, pinned } from './pins'
 import { type Studio, setOp } from './studio'
@@ -151,7 +152,7 @@ const landing = (s: Studio): { parent: string; before: string } => {
   const [id] = roots(s)
   if (!id) return { parent: pageOf(s), before: '' }
   const el = s.canvas.el(id)
-  if (el?.dataset.kind === 'frame') return { parent: id, before: '' }
+  if (el?.dataset.kind === 'frame' && !isWindow(el)) return { parent: id, before: '' }
   return { parent: s.canvas.parent(id) || pageOf(s), before: next(s, id) }
 }
 
@@ -483,6 +484,8 @@ export const ungroup = (s: Studio) => {
     for (const kid of kids) {
       const box = s.canvas.box(kid)
       ops.push({ op: 'move', id: kid, parent, before: id })
+      // A share of the frame that is gone would now be one of another frame.
+      if (box && isWindow(s.canvas.el(id))) ops.push(...styleOps(kid, { width: css(box.w), height: css(box.h) }))
       if (holder && flows(holder) && !isLooseId(s, id)) ops.push(...looseOps(kid))
       else if (box)
         ops.push(

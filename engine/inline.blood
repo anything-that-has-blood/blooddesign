@@ -151,7 +151,9 @@ priv fn push_svg(els: Vec<El>, i: u64, voice: Voice, mut out: str) {
 priv fn svg_value(v: str) -> Option<str> {
     let low = std.text.lower(v)
     if low.contains("javascript:") || low.contains("data:") || v.contains("<") { return .None }
-    if low.contains("url(") && !low.replace(" ", "").contains("url(#") { return .None }
+    // Nothing of a drawing is anywhere else: each address in it is that of one of its own parts. A backslash could hide another one.
+    let bare = low.replace(" ", "")
+    if v.contains("\\") || low.contains("image-set(") || low.contains("src(") || bare.replace("url(#", "").contains("url(") { return .None }
     .Some(v.clone())
 }
 

@@ -1,9 +1,11 @@
 import { type Choice, tellWhy } from '../ui'
 import * as todo from './commands'
+import { crop, imageOf } from './crop'
 import { saveGodot } from './godot'
 import { openOptions } from './Options'
 import { copyStyle, hasStyle, pasteStyle } from './restyle'
 import type { Studio } from './studio'
+import { isDrawing, saveSvg } from './svg'
 
 const mac = navigator.platform.startsWith('Mac')
 export const keys = (text: string) =>
@@ -15,6 +17,7 @@ export const nodeMenu = (s: Studio): Choice[] => {
   const code: Choice[] = [
     { text: 'Copy as React', do: () => todo.copyCode(s, 'react'), line: true },
     { text: 'Copy as HTML', do: () => todo.copyCode(s, 'html') },
+    ...(isDrawing(s, id) ? [{ text: 'Save as SVG', do: () => saveSvg(s, id) }] : []),
     { text: 'Save as a Godot scene', do: () => saveGodot(s, id).catch(tellWhy) },
   ]
   if (!s.may) return code
@@ -33,6 +36,7 @@ export const nodeMenu = (s: Studio): Choice[] => {
     ...(layer?.kind === 'live'
       ? [{ text: 'Use it', do: () => s.canvas.use(id) }]
       : [{ text: 'Make it live', do: () => todo.makeLive(s) }]),
+    ...(imageOf(s, id) ? [{ text: 'Crop the image', do: () => crop(s, id) }] : []),
     { text: 'Lay out', keys: keys('Shift A'), do: () => todo.layOut(s) },
     ...(layer?.kind === 'instance'
       ? [{ text: 'Make it independent', do: () => todo.detach(s) }]

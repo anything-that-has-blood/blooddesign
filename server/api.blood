@@ -439,7 +439,7 @@ priv fn in_file(route: Route, req: bl.Req, p: Place) -> bl.Resp needs { Shop } f
             let b = req.json<ExportBody>()?
             let (doc, _) = Rooms.read(p.file())?
             if !doc.has(b.node) && !doc.is_page(b.node) { fail .NotFound }
-            if b.format != "png" && b.format != "pdf" { fail .BadRequest }
+            match b.format { "png" | "jpg" | "webp" | "pdf" => {}, _ => fail .BadRequest }
             let promise = promised()?
             let _ = new_job("look", p.member().workspace(), p.file(), "", std.json.encode(picture_of(doc, b.node, b.scale, b.format, "web", promise)))?
             later(promise)

@@ -1,4 +1,5 @@
 import * as todo from './commands'
+import { crop, imageOf } from './crop'
 import { isField, isText, write } from './gestures'
 import { copyStyle, pasteStyle } from './restyle'
 import type { Studio, Tool } from './studio'
@@ -75,6 +76,7 @@ export const takeKeys = (
         if (e.shiftKey) return s.pick([canvas.parent(id)].filter((one) => one !== ''))
         if (isText(s, id)) return write(s, id)
         if (s.shapes?.open(id)) return
+        if (imageOf(s, id)) return crop(s, id)
         const [kid] = todo.kidsOf(s, id)
         if (kid) s.pick(todo.kidsOf(s, id))
       }

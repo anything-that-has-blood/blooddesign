@@ -43,11 +43,13 @@ assert.ok(events.join('').includes('event: change') && events.join('').includes(
 
 const doc = JSON.parse((await call('GET', `/api/files/${file.id}`)).doc)
 const card = doc.nodes.find((n) => n.name === 'Card')
-for (const format of ['png', 'pdf']) {
+const isPicture = { png: '\x89PNG', jpg: '\xff\xd8\xff', webp: 'RIFF', pdf: '%PDF' }
+for (const format of ['png', 'jpg', 'webp', 'pdf']) {
   const begin = performance.now()
   const got = await call('POST', `/api/files/${file.id}/export`, { node: card.id, format, scale: 2 })
   assert.ok(got.data, JSON.stringify(got))
   const bytes = Buffer.from(got.data, 'base64')
+  assert.ok(bytes.toString('latin1', 0, 4).startsWith(isPicture[format]), format)
   if (process.argv[2]) writeFileSync(`${process.argv[2]}/card.${format}`, bytes)
   console.log(format, bytes.length, 'bytes', `${Math.round(performance.now() - begin)} ms`)
 }

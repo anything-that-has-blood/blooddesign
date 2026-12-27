@@ -10,21 +10,43 @@ import { godotFiles } from './godot'
 import { Screens } from './Screens'
 import type { Studio } from './studio'
 
-/** Asks the server for a picture or a PDF of a frame. */
-export const pictureOf = async (s: Studio, node: string, format: 'png' | 'pdf', scale: number) => {
-  const made = await post<{ data?: string; error?: string }>(`/files/${s.file}/export`, { node, format, scale })
+export type Far = 'png' | 'jpg' | 'webp' | 'pdf'
+
+/** Asks the server for a picture or a PDF of a frame. What is too large for `scale` comes back smaller. */
+export const pictureOf = async (s: Studio, node: string, format: Far, scale: number) => {
+  const made = await post<{ data?: string; scale?: number; error?: string }>(`/files/${s.file}/export`, {
+    node,
+    format,
+    scale,
+  })
   if (!made.data) throw new Error(made.error ?? 'The file could not be made.')
-  return Uint8Array.from(atob(made.data), (c) => c.charCodeAt(0))
+  const bytes = Uint8Array.from(atob(made.data), (c) => c.charCodeAt(0))
+  return { bytes, scale: format === 'pdf' ? scale : (made.scale ?? scale) }
 }
 
-const formats: (Option & { far: boolean })[] = [
-  { id: 'png', text: 'PNG', far: true },
-  { id: 'png2', text: 'PNG, twice the size', far: true },
-  { id: 'pdf', text: 'PDF', far: true },
-  { id: 'html', text: 'Web page (HTML)', far: false },
-  { id: 'react', text: 'React', far: false },
-  { id: 'godot', text: 'Scene for Godot', far: false },
+const pictures: (Option & { id: Far })[] = [
+  { id: 'png', text: 'PNG' },
+  { id: 'jpg', text: 'JPG' },
+  { id: 'webp', text: 'WebP' },
 ]
+const far: (Option & { id: Far })[] = [...pictures, { id: 'pdf', text: 'PDF' }]
+const near: Option[] = [
+  { id: 'html', text: 'Web page (HTML)' },
+  { id: 'react', text: 'React' },
+  { id: 'godot', text: 'Scene for Godot' },
+]
+const sizes: Option[] = [
+  { id: '1', text: '1x' },
+  { id: '2', text: '2x' },
+  { id: '3', text: '3x' },
+  { id: '4', text: '4x' },
+]
+
+/** Says that something did not get the size that somebody asked for. */
+export const saidOf = (asked: number, got: number) =>
+  got < asked - 0.005 ? `Saved at ${Math.floor(got * 100) / 100}x, because ${asked}x is too large.` : 'Saved.'
+export const pictureName = (title: string, format: Far, scale: number) =>
+  `${fileName(title)}${scale > 1 && format !== 'pdf' ? `@${scale}x` : ''}.${format}`
 
 const bytes = (text: string) => new TextEncoder().encode(text)
 const fileName = (name: string) =>
@@ -36,9 +58,6 @@ const fileName = (name: string) =>
 /** What one frame becomes. */
 const filesOf = async (s: Studio, { id, title }: Screen, format: string): Promise<Entry[]> => {
   const name = fileName(title)
-  if (format === 'png' || format === 'png2')
-    return [{ name: `${name}.png`, bytes: await pictureOf(s, id, 'png', format === 'png2' ? 2 : 1) }]
-  if (format === 'pdf') return [{ name: `${name}.pdf`, bytes: await pictureOf(s, id, 'pdf', 1) }]
   if (format === 'html')
     return [{ name: `${name}.html`, bytes: bytes(s.engine('html', { ids: [id], title, theme: '', use: 'code' })) }]
   if (format === 'react') {
@@ -62,16 +81,23 @@ const placed = (files: Entry[], folder: string, taken: Set<string>): Entry[] => 
   }
 }
 
-/** Saves frames of any pages at once. */
-export function ExportSheet(props: { s: Studio; close: () => void }) {
+/** Saves frames of any pages at once, or with `only` a picture of one thing. */
+export function ExportSheet(props: { s: Studio; only?: string; close: () => void }) {
   const { s } = props
-  const all = s.engine('screens', null)
+  const { only: one } = props
+  const all = one
+    ? [{ id: one, page: s.about.now.page, title: s.engine('seen', { id: one })?.title ?? '', w: 0 }]
+    : s.engine('screens', null)
   const { pages } = s.about.now
-  const options = formats.filter((f) => s.stays || !f.far)
+  const options = one ? pictures : s.stays ? [...far, ...near] : near
   const [chosen, setChosen] = createSignal(all.map((l) => l.id))
   const [format, setFormat] = createSignal(options[0]?.id ?? '')
+  const [size, setSize] = createSignal(one ? '2' : '1')
   const [done, setDone] = createSignal(-1)
   const save = async () => {
+    const kind = far.find((f) => f.id === format())?.id
+    const scale = kind === 'pdf' ? 1 : Number(size())
+    let least = scale
     const screens = all.filter((l) => chosen().includes(l.id))
     const many = new Set(screens.map((l) => l.page)).size > 1
     const files: Entry[] = []
@@ -81,24 +107,42 @@ export function ExportSheet(props: { s: Studio; close: () => void }) {
       setDone(i)
       const page = pages.findIndex((p) => p.id === screen.page)
       const folder = many ? `${page + 1} ${fileName(pages[page]?.name ?? '')}` : ''
-      files.push(...placed(await filesOf(s, screen, format()), folder, taken))
+      let made: Entry[]
+      if (kind) {
+        const picture = await pictureOf(s, screen.id, kind, scale)
+        least = Math.min(least, picture.scale)
+        made = [{ name: pictureName(screen.title, kind, scale), bytes: picture.bytes }]
+      } else made = await filesOf(s, screen, format())
+      files.push(...placed(made, folder, taken))
     }
     const [only] = files
     if (only && files.length === 1) download(only.name, new Blob([only.bytes]))
     else download(`${fileName(s.card.now.name)}.zip`, zip(files))
     track('export', { format: format(), frames: screens.length })
-    tell('Saved.')
+    if (screens.length > 1 && least < scale - 0.005) tell(`Saved. What is too large for ${scale}x is smaller.`)
+    else tell(saidOf(scale, least))
     props.close()
   }
   return (
-    <Sheet title="Export pages and frames" close={props.close}>
+    <Sheet title={one ? `Save “${all[0]?.title}” as a picture` : 'Export pages and frames'} close={props.close}>
       <Show when={all.length > 0} fallback={<p>There is no frame in this design yet.</p>}>
         <div class="stack">
-          <Screens pages={pages} all={all} chosen={chosen()} set={setChosen} />
+          <Show when={!one}>
+            <Screens pages={pages} all={all} chosen={chosen()} set={setChosen} />
+          </Show>
           <div class="label">
             Save as
             <Pick title="Save as" value={format()} options={options} set={setFormat} />
           </div>
+          <Show when={pictures.some((f) => f.id === format())}>
+            <div class="label">
+              Size
+              <Pick title="Size" value={size()} options={sizes} set={setSize} />
+            </div>
+          </Show>
+          <Show when={format() === 'jpg'}>
+            <p class="hint">JPG has no transparency. What is see-through gets white.</p>
+          </Show>
           <div class="row">
             <button
               type="button"

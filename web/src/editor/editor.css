@@ -626,6 +626,78 @@
   outline-color: var(--its);
 }
 
+/* Over an image while somebody chooses which part of it shows. */
+.stage.cropping .over,
+.world .hollow {
+  visibility: hidden;
+}
+
+.note.crop {
+  z-index: 1;
+  width: calc(var(--w) * var(--z, 1) * 1px);
+  height: calc(var(--h) * var(--z, 1) * 1px);
+  transform: translate(calc(var(--x) * var(--z, 1) * 1px), calc(var(--y) * var(--z, 1) * 1px)) rotate(var(--turn));
+  transform-origin: calc(var(--mx) * var(--z, 1) * 1px) calc(var(--my) * var(--z, 1) * 1px);
+  cursor: grab;
+  touch-action: none;
+}
+
+.note.crop.held {
+  cursor: grabbing;
+}
+
+.crop-ghost,
+.crop-pane {
+  position: absolute;
+  inset: 0;
+}
+
+.crop-ghost {
+  opacity: 0.35;
+}
+
+.crop-pane {
+  overflow: hidden;
+}
+
+.crop img {
+  position: absolute;
+  max-width: none;
+}
+
+.crop-ghost img {
+  outline: 1.5px solid var(--pick);
+}
+
+.crop::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  outline: 2px solid var(--pick);
+  pointer-events: none;
+}
+
+.crop-bar {
+  position: absolute;
+  z-index: 3;
+  top: 12px;
+  left: 50%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px;
+  border-radius: 12px;
+  background: var(--raised);
+  box-shadow: var(--shade);
+  translate: -50% 0;
+}
+
+.crop-bar input {
+  width: 150px;
+  margin: 0 6px;
+  accent-color: var(--mat);
+}
+
 .following {
   position: absolute;
   z-index: 4;

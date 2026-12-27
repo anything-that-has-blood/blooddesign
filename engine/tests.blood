@@ -30,6 +30,23 @@ test "a line that somebody drew stays as it was written" {
     std.test.assert_eq("line", clean_svg(line), line)
     let again = clean_svg(line.replace("fill=\"none\"", "fill=\"&quot;&gt;&lt;script&gt;\" onclick=\"x()\""))
     assert !again.contains("<script") && !again.contains("onclick")
+    // It leaves the design as the same path, and not as a box.
+    let d = drawn("<div data-name=\"Card\" style=\"width:200px\">$line</div>")
+    for out in [d.export_html(["n1"], "", "", .Code), d.export_react("n1").jsx] { assert out.contains("M1 7L101 7M91.292 1L101 7L91.292 13") }
+    let scene = d.export_godot("n1", false, false)
+    assert scene.files.any({ f => f.path.ends_with(".svg") && f.text.contains("M1 7L101 7M91.292 1L101 7L91.292 13") })
+}
+
+test "a drawing on a page keeps its size" {
+    let d = drawn("<svg width=\"80\" height=\"60\" viewBox=\"0 0 9 9\"><path d=\"M1 1\"/></svg>")
+    let n = d.nodes.get_cloned(d.children("page1")[0]) ?? Node { id: "", parent: "" }
+    assert n.style.get_cloned("width") == .Some("80px") && n.style.get_cloned("height") == .Some("60px")
+}
+
+test "a drawing asks for nothing outside" {
+    let svg = clean_svg(r##"<svg viewBox="0 0 9 9" onload="x()"><defs><linearGradient id="g"/></defs><path fill="url(#g)" d="M1 1"/><path filter="url(#g) url(https://evil.test/a)"/><path fill="u\72l(https://evil.test/b)"/><path mask="url( 'https://evil.test/c')"/><path clip-path="URL(//evil.test/d)"/><use href="https://evil.test/e#x"/><use xlink:href="#g"/><image href="https://evil.test/f"/><foreignObject><img src="https://evil.test/g"></foreignObject><a href="https://evil.test/h"><path d="M2 2"/></a><style>@import "https://evil.test/i"</style><script>bad()</script></svg>"##)
+    assert !svg.contains("evil") && !svg.contains("bad") && !svg.contains("onload")
+    assert svg.contains("fill=\"url(#g)\"") && svg.contains("href=\"#g\"")
 }
 
 test "what was changed can be taken back" {
@@ -192,6 +209,14 @@ test "a game screen becomes a scene with real nodes" {
     assert d.export_html(["n1"], "", "", .Picture).contains("shot.png") && d.export_html(["n1"], "", "", .Code).contains(":active")
     assert d.export_godot("n1", true, false).scene.contains("bg_color = Color(0, 0, 0, 1)")
     assert d.export_godot("n1", false, true).files[0].src == "https://fonts.googleapis.com/css?family=Inter:700"
+}
+
+test "a cropped picture keeps its part in Godot" {
+    let d = drawn("<div data-name=\"Photo\" style=\"width:300px;height:200px;overflow:hidden;border-radius:8px\"><img src=\"https://a.b/c.png\" style=\"position:absolute;left:-12.34%;top:-5%;width:150.57%;height:120%;object-fit:cover\"></div><img src=\"https://a.b/c.png\" data-name=\"Beside\" style=\"width:300px;height:200px;object-position:20% 50%\">")
+    let scene = d.export_godot("n1", false, false).scene
+    for part in ["anchor_left = -0.1234\n", "anchor_top = -0.05\n", "anchor_right = 1.3823\n", "anchor_bottom = 1.15\n", "stretch_mode = 6", "type=\"Panel\"", "clip_children = 1", "corner_radius_top_left = 8"] { assert scene.contains(part) }
+    let kids = d.children("page1")
+    assert std.text.join(d.export_godot(kids[kids.len() - 1], false, false).notes, " ").contains("Beside: Godot shows the middle")
 }
 
 test "CSS values are numbers for code that is not CSS" {

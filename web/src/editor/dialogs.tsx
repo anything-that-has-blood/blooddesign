@@ -147,7 +147,7 @@ export function Help(props: { close: () => void }) {
     ['Ctrl and wheel', 'Zoom. Two fingers do it, too'],
     ['Shift 1  Shift 2', 'Show everything, show what is picked'],
     ['Ctrl click', 'Pick the innermost thing'],
-    ['Double click', 'Go one deeper, write in a text, or change the points of a path'],
+    ['Double click', 'Go one deeper, write in a text, crop an image, or change the points of a path'],
     ['Enter  Shift Enter', 'Go in, go out'],
     ['Ctrl B  I  U  K', 'In a text: bold, italic, underlined, link'],
     ['Alt ←  Alt →', 'Pick the previous or the next layer'],

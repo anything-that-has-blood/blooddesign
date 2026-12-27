@@ -311,6 +311,20 @@ try {
       const bytes = readFileSync(await saved.path()).toString('latin1')
       assert.ok(saved.suggestedFilename() === 'Tried.zip' && bytes.includes('1 Page 1/') && bytes.includes('2 Second/'), format)
     }
+    // One thing as a picture, in the size that somebody wants.
+    await page.click('.left .tabs >> text=Layers')
+    await page.locator('.line .title', { hasText: 'Frame' }).click()
+    const { width } = await page.evaluate(() => document.querySelector('.world [data-kind=frame]').getBoundingClientRect())
+    await page.click('header >> text=Export')
+    await page.click('text=JPG, WebP or another size')
+    await page.getByLabel('Save as').selectOption({ label: 'JPG' })
+    await page.getByLabel('Size').selectOption({ label: '3x' })
+    const [saved] = await Promise.all([page.waitForEvent('download'), page.click('dialog >> text="Export"')])
+    assert.equal(saved.suggestedFilename(), 'Frame@3x.jpg')
+    const jpeg = `data:image/jpeg;base64,${readFileSync(await saved.path()).toString('base64')}`
+    const zoom = await page.evaluate(() => Number(document.querySelector('.world').style.transform.match(/scale\((.*)\)/)[1]))
+    const got = await page.evaluate((src) => new Promise((done) => { const it = new Image(); it.onload = () => done(it.width); it.src = src }), jpeg)
+    assert.ok(Math.abs(got - (width / zoom) * 3) < 4, `${got} pixels for ${width / zoom}`)
     await tabs.last().click({ button: 'right' })
     await page.click('text=Delete the page')
     await until(() => tabs.count(), (n) => n === 1, 'one page')
@@ -331,6 +345,63 @@ try {
       ([a, b]) => Math.abs(a[0] - b[0]) < 2 && Math.abs(a[1] - b[1]) < 2,
       'the views',
     )
+  })
+
+  await step('an image shows the part that somebody chose', async () => {
+    const own = watch(await (await browser.newContext({ viewport: { width: 1440, height: 900 } })).newPage())
+    await demo(own)
+    await own.evaluate(() => {
+      const c = document.createElement('canvas')
+      c.width = 800
+      c.height = 200
+      const g = c.getContext('2d')
+      for (const [i, colour] of ['#ff0000', '#00ff00', '#0000ff', '#ffff00'].entries()) {
+        g.fillStyle = colour
+        g.fillRect(i * 200, 0, 200, 200)
+      }
+      const data = new DataTransfer()
+      data.setData('text/plain', `<img src="${c.toDataURL()}" data-name="Stripes" style="width:200px;height:200px">`)
+      document.querySelector('.stage').dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true }))
+    })
+    const image = own.locator('.world img[data-kind=image]').last()
+    const look = () => image.evaluate((el) => ({ ...Object.fromEntries(['left', 'width', 'objectPosition'].map((k) => [k, el.style[k]])), cut: el.parentElement.style.overflow }))
+    const centre = async (place) => {
+      const { x, y, width, height } = await place.boundingBox()
+      return [x + width / 2, y + height / 2]
+    }
+    await image.waitFor()
+    await own.waitForTimeout(300)
+    const at = await centre(image)
+    const before = await look()
+    // Only moved: the image stays one layer.
+    await own.mouse.dblclick(...at)
+    await own.locator('.crop').waitFor()
+    await drag(own, at, [at[0] + 2000, at[1]])
+    await own.keyboard.press('Enter')
+    await until(look, (now) => now.objectPosition === '0% 50%', 'the left end')
+    // Escape changes nothing.
+    await own.mouse.dblclick(...at)
+    await drag(own, at, [at[0] - 60, at[1]])
+    await own.keyboard.press('Escape')
+    assert.equal(await own.locator('.crop, .crop-bar').count(), 0)
+    assert.equal((await look()).objectPosition, '0% 50%')
+    // Zoomed: a frame cuts it off, and both are one thing for the pointer.
+    await own.mouse.dblclick(...at)
+    await own.getByLabel('Zoom of the image').fill('0.30103')
+    await shoot(own, 'crop')
+    await own.click('.crop-bar >> text=Done')
+    const kept = await until(look, (now) => now.width === '800%', 'twice as large')
+    assert.equal(kept.cut, 'hidden')
+    await own.mouse.dblclick(...at)
+    await own.locator('.crop').waitFor()
+    await own.keyboard.press('Enter')
+    assert.deepEqual(await look(), kept)
+    // Each time was one step.
+    await own.keyboard.press('Control+z')
+    await until(look, (now) => now.objectPosition === '0% 50%' && now.width === '200px', 'the first step back')
+    await own.keyboard.press('Control+z')
+    await until(look, (now) => JSON.stringify(now) === JSON.stringify(before), 'the second step back')
+    await own.context().close()
   })
 
   await step('the buttons above a frame', async () => {
