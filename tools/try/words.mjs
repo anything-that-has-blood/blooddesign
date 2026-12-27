@@ -39,7 +39,10 @@ const inside = (page, some = '') =>
 const is = (page, html, some) => until(() => inside(page, some), (now) => now === html, `not ${html}`)
 /** Selects words with the mouse, as people do. */
 const select = async (page, words) => {
-  const at = await page.evaluate((words) => {
+  const at = await page.evaluate(async (words) => {
+    // A look that is new can still wait for its typeface, and the words move when it comes.
+    document.body.getBoundingClientRect()
+    await document.fonts.ready
     const el = document.querySelector('.typing')
     const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
     const spots = []
