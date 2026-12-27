@@ -53,6 +53,8 @@ what needs one, and links and files of the start page and the editor go through 
 - New tables and columns are a new entry in `server/schema.blood`. Never change one that was released.
 - Looks share the names of their values. A test checks that each can be read in light and dark.
 - Dependencies have exact versions.
+- Each release that people notice gets its own `changelogs/DATE-NAME.md`, with pictures in `changelogs/pictures/`, and a line in
+  `changelogs/README.md`.
 - The names `designyard.db`, `designyard` and `designyard-seal` in `server/` come from the first name of the project. A change makes
   the kept designs, logins and model keys of each running server unreadable.
 

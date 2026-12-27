@@ -26,6 +26,8 @@ Or [run your own](#run-it), with one container.
 - **Out again**: HTML, React, PNG, PDF, or a scene for Godot 4 with real `Control` nodes.
 - **On your server**: one container, and all data in one folder. [Your own name, logo and colours](HOSTING.md#your-own-name-logo-and-colours) if you like.
 
+What is new is in the [changelogs](changelogs/README.md), with pictures.
+
 ## Run it
 
 To use it without a server of your own, go to [designyard.app](https://designyard.app).
