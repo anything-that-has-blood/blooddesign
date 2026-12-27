@@ -47,7 +47,7 @@ import { BuildSheet } from './Build'
 import { Chat } from './Chat'
 import * as todo from './commands'
 import { Help, ShareSheet, Versions } from './dialogs'
-import { ExportSheet, pictureOf } from './Export'
+import { ExportSheet, type Far, pictureName, pictureOf, saidOf } from './Export'
 import { isField, takeGestures } from './gestures'
 import { saveGodot } from './godot'
 import { Inspector } from './Inspector'
@@ -60,6 +60,7 @@ import { Pages } from './Pages'
 import { Play } from './Play'
 import { type Fresh, heads, NewRemark, Remarks, spotOf } from './Remarks'
 import { Studio, type Tool } from './studio'
+import { isDrawing, saveSvg } from './svg'
 import { Values } from './Values'
 import './editor.css'
 
@@ -306,7 +307,9 @@ export function Bench(props: { s: Studio; join?: string; restart?: () => void; c
   const [right, setRight] = createSignal<Right>('design')
   const [panels, setPanels] = createSignal(innerWidth >= 760)
   const [playing, setPlaying] = createSignal<{ first: string }>()
-  const [sheet, setSheet] = createSignal<'share' | 'versions' | 'help' | 'build' | 'export' | ''>('')
+  const [sheet, setSheet] = createSignal<'share' | 'versions' | 'help' | 'build' | 'export' | 'picture' | ''>('')
+  /** What the sheet for one picture is about. */
+  const [alone, setAlone] = createSignal('')
   const [fresh, setFresh] = createSignal<Fresh>()
   const [thread, setThread] = createSignal('')
   const [name, setName] = createSignal(s.opened.card.name)
@@ -396,14 +399,16 @@ export function Bench(props: { s: Studio; join?: string; restart?: () => void; c
     if (!node) tell('There is nothing on this page yet.')
     return node ?? ''
   }
-  const send = async (format: 'png' | 'pdf', scale: number) => {
+  const send = async (format: Far, scale: number) => {
     const node = wanted()
     if (!node) return
     tell('Making the file.')
     try {
-      const bytes = await pictureOf(s, node, format, scale)
+      await s.settled()
+      const made = await pictureOf(s, node, format, scale)
       const title = s.engine('seen', { id: node })?.title ?? name()
-      download(`${title}.${format}`, new Blob([bytes], { type: format === 'png' ? 'image/png' : 'application/pdf' }))
+      download(pictureName(title, format, scale), new Blob([made.bytes]))
+      tell(saidOf(scale, made.scale))
     } catch (error) {
       tellWhy(error)
     }
@@ -427,8 +432,20 @@ export function Bench(props: { s: Studio; join?: string; restart?: () => void; c
         ? [
             { text: 'PNG', line: true, do: () => send('png', 1) },
             { text: 'PNG, twice the size', do: () => send('png', 2) },
+            {
+              text: 'JPG, WebP or another size',
+              do: () => {
+                const node = wanted()
+                if (!node) return
+                setAlone(node)
+                setSheet('picture')
+              },
+            },
             { text: 'PDF', do: () => send('pdf', 1) },
           ]
+        : []),
+      ...(isDrawing(s, s.picked.now[0] ?? '')
+        ? [{ text: 'SVG', line: !s.stays, do: () => saveSvg(s, s.picked.now[0] ?? '') }]
         : []),
       { text: 'Web page (HTML)', line: true, do: page },
       {
@@ -989,6 +1006,9 @@ export function Bench(props: { s: Studio; join?: string; restart?: () => void; c
       </Show>
       <Show when={sheet() === 'export'}>
         <ExportSheet s={s} close={() => setSheet('')} />
+      </Show>
+      <Show when={sheet() === 'picture'}>
+        <ExportSheet s={s} only={alone()} close={() => setSheet('')} />
       </Show>
       <Show when={sheet() === 'share'}>
         <ShareSheet s={s} close={() => setSheet('')} />

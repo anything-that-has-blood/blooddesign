@@ -11,7 +11,7 @@ type Hsva = { h: number; s: number; v: number; a: number }
 const probe = document.createElement('canvas').getContext('2d', { willReadFrequently: true })
 
 /** Any colour that CSS knows, as red, green, blue and opacity. */
-const rgbaOf = (color: string): [number, number, number, number] => {
+export const rgbaOf = (color: string): [number, number, number, number] => {
   if (!probe) return [0, 0, 0, 1]
   probe.clearRect(0, 0, 1, 1)
   probe.fillStyle = '#000'

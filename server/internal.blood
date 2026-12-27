@@ -22,7 +22,7 @@ priv struct Run {
 @derive(std.Json) priv struct Turn { role: str, text: str }
 
 @derive(std.Json) priv struct Told { job: str, parts: Vec<Part> = [] }
-@derive(std.Json) priv struct Done { job: str, answer: str = "", trouble: str = "", tokens_in: i64 = 0, tokens_out: i64 = 0 }
+@derive(std.Json) priv struct Done { job: str, answer: str = "", trouble: str = "", scale: f64 = 0.0, tokens_in: i64 = 0, tokens_out: i64 = 0 }
 
 priv fn internal(req: bl.Req) -> bl.Resp needs { Shop } fails { bl.Fail } {
     if !std.crypto.ct_eq(req.header("x-worker-key") ?? "", Settings.site().worker_key) { fail .NotFound }
@@ -135,7 +135,7 @@ priv fn done(d: Done) -> bl.Resp needs { Shop } fails { bl.Fail } {
             // For agents, `user` holds their question.
             let _ = bl.Later.keep(shot.promise, if shot.way == "mcp" {
                 answer_question(j.user, if d.trouble != "" { mcp.Tool.Result.error(d.trouble.clone()) } else { mcp.Tool.Result { content: [.Image { data_base64: d.answer.clone(), mime_type: "image/png" }] } })?
-            } else if d.trouble != "" { "{\"error\":$trouble}" } else { "{\"data\":\"${d.answer}\"}" })
+            } else if d.trouble != "" { "{\"error\":$trouble}" } else { "{\"data\":\"${d.answer}\",\"scale\":${std.json.encode(d.scale)}}" })
         }
         _ => {}
     }

@@ -376,6 +376,16 @@ test "an agent draws, edits and reads, and a person sees it" {
         assert worker("/internal/done", "{\"job\":\"$job\",\"answer\":\"QUJD\"}").status == 204
         let answer = match bl.Later.collect(look.later) { .Piece { text, .. } => text, _ => "" }
         assert answer.contains("\"id\":\"q-1\"") && answer.contains("\"data\":\"QUJD\"")
+
+        // A person gets the kinds that a browser makes, no larger than four times, and hears how large it became.
+        for format in ["gif", "png jpg", "", "svg"] { assert ada.send("POST", "/api/files/$file/export", "{\"node\":\"$id\",\"format\":\"$format\"}").status == 400 }
+        for format in ["png", "jpg", "webp", "pdf"] {
+            let asked = ada.send("POST", "/api/files/$file/export", "{\"node\":\"$id\",\"format\":\"$format\",\"scale\":900}")
+            let shot = worker("/internal/claim", r#"{"kinds":["look"]}"#).body
+            assert shot.contains("\\\"format\\\":\\\"$format\\\"") && shot.contains("\\\"scale\\\":4")
+            assert worker("/internal/done", "{\"job\":\"${part(shot, "id")}\",\"answer\":\"QUJD\",\"scale\":2.5}").status == 204
+            std.test.assert_eq("export", match bl.Later.collect(asked.later) { .Piece { text, .. } => text, _ => "" }, r#"{"data":"QUJD","scale":2.5}"#)
+        }
     }
 }
 

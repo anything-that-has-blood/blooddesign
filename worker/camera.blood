@@ -64,7 +64,7 @@ priv fn Line.send(mut l: Line, method: str, params: str) -> u64 needs { Web } fa
 priv fn Line.cmd(mut l: Line, method: str, params: str) -> str needs { Web } fails { Trouble } {
     let want = l.send(method, params)?
     loop {
-        let event = l.conn.next_event(l.until) catch { _ => fail Trouble { why: "The picture took too long." } }
+        let event = l.conn.next_event(l.until) catch { _ => fail Trouble { why: if std.sys.Clock.now() >= l.until { "The picture took too long." } else { "The camera did not answer. The picture may be too large." } } }
         match move event {
             .None => fail Trouble { why: "The camera stopped at $method." }
             .Some(.Message(.Text(m))) => {
@@ -148,25 +148,40 @@ const SETTLE: str = "Promise.race([Promise.all([...document.querySelectorAll('li
 /// Puts as many frames as can still be read on a card of 1200 x 630. What is too tall is cut off at the bottom.
 const ARRANGE: str = "(()=>{const b=document.body,wide=e=>e.getBoundingClientRect().width;let w=0,full=false;[...b.children].forEach((e,i)=>{const n=w+(i?48:0)+wide(e);full=full||(i>0&&n>1800);if(full)e.style.display='none';else w=n});const r=b.getBoundingClientRect(),s=Math.min(1104/r.width,Math.max(1,Math.min(2,534/r.height)));document.documentElement.style.cssText='background:#e6eae8;width:1200px;height:630px;overflow:hidden';b.style.position='absolute';b.style.transformOrigin='0 0';b.style.left=(1200-r.width*s)/2+'px';b.style.top=Math.max(48,(630-r.height*s)/2)+'px';b.style.transform='scale('+s+')'})()"
 
-/// Gives a PNG or a PDF as base64, or a JPEG for the cover of a link.
-priv fn take_picture(input: str) -> str needs { Home, std.sys.Env, Web } fails { Trouble } {
+/// The longest side of a picture, and how many pixels it has at most: Chrome holds each one in memory, four bytes of it.
+const MOST_SIDE: f64 = 16_000.0
+const MOST_PIXELS: f64 = 50_000_000.0
+/// How long an answer in base64 is at most. The server takes no body above 24 MB.
+const MOST_ANSWER: u64 = 23_900_000
+
+/// How large a picture gets: as it was asked for, or as large as it may be. Agents pay for each pixel, so theirs are smaller.
+priv fn scale_for(want: f64, size: Size, way: str) -> f64 {
+    let side = if way == "mcp" { 1568.0 } else { MOST_SIDE }
+    std.f64.min(want, std.f64.min(side / std.f64.max(size.w, size.h), std.f64.sqrt(MOST_PIXELS / (size.w * size.h))))
+}
+
+/// Gives a PNG, a JPEG, a WebP or a PDF as base64, and tells in `done` how large a picture became.
+priv fn take_picture(input: str, mut done: Done) -> str needs { Home, std.sys.Env, Web } fails { Trouble } {
     let shot = std.json.decode<Shot>(input) catch { _ => fail Trouble { why: "There is nothing to take a picture of." } }
     let chrome = setting("CHROME")
     let until = std.sys.Clock.now() + 45_000_000_000
     let server = setting("SERVER")
     let page = Line.open("ws://$chrome/devtools/page/${Home.fresh_page()}", until, server)?
-    let done = try page.expose(shot, server)
+    let made = try page.expose(shot, server, mut done)
     let _ = try page.send("Page.close", "{}")
     page.close()
-    match move done { .Ok(v) => v, .Err(e) => fail e }
+    let data = match move made { .Ok(v) => v, .Err(e) => fail e }
+    if data.len() > MOST_ANSWER { fail Trouble { why: if shot.format == "pdf" { "This PDF is too large to send." } else { "This picture is too large to send. Choose a smaller size, or JPG or WebP." } } }
+    data
 }
 
-priv fn Line.expose(mut l: Line, shot: Shot, server: str) -> str needs { Web } fails { Trouble } {
+priv fn Line.expose(mut l: Line, shot: Shot, server: str, mut done: Done) -> str needs { Web } fails { Trouble } {
     l.closed = shot.closed
     let _ = l.cmd("Fetch.enable", "{\"patterns\":[{\"urlPattern\":\"*\"}]}")?
     let _ = l.cmd("Page.enable", "{}")?
     let _ = l.cmd("Emulation.setDeviceMetricsOverride", "{\"width\":1440,\"height\":900,\"deviceScaleFactor\":1,\"mobile\":false}")?
-    if shot.way != "mcp" { let _ = l.cmd("Emulation.setDefaultBackgroundColorOverride", "{\"color\":{\"r\":0,\"g\":0,\"b\":0,\"a\":0}}")? }
+    // A JPEG knows no transparency, so it keeps the white ground of a page.
+    if shot.way != "mcp" && shot.format != "jpg" { let _ = l.cmd("Emulation.setDefaultBackgroundColorOverride", "{\"color\":{\"r\":0,\"g\":0,\"b\":0,\"a\":0}}")? }
     let frame = text(raw(raw(l.cmd("Page.getFrameTree", "{}")?, "frameTree"), "frame"), "id")
     let head = "<head>\n<base href=\"$server/\"><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; img-src * data:; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com data:\"><style>html body{margin:0;width:max-content;min-width:0;min-height:0;display:flex;gap:48px;align-items:flex-start}</style>"
     let html = shot.html.replace("<head>", head)
@@ -182,10 +197,10 @@ priv fn Line.expose(mut l: Line, shot: Shot, server: str) -> str needs { Web } f
         let paper = "{\"printBackground\":true,\"paperWidth\":${size.w / 96.0},\"paperHeight\":${size.h / 96.0 + 0.02},\"marginTop\":0,\"marginBottom\":0,\"marginLeft\":0,\"marginRight\":0,\"pageRanges\":\"1\"}"
         return text(l.cmd("Page.printToPDF", paper)?, "data")
     }
-    // Agents pay for each pixel, and Chrome takes no picture that is too large.
-    let most = if shot.way == "mcp" { 1568.0 } else { 16_000.0 }
-    let scale = std.f64.min(shot.scale, most / std.f64.max(size.w, size.h))
-    let clip = "{\"format\":\"png\",\"captureBeyondViewport\":true,\"clip\":{\"x\":0,\"y\":0,\"width\":${size.w},\"height\":${size.h},\"scale\":$scale}}"
+    let scale = scale_for(shot.scale, size, shot.way)
+    done.scale = scale
+    let kind = match shot.format { "jpg" => "\"jpeg\",\"quality\":90", "webp" => "\"webp\",\"quality\":90", _ => "\"png\"" }
+    let clip = "{\"format\":$kind,\"captureBeyondViewport\":true,\"clip\":{\"x\":0,\"y\":0,\"width\":${size.w},\"height\":${size.h},\"scale\":$scale}}"
     text(l.cmd("Page.captureScreenshot", clip)?, "data")
 }
 
@@ -194,6 +209,14 @@ test "the camera asks for nothing inside the network" {
     for good in ["https://images.unsplash.com/a.jpg", "https://fonts.gstatic.com/s/x.woff2", "$home/assets/abc.png", "data:image/png;base64,AA"] { assert is_allowed(good, home) }
     for bad in ["http://example.com/a.png", "$home/internal/claim", "$home/assets/../internal", "https://127.0.0.1/", "https://10.0.0.1/x", "https://0x7f.1/", "https://router/", "https://nas.local/x", "https://a@b.com/", "https://x.com:8443/", "https://[::1]/", "file:///etc/passwd"] {
         std.test.assert_eq(bad, is_allowed(bad, home), false)
+    }
+}
+
+test "no picture is larger than the memory allows" {
+    // The third is held by its long side, and those after it by their area.
+    let all: Vec<(f64, f64, f64, str, f64)> = [(4.0, 390.0, 844.0, "web", 4.0), (3.0, 1440.0, 900.0, "web", 3.0), (4.0, 100.0, 8000.0, "web", 2.0), (4.0, 5000.0, 10_000.0, "web", 1.0), (4.0, 1_000_000.0, 1_000_000.0, "web", 0.00707), (4.0, 1568.0, 100.0, "mcp", 1.0)]
+    for (want, w, h, way, is) in all {
+        assert std.f64.abs(scale_for(want, Size { w, h }, way) - is) < 0.001
     }
 }
 

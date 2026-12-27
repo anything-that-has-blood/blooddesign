@@ -273,6 +273,20 @@ try {
       const bytes = readFileSync(await saved.path()).toString('latin1')
       assert.ok(saved.suggestedFilename() === 'Tried.zip' && bytes.includes('1 Page 1/') && bytes.includes('2 Second/'), format)
     }
+    // One thing as a picture, in the size that somebody wants.
+    await page.click('.left .tabs >> text=Layers')
+    await page.locator('.line .title', { hasText: 'Frame' }).click()
+    const { width } = await page.evaluate(() => document.querySelector('.world [data-kind=frame]').getBoundingClientRect())
+    await page.click('header >> text=Export')
+    await page.click('text=JPG, WebP or another size')
+    await page.getByLabel('Save as').selectOption({ label: 'JPG' })
+    await page.getByLabel('Size').selectOption({ label: '3x' })
+    const [saved] = await Promise.all([page.waitForEvent('download'), page.click('dialog >> text="Export"')])
+    assert.equal(saved.suggestedFilename(), 'Frame@3x.jpg')
+    const jpeg = `data:image/jpeg;base64,${readFileSync(await saved.path()).toString('base64')}`
+    const zoom = await page.evaluate(() => Number(document.querySelector('.world').style.transform.match(/scale\((.*)\)/)[1]))
+    const got = await page.evaluate((src) => new Promise((done) => { const it = new Image(); it.onload = () => done(it.width); it.src = src }), jpeg)
+    assert.ok(Math.abs(got - (width / zoom) * 3) < 4, `${got} pixels for ${width / zoom}`)
     await tabs.last().click({ button: 'right' })
     await page.click('text=Delete the page')
     await until(() => tabs.count(), (n) => n === 1, 'one page')

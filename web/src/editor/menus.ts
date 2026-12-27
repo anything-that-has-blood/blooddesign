@@ -3,6 +3,7 @@ import * as todo from './commands'
 import { saveGodot } from './godot'
 import { openOptions } from './Options'
 import type { Studio } from './studio'
+import { isDrawing, saveSvg } from './svg'
 
 const mac = navigator.platform.startsWith('Mac')
 export const keys = (text: string) =>
@@ -14,6 +15,7 @@ export const nodeMenu = (s: Studio): Choice[] => {
   const code: Choice[] = [
     { text: 'Copy as React', do: () => todo.copyCode(s, 'react'), line: true },
     { text: 'Copy as HTML', do: () => todo.copyCode(s, 'html') },
+    ...(isDrawing(s, id) ? [{ text: 'Save as SVG', do: () => saveSvg(s, id) }] : []),
     { text: 'Save as a Godot scene', do: () => saveGodot(s, id).catch(tellWhy) },
   ]
   if (!s.may) return code
