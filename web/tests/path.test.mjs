@@ -5,16 +5,23 @@ import {
   attrOf,
   boundsOf,
   fitted,
+  isSmooth,
   lined,
+  nearestOn,
   newDrawing,
   readDrawing,
   readPath,
   resized,
+  splitAt,
   steady,
   straightOf,
   strandsOf,
+  switched,
   thickened,
+  withArm,
   withAttr,
+  withKnot,
+  withoutKnot,
   writeDrawing,
   writePath,
 } from '../src/editor/path.ts'
@@ -109,4 +116,55 @@ test('an attribute cannot end early', () => {
   assert.ok(!text.includes('<script') && text.includes('fill="&quot;&gt;&lt;script&gt;'))
   assert.equal(attrOf(readDrawing(text), 'fill'), '"><script>x</script>')
   assert.equal(lined(made, straightOf(made)).strands.length, 1)
+})
+
+const at = (knot, strand = 0) => ({ strand, knot })
+
+test('a point takes its handles along, and the other handle of a smooth point turns with the first', () => {
+  const curve = readPath('M0 0C0 10 10 20 20 20C40 20 40 0 40 0')
+  assert.ok(isSmooth(curve[0].knots[1]))
+  assert.equal(writePath(withKnot(curve, at(1), { x: 21, y: 22 })), 'M0 0C0 10 11 22 21 22C41 22 40 0 40 0')
+  const [turned] = withArm(curve, at(1), 'out', { x: 20, y: 30 })
+  assert.deepEqual(turned.knots[1].in, { x: 20, y: 10 })
+  const [alone] = withArm(curve, at(1), 'out', { x: 20, y: 30 }, true)
+  assert.deepEqual(alone.knots[1].in, { x: 10, y: 20 })
+})
+
+test('a corner gets handles, and loses them again', () => {
+  const corner = readPath('M0 0L30 30L60 0')
+  const soft = switched(corner, at(1))
+  assert.ok(isSmooth(soft[0].knots[1]))
+  assert.equal(writePath(switched(soft, at(1))), 'M0 0L30 30L60 0')
+  assert.ok(switched(corner, at(0))[0].knots[0].out)
+  // Points that all lie on one spot have no direction.
+  assert.equal(writePath(switched(readPath('M1 1L1 1'), at(0))), 'M1 1L1 1')
+})
+
+test('a new point does not change the form', () => {
+  for (const d of ['M0 0C0 40 100 40 100 0', 'M0 0C20 0 60 80 100 0L50 -50Z', 'M0 0L50 50C60 90 0 90 0 0Z']) {
+    const before = readPath(d)
+    for (const [strand, knot] of before.flatMap((s, i) => s.knots.map((_, j) => [i, j])).slice(0, before[0].closed ? 9 : -1)) {
+      const after = splitAt(before, { strand, knot, t: 0.3 })
+      assert.equal(after[0].knots.length, before[0].knots.length + 1)
+      const [a, b] = [boundsOf(before), boundsOf(after)]
+      for (const k of ['x', 'y', 'w', 'h']) assert.ok(Math.abs(a[k] - b[k]) < 1e-6, `${d} ${knot} ${k}`)
+      assert.equal(writePath(readPath(writePath(after))), writePath(after))
+    }
+  }
+  const near = nearestOn(readPath('M0 0L100 0L100 100Z'), { x: 52, y: 47 })
+  assert.equal(near.knot, 2)
+  assert.ok(Math.abs(near.t - 0.505) < 0.001)
+  assert.equal(nearestOn([], { x: 0, y: 0 }), undefined)
+})
+
+test('a point goes, and with the last but one the whole path', () => {
+  assert.equal(writePath(withoutKnot(readPath('M0 0L5 5L9 0M1 1L2 2'), at(1))), 'M0 0L9 0M1 1L2 2')
+  assert.equal(writePath(withoutKnot(readPath('M0 0L5 5L9 0M1 1L2 2'), at(0, 1))), 'M0 0L5 5L9 0')
+  assert.deepEqual(withoutKnot(readPath('M0 0L5 5'), at(0)), [])
+})
+
+test('a closed curve has no second point where it began', () => {
+  const [ring] = readPath('M0 0C10 0 10 10 0 10C-10 10 -10 0 0 0Z')
+  assert.equal(ring.knots.length, 2)
+  assert.ok(isSmooth(ring.knots[0]))
 })

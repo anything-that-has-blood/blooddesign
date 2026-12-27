@@ -45,7 +45,7 @@ import { type Layer, type Op, round, type Seen, type Style } from './engine'
 import { Choices, Num, type Option, Part, Pick, Text } from './fields'
 import { fonts } from './fonts'
 import { saveGodot } from './godot'
-import { LinesPart } from './Lines'
+import { drawingsOf, LinesPart } from './Lines'
 import { fromMiddle, holdsOf, offMiddle } from './pins'
 import { sizeOps } from './shapes'
 import type { Studio } from './studio'
@@ -215,6 +215,16 @@ function Sides(props: { s: Studio; all: Seen[]; first: Seen }) {
     return el ? getComputedStyle(el).getPropertyValue(key) : ''
   }
   const tokens = () => s.about.see().tokens
+  const drawn = createMemo(() => drawingsOf(props.all).length > 0)
+  const lineColour = () => (
+    <Color
+      label="Colour of the lines"
+      value={val('color')}
+      empty={real('color')}
+      tokens={tokens()}
+      set={set('color')}
+    />
+  )
   const isFrame = () => kind() === 'frame' || kind() === 'instance'
   const inLayout = () => {
     const { parent } = props.first
@@ -444,18 +454,14 @@ function Sides(props: { s: Studio; all: Seen[]; first: Seen }) {
         </Part>
       </Show>
 
-      <LinesPart s={s} all={props.all} />
+      <Show when={drawn()}>
+        <LinesPart s={s} all={props.all}>
+          {lineColour()}
+        </LinesPart>
+      </Show>
       <Show when={kind() !== 'text' && kind() !== 'image'}>
-        <Part title="Fill">
-          <Show when={kind() === 'svg'}>
-            <Color
-              label="Colour of the lines"
-              value={val('color')}
-              empty={real('color')}
-              tokens={tokens()}
-              set={set('color')}
-            />
-          </Show>
+        <Part title={drawn() ? 'Behind it' : 'Fill'}>
+          <Show when={kind() === 'svg' && !drawn()}>{lineColour()}</Show>
           <Color label="Fill" value={val('background-color')} tokens={tokens()} set={set('background-color')} />
           <Gradient
             value={css('background') || css('background-image')}

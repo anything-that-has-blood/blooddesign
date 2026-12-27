@@ -195,9 +195,12 @@ export const writePath = (strands: Strand[], digits = 3): string => {
     .join('')
 }
 
-/** The same drawing with these points, in a box that holds them. The scale says how large one unit is shown. */
+/** How exact numbers have to be, when one unit is shown as large as `scale` says. */
+export const digitsFor = (scale: number) => Math.min(8, Math.max(3, Math.ceil(Math.log10(Math.max(scale, 1e-6))) + 3))
+
+/** The SVG of a drawing. The scale says how large one unit is shown. */
 export const writeDrawing = (drawing: Drawing, scale = 1): { text: string; view: View } => {
-  const digits = Math.min(8, Math.max(3, Math.ceil(Math.log10(Math.max(scale, 1e-6))) + 3))
+  const digits = digitsFor(scale)
   const { view } = drawing
   const n = (at: number) => number(at, digits)
   const svg = withValue(drawing.svg, 'viewBox', `${n(view.x)} ${n(view.y)} ${n(view.w)} ${n(view.h)}`)
@@ -219,11 +222,14 @@ export const attrOf = (drawing: Drawing, name: string): string =>
 
 // ── Measures ──
 
-/** The two points and the handles of each part of a path. */
+/** The two points and the handles of each part of a path, in their order. */
 export const partsOf = ({ knots, closed }: Strand): [Knot, Spot, Spot, Knot][] =>
   knots.flatMap((a, i): [Knot, Spot, Spot, Knot][] => {
     const b = knots[i + 1] ?? (closed ? knots[0] : undefined)
-    return b && b !== a ? [[a, a.out ?? a, b.in ?? b, b]] : b && a.out && a.in ? [[a, a.out, a.in, a]] : []
+    if (!b) return []
+    // On a straight part the handles lie so that the way along it is even.
+    if (!a.out && !b.in) return [[a, mix(a, b, 1 / 3), mix(a, b, 2 / 3), b]]
+    return [[a, a.out ?? a, b.in ?? b, b]]
   })
 
 const curveAt = (a: number, b: number, c: number, d: number, t: number) => {
@@ -415,3 +421,111 @@ export const newDrawing = (strands: Strand[], width = 2): Drawing =>
     width,
     tight: true,
   })
+
+// ── Points ──
+
+/** Which point of which strand. */
+export type At = { strand: number; knot: number }
+
+const changed = ({ strand, knot }: At, strands: Strand[], by: (k: Knot) => Knot): Strand[] =>
+  strands.map((s, i) => (i === strand ? { ...s, knots: s.knots.map((k, j) => (j === knot ? by(k) : k)) } : s))
+
+/** Moves a point, and its handles with it. */
+export const withKnot = (strands: Strand[], at: At, to: Spot): Strand[] =>
+  changed(at, strands, (k) => {
+    const by = (p: Spot): Spot => ({ x: p.x + to.x - k.x, y: p.y + to.y - k.y })
+    return { ...to, ...(k.in ? { in: by(k.in) } : {}), ...(k.out ? { out: by(k.out) } : {}) }
+  })
+
+/** Whether the handles of a point lie on one line, so that the path goes through it without a corner. */
+export const isSmooth = (k: Knot): boolean => {
+  if (!k.in || !k.out) return false
+  const a = { x: k.in.x - k.x, y: k.in.y - k.y }
+  const b = { x: k.out.x - k.x, y: k.out.y - k.y }
+  const size = Math.hypot(a.x, a.y) * Math.hypot(b.x, b.y)
+  return size > 0 && a.x * b.x + a.y * b.y < 0 && Math.abs(a.x * b.y - a.y * b.x) / size < 0.02
+}
+
+/** The end of a handle on the other side of its point, as far away as `long` says. */
+export const across = (k: Spot, arm: Spot, long: number): Spot => {
+  const far = Math.hypot(arm.x - k.x, arm.y - k.y) || 1
+  return { x: k.x - ((arm.x - k.x) * long) / far, y: k.y - ((arm.y - k.y) * long) / far }
+}
+
+/** Moves a handle. The other one of a smooth point turns with it, unless `alone`. */
+export const withArm = (strands: Strand[], at: At, side: 'in' | 'out', to: Spot, alone = false): Strand[] =>
+  changed(at, strands, (k) => {
+    const other = side === 'in' ? 'out' : 'in'
+    const arm = k[other]
+    if (alone || !arm || !isSmooth(k)) return { ...k, [side]: to }
+    return { ...k, [side]: to, [other]: across(k, to, Math.hypot(arm.x - k.x, arm.y - k.y)) }
+  })
+
+/** Makes a corner of a point with handles, and gives handles to a corner. */
+export const switched = (strands: Strand[], at: At): Strand[] => {
+  const { knots, closed } = strands[at.strand] ?? { knots: [], closed: false }
+  const next = knots[at.knot + 1] ?? (closed ? knots[0] : undefined)
+  const last = knots[at.knot - 1] ?? (closed ? knots.at(-1) : undefined)
+  return changed(at, strands, (k) => {
+    if (k.in || k.out) return { x: k.x, y: k.y }
+    // The handles lie along the way from the point before to the one after.
+    const way = { x: (next ?? k).x - (last ?? k).x, y: (next ?? k).y - (last ?? k).y }
+    const long = Math.hypot(way.x, way.y)
+    if (long === 0) return k
+    const arm = (mate: Spot, side: number): Spot => {
+      const far = (side * Math.hypot(mate.x - k.x, mate.y - k.y)) / 3 / long
+      return { x: k.x + way.x * far, y: k.y + way.y * far }
+    }
+    return { x: k.x, y: k.y, ...(last ? { in: arm(last, -1) } : {}), ...(next ? { out: arm(next, 1) } : {}) }
+  })
+}
+
+/** Takes a point away. What has only one point left goes, too. */
+export const withoutKnot = (strands: Strand[], { strand, knot }: At): Strand[] =>
+  strands.flatMap((s, i) => {
+    if (i !== strand) return [s]
+    const knots = s.knots.filter((_, j) => j !== knot)
+    return knots.length < 2 ? [] : [{ ...s, knots }]
+  })
+
+/** The place on the paths that is nearest to a spot: after which point, and how far on the way to the next one. */
+export const nearestOn = (strands: Strand[], to: Spot): (At & { t: number }) | undefined => {
+  let best: (At & { t: number }) | undefined
+  let least = Number.POSITIVE_INFINITY
+  strands.forEach((strand, i) => {
+    partsOf(strand).forEach(([a, b, c, d], j) => {
+      const far = (t: number) =>
+        Math.hypot(curveAt(a.x, b.x, c.x, d.x, t) - to.x, curveAt(a.y, b.y, c.y, d.y, t) - to.y)
+      let t = 0
+      for (let n = 0; n <= 32; n++) if (far(n / 32) < far(t)) t = n / 32
+      for (let step = 1 / 64; step > 1e-5; step /= 2) {
+        if (far(Math.min(1, t + step)) < far(t)) t = Math.min(1, t + step)
+        else if (far(Math.max(0, t - step)) < far(t)) t = Math.max(0, t - step)
+      }
+      if (far(t) < least) {
+        least = far(t)
+        best = { strand: i, knot: j, t }
+      }
+    })
+  })
+  return best
+}
+
+/** Puts a point on a path without changing its form. */
+export const splitAt = (strands: Strand[], { strand, knot, t }: At & { t: number }): Strand[] => {
+  const s = strands[strand]
+  const part = s && partsOf(s)[knot]
+  if (!s || !part) return strands
+  const [a, b, c, d] = part
+  const straight = !a.out && !d.in
+  const [ab, bc, cd] = [mix(a, b, t), mix(b, c, t), mix(c, d, t)]
+  const [abc, bcd] = [mix(ab, bc, t), mix(bc, cd, t)]
+  const fresh: Knot = straight ? mix(a, d, t) : { ...mix(abc, bcd, t), in: abc, out: bcd }
+  const end = (knot + 1) % s.knots.length
+  const knots = s.knots.map((k, i): Knot => {
+    if (straight || (i !== knot && i !== end)) return k
+    return { ...k, ...(i === knot ? { out: ab } : {}), ...(i === end ? { in: cd } : {}) }
+  })
+  knots.splice(knot + 1, 0, fresh)
+  return strands.map((one, i) => (i === strand ? { ...one, knots } : one))
+}

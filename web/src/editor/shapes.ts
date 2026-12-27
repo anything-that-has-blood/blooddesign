@@ -1,24 +1,41 @@
 import type { Box, Point } from './canvas'
-import { add, isLoose, placeStyle } from './commands'
+import { add, isLoose, pageOf, placeStyle } from './commands'
 import { type Op, px, round, type Style } from './engine'
 import {
+  type At,
+  across,
   type Drawing,
+  digitsFor,
   fitted,
+  type Knot,
+  MOST_KNOTS,
   mapped,
+  nearestOn,
   newDrawing,
   readDrawing,
   resized,
   type Spot,
   type Straight,
   type Strand,
+  splitAt,
   steady,
   straightOf,
   strandsOf,
+  switched,
+  withArm,
   withAttr,
+  withKnot,
+  withoutKnot,
   writeDrawing,
   writePath,
 } from './path'
 import { type Studio, setOp } from './studio'
+
+/** What somebody does with points: a new path with the pen, or a change of the points of one that is there. */
+export type Sketch =
+  | { of: 'pen'; knots: number }
+  /** Whether a point is chosen, and whether it has handles. */
+  | { of: 'points'; chosen: boolean; soft: boolean }
 
 /** Something that goes on while a button is held down, as in gestures.ts. */
 type Drag = { move: (e: PointerEvent) => void; end: (e: PointerEvent) => void; drop?: () => void }
@@ -189,39 +206,62 @@ export const sizeOps = (s: Studio, rules: Record<string, string>): Op[] => {
 // ── On the canvas ──
 
 type Shown = { id: string; beat: number; drawing: Drawing | undefined; straight: Straight | undefined; rim: Rim }
+type Live = { id: string; grid: Grid; drawing: Drawing; strands: Strand[] }
+
+const SVG = 'http://www.w3.org/2000/svg'
+const distance = (a: Spot, b: Spot) => Math.hypot(a.x - b.x, a.y - b.y)
+const least = (e: PointerEvent) => (e.pointerType === 'touch' ? 8 : 3)
 
 /** What lies over a drawing while somebody makes or changes it, and what the pointer does there. */
 export class Shapes {
   private readonly marks = document.createElement('div')
-  private readonly lines: SVGSVGElement
-  private readonly spine: SVGPathElement
+  private readonly lines = document.createElementNS(SVG, 'svg')
+  private readonly spine = this.stroke('spine')
+  /** The lines to the handles, and the way to the pointer. */
+  private readonly arms = this.stroke('arms')
+  /** The same as the spine, but wide enough to be hit. */
+  private readonly wide = this.stroke('wide')
   private readonly pool: HTMLElement[] = []
   /** What is picked, read again only after a change. */
   private shown: Shown | undefined
   /** The points of a drawing while they are moved, and where the drawing was at the start. */
-  private live: { id: string; grid: Grid; drawing: Drawing; strands: Strand[] } | undefined
-  /** A new one that is not in the design yet, in places of the canvas. */
+  private live: Live | undefined
+  /** A new line that is not in the design yet, in places of the canvas. */
   private ghost: Strand[] = []
+  /** What the pen has drawn so far, in places of the canvas, and where the next point would be. */
+  private draft:
+    | { knots: Knot[]; landing: Landing; page: string; next?: Spot | undefined; closes?: boolean }
+    | undefined
+  /** The drawing whose points can be changed, and the one that is chosen. */
+  private points: { id: string; at?: At | undefined } | undefined
+  private tapped: { name: string; time: number } = { name: '', time: 0 }
+  /** Whether the last press ended a path. A double click that did so does nothing more. */
+  private ended = false
 
   constructor(
     private readonly s: Studio,
     private readonly landing: (e: PointerEvent) => Landing,
   ) {
-    const name = 'http://www.w3.org/2000/svg'
     this.marks.className = 'knots'
-    this.lines = document.createElementNS(name, 'svg')
-    this.spine = document.createElementNS(name, 'path')
-    this.spine.classList.add('spine')
-    this.lines.append(this.spine)
     this.marks.append(this.lines)
     s.canvas.over.append(this.marks)
   }
+
+  private stroke(name: string): SVGPathElement {
+    const path = document.createElementNS(SVG, 'path')
+    path.classList.add(name)
+    this.lines.append(path)
+    return path
+  }
+
+  // ── What is shown ──
 
   /** Reads what is picked. Says whether it has marks of its own here, instead of a box with handles. */
   look(): boolean {
     const { s } = this
     if (this.live) return true
     const [id = '', ...more] = s.picked.now
+    if (this.points && (this.points.id !== id || more.length > 0 || s.tool.now !== 'move')) this.close()
     if (!s.may || s.busy || id === '' || more.length > 0) {
       this.shown = undefined
       return false
@@ -231,12 +271,16 @@ export class Shapes {
       const drawing = drawingOf(s, id)
       const rim = drawing && el ? rimOf(el) : { left: 0, top: 0, right: 0, bottom: 0 }
       this.shown = { id, beat: s.beat.now, drawing, straight: drawing && straightOf(drawing), rim }
+      // Undo, or somebody else, may have taken the drawing or the point away.
+      if (!drawing) this.close()
+      if (this.points?.at && !this.knotAt(drawing?.strands, this.points.at)) this.points.at = undefined
+      this.say()
     }
-    return this.shown.straight !== undefined
+    return this.points !== undefined || this.shown.straight !== undefined
   }
 
   /** The drawing with marks, and how it lies on the canvas. */
-  private get now() {
+  private get now(): Live | undefined {
     if (this.live) return this.live
     const { id = '', drawing, rim } = this.shown ?? {}
     const box = id ? this.s.canvas.box(id) : undefined
@@ -244,34 +288,88 @@ export class Shapes {
     return { id, drawing, grid: gridOf(box, rim, drawing), strands: drawing.strands }
   }
 
+  private knotAt(strands: Strand[] | undefined, at: At | undefined): Knot | undefined {
+    return at && strands?.[at.strand]?.knots[at.knot]
+  }
+
+  /** Tells the page what goes on, for the bar with the buttons. */
+  private say() {
+    const knot = this.points && this.knotAt(this.now?.strands, this.points.at)
+    const next: Sketch | undefined = this.draft
+      ? { of: 'pen', knots: this.draft.knots.length }
+      : this.points && { of: 'points', chosen: knot !== undefined, soft: Boolean(knot?.in || knot?.out) }
+    if (JSON.stringify(next) !== JSON.stringify(this.s.sketch.now)) this.s.sketch.set(next)
+  }
+
   draw() {
     const { x, y, z } = this.s.canvas.view
     const onScreen = (p: Spot): Spot => ({ x: p.x * z + x, y: p.y * z + y })
-    const now = this.look() ? this.now : undefined
+    const { draft, points } = this
+    const now = !draft && this.look() ? this.now : undefined
     const strands = now
       ? mapped(now.strands, (p) => onScreen(toCanvas(now.grid, now.drawing, p)))
-      : mapped(this.ghost, onScreen)
+      : mapped(draft ? [{ knots: draft.knots, closed: false }] : this.ghost, onScreen)
     this.marks.style.display = strands.length > 0 ? '' : 'none'
     if (strands.length === 0) return
+    const line = writePath(strands, 1)
     // A line that is there shows itself, in its own colour.
-    this.spine.setAttribute('d', now ? '' : writePath(strands, 1))
+    this.spine.setAttribute('d', now && !points ? '' : line)
+    this.wide.setAttribute('d', points ? line : '')
+    const arms: Strand[] = []
     let count = 0
     const mark = (kind: string, at: Spot, name: string) => {
       const el = this.pool[count] ?? document.createElement('div')
       if (!el.isConnected) this.marks.append(el)
       this.pool[count] = el
       count += 1
-      el.className = kind
-      el.dataset.mark = name
+      if (el.className !== kind) el.className = kind
+      if (el.dataset.mark !== name) el.dataset.mark = name
       el.style.cssText = `transform:translate(${round(at.x, 10)}px, ${round(at.y, 10)}px)`
     }
-    const [from, to] = strands[0]?.knots ?? []
-    if (now && from && to) {
-      mark('knot', from, 'from')
-      mark('knot', to, 'to')
+    const handles = (knot: Knot | undefined, name: string, sides: ('in' | 'out')[]) => {
+      for (const side of sides) {
+        const arm = knot?.[side]
+        if (!knot || !arm) continue
+        arms.push({ knots: [{ x: knot.x, y: knot.y }, { ...arm }], closed: false })
+        mark('knot arm', arm, `${name} ${side}`)
+      }
     }
+    const [first] = strands
+    if (draft && first) {
+      const { knots } = first
+      const last = knots.at(-1)
+      knots.forEach((k, i) => {
+        mark(i === 0 && draft.closes ? 'knot on' : 'knot', k, '')
+      })
+      handles(last, '', ['in', 'out'])
+      if (last && draft.next) {
+        const next = draft.closes && knots[0] ? knots[0] : onScreen(draft.next)
+        arms.push({ knots: [{ x: last.x, y: last.y, ...(last.out ? { out: last.out } : {}) }, next], closed: false })
+      }
+    } else if (now && points) {
+      strands.forEach(({ knots }, i) => {
+        knots.forEach((k, j) => {
+          mark(points.at?.strand === i && points.at.knot === j ? 'knot on' : 'knot', k, `${i} ${j}`)
+        })
+      })
+      // The handles come last, so that they can be taken where they lie on a point.
+      const { strand = -1, knot = -1 } = points.at ?? {}
+      const { knots, closed } = strands[strand] ?? { knots: [], closed: false }
+      const many = knots.length
+      const before = knot > 0 ? knot - 1 : closed ? many - 1 : -1
+      const after = knot < many - 1 ? knot + 1 : closed ? 0 : -1
+      handles(knots[knot], `${strand} ${knot}`, ['in', 'out'])
+      if (before !== knot) handles(knots[before], `${strand} ${before}`, before === after ? ['in', 'out'] : ['out'])
+      if (after !== knot && after !== before) handles(knots[after], `${strand} ${after}`, ['in'])
+    } else if (now && first?.knots[0] && first.knots[1]) {
+      mark('knot', first.knots[0], 'from')
+      mark('knot', first.knots[1], 'to')
+    }
+    this.arms.setAttribute('d', writePath(arms, 1))
     for (const el of this.pool.slice(count)) el.style.display = 'none'
   }
+
+  // ── The pointer ──
 
   /** Whole pixels, or finer steps when somebody looks closely. */
   private get steps() {
@@ -285,27 +383,68 @@ export class Shapes {
 
   /** What begins on one of the marks, if there is one below the pointer. */
   grab(e: PointerEvent): Drag | undefined {
-    const name =
-      e.target instanceof HTMLElement ? e.target.closest<HTMLElement>('[data-mark]')?.dataset.mark : undefined
-    const now = this.now
+    this.ended = false
+    const { now, points } = this
     const straight = this.shown?.straight
-    if (!now || !straight || (name !== 'from' && name !== 'to')) return undefined
+    if (!now) return undefined
+    const { grid, drawing, strands } = now
+    const mark = e.target instanceof HTMLElement ? e.target.closest<HTMLElement>('[data-mark]') : null
+    const own = (at: Spot) => toOwn(grid, drawing, at)
+    const seen = (at: Spot) => toCanvas(grid, drawing, at)
+    if (!points) {
+      const name = mark?.dataset.mark
+      if (!straight || (name !== 'from' && name !== 'to')) return undefined
+      const other = seen(straight[name === 'from' ? 'to' : 'from'])
+      return this.reshape(e, now, (m) => strandsOf({ ...straight, [name]: own(this.spot(m, other)) }, drawing.width))
+    }
+    if (e.target === this.wide) return this.add(e, now)
+    if (!mark) return undefined
+    const [strand = 0, knot = 0, side] = (mark.dataset.mark ?? '')
+      .split(' ')
+      .map((n) => (/^\d+$/.test(n) ? Number(n) : n))
+    const at = { strand: Number(strand), knot: Number(knot) }
+    const is = this.knotAt(strands, at)
+    if (!is) return undefined
+    const from = seen(is)
+    if (side === 'in' || side === 'out')
+      return this.reshape(e, now, (m) => withArm(strands, at, side, own(this.spot(m, from)), m.altKey))
+    this.choose(at)
+    const again = this.tapped.name === mark.dataset.mark && e.timeStamp - this.tapped.time < 400
+    this.tapped = { name: again ? '' : (mark.dataset.mark ?? ''), time: e.timeStamp }
+    return this.reshape(
+      e,
+      now,
+      (m) => withKnot(strands, at, own(this.spot(m, from))),
+      () => again && this.switch(),
+    )
+  }
+
+  /** Puts a new point where the path is pressed. It can be moved at once. */
+  private add(e: PointerEvent, now: Live): Drag | undefined {
     const { grid, drawing } = now
-    const other = toCanvas(grid, drawing, straight[name === 'from' ? 'to' : 'from'])
-    return this.reshape(e, now, (m) =>
-      strandsOf({ ...straight, [name]: toOwn(grid, drawing, this.spot(m, other)) }, drawing.width),
+    const near = nearestOn(now.strands, toOwn(grid, drawing, this.s.canvas.point(e)))
+    if (!near) return undefined
+    const strands = splitAt(now.strands, near)
+    const at = { strand: near.strand, knot: near.knot + 1 }
+    const from = toCanvas(grid, drawing, this.knotAt(strands, at) ?? { x: 0, y: 0 })
+    return this.reshape(
+      e,
+      now,
+      (m) => {
+        if (this.points) this.points.at = at
+        return withKnot(strands, at, toOwn(grid, drawing, this.spot(m, from)))
+      },
+      () => {
+        this.keep(now, strands)
+        this.choose(at)
+      },
     )
   }
 
   /** Lets the pointer change the points. Only the path is drawn anew meanwhile: its box follows at the end. */
-  private reshape(
-    e: PointerEvent,
-    now: { id: string; grid: Grid; drawing: Drawing },
-    change: (m: PointerEvent) => Strand[],
-  ): Drag {
+  private reshape(e: PointerEvent, now: Live, change: (m: PointerEvent) => Strand[], click?: () => void): Drag {
     const { s } = this
     const { id, grid, drawing } = now
-    const least = e.pointerType === 'touch' ? 8 : 3
     const path = () => s.canvas.el(id)?.querySelector('path')
     const kept = path()?.getAttribute('d') ?? ''
     const back = () => {
@@ -316,23 +455,32 @@ export class Shapes {
     return {
       move: (m) => {
         if (!this.live) {
-          if (Math.hypot(m.clientX - e.clientX, m.clientY - e.clientY) <= least) return
+          if (Math.hypot(m.clientX - e.clientX, m.clientY - e.clientY) <= least(e)) return
           s.canvas.el(id)?.classList.add('shaping')
         }
         this.live = { id, grid, drawing, strands: change(m) }
-        path()?.setAttribute('d', writePath(this.live.strands))
+        path()?.setAttribute('d', writePath(this.live.strands, digitsFor(Math.max(grid.sx, grid.sy))))
         s.draw()
       },
       end: () => {
         const strands = this.live?.strands
         back()
-        if (!strands) return
-        s.change(drawnOps(s, id, grid, drawing, { ...drawing, strands }))
-        s.drawNow()
+        if (strands) this.keep(now, strands)
+        else click?.()
       },
       drop: back,
     }
   }
+
+  /** Takes the new points into the design, as one step. */
+  private keep({ id, grid, drawing }: Live, strands: Strand[], group = '') {
+    const { s } = this
+    if (strands.length === 0) s.change([{ op: 'remove', id }])
+    else s.change(drawnOps(s, id, grid, drawing, { ...drawing, strands }), group)
+    s.drawNow()
+  }
+
+  // ── Lines ──
 
   /** Draws a new line or arrow. */
   line(e: PointerEvent, end: boolean): Drag {
@@ -350,8 +498,10 @@ export class Shapes {
       },
       end: () => {
         this.ghost = []
-        if (Math.hypot(to.x - from.x, to.y - from.y) < 3) to = { x: from.x + 100, y: from.y }
+        if (distance(from, to) < 3) to = { x: from.x + 100, y: from.y }
         this.create(strands(), end ? 'Arrow' : 'Line', landing)
+        s.drawNow()
+        s.tool.set('move')
       },
       drop: () => {
         this.ghost = []
@@ -363,19 +513,199 @@ export class Shapes {
     const { s } = this
     const made = newDrawing(strands)
     const { x, y, w, h } = made.view
-    const size: Style = { width: css(w), height: css(h) }
+    // In a frame it has the colour of the letters there. The canvas itself can be light or dark.
+    const colour: Style = parent === pageOf(s) ? { color: '#808080' } : {}
+    const size: Style = { width: css(w), height: css(h), ...colour }
     const place: Style = laid
       ? { 'flex-shrink': '0' }
       : { position: 'absolute', left: css(x - home.x), top: css(y - home.y) }
-    const id = add(
-      s,
-      { kind: 'svg', parent, name, text: writeDrawing(cornered(made)).text, style: { ...place, ...size } },
-      before,
-    )
+    const text = writeDrawing(cornered(made)).text
+    const id = add(s, { kind: 'svg', parent, name, text, style: { ...place, ...size } }, before)
     s.drawNow()
     s.pick([id])
-    s.tool.set('move')
   }
+
+  // ── The pen ──
+
+  /** Whether a place is on a point, as far as somebody can tell on the screen. */
+  private hits(e: PointerEvent, knot: Knot | undefined): boolean {
+    const reach = (e.pointerType === 'touch' ? 20 : 8) / this.s.canvas.view.z
+    return knot !== undefined && distance(this.s.canvas.point(e), knot) <= reach
+  }
+
+  /** Puts the next point of a path. Dragging pulls its handles out. */
+  pen(e: PointerEvent): Drag {
+    const { s } = this
+    this.ended = false
+    if (!this.draft) {
+      s.pick([])
+      this.draft = { knots: [], landing: this.landing(e), page: pageOf(s) }
+    }
+    const { draft } = this
+    const before = draft.knots
+    const [first] = before
+    const last = before.at(-1)
+    const closes = before.length > 1 && this.hits(e, first)
+    const ends = !closes && this.hits(e, last)
+    const knot: Knot = closes && first ? { ...first } : this.spot(e, last)
+    draft.next = undefined
+    draft.closes = closes
+    if (!closes && !ends) draft.knots = [...before, knot]
+    this.say()
+    s.draw()
+    let pulled = false
+    return {
+      move: (m) => {
+        if (ends || (!pulled && Math.hypot(m.clientX - e.clientX, m.clientY - e.clientY) <= least(e))) return
+        pulled = true
+        const out = this.spot(m, knot)
+        const into = across(knot, out, distance(knot, out))
+        if (closes) draft.knots = [{ ...knot, in: into }, ...before.slice(1)]
+        else draft.knots = [...before, { ...knot, in: into, out }]
+        s.draw()
+      },
+      end: () => {
+        if (closes || (ends && before.length > 1) || draft.knots.length >= MOST_KNOTS) {
+          this.ended = true
+          this.finish(closes)
+        }
+      },
+      drop: () => {
+        draft.knots = before
+        draft.closes = false
+        if (before.length === 0) this.draft = undefined
+        this.say()
+      },
+    }
+  }
+
+  /** Shows where the next point would be. */
+  hover(e: PointerEvent) {
+    const { draft } = this
+    if (!draft || e.pointerType === 'touch') return
+    draft.closes = draft.knots.length > 1 && this.hits(e, draft.knots[0])
+    draft.next = this.spot(e, draft.knots.at(-1))
+    this.s.draw()
+  }
+
+  /** Takes back the last point. Says whether there was one. */
+  back(): boolean {
+    const { draft } = this
+    if (!draft) return false
+    draft.knots = draft.knots.slice(0, -1)
+    draft.closes = false
+    if (draft.knots.length === 0) this.draft = undefined
+    this.say()
+    this.s.draw()
+    return true
+  }
+
+  /** Ends the path that the pen draws, and puts it into the design. */
+  finish(closed = false) {
+    const { s, draft } = this
+    if (!draft) return
+    this.draft = undefined
+    this.say()
+    if (draft.knots.length < 2) {
+      s.draw()
+      return
+    }
+    // Its frame may be gone meanwhile.
+    const { landing, page } = draft
+    const gone = page === pageOf(s) && landing.parent !== page && !s.canvas.el(landing.parent)
+    const place = gone ? { parent: page, laid: false, before: '', home: { x: 0, y: 0 } } : landing
+    this.create([{ knots: draft.knots, closed }], 'Path', place)
+    if (s.tool.now === 'pen') s.tool.set('move')
+  }
+
+  // ── The points of a path ──
+
+  /** Lets somebody change the points of a drawing. Says whether it can be: arrows and icons of many parts cannot. */
+  open(id: string): boolean {
+    const { s } = this
+    const drawing = s.may ? drawingOf(s, id) : undefined
+    if (!drawing || !canOpen(drawing)) return false
+    s.tool.set('move')
+    s.pick([id])
+    this.points = { id }
+    this.shown = undefined
+    s.drawNow()
+    this.say()
+    return true
+  }
+
+  close() {
+    if (!this.points) return
+    this.points = undefined
+    this.say()
+    this.s.draw()
+  }
+
+  private choose(at: At | undefined) {
+    if (this.points) this.points.at = at
+    this.say()
+    this.s.draw()
+  }
+
+  /** Changes the chosen point. */
+  private change(by: (strands: Strand[], at: At) => Strand[], group = ''): boolean {
+    const { now } = this
+    const at = this.points?.at
+    if (!now || !at || !this.knotAt(now.strands, at)) return false
+    this.keep(now, by(now.strands, at), group)
+    this.say()
+    return true
+  }
+
+  /** Makes a corner of the chosen point, or a curve. */
+  switch() {
+    this.change(switched)
+  }
+  /** Deletes the chosen point. */
+  cut() {
+    const at = this.points?.at
+    if (!this.change(withoutKnot) || !at) return
+    this.choose(this.knotAt(this.now?.strands, at) && at)
+  }
+
+  /** What a double click does. Says whether it did something, or belongs to the pen or a point. */
+  twice(e: MouseEvent, last: string): boolean {
+    if (this.ended) return true
+    // The point below it was changed by the second press already.
+    if (this.points && (this.points.id === last || e.timeStamp - this.tapped.time < 500)) return true
+    return last !== '' && this.open(last)
+  }
+
+  /** The keys for the pen and for points. Says whether one was used. */
+  key(e: KeyboardEvent): boolean {
+    const { s, draft, points } = this
+    if ((!draft && !points) || e.ctrlKey || e.metaKey || e.altKey) return false
+    const onCanvas = e.target === s.canvas.stage || e.target === document.body
+    if (e.key === 'Escape' || (e.key === 'Enter' && onCanvas)) {
+      if (draft) this.finish()
+      else this.close()
+      return true
+    }
+    if (e.key === 'Backspace' || e.key === 'Delete') {
+      if (draft) this.back()
+      else this.cut()
+      return true
+    }
+    const way = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key]
+    const now = this.now
+    if (!way || !points?.at || !now) return false
+    const [x = 0, y = 0] = way.map((n) => n * (e.shiftKey ? 10 : 1))
+    return this.change((strands, at) => {
+      const from = toCanvas(now.grid, now.drawing, this.knotAt(strands, at) ?? { x: 0, y: 0 })
+      return withKnot(strands, at, toOwn(now.grid, now.drawing, { x: from.x + x, y: from.y + y }))
+    }, 'nudge point')
+  }
+}
+
+/** Whether the points of a drawing can be changed one by one. Those of an arrow head belong to its line. */
+export const canOpen = (drawing: Drawing): boolean => {
+  const straight = straightOf(drawing)
+  return !straight?.start && !straight?.end
 }
 
 /** A drawing that is only a few pixels high or wide is hard to hit. Finds one next to the pointer. */

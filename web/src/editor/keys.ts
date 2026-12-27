@@ -10,6 +10,7 @@ const tools: Record<string, Tool> = {
   o: 'oval',
   t: 'text',
   l: 'line',
+  p: 'pen',
   c: 'note',
 }
 
@@ -70,6 +71,7 @@ export const takeKeys = (
       return () => {
         if (e.shiftKey) return s.pick([canvas.parent(id)].filter((one) => one !== ''))
         if (canvas.el(id)?.dataset.kind === 'text') return write(s, id)
+        if (s.shapes?.open(id)) return
         const [kid] = todo.kidsOf(s, id)
         if (kid) s.pick(todo.kidsOf(s, id))
       }
@@ -102,6 +104,10 @@ export const takeKeys = (
 
   const press = (e: KeyboardEvent) => {
     if (e.defaultPrevented || isField(e.target) || document.querySelector('dialog[open], .menu, .play')) return
+    if (s.shapes?.key(e)) {
+      e.preventDefault()
+      return
+    }
     const key = e.key.toLowerCase()
     const work = e.ctrlKey || e.metaKey ? withCtrl(e, key) : e.altKey ? withAlt(e) : plain(e, key)
     if (!work) return

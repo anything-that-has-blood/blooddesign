@@ -791,7 +791,8 @@ export const takeGestures = (s: Studio, onNote: (at: Point, node: string) => voi
       const node = chain[Math.min(1, chain.length - 1)] ?? ''
       onNote(canvas.point(e), node)
       return
-    } else if ((tool === 'line' || tool === 'arrow') && s.may) drag = shapes.line(e, tool === 'arrow')
+    } else if (tool === 'pen' && s.may) drag = shapes.pen(e)
+    else if ((tool === 'line' || tool === 'arrow') && s.may) drag = shapes.line(e, tool === 'arrow')
     else if (tool !== 'move' && s.may) drag = create(e)
     else {
       const label = e.target.closest<HTMLElement>('.label')?.dataset.of
@@ -816,6 +817,7 @@ export const takeGestures = (s: Studio, onNote: (at: Point, node: string) => voi
       drag.move(e)
       return
     }
+    shapes.hover(e)
     if (canvas.typing || s.tool.now !== 'move' || space) {
       s.point('')
       return
@@ -848,11 +850,12 @@ export const takeGestures = (s: Studio, onNote: (at: Point, node: string) => voi
 
   const twice = (e: MouseEvent) => {
     if (s.tool.now !== 'move') return
-    const chain = chainAt(e)
+    const thin = thinAt(s, e)
+    const chain = thin ? canvas.chain(thin) : chainAt(e)
     const [picked = ''] = s.picked.now
     const id = chain[chain.indexOf(picked) + 1] ?? chain.at(-1)
-    if (!id) return
     const last = chain.at(-1) ?? ''
+    if (shapes.twice(e, last === picked || last === id ? last : '') || !id) return
     if (canvas.el(last)?.dataset.kind === 'live' && (last === picked || last === id)) {
       s.pick([last])
       canvas.use(last)

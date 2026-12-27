@@ -23,6 +23,7 @@ import {
   MousePointer2,
   MoveUpRight,
   PanelLeft,
+  PenTool,
   Play as PlayIcon,
   Plus,
   Redo2,
@@ -59,6 +60,7 @@ import { Library } from './Library'
 import { keys, nodeMenu } from './menus'
 import { Compare, letterOf, OptionsSheet, openOptions, optionsOf } from './Options'
 import { Pages } from './Pages'
+import { PenBar } from './Pen'
 import { Play } from './Play'
 import { type Fresh, heads, NewRemark, Remarks, spotOf } from './Remarks'
 import { Studio, type Tool } from './studio'
@@ -154,6 +156,7 @@ export function Board(props: {
   })
   createEffect(s.tool.see, (tool) => {
     s.canvas.stage.dataset.tool = tool
+    if (tool !== 'pen') s.shapes?.finish()
   })
   const boards = createMemo(() => {
     s.beat.see()
@@ -527,6 +530,7 @@ export function Bench(props: { s: Studio; join?: string; restart?: () => void; c
     { id: 'text', text: 'Text', icon: Type, key: 'T' },
     { id: 'line', text: 'Line', icon: Slash, key: 'L' },
     { id: 'arrow', text: 'Arrow', icon: MoveUpRight, key: 'Shift L' },
+    { id: 'pen', text: 'Pen', icon: PenTool, key: 'P' },
     { id: 'note', text: 'Comment', icon: MessageCircle, key: 'C' },
   ]
   const zooms = (e: { currentTarget: Element }) =>
@@ -834,6 +838,7 @@ export function Bench(props: { s: Studio; join?: string; restart?: () => void; c
             </div>
           )}
         </Show>
+        <PenBar s={s} />
         <Show when={!panels()}>
           <button
             type="button"

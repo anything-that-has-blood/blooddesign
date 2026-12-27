@@ -349,6 +349,7 @@
 .stage[data-tool="oval"],
 .stage[data-tool="line"],
 .stage[data-tool="arrow"],
+.stage[data-tool="pen"],
 .stage[data-tool="note"] {
   cursor: crosshair;
 }
@@ -725,6 +726,19 @@
   stroke-width: 1.5px;
 }
 
+.arms {
+  stroke: var(--pick);
+  stroke-width: 1px;
+  opacity: 0.7;
+}
+
+.wide {
+  stroke: transparent;
+  stroke-width: 12px;
+  pointer-events: stroke;
+  cursor: copy;
+}
+
 .knot {
   width: 11px;
   height: 11px;
@@ -734,6 +748,47 @@
   background: #fff;
   cursor: move;
   pointer-events: auto;
+}
+
+.knot.on {
+  background: var(--pick);
+}
+
+.knot.arm {
+  width: 9px;
+  height: 9px;
+  margin: -4.5px;
+  border-radius: 2px;
+}
+
+.stage[data-tool="pen"] .knot {
+  pointer-events: none;
+}
+
+.pen-bar {
+  position: absolute;
+  z-index: 3;
+  top: 10px;
+  left: 50%;
+  translate: -50% 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: max-content;
+  max-width: calc(100% - 20px);
+  padding: 6px;
+  border-radius: 12px;
+  background: var(--raised);
+  box-shadow: var(--shade);
+}
+
+.pen-bar p {
+  margin: 0;
+  padding: 0 6px;
+  color: var(--ink-2);
+  font-size: 12px;
 }
 
 /* Its box follows when the points are where they should be. */

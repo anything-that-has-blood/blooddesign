@@ -140,12 +140,14 @@ export function Versions(props: { s: Studio; close: () => void; open: (file: str
 export function Help(props: { close: () => void }) {
   const all: [string, string][] = [
     ['V  H  F  R  O  T  C', 'Move, view, frame, box, oval, text, comment'],
-    ['L  Shift L', 'Line, arrow. With Shift they keep to steps of 45 degrees'],
+    ['L  Shift L  P', 'Line, arrow, pen. With Shift they keep to steps of 45 degrees'],
+    ['Click, or drag', 'With the pen: a corner, or a curve with handles'],
+    ['Enter  Backspace', 'With the pen: end the path, take back the last point'],
     ['Space and drag', 'Move the view'],
     ['Ctrl and wheel', 'Zoom. Two fingers do it, too'],
     ['Shift 1  Shift 2', 'Show everything, show what is picked'],
     ['Ctrl click', 'Pick the innermost thing'],
-    ['Double click', 'Go one deeper, or write in a text'],
+    ['Double click', 'Go one deeper, write in a text, or change the points of a path'],
     ['Enter  Shift Enter', 'Go in, go out'],
     ['Alt ←  Alt →', 'Pick the previous or the next layer'],
     ['Alt and drag', 'Take a copy'],

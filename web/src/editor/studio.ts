@@ -16,9 +16,9 @@ import { colorOf, tell, tellWhy } from '../ui'
 import { around, type Box, Canvas, type Line, type View } from './canvas'
 import { type Cell, cell } from './cell'
 import { type About, type Engine, type Layer, type Op, openEngine, type Style } from './engine'
-import type { Shapes } from './shapes'
+import type { Shapes, Sketch } from './shapes'
 
-export type Tool = 'move' | 'hand' | 'frame' | 'box' | 'oval' | 'text' | 'line' | 'arrow' | 'note'
+export type Tool = 'move' | 'hand' | 'frame' | 'box' | 'oval' | 'text' | 'line' | 'arrow' | 'pen' | 'note'
 export type Visitor = {
   visit: string
   name: string
@@ -85,6 +85,7 @@ export class Studio {
   lastPointer: () => { clientX: number; clientY: number } = () => ({ clientX: 0, clientY: 0 })
   /** The marks on lines and paths, while somebody can change them. */
   shapes: Shapes | undefined
+  readonly sketch = cell<Sketch | undefined>(undefined)
   private agent: string[] = []
   private rest = 0
   private dirty = false
@@ -229,6 +230,7 @@ export class Studio {
 
   turnTo(page: string) {
     const { canvas } = this
+    if (page !== this.about.now.page) this.shapes?.finish()
     if (page !== this.leader?.page) this.follow('')
     if (this.about.now.page) this.views.set(this.about.now.page, canvas.view)
     canvas.mount(this.engine('mount', { id: page }))
@@ -299,6 +301,8 @@ export class Studio {
   }
 
   step(back: boolean) {
+    // While the pen draws, only its last point is taken back.
+    if (back && this.shapes?.back()) return
     if (!this.may || !this.engine(back ? 'undo' : 'redo', null)) return
     this.changed()
   }
