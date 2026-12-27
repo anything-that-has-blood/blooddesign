@@ -28,7 +28,7 @@ const row = (name, colour, time, more = '') =>
   `<div data-name="Card ${name}" ${more} style="display:flex;align-items:center;gap:16px;padding:16px;border-radius:20px;background:#fff"><div data-name="Picture ${name}" style="width:72px;height:72px;border-radius:14px;background:linear-gradient(150deg,#12263a,${colour})"></div><p data-name="Name ${name}" style="font-size:20px;font-weight:700">${name}</p><p data-name="Time ${name}" style="font-size:20px;margin-left:auto">${time}</p></div>`
 const phone = 'width:390px;height:844px;background:#e8eff3;color:#12263a;font-family:Schibsted Grotesk;padding:32px 20px;display:flex;flex-direction:column;gap:14px'
 const DESIGN = `<div id="list" data-name="List" style="${phone}"><h1 data-name="Title" style="font-size:34px;font-weight:700;padding-bottom:10px">Tonight</h1>${row('Harbour', '#2f6f8f', '19:40', 'data-link="#one" data-motion="move 600"')}${row('Lighthouse', '#ffcf3f', '20:55', 'data-link="#buy" data-motion="from-bottom 500"')}${row('Saltmarsh', '#b81937', '22:10', 'data-link="#wide" data-motion="from-right 500"')}<p data-link="#help" style="font-size:17px;margin-top:auto">Help</p><p data-link="#later" data-motion="move 600" style="font-size:17px">Later</p></div>
-<div id="one" data-name="Crossing" style="${phone}"><div data-name="Picture Harbour" style="width:350px;height:360px;border-radius:28px;background:linear-gradient(150deg,#12263a,#2f6f8f)"></div><p data-name="Name Harbour" style="font-size:44px;font-weight:700">Harbour</p><p data-name="Time Harbour" style="font-size:20px">19:40</p><p style="font-size:17px;color:#5b6b78">A quiet crossing with a warm kitchen, 35 minutes.</p><button data-name="Back" data-link="back" style="margin-top:auto;padding:18px;border-radius:16px;background:#ffcf3f;font-size:18px;font-weight:700">Back to the list</button></div>
+<div id="one" data-name="Crossing" style="${phone}"><div data-name="Picture Harbour" style="width:350px;height:360px;border-radius:28px;background:linear-gradient(150deg,#12263a,#2f6f8f)"></div><p data-name="Price" style="position:absolute;left:36px;top:48px;padding:8px 14px;border-radius:12px;background:#fff">From 12 €</p><p data-name="Name Harbour" style="font-size:44px;font-weight:700">Harbour</p><p data-name="Time Harbour" style="font-size:20px">19:40</p><p style="font-size:17px;color:#5b6b78">A quiet crossing with a warm kitchen, 35 minutes.</p><button data-name="Back" data-link="back" style="margin-top:auto;padding:18px;border-radius:16px;background:#ffcf3f;font-size:18px;font-weight:700">Back to the list</button></div>
 <div id="buy" data-name="Ticket" style="${phone}"><h1 style="font-size:34px;font-weight:700">Your ticket</h1><button data-link="back" style="padding:18px;border-radius:16px;background:#ffcf3f;font-size:18px;font-weight:700">Close</button></div>
 <div id="wide" data-name="Map" style="width:900px;height:500px;background:#12263a;color:#fff;padding:40px;font-family:Lora"><p data-link="back" style="font-size:30px">All piers</p></div>
 <div id="help" data-name="Help" style="${phone}"><p data-link="back" style="font-size:30px">How can we help?</p></div>
@@ -138,6 +138,36 @@ try {
     await press('Nothing more')
     await release()
     await calm('Lighthouse')
+  })
+
+  await step('the card that was pressed opens into the next frame, and the page before stays below', async () => {
+    const look = () => inside(() => {
+      const of = (part) => getComputedStyle(document.documentElement, `::view-transition-${part}`)
+      const { width, height } = of('group(the-door)')
+      return { w: parseFloat(width), h: parseFloat(height), below: [of('old(root)'), of('new(root)')].filter((l) => l.display !== 'none').map((l) => Number(l.opacity)) }
+    })
+    const check = async (to, back) => {
+      let last
+      for (const part of [0, 0.1, 0.25, 0.5, 0.99]) {
+        const all = await hold(part)
+        assert.ok(all.includes('::view-transition-group(the-door)'), `${all}`)
+        // Words belong to the card or to the page, and what lies on a picture stays above it.
+        assert.ok(!all.some((one) => /l-(name|time)-/.test(one)), `only pictures travel: ${all}`)
+        assert.ok(all.includes(`::view-transition-group(${back ? 'o' : 'u'}-0)`), `the price on the picture: ${all}`)
+        const now = await look()
+        assert.equal(now.below.length, 1)
+        assert.ok(now.below[0] > 0.8, `the page below is there at ${part}: ${now.below}`)
+        if (last) assert.ok(back ? now.h < last.h : now.h > last.h, `${last.h} to ${now.h}`)
+        last = now
+        if (part === 0.1) await shoot(back ? 'door-back' : 'door')
+      }
+      await release()
+      await calm(to)
+    }
+    await press('Harbour')
+    await check('A quiet crossing', false)
+    await press('Back to the list')
+    await check('Lighthouse', true)
   })
 
   await step('back on the way turns the motion round', async () => {

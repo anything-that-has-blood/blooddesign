@@ -1,10 +1,10 @@
-/** How one frame gives way to the next. `back` is the way home, which is quieter. */
-export type Motion = { kind: string; ms: number; back: boolean }
+/** How one frame gives way to the next. `back` is the way home, which is quieter. `from` is the layer that opens into the next one. */
+export type Motion = { kind: string; ms: number; back: boolean; from?: string }
 
 /** Reads what a link has, such as `from-right 350`. */
-export const motionOf = (text: string | null | undefined): Motion | undefined => {
+export const motionOf = (text: string | null | undefined, from?: string): Motion | undefined => {
   const [kind = '', ms = ''] = (text ?? '').split(' ')
-  return kind ? { kind, ms: Number(ms) || 350, back: false } : undefined
+  return kind ? { kind, ms: Number(ms) || 350, back: false, from } : undefined
 }
 
 /** One curve for all that travels, so that a frame and what is in it feel like one thing: quick to start, long to settle. */
@@ -15,6 +15,10 @@ const GONE = 0.3
 const COMES = 0.22
 /** The layers that move are drawn one by one, so there are not too many of them. */
 const MOST_MOVING = 150
+/** So many things on pictures stay above them. */
+const MOST_OVER = 30
+/** How often the edge of a door is worked out on its way. */
+const STEPS = 24
 /** So many layers come in one after the other, and the rest with the last one. */
 const MOST_STEPS = 6
 
@@ -110,11 +114,11 @@ const FRAME = 'the-frame'
 const nameOf = (el: Element, page: Document) => (el.parentElement === page.body ? FRAME : el.classList[0])
 const namesIn = (page: Document) =>
   new Set([...page.querySelectorAll('body [data-id]')].map((el) => nameOf(el, page) ?? ''))
-/** The layers that somebody can see. */
-const layersIn = (page: Document) => {
+/** The layers that somebody can see, of the page or of one layer in it. */
+const layersIn = (page: Document, inside: Element = page.body) => {
   const all = new Map<string, Layer>()
   const view = page.defaultView as (Window & typeof globalThis) | null
-  for (const el of page.querySelectorAll<HTMLElement>('body [data-id]')) {
+  for (const el of inside.querySelectorAll<HTMLElement>('[data-id]')) {
     const name = nameOf(el, page)
     if (!view || !name || all.has(name) || el.getClientRects().length === 0) continue
     if (all.size >= MOST_MOVING) break
@@ -220,6 +224,136 @@ const freeWay = (layer: string, before: Map<string, Layer>, after: Map<string, L
   return true
 }
 
+/** A line that turns into one of another shape would be a block on the way. */
+const isLine = ({ box }: Layer) => Math.min(box.w, box.h) < 8
+const sameShape = (a: Layer, b: Layer) => !(isLine(a) || isLine(b)) || a.box.w > a.box.h === b.box.w > b.box.h
+
+/** How a layer gets to its new place, or nothing when it goes here and comes there. */
+const wayOf = (layer: string, name: string, before: Map<string, Layer>, after: Map<string, Layer>, ms: number) => {
+  const [old, fresh] = [before.get(layer), after.get(layer)]
+  if (!old || !fresh) return ''
+  if (old.picture && fresh.picture) return pictureCss(name, old, fresh, ms)
+  if (layer === FRAME || (old.ground && fresh.ground && sameShape(old, fresh))) return thingCss(name, old, fresh, ms)
+  return sameWords(old, fresh) && freeWay(layer, before, after) ? wordsCss(name, old, fresh, ms) : ''
+}
+
+/** What fades goes along with the thing in which it lies, and does not stay behind in the air. */
+const alongCss = (name: string, { x, y }: Box, a: Box, b: Box, k: number) =>
+  `@keyframes ${name}-along{from{transform:translate(${x}px,${y}px) scale(1)}to{transform:translate(${b.x + (x - a.x) * k}px,${b.y + (y - a.y) * k}px) scale(${k})}}${group(name)}{animation-name:${name}-along;transform-origin:0 0}`
+
+const DOOR = 'the-door'
+/** Whether a layer is large enough to open into the next frame. */
+export const canOpen = (el: Element) => {
+  const { width, height } = el.getBoundingClientRect()
+  return el.parentElement !== el.ownerDocument.body && width >= 40 && height >= 40
+}
+const doorIn = (page: Document, id: string | undefined) => {
+  const el = id ? page.querySelector<HTMLElement>(`[data-id="${CSS.escape(id)}"]`) : null
+  return el && canOpen(el) ? el : undefined
+}
+/** The colour on which a layer lies: its own, or that of what is below. */
+const colourUnder = (el: HTMLElement, view: Window & typeof globalThis): string => {
+  for (let at: HTMLElement | null = el; at; at = at.parentElement) {
+    const look = view.getComputedStyle(at)
+    if (look.backgroundImage !== 'none') return ''
+    if (/^rgb\(/.test(look.backgroundColor)) return look.backgroundColor
+  }
+  return ''
+}
+
+type Door = { a: Layer; colour: string; before: Map<string, Layer>; over: HTMLElement[] }
+
+/** What lies on the layers that move, such as a button on a picture. It has to stay above them. */
+const overIn = (inside: Element, below: Layer[], moves: (el: Element) => boolean) => {
+  const over: HTMLElement[] = []
+  const solid = below.filter((l) => l.picture || l.ground)
+  for (const el of inside.querySelectorAll<HTMLElement>('[data-id]')) {
+    if (over.length >= MOST_OVER || solid.length === 0) break
+    if (moves(el) || el.getClientRects().length === 0 || over.some((o) => o.contains(el))) continue
+    const box = boxOf(el.getBoundingClientRect())
+    const later = (l: Layer) => l.el.compareDocumentPosition(el) === Node.DOCUMENT_POSITION_FOLLOWING
+    if (solid.some((l) => later(l) && meet(box, l.box))) over.push(el)
+  }
+  return over
+}
+
+/** How far something with the curve `EASE` has come after a part of its time. */
+const eased = (time: number) => {
+  let [low, high] = [0, 1]
+  const at = (u: number, first: number, second: number) =>
+    3 * (1 - u) ** 2 * u * first + 3 * (1 - u) * u ** 2 * second + u ** 3
+  for (let i = 0; i < 24; i++) {
+    const u = (low + high) / 2
+    if (at(u, 0.32, 0) < time) low = u
+    else high = u
+  }
+  return at(low, 0.72, 1)
+}
+
+/** Something on the page moves with the door, and the lower edge of the door cuts it off as it does the page. */
+const withDoor = (name: string, el: HTMLElement, a: Box, b: Box, comes: boolean) => {
+  const box = boxOf(el.getBoundingClientRect())
+  const [home, other] = comes ? [b, a] : [a, b]
+  const k = other.w / home.w
+  const far = `translate(${other.x + (box.x - home.x) * k}px,${other.y + (box.y - home.y) * k}px) scale(${k})`
+  const here = `translate(${box.x}px,${box.y}px) scale(1)`
+  const cuts = Array.from({ length: STEPS + 1 }, (_, i) => {
+    const now = between(a, b, eased(i / STEPS))
+    const cut = box.y - home.y + box.h - (now.h * home.w) / now.w
+    return `${(i / STEPS) * 100}%{clip-path:inset(-60px -60px ${cut > 0 ? cut : -60}px)}`
+  })
+  return `@keyframes ${name}-way{from{transform:${comes ? far : here}}to{transform:${comes ? here : far}}}${group(name)}{animation-name:${name}-way;transform-origin:0 0;z-index:1}
+@keyframes ${name}-cut{${cuts.join('')}}${pair(name)}{animation-name:${name}-cut;animation-timing-function:linear}`
+}
+
+/**
+ * The layer that was pressed opens into the next frame, and on the way back the frame closes into it. The page before
+ * stays where it is, below, so there is never nothing to see. Only pictures travel on their own: words would cross those
+ * of the page that opens.
+ */
+const doorCss = ({ a, colour, before, over }: Door, page: Document, to: HTMLElement, { ms, back }: Motion) => {
+  const view = page.defaultView as Window & typeof globalThis
+  const b = layerOf(to, view)
+  const after = layersIn(page, to)
+  const [start, end] = [colour, colourUnder(to, view)]
+  const [gone, late, comes] = back ? [0.2, 0.08, 0.3] : [0.18, 0.1, 0.32]
+  const goes = (name: string) => `${was(name)}{animation-duration:${ms * gone}ms}`
+  const enters = (name: string) =>
+    `${is(name)}{animation-name:comes;animation-delay:${ms * late}ms;animation-duration:${ms * comes}ms;animation-timing-function:${EASE_OUT}}`
+  let css = ''
+  const moving = new Map<Element, Layer>()
+  for (const [layer, old] of before) {
+    const name = `l-${layer}`
+    if (old.el.style.viewTransitionName !== name) continue
+    const fresh = after.get(layer)
+    if (!old.picture || !fresh?.picture) {
+      css += alongCss(name, old.box, a.box, b.box, b.box.w / a.box.w) + goes(name)
+      continue
+    }
+    css += pictureCss(name, old, fresh, ms)
+    fresh.el.style.viewTransitionName = name
+    moving.set(fresh.el, fresh)
+  }
+  over.forEach((el, i) => {
+    css += withDoor(`o-${i}`, el, a.box, b.box, false) + goes(`o-${i}`)
+  })
+  overIn(to, [...moving.values()], (el) => moving.has(el)).forEach((el, i) => {
+    css += withDoor(`u-${i}`, el, a.box, b.box, true) + enters(`u-${i}`)
+    el.style.viewTransitionName = `u-${i}`
+  })
+  to.style.viewTransitionName = DOOR
+  // The ground lies in the group, so it is there before what is on it.
+  if (end && b.plain) to.style.background = 'none'
+  to.style.boxShadow = 'none'
+  const card = back ? b : a
+  const round = (l: Layer) => (l === card && !l.ground && l.round === '0px' ? '16px' : l.round)
+  const [below, hidden] = back ? [is('root'), was('root')] : [was('root'), is('root')]
+  return `${css}::view-transition{background:#000}${hidden}{display:none}${below}{animation-name:dims;animation-duration:${ms}ms}@keyframes dims{${back ? 'from' : 'to'}{opacity:0.86}}
+@keyframes door-shell{0%{border-radius:${round(a)};box-shadow:${a.shadow}}30%{box-shadow:0 8px 40px rgb(0 0 0/0.2)}100%{border-radius:${round(b)};box-shadow:${b.shadow}}}
+@keyframes door-ground{from{background-color:${start || end || 'transparent'}}to{background-color:${end || start || 'transparent'}}}
+${pair(DOOR)}{overflow:clip;animation-name:door-shell,door-ground;animation-duration:${ms}ms,${ms * 0.4}ms}${goes(DOOR)}${enters(DOOR)}`
+}
+
 /** The new layers that have no partner, from the top: they come in one after the other. */
 const comersIn = (el: HTMLElement, partners: Set<Element>, view: Window & typeof globalThis): HTMLElement[] => {
   const inside = [...el.children].filter(
@@ -229,7 +363,11 @@ const comersIn = (el: HTMLElement, partners: Set<Element>, view: Window & typeof
     if (c.getClientRects().length === 0) return []
     const look = view.getComputedStyle(c)
     const bare = look.backgroundImage === 'none' && /, 0\)$/.test(look.backgroundColor) && look.boxShadow === 'none'
-    return bare && c.querySelector(':scope > [data-id]') ? comersIn(c, partners, view) : [c]
+    // What has an edge comes as one thing, and not as an empty box that is filled later.
+    const edged = ['Top', 'Right', 'Bottom', 'Left'].some(
+      (side) => Number.parseFloat(look[`border${side}Width` as 'borderTopWidth']) > 0,
+    )
+    return bare && !edged && c.querySelector(':scope > [data-id]') ? comersIn(c, partners, view) : [c]
   })
 }
 
@@ -238,20 +376,32 @@ const paired = (before: Map<string, Layer>, page: Document, { kind, ms, back }: 
   let css = `${was('root')}{display:none}${is('root')}{animation-name:none}`
   const after = layersIn(page)
   const partners = new Set<Element>()
+  const partnered = (layer: string) => partners.has(after.get(layer)?.el as Element)
   for (const [layer, fresh] of after) {
     const old = before.get(layer)
     if (!old || (kind !== 'move' && layer !== FRAME)) continue
     const name = layer === FRAME ? FRAME : `l-${layer}`
-    let own = ''
-    if (old.picture && fresh.picture) own = pictureCss(name, old, fresh, ms)
-    else if (layer === FRAME || (old.ground && fresh.ground)) own = thingCss(name, old, fresh, ms)
-    else if (sameWords(old, fresh) && freeWay(layer, before, after)) own = wordsCss(name, old, fresh, ms)
+    const own = wayOf(layer, name, before, after, ms)
     // Anything else goes where it was, and comes where it will be.
     if (!own) continue
     css += own
     partners.add(fresh.el)
     fresh.el.style.viewTransitionName = name
   }
+  if (kind === 'move')
+    for (const [layer, old] of before) {
+      if (layer === FRAME || !old.el.style.viewTransitionName || partnered(layer)) continue
+      // The nearest thing around it that moves takes it along.
+      for (let up = old.el.parentElement; up && up !== page.body; up = up.parentElement) {
+        const around = nameOf(up, page) ?? ''
+        const [from, to] = [before.get(around), after.get(around)]
+        if (around === FRAME || !from || !to || from.el !== up || !partnered(around)) continue
+        const mid = from.middle && to.middle ? 0.5 : 0
+        const go = { x: to.box.x + (to.box.w - from.box.w) * mid, y: to.box.y + (to.box.h - from.box.h) * mid }
+        css += alongCss(`l-${layer}`, old.box, from.box, { ...to.box, ...go }, 1)
+        break
+      }
+    }
   const frame = after.get(FRAME)?.el
   const view = page.defaultView as (Window & typeof globalThis) | null
   if (kind !== 'move' || back || !frame || !view) {
@@ -281,6 +431,7 @@ const tidy = (page: Document) => {
     el.style.viewTransitionName = ''
     el.style.borderRadius = ''
     el.style.background = ''
+    el.style.boxShadow = ''
   }
 }
 
@@ -374,13 +525,36 @@ export const moveTo = (page: Document, ahead: Ahead, asked: Motion, stage: Stage
 ${was('*')},${is('*')}{mix-blend-mode:normal}${was('*')}{animation-name:gone;animation-duration:${ms * GONE}ms;animation-timing-function:${EASE_OUT}}
 @keyframes gone{to{opacity:0}}@keyframes comes{from{opacity:0}}@keyframes rises{from{opacity:0;transform:translateY(14px)}}`
     let before = new Map<string, Layer>()
+    let door: Door | undefined
+    const opens = motion.kind === 'move' && !stage.differ && motion.from !== undefined
     const lookNow = () => {
       const top = page.body.querySelector('[data-id]')
       const look = top && page.defaultView?.getComputedStyle(top)
       return { round: look?.borderRadius ?? '0px', ground: look?.backgroundColor ?? '' }
     }
     const looked = lookNow()
-    if (!slides) {
+    const view = page.defaultView as (Window & typeof globalThis) | null
+    const [top, pressed] = [page.body.querySelector<HTMLElement>('[data-id]'), motion.from]
+    const leaves = opens && (motion.back ? top : doorIn(page, pressed))
+    const partner = ahead.next.querySelector(`[data-id="${CSS.escape(pressed ?? '')}"]`)
+    if (leaves && view && (!motion.back || partner)) {
+      const inside = layersIn(page, leaves)
+      const names = new Set(
+        [...((motion.back ? partner : ahead.next.body)?.querySelectorAll('[data-id]') ?? [])].map(
+          (el) => el.classList[0],
+        ),
+      )
+      for (const [name, { el, picture }] of inside)
+        if (picture && names.has(name)) el.style.viewTransitionName = `l-${name}`
+      const named = (el: Element) => (el as HTMLElement).style.viewTransitionName !== ''
+      const below = [...inside.values()].filter((l) => named(l.el))
+      const over = overIn(leaves, below, named)
+      over.forEach((el, i) => {
+        el.style.viewTransitionName = `o-${i}`
+      })
+      door = { a: layerOf(leaves, view), colour: colourUnder(leaves, view), before: inside, over }
+      leaves.style.viewTransitionName = DOOR
+    } else if (!slides) {
       before = layersIn(page)
       const names = motion.kind === 'move' ? namesIn(ahead.next) : new Set([FRAME])
       for (const [name, { el }] of before)
@@ -394,7 +568,9 @@ ${was('*')},${is('*')}{mix-blend-mode:normal}${was('*')}{animation-name:gone;ani
       void page.body.offsetHeight
       await Promise.race([page.fonts.ready, wait(100)])
       // On the way back the new frame is the one below.
-      if (slides) rules.textContent += slide(side, motion, motion.back ? lookNow() : looked)
+      const into = door && (motion.back ? doorIn(page, pressed) : page.body.querySelector<HTMLElement>('[data-id]'))
+      if (door && into) rules.textContent += doorCss(door, page, into, motion)
+      else if (slides) rules.textContent += slide(side, motion, motion.back ? lookNow() : looked)
       else rules.textContent += paired(before, page, motion, quiet ? [0, 0] : (side ?? [0, 0]))
     })
     move.finished.catch(() => undefined)

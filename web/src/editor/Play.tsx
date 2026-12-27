@@ -4,7 +4,7 @@ import { Icon } from '../ui'
 import { placed } from './engine'
 import { type Option, Pick } from './fields'
 import { Runner } from './live'
-import { type Ahead, canMove, EASE, type Motion, motionOf, moveTo, prepare, type Running } from './motion'
+import { type Ahead, canMove, canOpen, EASE, type Motion, motionOf, moveTo, prepare, type Running } from './motion'
 import { versionsOf } from './Sizes'
 import type { Studio } from './studio'
 
@@ -129,7 +129,13 @@ export function Play(props: { s: Studio; first: string; close: () => void }) {
       e.preventDefault()
       const link = hit.getAttribute('data-link') ?? hit.getAttribute('href')
       if (link?.startsWith('#') || link === 'back')
-        go(link.replace(/^#/, ''), motionOf(hit.getAttribute('data-motion')))
+        go(
+          link.replace(/^#/, ''),
+          motionOf(
+            hit.getAttribute('data-motion'),
+            canOpen(hit) ? (hit.getAttribute('data-id') ?? undefined) : undefined,
+          ),
+        )
       else open(hit.getAttribute('href') ?? '', '_blank', 'noopener')
     })
     page.addEventListener('pointerdown', (e) => {
