@@ -27,6 +27,7 @@ import {
 } from './commands'
 import { type Op, px, round, type Style } from './engine'
 import { holdsOf, isPinned } from './pins'
+import { Shapes, sizer, thinAt } from './shapes'
 import { type Studio, setOp } from './studio'
 
 /** Something that goes on while a button is held down. */
@@ -546,6 +547,8 @@ export const takeGestures = (s: Studio, onNote: (at: Point, node: string) => voi
     const held = loose && canvas.parent(id) !== '' && isPinned(holdsOf(styleOf(el)))
     const grows = getComputedStyle(el).flexGrow !== '0' && !loose
     let set: Style = {}
+    const drawn = sizer(s, id)
+    const was = el.innerHTML
     s.busy = true
     return {
       move: (m) => {
@@ -595,6 +598,7 @@ export const takeGestures = (s: Studio, onNote: (at: Point, node: string) => voi
           set['flex-basis'] = 'auto'
         }
         for (const [k, v] of Object.entries(set)) el.style.setProperty(k, v)
+        if (drawn) el.innerHTML = drawn(w, h)
         s.trial.set(set)
         canvas.stale()
         s.lines = box.turn ? [] : guides(stops, next)
@@ -602,11 +606,20 @@ export const takeGestures = (s: Studio, onNote: (at: Point, node: string) => voi
       },
       end: () => {
         el.setAttribute('style', kept)
+        if (drawn) el.innerHTML = was
         canvas.stale()
-        s.change(Object.entries(set).map(([k, v]) => setOp(id, `style.${k}`, v)))
+        const { width, height } = set
+        const text = (width || height) && drawn?.(width ? px(width) : box.w, height ? px(height) : box.h)
+        s.change([
+          ...Object.entries(set).map(([k, v]) => setOp(id, `style.${k}`, v)),
+          ...(text ? [setOp(id, 'text', text)] : []),
+        ])
         s.drawNow()
       },
-      drop: () => el.setAttribute('style', kept),
+      drop: () => {
+        el.setAttribute('style', kept)
+        if (drawn) el.innerHTML = was
+      },
     }
   }
 
@@ -706,6 +719,15 @@ export const takeGestures = (s: Studio, onNote: (at: Point, node: string) => voi
     }
   }
 
+  /** Where a line that begins here goes, as with everything else that is drawn. */
+  const shapes = new Shapes(s, (e) => {
+    const holder = holderFor(e)
+    const parent = holder?.dataset.id ?? pageOf(s)
+    const laid = holder && flows(holder) ? gapAt(holder, canvas.point(e), new Set()) : undefined
+    return { parent, laid: laid !== undefined, before: laid?.before ?? '', home: origin(s, holder ? parent : '') }
+  })
+  s.shapes = shapes
+
   // ── The pointer ──
 
   /** Waits until the pointer has moved a little before it becomes a drag. */
@@ -723,7 +745,8 @@ export const takeGestures = (s: Studio, onNote: (at: Point, node: string) => voi
   }
 
   const pickOrMove = (e: PointerEvent): Drag => {
-    const chain = chainAt(e)
+    const thin = thinAt(s, e)
+    const chain = thin ? canvas.chain(thin) : chainAt(e)
     const deep = e.ctrlKey || e.metaKey
     const id = choose(s, chain, deep)
     const held = chain.some((one) => s.picked.now.includes(one))
@@ -756,8 +779,10 @@ export const takeGestures = (s: Studio, onNote: (at: Point, node: string) => voi
     if (canvas.using) canvas.use('')
     stage.focus({ preventScroll: true })
     const tool = s.tool.now
+    const onMark = e.button === 0 && !space && tool === 'move' && s.may ? shapes.grab(e) : undefined
     if (e.button === 1 || tool === 'hand' || (e.button === 0 && space)) drag = pan(e)
     else if (e.button !== 0) return
+    else if (onMark) drag = onMark
     else if (e.target instanceof HTMLElement && isHandle(e.target.dataset.handle) && s.may)
       drag = stretch(e, e.target.dataset.handle)
     else if (e.target instanceof HTMLElement && e.target.dataset.turn && s.may) drag = turn(e)
@@ -766,7 +791,8 @@ export const takeGestures = (s: Studio, onNote: (at: Point, node: string) => voi
       const node = chain[Math.min(1, chain.length - 1)] ?? ''
       onNote(canvas.point(e), node)
       return
-    } else if (tool !== 'move' && s.may) drag = create(e)
+    } else if ((tool === 'line' || tool === 'arrow') && s.may) drag = shapes.line(e, tool === 'arrow')
+    else if (tool !== 'move' && s.may) drag = create(e)
     else {
       const label = e.target.closest<HTMLElement>('.label')?.dataset.of
       if (label) {

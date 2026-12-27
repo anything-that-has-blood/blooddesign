@@ -25,6 +25,13 @@ test "nothing harmful gets in" {
     assert clean_value("url(https://a.b/c.png)").is_some() && clean_value("url(//evil)") is .None
 }
 
+test "a line that somebody drew stays as it was written" {
+    let line = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 102 14\" preserveAspectRatio=\"none\"><path d=\"M1 7L101 7M91.292 1L101 7L91.292 13\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg>"
+    std.test.assert_eq("line", clean_svg(line), line)
+    let again = clean_svg(line.replace("fill=\"none\"", "fill=\"&quot;&gt;&lt;script&gt;\" onclick=\"x()\""))
+    assert !again.contains("<script") && !again.contains("onclick")
+}
+
 test "what was changed can be taken back" {
     let d = drawn("<div><p>one</p><p>two</p><div><p>three</p></div></div>")
     let before = d.save()

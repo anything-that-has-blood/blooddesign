@@ -21,6 +21,7 @@ import {
   Minus,
   Moon,
   MousePointer2,
+  MoveUpRight,
   PanelLeft,
   Play as PlayIcon,
   Plus,
@@ -29,6 +30,7 @@ import {
   Rocket,
   RotateCcw,
   Share2,
+  Slash,
   SlidersHorizontal,
   Square,
   Sun,
@@ -523,6 +525,8 @@ export function Bench(props: { s: Studio; join?: string; restart?: () => void; c
     { id: 'box', text: 'Box', icon: Square, key: 'R' },
     { id: 'oval', text: 'Oval', icon: Circle, key: 'O' },
     { id: 'text', text: 'Text', icon: Type, key: 'T' },
+    { id: 'line', text: 'Line', icon: Slash, key: 'L' },
+    { id: 'arrow', text: 'Arrow', icon: MoveUpRight, key: 'Shift L' },
     { id: 'note', text: 'Comment', icon: MessageCircle, key: 'C' },
   ]
   const zooms = (e: { currentTarget: Element }) =>
@@ -604,7 +608,7 @@ export function Bench(props: { s: Studio; join?: string; restart?: () => void; c
               <Show when={t.id === 'note' ? s.stays : s.may || t.id === 'move' || t.id === 'hand'}>
                 <button
                   type="button"
-                  title={`${t.text} (${t.key})`}
+                  title={`${t.text} (${keys(t.key)})`}
                   aria-label={t.text}
                   aria-pressed={s.tool.see() === t.id ? 'true' : 'false'}
                   style={unseen(t.text)}

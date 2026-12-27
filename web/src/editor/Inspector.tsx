@@ -45,7 +45,9 @@ import { type Layer, type Op, round, type Seen, type Style } from './engine'
 import { Choices, Num, type Option, Part, Pick, Text } from './fields'
 import { fonts } from './fonts'
 import { saveGodot } from './godot'
+import { LinesPart } from './Lines'
 import { fromMiddle, holdsOf, offMiddle } from './pins'
+import { sizeOps } from './shapes'
 import type { Studio } from './studio'
 import { closest, familyOf, properties, readVariant } from './variants'
 
@@ -189,7 +191,7 @@ function Sides(props: { s: Studio; all: Seen[]; first: Seen }) {
     (key: string) =>
     (to: string, group = '') =>
       s.set(`style.${key}`, to === 'Mixed' ? css(key) : to, group)
-  const setAll = (rules: Record<string, string>) =>
+  const setAll = (rules: Record<string, string>, group = '') =>
     s.change(
       s.picked.now.flatMap((id) => {
         const [inst = '', child] = id.split('/')
@@ -197,7 +199,15 @@ function Sides(props: { s: Studio; all: Seen[]; first: Seen }) {
           ([k, value]): Op => ({ op: 'set', id: inst, key: child ? `over.${child}/style.${k}` : `style.${k}`, value }),
         )
       }),
+      group,
     )
+  /** The points of a drawing by hand go along with its size. */
+  const setSize: Rules = (rules, group = '') => {
+    const drawn = sizeOps(s, rules)
+    const step = group ? `${group} size` : drawn.length > 0 ? s.fresh() : ''
+    setAll(rules, step)
+    s.change(drawn, step)
+  }
   /** What the browser made of it, for values that are not set here. */
   const real = (key: string) => {
     s.beat.see()
@@ -279,8 +289,8 @@ function Sides(props: { s: Studio; all: Seen[]; first: Seen }) {
       </Part>
 
       <Part title="Size">
-        <SizeRow s={s} side="width" seen={props.first} val={val} setAll={setAll} />
-        <SizeRow s={s} side="height" seen={props.first} val={val} setAll={setAll} />
+        <SizeRow s={s} side="width" seen={props.first} val={val} setAll={setSize} />
+        <SizeRow s={s} side="height" seen={props.first} val={val} setAll={setSize} />
         <Show when={isFrame()}>
           <label class="check">
             <input
@@ -434,6 +444,7 @@ function Sides(props: { s: Studio; all: Seen[]; first: Seen }) {
         </Part>
       </Show>
 
+      <LinesPart s={s} all={props.all} />
       <Show when={kind() !== 'text' && kind() !== 'image'}>
         <Part title="Fill">
           <Show when={kind() === 'svg'}>
@@ -601,7 +612,7 @@ function Aligns(props: { s: Studio }) {
   )
 }
 
-type Rules = (rules: Record<string, string>) => void
+type Rules = (rules: Record<string, string>, group?: string) => void
 
 const holds = {
   x: { start: 'Left', end: 'Right', both: 'Left and right', middle: 'Middle' },
@@ -715,7 +726,7 @@ function SizeRow(props: {
         empty={real()}
         set={(to, group) =>
           group
-            ? props.s.set(`style.${props.side}`, to, group)
+            ? props.setAll({ [props.side]: to }, group)
             : props.setAll({ [props.side]: to, ...(main() ? { 'flex-grow': '', 'flex-basis': '' } : {}) })
         }
       />

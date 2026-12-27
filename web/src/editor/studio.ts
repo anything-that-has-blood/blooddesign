@@ -16,8 +16,9 @@ import { colorOf, tell, tellWhy } from '../ui'
 import { around, type Box, Canvas, type Line, type View } from './canvas'
 import { type Cell, cell } from './cell'
 import { type About, type Engine, type Layer, type Op, openEngine, type Style } from './engine'
+import type { Shapes } from './shapes'
 
-export type Tool = 'move' | 'hand' | 'frame' | 'box' | 'oval' | 'text' | 'note'
+export type Tool = 'move' | 'hand' | 'frame' | 'box' | 'oval' | 'text' | 'line' | 'arrow' | 'note'
 export type Visitor = {
   visit: string
   name: string
@@ -82,6 +83,8 @@ export class Studio {
   busy = false
   /** Where the pointer was last, for things that come by keyboard. */
   lastPointer: () => { clientX: number; clientY: number } = () => ({ clientX: 0, clientY: 0 })
+  /** The marks on lines and paths, while somebody can change them. */
+  shapes: Shapes | undefined
   private agent: string[] = []
   private rest = 0
   private dirty = false
@@ -193,9 +196,11 @@ export class Studio {
         this.about.set(this.engine('about', null))
       this.beat.set(this.beat.now + 1)
     }
+    // A line has marks at its ends, and no box around it.
+    const marked = this.shapes?.look()
     canvas.draw({
-      picked: this.picked.now,
-      hover: this.hover.now,
+      picked: marked ? [] : this.picked.now,
+      hover: marked && this.picked.now.includes(this.hover.now) ? '' : this.hover.now,
       handles: this.may && !this.busy && canvas.typing === '',
       marquee: this.marquee,
       home: this.home,
@@ -206,6 +211,7 @@ export class Studio {
         .flatMap((v) => v.picked.map((id) => ({ id, colour: colorOf(v.name) })))
         .slice(0, 100),
     })
+    this.shapes?.draw()
     this.zoom.set(canvas.view.z)
     if (canvas.view !== this.saidView) {
       this.saidView = canvas.view

@@ -2,7 +2,16 @@ import * as todo from './commands'
 import { isField, write } from './gestures'
 import type { Studio, Tool } from './studio'
 
-const tools: Record<string, Tool> = { v: 'move', h: 'hand', f: 'frame', r: 'box', o: 'oval', t: 'text', c: 'note' }
+const tools: Record<string, Tool> = {
+  v: 'move',
+  h: 'hand',
+  f: 'frame',
+  r: 'box',
+  o: 'oval',
+  t: 'text',
+  l: 'line',
+  c: 'note',
+}
 
 export const takeKeys = (
   s: Studio,
@@ -51,6 +60,7 @@ export const takeKeys = (
       if (e.code === 'Digit2') return () => todo.showPicked(s)
       if (e.code === 'Digit0') return () => todo.zoomTo(s, 1)
       if (key === 'a') return () => todo.layOut(s)
+      if (key === 'l') return s.may ? () => s.tool.set('arrow') : undefined
       if (key === 'i') return more.pictures
       if (key === '?') return more.help
     }

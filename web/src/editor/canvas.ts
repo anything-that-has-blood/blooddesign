@@ -51,7 +51,7 @@ export class Canvas {
   readonly world = make('world dy', this.stage)
   /** Things that stay at a place of the design but keep their size, such as names and pins. */
   readonly notes = make('notes', this.stage)
-  private readonly over = make('over', this.stage)
+  readonly over = make('over', this.stage)
   private readonly sheet = document.createElement('style')
   private readonly els = new Map<string, HTMLElement>()
   private readonly inner = new Map<string, string>()

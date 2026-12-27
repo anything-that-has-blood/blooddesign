@@ -347,6 +347,8 @@
 .stage[data-tool="frame"],
 .stage[data-tool="box"],
 .stage[data-tool="oval"],
+.stage[data-tool="line"],
+.stage[data-tool="arrow"],
 .stage[data-tool="note"] {
   cursor: crosshair;
 }
@@ -700,6 +702,51 @@
 .turn.sw {
   left: -20px;
   bottom: -20px;
+}
+
+/* ── Lines and paths ── */
+
+.knots,
+.knots > * {
+  position: absolute;
+  left: 0;
+  top: 0;
+}
+
+.knots svg {
+  width: 1px;
+  height: 1px;
+  overflow: visible;
+  fill: none;
+}
+
+.spine {
+  stroke: var(--pick);
+  stroke-width: 1.5px;
+}
+
+.knot {
+  width: 11px;
+  height: 11px;
+  margin: -5.5px;
+  border: 1.5px solid var(--pick);
+  border-radius: 50%;
+  background: #fff;
+  cursor: move;
+  pointer-events: auto;
+}
+
+/* Its box follows when the points are where they should be. */
+.world .shaping > svg {
+  overflow: visible;
+}
+
+@media (pointer: coarse) {
+  .knot::after {
+    position: absolute;
+    inset: -12px;
+    content: "";
+  }
 }
 
 /* A finger needs more than what it sees. It reaches outwards, so that small things can still be moved. */

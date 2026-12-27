@@ -140,6 +140,7 @@ export function Versions(props: { s: Studio; close: () => void; open: (file: str
 export function Help(props: { close: () => void }) {
   const all: [string, string][] = [
     ['V  H  F  R  O  T  C', 'Move, view, frame, box, oval, text, comment'],
+    ['L  Shift L', 'Line, arrow. With Shift they keep to steps of 45 degrees'],
     ['Space and drag', 'Move the view'],
     ['Ctrl and wheel', 'Zoom. Two fingers do it, too'],
     ['Shift 1  Shift 2', 'Show everything, show what is picked'],
