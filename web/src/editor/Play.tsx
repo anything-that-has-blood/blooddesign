@@ -4,7 +4,7 @@ import { Icon } from '../ui'
 import { placed } from './engine'
 import { type Option, Pick } from './fields'
 import { Runner } from './live'
-import { canMove, EASE, type Motion, motionOf, moveTo } from './motion'
+import { type Ahead, canMove, EASE, type Motion, motionOf, moveTo, prepare, type Running } from './motion'
 import { versionsOf } from './Sizes'
 import type { Studio } from './studio'
 
@@ -31,8 +31,8 @@ export function Play(props: { s: Studio; first: string; close: () => void }) {
   const { first } = props
   const asked = s.layers.now.find((l) => l.id === first && l.size)
   const homeOf = (id: string) => s.layers.now.find((l) => l.id === id && l.size)?.of ?? id
-  /** The frames that led here, and how each came. */
-  type Visit = { id: string; motion?: Motion }
+  /** The frames that led here, how each came, and how far somebody had scrolled in it. */
+  type Visit = { id: string; motion?: Motion; scroll?: number }
   const [trail, setTrail] = createSignal<Visit[]>([{ id: homeOf(first) || boards()[0]?.id || '' }])
   const now = () => trail().at(-1)?.id ?? ''
   const sized = () => versionsOf(s.layers.now, now()).length > 0
@@ -48,6 +48,11 @@ export function Play(props: { s: Studio; first: string; close: () => void }) {
   /** Counts the changes of the frame, so that a motion knows when it is out of date. */
   let turn = 0
   let moving = false
+  /** The motion that runs, and the frames at both ends of it. */
+  let running: (Running & { ends: string[] }) | undefined
+  let shown = ''
+  /** The frame behind a link that somebody presses: it gets ready while the button is still down. */
+  let ahead: Ahead | undefined
 
   const go = (to: string, motion?: Motion) => {
     if (to === 'back') {
@@ -56,7 +61,8 @@ export function Play(props: { s: Studio; first: string; close: () => void }) {
       setTrail((all) => (all.length > 1 ? all.slice(0, -1) : all))
     } else if (s.canvas.el(to) && homeOf(to) !== now()) {
       coming = motion
-      setTrail((all) => [...all, { id: homeOf(to), motion }])
+      const scroll = frame?.contentWindow?.scrollY
+      setTrail((all) => [...all.slice(0, -1), { ...(all.at(-1) as Visit), scroll }, { id: homeOf(to), motion }])
     }
   }
   const step = (by: number) => {
@@ -126,6 +132,14 @@ export function Play(props: { s: Studio; first: string; close: () => void }) {
         go(link.replace(/^#/, ''), motionOf(hit.getAttribute('data-motion')))
       else open(hit.getAttribute('href') ?? '', '_blank', 'noopener')
     })
+    page.addEventListener('pointerdown', (e) => {
+      const at = page.defaultView && e.target instanceof page.defaultView.Element ? e.target : null
+      const link = at?.closest('[data-link]')
+      const to = link?.getAttribute('data-link') ?? ''
+      const id = to === 'back' ? trail().at(-2)?.id : homeOf(to.replace(/^#/, ''))
+      const moves = to === 'back' ? trail().at(-1)?.motion : link?.getAttribute('data-motion')
+      if (id && moves && s.canvas.el(id) && canMove(page)) ahead = prepare(page, htmlOf(id))
+    })
     page.addEventListener('keydown', keys)
   }
   /** Lets the live frames of a page run. */
@@ -144,17 +158,29 @@ export function Play(props: { s: Studio; first: string; close: () => void }) {
     if (e.key === 'ArrowLeft') step(-1)
   }
 
-  createEffect(now, (id) => {
+  const htmlOf = (id: string) =>
+    placed(s.engine('html', { ids: [id], title: 'Play', theme: s.dark.now ? 'dark' : '', use: 'play' }))
+  createEffect(trail, (all) => {
+    const { id = '', scroll = 0 } = all.at(-1) ?? {}
     if (!frame || !id) return
-    const html = placed(s.engine('html', { ids: [id], title: 'Play', theme: s.dark.now ? 'dark' : '', use: 'play' }))
+    const html = htmlOf(id)
     const motion = coming
     const page = frame.contentDocument
+    const from = shown
+    shown = id
     coming = undefined
-    turn += 1
-    if (motion && place && canMove(page)) {
-      show(page, html, motion, place, turn)
+    if (page && motion && place && canMove(page)) {
+      const next = ahead?.html === html ? ahead : prepare(page, html)
+      ahead = undefined
+      // Whoever changes their mind on the way sees the motion turn round, and not a jump.
+      if (running?.ends.includes(id) && running.turn(next)) return
+      turn += 1
+      running = undefined
+      show(page, next, motion, { ...place, id: from }, turn, id, scroll)
       return
     }
+    turn += 1
+    running = undefined
     moving = false
     frame.classList.remove('moving')
     frame.srcdoc = html
@@ -164,24 +190,46 @@ export function Play(props: { s: Studio; first: string; close: () => void }) {
    * Moves on to the next frame. A browser gives up a motion when the page changes its size meanwhile, so the page is
    * large enough for both frames until the end, and only its place in the room moves.
    */
-  const show = async (page: Document, html: string, motion: Motion, from: Place, mine: number) => {
+  const show = async (
+    page: Document,
+    next: Ahead,
+    motion: Motion,
+    from: Place & { id: string },
+    mine: number,
+    id: string,
+    scroll: number,
+  ) => {
     moving = true
     const to = measure() ?? from
     const both = { w: Math.max(from.w, to.w), h: Math.max(from.h, to.h) }
+    const differ = Math.abs(from.w - to.w) > 1 || Math.abs(from.h - to.h) > 1
     frame?.classList.add('moving')
     lay(from, both)
-    const put = () => {
-      wire(page)
-      const end = measure() ?? to
-      place = end
-      const at = (p: Place) => ({ transform: `translate(${p.left}px, ${p.top}px) scale(${p.k})` })
-      lay(end, both)
-      if (at(from).transform !== at(end).transform)
-        frame?.animate([at(from), at(end)], { duration: motion.ms, easing: EASE })
-    }
-    await moveTo(page, html, motion, put, () => mine !== turn)
+    const at = (p: Place) => ({ transform: `translate(${p.left}px, ${p.top}px) scale(${p.k})` })
+    const run = moveTo(page, next, motion, {
+      sized: both.w !== from.w || both.h !== from.h,
+      differ,
+      scroll,
+      isOver: () => mine !== turn,
+      put: () => {
+        wire(page)
+        place = measure() ?? to
+      },
+      // The room and the page start in the same moment.
+      start: () => {
+        const end = place ?? to
+        lay(end, both)
+        return at(from).transform === at(end).transform
+          ? undefined
+          : frame?.animate([at(from), at(end)], { duration: motion.ms, easing: EASE, fill: 'both' })
+      },
+    })
+    running = { ...run, ends: [from.id, id] }
+    await run.done
     if (mine !== turn) return
+    running = undefined
     moving = false
+    for (const a of frame?.getAnimations() ?? []) a.cancel()
     frame?.classList.remove('moving')
     fit()
   }

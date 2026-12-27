@@ -26,11 +26,14 @@ const step = async (name, run) => {
 const row = (name, colour, time, more = '') =>
   `<div data-name="Card ${name}" ${more} style="display:flex;align-items:center;gap:16px;padding:16px;border-radius:20px;background:#fff"><div data-name="Picture ${name}" style="width:72px;height:72px;border-radius:14px;background:linear-gradient(150deg,#12263a,${colour})"></div><p data-name="Name ${name}" style="font-size:20px;font-weight:700">${name}</p><p data-name="Time ${name}" style="font-size:20px;margin-left:auto">${time}</p></div>`
 const phone = 'width:390px;height:844px;background:#e8eff3;color:#12263a;font-family:Schibsted Grotesk;padding:32px 20px;display:flex;flex-direction:column;gap:14px'
-const DESIGN = `<div id="list" data-name="List" style="${phone}"><h1 data-name="Title" style="font-size:34px;font-weight:700;padding-bottom:10px">Tonight</h1>${row('Harbour', '#2f6f8f', '19:40', 'data-link="#one" data-motion="move 600"')}${row('Lighthouse', '#ffcf3f', '20:55', 'data-link="#buy" data-motion="from-bottom 500"')}${row('Saltmarsh', '#b81937', '22:10', 'data-link="#wide" data-motion="from-right 500"')}<p data-link="#help" style="font-size:17px;margin-top:auto">Help</p></div>
+const DESIGN = `<div id="list" data-name="List" style="${phone}"><h1 data-name="Title" style="font-size:34px;font-weight:700;padding-bottom:10px">Tonight</h1>${row('Harbour', '#2f6f8f', '19:40', 'data-link="#one" data-motion="move 600"')}${row('Lighthouse', '#ffcf3f', '20:55', 'data-link="#buy" data-motion="from-bottom 500"')}${row('Saltmarsh', '#b81937', '22:10', 'data-link="#wide" data-motion="from-right 500"')}<p data-link="#help" style="font-size:17px;margin-top:auto">Help</p><p data-link="#later" data-motion="move 600" style="font-size:17px">Later</p></div>
 <div id="one" data-name="Crossing" style="${phone}"><div data-name="Picture Harbour" style="width:350px;height:360px;border-radius:28px;background:linear-gradient(150deg,#12263a,#2f6f8f)"></div><p data-name="Name Harbour" style="font-size:44px;font-weight:700">Harbour</p><p data-name="Time Harbour" style="font-size:20px">19:40</p><p style="font-size:17px;color:#5b6b78">A quiet crossing with a warm kitchen, 35 minutes.</p><button data-name="Back" data-link="back" style="margin-top:auto;padding:18px;border-radius:16px;background:#ffcf3f;font-size:18px;font-weight:700">Back to the list</button></div>
 <div id="buy" data-name="Ticket" style="${phone}"><h1 style="font-size:34px;font-weight:700">Your ticket</h1><button data-link="back" style="padding:18px;border-radius:16px;background:#ffcf3f;font-size:18px;font-weight:700">Close</button></div>
 <div id="wide" data-name="Map" style="width:900px;height:500px;background:#12263a;color:#fff;padding:40px;font-family:Lora"><p data-link="back" style="font-size:30px">All piers</p></div>
-<div id="help" data-name="Help" style="${phone}"><p data-link="back" style="font-size:30px">How can we help?</p></div>`
+<div id="help" data-name="Help" style="${phone}"><p data-link="back" style="font-size:30px">How can we help?</p></div>
+<div id="later" data-name="Later" style="${phone}"><h1 data-name="Title" style="font-size:22px;font-weight:700">Tonight</h1><p data-link="back" style="font-size:17px">Nothing more</p></div>
+<div id="long" data-name="Long" style="width:1000px;height:3000px;background:#fff;position:relative"><p data-link="#news" data-motion="from-right 400" style="position:absolute;left:40px;top:1700px;font-size:30px">Read on</p></div>
+<div id="news" data-name="News" style="width:1000px;height:3000px;background:#e8eff3;padding:40px"><p data-link="back" style="font-size:30px">Back to the top story</p></div>`
 
 const start = async (options = {}) => {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: process.env.SHOTS ? 2 : 1, ...options })
@@ -66,9 +69,10 @@ const hold = (part) =>
     () =>
       inside((_, part) => {
         const all = document.getAnimations().filter((a) => a.effect?.pseudoElement?.startsWith('::view-transition'))
+        const whole = Math.max(...all.map((a) => a.effect.getComputedTiming().endTime))
         for (const a of all) {
           a.pause()
-          a.currentTime = a.effect.getComputedTiming().duration * part
+          a.currentTime = whole * part
         }
         return all.map((a) => a.effect.pseudoElement)
       }, part),
@@ -89,7 +93,7 @@ try {
     await play()
     await press('Harbour')
     const all = await hold(0.4)
-    for (const name of ['picture-harbour', 'name-harbour', 'time-harbour']) assert.ok(all.includes(`::view-transition-group(l-${name})`), `${name} in ${all}`)
+    for (const name of ['picture-harbour']) assert.ok(all.includes(`::view-transition-group(l-${name})`), `${name} in ${all}`)
     assert.ok(!all.some((one) => one.includes('saltmarsh')))
     const at = await inside(() => {
       const { width, height } = getComputedStyle(document.documentElement, '::view-transition-group(l-picture-harbour)')
@@ -108,17 +112,69 @@ try {
     await calm('Tonight')
   })
 
+  await step('words travel when nothing is in their way, and are there once', async () => {
+    const both = () => inside(() => {
+      const of = (side) => { const look = getComputedStyle(document.documentElement, `::view-transition-${side}(l-title)`); return Number(look.opacity) }
+      return of('old') + of('new')
+    })
+    await press('Harbour')
+    // The name would cross the picture, so it goes and comes.
+    assert.ok(!(await hold(0.5)).includes('::view-transition-new(l-name-harbour)'))
+    await release()
+    await calm('A quiet crossing')
+    await press('Back to the list')
+    await release()
+    await calm('Lighthouse')
+    await press('Later')
+    for (const part of [0, 0.2, 0.4, 0.9]) {
+      assert.ok((await hold(part)).includes('::view-transition-new(l-title)'))
+      assert.ok(Math.abs((await both()) - 1) < 0.02, `once at ${part}: ${await both()}`)
+    }
+    await hold(0.2)
+    await shoot('words')
+    await release()
+    await calm('Nothing more')
+    await press('Nothing more')
+    await release()
+    await calm('Lighthouse')
+  })
+
+  await step('back on the way turns the motion round', async () => {
+    await press('Harbour')
+    await inside(() => {
+      window.top.seen = []
+      const look = () => {
+        const on = document.getAnimations().find((a) => a.effect?.pseudoElement === '::view-transition-group(l-picture-harbour)')
+        if (on) window.top.seen.push([Number.parseFloat(getComputedStyle(document.documentElement, '::view-transition-group(l-picture-harbour)').width), on.playbackRate])
+        else window.top.seen.push([document.body.textContent.includes('Lighthouse') ? 0 : -1, 0])
+        if (window.top.seen.length < 90) requestAnimationFrame(look)
+      }
+      look()
+    })
+    await page.waitForTimeout(100)
+    await inside(() => [...document.querySelectorAll('[data-link=back]')][0].click())
+    await calm('Lighthouse')
+    const seen = await until(() => page.evaluate(() => window.seen), (all) => all.length >= 90, 'what was seen')
+    const at = seen.findIndex(([, rate]) => rate === -1)
+    assert.ok(at > 0, 'it turned round')
+    assert.ok(Math.abs(seen[at][0] - seen[at - 1][0]) < 80, `no jump: ${seen.slice(at - 2, at + 2)}`)
+    const last = seen.findLast(([, rate]) => rate === -1)
+    assert.ok(last[0] < 130, `it goes all the way home: ${last}`)
+    // The page of the way out must not show for a moment.
+    assert.ok(seen.slice(at).every(([w, rate]) => rate !== 0 || w === 0), 'the list is there at once')
+  })
+
   await step('a frame comes from below, and goes there again', async () => {
-    const shifted = (side) => inside((_, side) => getComputedStyle(document.documentElement, `::view-transition-${side}(root)`).translate, side)
+    const shifted = (side) => inside((_, side) => new DOMMatrix(getComputedStyle(document.documentElement, `::view-transition-${side}(root)`).transform).f, side)
     await press('Lighthouse')
     await hold(0.3)
-    assert.match(await shifted('new'), /^0(px)? \d/)
+    assert.ok((await shifted('new')) > 20)
     await shoot('below')
     await release()
     await calm('Your ticket')
     await press('Close')
     await hold(0.3)
-    assert.match(await shifted('old'), /^0(px)? \d/)
+    assert.ok((await shifted('old')) > 20)
     await release()
     await calm('Tonight')
   })
@@ -134,6 +190,22 @@ try {
     await press('All piers')
     await until(sizeOf, ([w, h, moving]) => w === 390 && h === 844 && !moving, 'the size of the list')
     await calm('Tonight')
+  })
+
+  await step('the way back leads to the place where somebody was', async () => {
+    await page.keyboard.press('Escape')
+    await page.locator('.line', { hasText: 'Long' }).first().click()
+    await page.getByRole('button', { name: /^Play/ }).first().click()
+    await page.frameLocator('.play iframe').getByText('Read on').waitFor()
+    const scrolled = () => inside(() => Math.round(window.scrollY))
+    await inside(() => window.scrollTo(0, 1400))
+    await press('Read on')
+    await calm('Back to the top story')
+    assert.equal(await scrolled(), 0)
+    await press('Back to the top story')
+    await calm('Read on')
+    assert.equal(await scrolled(), 1400)
+    await play()
   })
 
   await step('no motion, no waiting', async () => {
@@ -170,15 +242,17 @@ try {
     await right.getByLabel('How long it takes').selectOption('200')
     await play()
     await press('Harbour')
-    assert.ok((await hold(0.5)).every((one) => one.includes('(root)')))
+    assert.ok((await hold(0.5)).every((one) => /\((root|the-frame)\)/.test(one)))
     await release()
     await calm('A quiet crossing')
   })
 
-  await step('who asked for less motion gets none', async () => {
+  await step('who asked for less motion gets a short fade, and nothing travels', async () => {
     const quiet = await start({ reducedMotion: 'reduce' })
     await play(quiet)
     await press('Harbour', quiet)
+    const names = await until(() => inside(() => document.getAnimations().map((a) => a.effect.pseudoElement), undefined, quiet), (all) => all.length > 0, 'a fade')
+    assert.ok(!names.some((one) => one.includes('l-')), `only the frame: ${names}`)
     await calm('A quiet crossing', quiet)
     await quiet.context().close()
   })
