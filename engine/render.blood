@@ -133,13 +133,16 @@ pub fn Doc.tokens_css(d: Doc, scope: str) -> str {
     let light: str = ""
     let dark: str = ""
     for t in d.tokens {
-        light.push("--${t.name}:${t.value};")
-        if t.dark != "" { dark.push("--${t.name}:${t.dark};") }
+        light.push("--${t.name}:${shown(t, t.value)};")
+        if t.dark != "" { dark.push("--${t.name}:${shown(t, t.dark)};") }
     }
     let out = "$scope,$scope [data-theme=\"light\"]{$light}"
     if dark != "" { out.push("$scope[data-theme=\"dark\"],$scope [data-theme=\"dark\"]{$light$dark}") }
     out
 }
+
+/// Among other shadows, `none` would take away all of them, so a value without a shadow is one that nobody sees.
+priv fn shown(t: Token, value: str) -> str { if t.kind == "shadow" && value.trim() == "none" { "0 0 #0000" } else { value.clone() } }
 
 // ── For agents ──
 

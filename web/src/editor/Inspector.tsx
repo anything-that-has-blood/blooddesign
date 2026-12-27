@@ -17,7 +17,6 @@ import {
   Blend,
   Component,
   CornerUpLeft,
-  Droplet,
   Eye,
   EyeOff,
   Italic,
@@ -46,6 +45,7 @@ import { Choices, Num, type Option, Part, Pick, Text } from './fields'
 import { fonts } from './fonts'
 import { saveGodot } from './godot'
 import { drawingsOf, LinesPart } from './Lines'
+import { BlendMode, Blur, Fills, Limits, MoreFilters, Shadows } from './Looks'
 import { fromMiddle, holdsOf, offMiddle } from './pins'
 import { sizeOps } from './shapes'
 import type { Studio } from './studio'
@@ -55,14 +55,7 @@ const option = (id: string, text = id): Option => ({ id, text })
 const weights = ['100', '200', '300', '400', '500', '600', '700', '800', '900'].map((w, i) =>
   option(w, ['Thin', 'Extra light', 'Light', 'Regular', 'Medium', 'Semibold', 'Bold', 'Extra bold', 'Black'][i]),
 )
-const shadows = [
-  option('', 'No shadow'),
-  option('0px 1px 2px rgba(0,0,0,0.08)', 'Low'),
-  option('0px 4px 12px rgba(0,0,0,0.10)', 'Middle'),
-  option('0px 12px 32px rgba(0,0,0,0.16)', 'High'),
-  option('0px 24px 64px rgba(0,0,0,0.22)', 'Highest'),
-  option('inset 0px 1px 3px rgba(0,0,0,0.18)', 'Inside'),
-]
+const effects = ['opacity', 'filter', 'backdrop-filter', 'mix-blend-mode', 'box-shadow']
 const spots = ['flex-start', 'center', 'flex-end']
 
 export function Inspector(props: { s: Studio }) {
@@ -301,6 +294,7 @@ function Sides(props: { s: Studio; all: Seen[]; first: Seen }) {
       <Part title="Size">
         <SizeRow s={s} side="width" seen={props.first} val={val} setAll={setSize} />
         <SizeRow s={s} side="height" seen={props.first} val={val} setAll={setSize} />
+        <Limits {...props} val={val} />
         <Show when={isFrame()}>
           <label class="check">
             <input
@@ -462,11 +456,9 @@ function Sides(props: { s: Studio; all: Seen[]; first: Seen }) {
       <Show when={kind() !== 'text' && kind() !== 'image'}>
         <Part title={drawn() ? 'Behind it' : 'Fill'}>
           <Show when={kind() === 'svg' && !drawn()}>{lineColour()}</Show>
-          <Color label="Fill" value={val('background-color')} tokens={tokens()} set={set('background-color')} />
-          <Gradient
-            value={css('background') || css('background-image')}
-            set={(to) => setAll({ background: to, 'background-image': '' })}
-          />
+          <Fills {...props}>
+            <Color label="Fill" value={val('background-color')} tokens={tokens()} set={set('background-color')} />
+          </Fills>
         </Part>
       </Show>
 
@@ -515,7 +507,7 @@ function Sides(props: { s: Studio; all: Seen[]; first: Seen }) {
         </Show>
       </Part>
 
-      <Part title="Effects" folded={!['opacity', 'filter', 'box-shadow'].some((k) => css(k))}>
+      <Part title="Effects" folded={!effects.some((k) => css(k))}>
         <div class="pair">
           <Num
             label={Blend}
@@ -528,19 +520,15 @@ function Sides(props: { s: Studio; all: Seen[]; first: Seen }) {
               set('opacity')(to === '' || to === '100%' ? '' : String(Math.min(1, Number.parseFloat(to) / 100)), group)
             }
           />
-          <Num
-            label={Droplet}
-            title="Blur"
-            min={0}
-            value={/^blur\((.+)\)$/.exec(css('filter'))?.[1] ?? ''}
-            empty="0"
-            set={(to, group) => set('filter')(Number.parseFloat(to) > 0 ? `blur(${to})` : '', group)}
-          />
+          <BlendMode {...props} />
         </div>
-        <Pick title="Shadow" value={css('box-shadow')} options={shadows} set={set('box-shadow')} />
-        <Show when={css('box-shadow')}>
-          <Text title="The shadow in CSS" mono value={css('box-shadow')} set={set('box-shadow')} />
-        </Show>
+        <div class="pair">
+          <Blur {...props} of="filter" />
+          <Blur {...props} of="backdrop-filter" />
+        </div>
+        <MoreFilters {...props} of="filter" />
+        <MoreFilters {...props} of="backdrop-filter" />
+        <Shadows {...props} />
       </Part>
 
       <Show when={!inside()}>
@@ -933,45 +921,6 @@ function LayoutPart(props: {
         </Show>
       </div>
     </Part>
-  )
-}
-
-function Gradient(props: { value: string; set: (to: string) => void }) {
-  const [open, setOpen] = createSignal(false)
-  return (
-    <Show
-      when={props.value || open()}
-      fallback={
-        <button
-          type="button"
-          class="btn plain small"
-          onClick={() => {
-            setOpen(true)
-            props.set(`linear-gradient(180deg, ${accent()}, #1a1918)`)
-          }}
-        >
-          <Icon of={Plus} size={14} /> Gradient
-        </button>
-      }
-    >
-      <div class="row">
-        <span class="swatch">
-          <i style={{ background: props.value }} />
-        </span>
-        <Text title="Gradient or picture in CSS" mono value={props.value} set={props.set} />
-        <button
-          type="button"
-          class="btn plain icon small"
-          aria-label="Take the gradient away"
-          onClick={() => {
-            setOpen(false)
-            props.set('')
-          }}
-        >
-          <Icon of={Minus} size={14} />
-        </button>
-      </div>
-    </Show>
   )
 }
 

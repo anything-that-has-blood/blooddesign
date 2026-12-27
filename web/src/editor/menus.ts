@@ -2,6 +2,7 @@ import { type Choice, tellWhy } from '../ui'
 import * as todo from './commands'
 import { saveGodot } from './godot'
 import { openOptions } from './Options'
+import { copyStyle, hasStyle, pasteStyle } from './restyle'
 import type { Studio } from './studio'
 
 const mac = navigator.platform.startsWith('Mac')
@@ -20,6 +21,8 @@ export const nodeMenu = (s: Studio): Choice[] => {
   return [
     { text: 'Copy', keys: keys('Ctrl C'), do: () => document.execCommand('copy') },
     { text: 'Duplicate', keys: keys('Ctrl D'), do: () => todo.duplicate(s) },
+    { text: 'Copy style', keys: keys('Ctrl Alt C'), do: () => copyStyle(s) },
+    ...(hasStyle() ? [{ text: 'Paste style', keys: keys('Ctrl Alt V'), do: () => pasteStyle(s) }] : []),
     ...(layer?.depth === 0 ? [{ text: 'Options to choose from', do: () => openOptions(s, id) }] : []),
     { text: 'Bring to the front', keys: ']', line: true, do: () => todo.order(s, 'front') },
     { text: 'Send to the back', keys: '[', do: () => todo.order(s, 'back') },

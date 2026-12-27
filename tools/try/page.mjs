@@ -226,6 +226,44 @@ try {
     await until(() => titles(page), (all) => all.length === 3, 'the layers after redo')
   })
 
+  await step('shadows, fills, blur and blend, and their style on another layer', async () => {
+    const box = (i, key) => page.evaluate(([i, key]) => document.querySelectorAll('.world [data-kind]')[i].style.getPropertyValue(key), [i, key])
+    const part = (name) => page.locator('.part-of', { has: page.locator('h3', { hasText: name }) })
+    const add = async (name, what, choice) => {
+      await part(name).locator('.btn', { hasText: what }).click()
+      await page.locator('.menu button', { hasText: choice }).click()
+    }
+    const fill = async (name, value) => {
+      await page.getByLabel(name, { exact: true }).fill(value)
+      await page.getByLabel(name, { exact: true }).press('Enter')
+    }
+    await page.keyboard.press('Escape')
+    await page.mouse.click(550, 290)
+    await page.locator('.folder', { hasText: 'Effects' }).click()
+    await add('Effects', 'Shadow', 'Middle')
+    await add('Effects', 'Shadow', 'Inside')
+    await fill('Shadow spread', '2')
+    await until(() => box(1, 'box-shadow'), (v) => /1px 3px 2px inset, .* 0px 4px 12px$/.test(v), 'two shadows')
+    await page.getByLabel('Move shadow 2 up').click()
+    await until(() => box(1, 'box-shadow'), (v) => v.endsWith('inset'), 'the shadows in another order')
+    await page.getByLabel('Blend mode').selectOption('multiply')
+    await page.getByLabel(/^Blur of what is behind/).fill('6')
+    await page.getByLabel(/^Blur of what is behind/).press('Enter')
+    await add('Fill', 'Fill', 'Gradient')
+    await add('Fill', 'Fill', 'Colour')
+    await until(() => box(1, 'background-image'), (v) => v.split('linear-gradient').length === 3, 'two fills')
+    await page.keyboard.press('Control+Alt+c')
+    await page.click('.line >> text=Hello yard')
+    await page.locator('.stage').focus()
+    await page.keyboard.press('Control+Alt+v')
+    await until(() => box(2, 'backdrop-filter'), (v) => v === 'blur(6px)', 'the pasted style')
+    // A text has no fill, and one step takes all of it back.
+    assert.equal(await box(2, 'background-image'), '')
+    await page.keyboard.press('Control+z')
+    await until(async () => [await box(2, 'backdrop-filter'), await box(2, 'box-shadow')].join(''), (v) => v === '', 'the text after undo')
+    await shoot(page, 'effects')
+  })
+
   await step('pages as tabs above the canvas, whatever panel is open', async () => {
     const tabs = page.locator('nav.pages button[aria-pressed]')
     await page.click('.left .tabs >> text=Agent')

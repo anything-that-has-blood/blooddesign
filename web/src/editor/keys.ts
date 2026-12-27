@@ -1,5 +1,6 @@
 import * as todo from './commands'
 import { isField, write } from './gestures'
+import { copyStyle, pasteStyle } from './restyle'
 import type { Studio, Tool } from './studio'
 
 const tools: Record<string, Tool> = {
@@ -35,6 +36,8 @@ export const takeKeys = (
     if (key === 'h' && e.shiftKey) return () => todo.flip(s, 'hidden')
     if (key === 'l' && e.shiftKey) return () => todo.flip(s, 'locked')
     if (e.code === 'KeyK' && e.altKey) return () => todo.makeComponent(s)
+    if (e.code === 'KeyC' && e.altKey) return () => copyStyle(s)
+    if (e.code === 'KeyV' && e.altKey) return () => pasteStyle(s)
     if (key === ']') return () => todo.order(s, 'forward')
     if (key === '[') return () => todo.order(s, 'backward')
     if (key === '0') return () => todo.zoomTo(s, 1)

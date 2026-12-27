@@ -93,6 +93,9 @@ export function Menus() {
     queueMicrotask(() => {
       const at = menu()
       if (!at) return
+      // Below a finger that still rests, its lift would press whatever is there.
+      if (matchMedia('(pointer: coarse)').matches)
+        el.style.maxHeight = `min(70vh, 520px, ${Math.max(at.y - 16, innerHeight - at.y - 8)}px)`
       const box = el.getBoundingClientRect()
       el.style.left = `${Math.max(8, Math.min(at.x, innerWidth - box.width - 8))}px`
       el.style.top = `${Math.max(8, at.y + box.height > innerHeight - 8 ? Math.min(at.y, innerHeight) - box.height - 8 : at.y)}px`

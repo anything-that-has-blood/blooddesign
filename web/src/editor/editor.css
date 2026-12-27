@@ -2517,6 +2517,26 @@
   color: var(--ink-3);
 }
 
+/* One of several things of a part, such as a shadow. */
+.part-of .folder.opens {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  min-height: 26px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink-2);
+  text-align: left;
+  cursor: pointer;
+}
+
+.btn.in-row {
+  justify-self: start;
+}
+
 .folder[aria-expanded="true"] svg {
   rotate: 90deg;
 }

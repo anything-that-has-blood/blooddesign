@@ -6,4 +6,4 @@ cd "$(dirname "$0")/.."
 blood pkg fetch
 blood check
 blood test
-(cd web && npm ci --no-audit --no-fund && npm run check)
+(cd web && npm ci --no-audit --no-fund && npm run check && npm test)
