@@ -510,6 +510,8 @@ export const moveTo = (page: Document, ahead: Ahead, asked: Motion, stage: Stage
     if (next.body.dataset.theme) page.body.dataset.theme = next.body.dataset.theme
     else delete page.body.dataset.theme
     page.body.replaceChildren(...[...next.body.childNodes].map((node) => page.importNode(node, true)))
+    // A picture that is decoded later would be missing for a moment.
+    for (const img of page.images) img.decoding = 'sync'
     stage.put()
     page.defaultView?.scrollTo(0, scroll)
   }
@@ -584,10 +586,11 @@ ${was('*')},${is('*')}{mix-blend-mode:normal}${was('*')}{animation-name:gone;ani
       if (own) all.push(own)
       await Promise.all(all.map((a) => a.finished))
       // Turned round: the page that was there comes back before the browser shows what lies below.
-      if (home && !stage.isOver()) {
-        swap(home, left)
-        move.skipTransition()
-      }
+      if (home && !stage.isOver()) swap(home, left)
+      // All of the end happens at once. Without its motion, each layer would show for a moment as it was at the start,
+      // and the page would be there without the grounds that the motion took from it.
+      if (!stage.isOver()) tidy(page)
+      move.skipTransition()
     } catch {
       // The browser gave the motion up, and the new page is there.
     }
