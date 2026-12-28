@@ -62,11 +62,10 @@ jobs:
           if command -v google-chrome > /dev/null; then export PICTURE=1; fi
           sh tools/try/one.sh "$one"
           sh tools/try/install.sh dist
-          for system in alpine:3.20 debian:11-slim; do
+          # The second one is Debian 11 with curl in it.
+          for system in alpine:3.20 buildpack-deps:bullseye-curl; do
             echo "== $system"
-            tools=""
-            case $system in debian*) tools="apt-get update -q > /dev/null && apt-get install -y -q curl > /dev/null 2>&1 &&" ;; esac
-            docker run --rm -v "$PWD:/here:ro" $system sh -c "$tools sh /here/tools/try/one.sh /here/$one"
+            docker run --rm -v "$PWD:/here:ro" $system sh /here/tools/try/one.sh "/here/$one"
           done
 
       - uses: actions/upload-artifact@v4
