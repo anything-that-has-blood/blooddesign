@@ -352,7 +352,7 @@ try {
         [type, data],
       )
     await drop('dragenter')
-    await bob.page.getByText('Drop a blooddesign or Figma file').waitFor()
+    await bob.page.getByText('Drop a blooddesign, Figma or HTML file').waitFor()
     await bob.shoot('drop')
     await drop('drop')
     await bob.page.locator('.toast', { hasText: 'Imported 2 designs.' }).waitFor()
@@ -364,7 +364,7 @@ try {
 
   await step('another file says what it is not', async () => {
     await bob.page.getByLabel('Design file').setInputFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('nothing') })
-    await bob.page.getByRole('alert').getByText('neither a blooddesign file nor a Figma file').waitFor()
+    await bob.page.getByRole('alert').getByText('There is no design in this file').waitFor()
     await bob.shoot('refused')
     await bob.page.getByLabel('Design file').setInputFiles({ name: 'cut.blooddesign', mimeType: '', buffer: readFileSync(saved).subarray(0, 300) })
     await bob.page.getByRole('alert').getByText('This file is damaged').waitFor()
