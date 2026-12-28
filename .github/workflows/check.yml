@@ -48,6 +48,8 @@ jobs:
       - run: sh tools/check.sh
       - run: sh tools/build.sh
       - run: node tools/try/money.mjs
+      - run: node tools/try/merge.mjs
+      - run: node tools/try/sync.mjs
 
       - name: Try the image
         run: |

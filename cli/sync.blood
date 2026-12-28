@@ -1,0 +1,679 @@
+/// `blooddesign link` and `blooddesign sync`: keep a design on a server and a folder in step. After each time, what both sides had stays in
+/// `.blooddesign/` in the folder. From it `engine.merge` sees what each side changed since then.
+///
+/// It may stop anywhere: the server takes the changes first, then the plan for the files is kept, then they are written, and
+/// the next start finishes what is left of the plan.
+namespace cli
+
+const STATE: str = "state.json"
+const STATE_VERSION: u64 = 1
+/// How many changes, and how much of them, go to the server at once. Any first part of them gives a design that is right.
+const MOST_OPS: u64 = 10_000
+const MOST_SENT: u64 = 16_000_000
+const MOST_ROUNDS: u64 = 8
+/// How long the folder and the design have to rest, and how long a design may go on changing.
+const REST_MS: u64 = 1500
+const RESTLESS_MS: u64 = 15_000
+const TICK_MS: u64 = 1000
+/// A trouble that is over sooner than this is not worth a word: Git is often at work for a moment.
+const TELL_AFTER_MS: u64 = 2000
+/// How often the server hears where the folder is, and how long after a trouble it tries again.
+const TELL_MS: u64 = 20_000
+const AGAIN_MS: u64 = 30_000
+
+pub bundle Side = { Far, std.sys.Clock, std.sys.Fs, std.sys.Stdio }
+
+/// A file that has to be written, or taken away when it has no `after`.
+@derive(std.Json)
+pub struct Planned { path: str, @std.Json(omit_empty: true) before: Option<str> = .None, @std.Json(omit_empty: true) after: Option<str> = .None }
+
+/// What this computer knows about the pair. It is not in Git.
+@derive(std.Json)
+pub struct State {
+    version: u64 = STATE_VERSION
+    address: str
+    design: str
+    /// The number of the last change that `base` has, or 0 when nobody looked yet.
+    seq: u64 = 0
+    /// The design that both sides had, with the names that pictures have in the folder.
+    base: str
+    /// What the folder said about it, and what the server did. A system can be missing on one side.
+    label: engine.Label
+    there: engine.Label
+    /// The names of pictures and fonts in the folder, by those on the server.
+    assets: Map<str, str> = Map.new<str, str>()
+    fonts: bool = false
+    /// What was checked out when the plan was made.
+    head: str = ""
+    plan: Vec<Planned> = []
+}
+
+pub struct Linked { disk: Disk, repo: Option<Repo>, state: State }
+
+/// What somebody said beside the command.
+@derive(std.Default)
+pub struct How { take: str = "", yes: bool = false, watch: bool = false }
+
+/// What the folder has.
+pub struct Near { doc: engine.Doc, label: engine.Label, names: Map<str, str>, texts: Map<str, str>, assets: Vec<str> }
+/// What the server has, with the names of the folder.
+priv struct There {
+    doc: engine.Doc
+    label: engine.Label
+    seq: u64
+    /// Typefaces that only the folder knows, because their files are not on this server.
+    lacks: Vec<engine.Face> = []
+}
+
+// ── The folder ──
+
+priv fn Disk.text(d: Disk, path: str) -> Option<str> needs { std.sys.Fs } fails { Trouble } {
+    d.check(path)?
+    if d.kind(path) is .None { return .None }
+    .Some(std.sys.Fs.read_text("${d.root}/$path") catch { _ => fail Trouble { why: "$path cannot be read as text." } })
+}
+
+/// The files that belong to a design, and the names in `assets/`.
+priv fn Disk.paths(d: Disk) -> (Vec<str>, Vec<str>) needs { std.sys.Fs } fails { Trouble } {
+    let files: Vec<str> = []
+    let assets: Vec<str> = []
+    for name in ["design.json", "values.json", "screens", "components", "pages", "live", "assets"] {
+        let kind = d.kind(name) ?? continue
+        d.check(name)?
+        if kind is .File && engine.is_folder_path(name) { files.push(name.clone()) }
+        if !(kind is .Dir) { continue }
+        for e in std.sys.Fs.list("${d.root}/$name") catch { _ => fail Trouble { why: "${d.root}/$name cannot be read." } } {
+            let path = "$name/${e.name}"
+            if name == "assets" {
+                if e.kind is .File && engine.is_leaf(e.name) { assets.push(e.name.clone()) }
+            } else if engine.is_folder_path(path) {
+                d.check(path)?
+                if e.kind is .File { files.push(path) }
+            }
+        }
+    }
+    (files, assets)
+}
+
+/// Changes whenever a file of the design does.
+pub fn Disk.mark(d: Disk) -> str needs { std.sys.Fs } fails { Trouble } {
+    let (files, assets) = d.paths()?
+    let out = ""
+    for a in assets { files.push("assets/$a") }
+    for path in files {
+        if (try std.sys.Fs.lstat("${d.root}/$path")) is .Ok(s) { out.push("$path ${s.len} ${s.modified.ns} ${s.changed.ns} ${s.inode}\n") }
+    }
+    out
+}
+
+/// Reads the design out of the folder, or says what is wrong with it. Nothing half is ever taken.
+pub fn Disk.design(d: Disk) -> Near needs { std.sys.Fs } fails { Trouble } {
+    if d.kind("design.json") is .None { fail Trouble { why: "There is no design in ${d.root}: design.json is missing." } }
+    let (paths, assets) = d.paths()?
+    let folder = engine.Folder { assets: assets.clone() }
+    let texts = Map.new<str, str>()
+    let size: u64 = 0
+    for path in paths {
+        size += if (try std.sys.Fs.lstat("${d.root}/$path")) is .Ok(s) { s.len } else { 0 }
+        if size > engine.MOST_FOLDER { fail Trouble { why: "The files in ${d.root} are larger than a design can be." } }
+        let text = d.text(path)? ?? continue
+        texts.insert(path.clone(), text.clone())
+        folder.files.push(engine.FolderFile { path: path.clone(), text })
+    }
+    let got = folder.open()
+    if got.flaws.len() > 0 {
+        let some = got.flaws[0..std.num.min(got.flaws.len(), 10)].to_vec().map({ f => "  ${f.words()}" })
+        let more = if got.flaws.len() > 10 { "\n  and ${got.flaws.len() - 10} more" } else { "" }
+        fail Trouble { why: "The design in ${d.root} cannot be read, so nothing was changed:\n${std.text.join(some, "\n")}$more" }
+    }
+    Near { doc: got.doc.clone(), label: got.label.clone(), names: got.names.clone(), texts, assets }
+}
+
+pub fn Disk.state(d: Disk) -> Option<State> needs { std.sys.Fs } fails { Trouble } {
+    let text = d.text("$OWN/$STATE")? ?? return .None
+    let s = std.json.decode<State>(text) catch { _ => fail Trouble { why: "${d.root}/$OWN/$STATE is damaged. Remove it, then link the folder again.", ends: true } }
+    if s.version > STATE_VERSION { fail Trouble { why: "A newer blooddesign was at work in ${d.root}. Update this one.", ends: true } }
+    .Some(s)
+}
+
+priv fn Linked.save(l: Linked) needs { std.sys.Fs } fails { Trouble } { l.disk.keep(STATE, std.json.encode(l.state))? }
+
+/// Fails while Git moves files, or waits for somebody to finish a merge.
+priv fn Linked.check_git(l: Linked) needs { std.sys.Fs } fails { Trouble } {
+    if l.repo is .Some(r) { if r.busy() is .Some(why) { fail Trouble { why } } }
+}
+
+priv fn Linked.is_locked(l: Linked) -> bool needs { std.sys.Fs } { if l.repo is .Some(r) { is_there("${r.git}/index.lock") } else { false } }
+
+priv fn Linked.head(l: Linked) -> str needs { std.sys.Fs } { if l.repo is .Some(r) { r.head() } else { "" } }
+
+// ── The server ──
+
+priv fn Linked.at(l: Linked) -> str { "/folder/${l.state.design}" }
+
+/// Asks how far the design is, and tells the people who have it open where the folder is.
+priv fn Linked.ask(l: Linked, tells: bool) -> FarDesign needs { Side } fails { Trouble } {
+    let place = if tells { FarPlace { name: name_of_folder(l.disk.root, l.repo), branch: if l.repo is .Some(r) { r.branch() } else { "" } } } else { FarPlace {} }
+    read_as<FarDesign>(far("POST", "${l.at()}/here", std.json.encode(place))?)?
+}
+
+/// A file of the server, or nothing when it is gone.
+priv fn asset(id: str) -> Option<Vec<u8>> needs { Far } fails { Trouble } {
+    let (status, raw) = Far.ask("GET", "/assets/$id", "")
+    if status == 404 { return .None }
+    if status != 200 { fail no_answer(status, raw) }
+    .Some(raw)
+}
+
+/// The name in the folder for what a file holds.
+priv fn name_for(id: str, raw: Vec<u8>) -> str {
+    let sum = std.crypto.sha256(raw)
+    "${std.enc.hex_str(sum[0..16])}.${id[(id.rfind(".") ?? 0) + 1..]}"
+}
+
+priv fn Linked.lacks(l: Linked, base: engine.Doc) -> Vec<engine.Face> {
+    let here = l.state.assets.values()
+    base.faces.filter({ f => f.src.starts_with("/assets/") && !here.contains(last_step(f.src)) })
+}
+
+/// Reads the design and gives its pictures the names of the folder. What came with it stays in `held`, to write it later.
+priv fn Linked.there(mut l: Linked, mut held: Map<str, Vec<u8>>, base: engine.Doc, assets: Vec<str>) -> There needs { Side } fails { Trouble } {
+    let head = l.ask(false)?
+    if l.state.seq > 0 && head.seq == l.state.seq { return There { doc: base.clone(), label: engine.Label { name: head.name.clone(), system: head.system.clone() }, seq: head.seq, lacks: l.lacks(base) } }
+    let got = read_as<FarDesign>(far("GET", l.at(), "")?)?
+    let known = l.state.assets.len()
+    for id in engine.assets_in(got.doc) {
+        if l.state.assets.contains(id) { continue }
+        let raw = asset(id)? ?? continue
+        let name = name_for(id, raw)
+        l.state.assets.insert(id.clone(), name.clone())
+        held.insert(name, raw)
+    }
+    // Before the pair is made there is nothing to keep.
+    if l.state.assets.len() != known && l.state.base != "" { l.save()? }
+    let doc = (engine.Doc.load(engine.with_assets(got.doc, l.state.assets)) ?? fail Trouble { why: "The design did not arrive whole." }).settled() ?? fail Trouble { why: "The design did not arrive whole." }
+    // A typeface that the server lacks was not taken away there: it never came.
+    let lacks = l.lacks(base).filter({ f => !doc.faces.any({ o => o.is_same(f) }) })
+    for f in lacks { if !assets.contains(last_step(f.src)) { let _ = try doc.apply(.SetFace { face: f.clone() }) } }
+    There { doc, lacks, label: engine.Label { name: got.name.clone(), system: got.system.clone() }, seq: got.seq }
+}
+
+/// Brings the pictures and fonts that the design needs to the server.
+priv fn Linked.send_assets(mut l: Linked, doc: engine.Doc, assets: Vec<str>) needs { Side } fails { Trouble } {
+    let there = l.state.assets.values()
+    for name in engine.assets_in(doc.save()) {
+        if there.contains(name) || !assets.contains(name) { continue }
+        let raw = std.sys.Fs.read("${l.disk.root}/assets/$name") catch { _ => fail Trouble { why: "assets/$name cannot be read." } }
+        let data = std.enc.base64_str(raw, .Standard)
+        let file = if doc.faces.find({ f => f.src == "/assets/$name" }) is .Some(f) { FarFile { name: name.clone(), data, family: f.family.clone(), weight: f.weight.clone(), italic: f.italic } } else { FarFile { name: name.clone(), data } }
+        let got = far("POST", "${l.at()}/assets", std.json.encode(file)) catch { e => fail Trouble { why: "assets/$name could not go to the server: ${e.why}", ends: e.ends } }
+        l.state.assets.insert(last_step(read_as<FarSource>(got)?.src), name.clone())
+        l.save()?
+    }
+}
+
+/// Sends changes to a design that has come as far as `seq`. False means that it went on in between.
+priv fn Linked.send(l: Linked, seq: u64, ops: Vec<engine.Op>, label: FarPush) -> bool needs { Side } fails { Trouble } {
+    let names = Map.new<str, str>()
+    for id in l.state.assets.keys() { if l.state.assets.get_cloned(id) is .Some(name) { if !names.contains(name) { names.insert(name, id.clone()) } } }
+    let at = seq
+    let from: u64 = 0
+    loop {
+        let part: Vec<engine.Op> = []
+        let size: u64 = 0
+        while from < ops.len() && part.len() < MOST_OPS && size < MOST_SENT {
+            size += std.json.encode(ops[from]).len()
+            part.push(ops[from].clone())
+            from += 1
+        }
+        let is_last = from >= ops.len()
+        let body = if is_last { FarPush { base: at, ops: part, name: label.name.clone(), system: label.system.clone() } } else { FarPush { base: at, ops: part } }
+        let (status, raw) = Far.ask("POST", l.at(), engine.with_assets(std.json.encode(body), names))
+        if status == 409 { return false }
+        if status != 200 { fail no_answer(status, raw) }
+        let done = read_as<FarChanged>(raw)?
+        if !done.system_known { std.sys.Stdio.eprintln("The design system of the folder is not on this server, so the design there goes without it.") }
+        at = done.seq
+        if is_last { return true }
+    }
+}
+
+// ── One round ──
+
+/// Which of two values stays, or nothing when both sides want another one.
+priv fn chosen(base: str, was_there: str, ours: str, theirs: str, take: str) -> Option<str> {
+    if ours == theirs || theirs == was_there { return .Some(ours.clone()) }
+    if ours == base { return .Some(theirs.clone()) }
+    match take { "folder" => .Some(ours.clone()), "design" => .Some(theirs.clone()), _ => .None }
+}
+
+priv fn id_of(s: Option<engine.SystemName>) -> str { if s is .Some(x) { x.id.clone() } else { "" } }
+
+/// The name and the system that stay.
+priv fn Linked.label(l: Linked, ours: engine.Label, theirs: engine.Label, take: str, mut conflicts: Vec<engine.Conflict>) -> engine.Label {
+    let s = l.state
+    let out = ours.clone()
+    if chosen(s.label.name, s.there.name, ours.name, theirs.name, take) is .Some(name) { out.name = name } else {
+        conflicts.push(engine.Conflict { what: "design", id: "", title: "", key: "name", base: s.label.name.clone(), ours: ours.name.clone(), theirs: theirs.name.clone() })
+    }
+    let (a, b) = (id_of(ours.system), id_of(theirs.system))
+    if chosen(id_of(s.label.system), id_of(s.there.system), a, b, take) is .Some(id) { if id != a { out.system = theirs.system.clone() } } else {
+        conflicts.push(engine.Conflict { what: "design", id: "", title: "", key: "system", base: id_of(s.label.system), ours: a, theirs: b })
+    }
+    out
+}
+
+priv fn put_together(base: engine.Doc, ours: engine.Doc, theirs: engine.Doc, take: str) -> engine.Merged {
+    let names = Set.new<str>()
+    let m = engine.merge(base, ours, theirs, names)
+    if take == "folder" { m.conflicts = [] }
+    if take == "design" { for _ in 0..5 {
+        if m.conflicts.len() == 0 { break }
+        for c in m.conflicts { let _ = names.insert(c.name()) }
+        m = engine.merge(base, ours, theirs, names)
+    } }
+    m
+}
+
+/// Reads both sides, puts them together and brings each side what it lacks. False means that there was nothing to do.
+priv fn Linked.round(mut l: Linked, how: How) -> bool needs { Side } fails { Trouble } {
+    l.check_git()?
+    let head = l.head()
+    l.finish()?
+    let mark = l.disk.mark()?
+    let near = l.disk.design()?
+    if l.disk.mark()? != mark { return true }
+    let base = engine.Doc.load(l.state.base) catch { _ => fail Trouble { why: "${l.disk.root}/$OWN/$STATE is damaged. Remove it, then link the folder again.", ends: true } }
+    let held = Map.new<str, Vec<u8>>()
+    let there = l.there(mut held, base, near.assets)?
+    let m = put_together(base, near.doc, there.doc, how.take)
+    let label = l.label(near.label, there.label, how.take, mut m.conflicts)
+    if m.conflicts.len() > 0 {
+        let some = m.conflicts[0..std.num.min(m.conflicts.len(), 20)].to_vec().map({ c => "  ${c.between("the folder", "the design")}" })
+        let more = if m.conflicts.len() > 20 { "\n  and ${m.conflicts.len() - 20} more" } else { "" }
+        fail Trouble { why: "The folder and the design changed the same, so nothing was changed:\n${std.text.join(some, "\n")}$more\nChange one of them, or choose one side for all of these: blooddesign sync --take folder, or --take design" }
+    }
+    let gone = there.doc.nodes.keys().filter({ id => !m.doc.nodes.contains(id) }).len()
+    if gone * 2 > there.doc.nodes.len() && !how.yes {
+        let words = "The folder would take $gone of ${there.doc.nodes.len()} layers away from the design."
+        if how.watch || !std.sys.Stdio.is_tty(0) { fail Trouble { why: "$words Nothing was changed. If that is right, run: blooddesign sync --yes", ends: true } }
+        if !agrees("$words Go on?")? { fail Trouble { why: "Nothing was changed.", ends: true } }
+    }
+    let assets = near.assets.clone()
+    l.write_assets(m.doc, mut assets, mut held)?
+
+    let before = near.doc.folder(near.label, near.names, near.assets)
+    let after = m.doc.folder(label, near.names, assets)
+    let plan = planned(before, after, near.texts)
+
+    l.send_assets(m.doc, assets)?
+    let ops = if m.doc.save() == there.doc.save() { [] } else { there.doc.diff(m.doc) catch { e => fail Trouble { why: "The design cannot take what is in the folder: ${e.why}." } } }
+    let here = l.state.assets.values()
+    let lacking: Vec<str> = []
+    let sent: Vec<engine.Op> = []
+    for op in ops {
+        if op is .RemoveFace { face } { if there.lacks.any({ f => f.is_same(face) }) { continue } }
+        if op is .SetFace { face } { if face.src.starts_with("/assets/") && !here.contains(last_step(face.src)) {
+            lacking.push(face.title())
+            continue
+        } }
+        sent.push(op.clone())
+    }
+    let push = FarPush { base: there.seq, ops: [] }
+    if label.name != there.label.name && label.name != l.state.label.name { push.name = .Some(label.name.clone()) }
+    if id_of(label.system) != id_of(there.label.system) && id_of(label.system) != id_of(l.state.label.system) { push.system = .Some(id_of(label.system)) }
+    let sends = sent.len() > 0 || push.name.is_some() || push.system.is_some()
+    if sends && !l.send(there.seq, sent, push)? { return true }
+
+    // From here on the server has it. What is left is written down first, then done.
+    let was = std.json.encode(l.state)
+    l.state.base = m.doc.save()
+    l.state.seq = if sends { 0 } else { there.seq }
+    l.state.label = label.clone()
+    l.state.there = if sends { engine.Label { name: push.name ?? there.label.name, system: there.label.system.clone() } } else { there.label.clone() }
+    l.state.plan = plan.clone()
+    if plan.len() > 0 { l.state.head = head }
+    if std.json.encode(l.state) != was { l.save()? }
+    l.finish()?
+    l.drop_assets(m.doc, assets)?
+
+    if sends { say("To the design: ${counted(sent.len(), "change")}.") }
+    if plan.len() > 0 { say("To the folder: ${told_files(plan)}.") }
+    if lacking.len() > 0 { std.sys.Stdio.eprintln("The server lacks ${if lacking.len() == 1 { "a typeface" } else { "typefaces" }}: ${std.text.join(lacking, ", ")}. Add ${if lacking.len() == 1 { "it" } else { "them" }} in the settings of the workspace, or put the files in assets/ with --fonts where they are.") }
+    sends || plan.len() > 0
+}
+
+priv fn counted(n: u64, what: str) -> str { "$n $what${if n == 1 { "" } else { "s" }}" }
+
+priv fn told_files(plan: Vec<Planned>) -> str {
+    let some = plan[0..std.num.min(plan.len(), 6)].to_vec().map({ p => if p.after is .None { "${p.path} is gone" } else { p.path.clone() } })
+    "${std.text.join(some, ", ")}${if plan.len() > 6 { " and ${plan.len() - 6} more" } else { "" }}"
+}
+
+/// The files that differ between two forms of the folder. A file whose design stayed the same keeps the form that somebody
+/// gave it. `texts` has what is in the files now.
+priv fn planned(before: Vec<engine.FolderFile>, after: Vec<engine.FolderFile>, texts: Map<str, str>) -> Vec<Planned> {
+    let was = Map.new<str, str>()
+    for f in before { was.insert(f.path.clone(), f.text.clone()) }
+    let stays = Set.new<str>()
+    let out: Vec<Planned> = []
+    for f in after {
+        let _ = stays.insert(f.path.clone())
+        if was.get_cloned(f.path) != .Some(f.text.clone()) { out.push(Planned { path: f.path.clone(), before: texts.get_cloned(f.path), after: .Some(f.text.clone()) }) }
+    }
+    for f in before { if !stays.contains(f.path) { out.push(Planned { path: f.path.clone(), before: texts.get_cloned(f.path) }) } }
+    out
+}
+
+/// Writes what is left of the plan. A file that somebody changed in between is merged, and never written over.
+priv fn Linked.finish(mut l: Linked) needs { std.sys.Fs, std.sys.Stdio } fails { Trouble } {
+    if l.state.plan.len() == 0 { return }
+    // With another branch come other files, and the plan is not for them.
+    if l.head() == l.state.head { for p in l.state.plan { l.carry_out(p)? } }
+    l.state.plan = []
+    l.save()?
+}
+
+priv fn Linked.carry_out(l: Linked, p: Planned) needs { std.sys.Fs, std.sys.Stdio } fails { Trouble } {
+    let now = l.disk.text(p.path)?
+    if now == p.after { return }
+    if now == p.before || now is .None {
+        if p.after is .Some(text) { l.disk.write(p.path, text)? } else { l.disk.remove(p.path)? }
+        return
+    }
+    let mine = now ?? ""
+    let kept = "conflicts/${p.path}"
+    let .Some(theirs) = p.after else {
+        l.disk.keep(kept, mine)?
+        l.disk.remove(p.path)?
+        return std.sys.Stdio.eprintln("The design took ${p.path} away while somebody changed it. What it had is in $OWN/$kept.")
+    }
+    if (try engine.merge_file(p.path, p.before ?? "", mine, theirs)) is .Ok(m) {
+        if m.text != mine { l.disk.write(p.path, m.text)? }
+        if m.conflicts.len() == 0 { return }
+    }
+    l.disk.keep(kept, theirs)?
+    std.sys.Stdio.eprintln("Somebody changed ${p.path} at the same moment. It stays, and what the design has is in $OWN/$kept.")
+}
+
+/// Writes the pictures that the folder lacks, and adds their names to `assets`.
+priv fn Linked.write_assets(l: Linked, doc: engine.Doc, mut assets: Vec<str>, mut held: Map<str, Vec<u8>>) needs { Side } fails { Trouble } {
+    for name in engine.assets_in(doc.save()) {
+        if assets.contains(name) || (!l.state.fonts && doc.faces.any({ f => f.src == "/assets/$name" })) { continue }
+        let id = ""
+        for one in l.state.assets.keys() { if l.state.assets.get_cloned(one) == .Some(name.clone()) { id = one.clone() } }
+        if id == "" { continue }
+        let raw = if held.get_cloned(name) is .Some(raw) { raw } else { asset(id)? ?? continue }
+        l.disk.write("assets/$name", raw)?
+        assets.push(name.clone())
+    }
+}
+
+/// Takes away the pictures that came from here and that the design does not show any more.
+priv fn Linked.drop_assets(l: Linked, doc: engine.Doc, assets: Vec<str>) needs { std.sys.Fs } fails { Trouble } {
+    let used = engine.assets_in(doc.save())
+    let ours = l.state.assets.values()
+    for name in assets { if ours.contains(name) && !used.contains(name) { l.disk.remove("assets/$name")? } }
+}
+
+// ── Once, and while people work ──
+
+priv fn pause(ms: u64) needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.millis(ms.to_i64())) }
+
+/// Waits until nobody writes in the folder.
+priv fn Linked.rest(l: Linked) needs { Side } fails { Trouble } {
+    let mark = l.disk.mark()?
+    for _ in 0..30 {
+        pause(300)
+        let now = l.disk.mark()?
+        if now == mark { return }
+        mark = now
+    }
+    fail Trouble { why: "The files in ${l.disk.root} do not stop changing. Nothing was changed." }
+}
+
+/// Goes on until both sides have the same.
+priv fn Linked.settle(mut l: Linked, how: How) needs { Side } fails { Trouble } {
+    for _ in 0..MOST_ROUNDS {
+        for _ in 0..20 { if !l.is_locked() { break } else { pause(300) } }
+        l.check_git()?
+        l.rest()?
+        if !l.round(how)? { return }
+    }
+    fail Trouble { why: "The design and the folder go on changing. Try again, or run: blooddesign sync --watch" }
+}
+
+priv fn Linked.watch(mut l: Linked, how: How) needs { Side } fails { Trouble } {
+    say("Keeping ${l.disk.root} and ${l.state.address}/d/${l.state.design} in step. Ctrl-C stops it.")
+    let w = Watched { how: How { watch: true, ..how.clone() } }
+    loop {
+        l.step(mut w)?
+        pause(TICK_MS)
+    }
+}
+
+/// What a watch knows from one look to the next.
+pub struct Watched {
+    how: How
+    /// How both sides looked when there was nothing left to do, and how they look now.
+    done: str = ""
+    seen: str = ""
+    folder: str = ""
+    since: u64 = 0
+    first: u64 = 0
+    heard: u64 = 0
+    /// What is in the way, since when, and whether somebody read it. What a round found stays until another round is well.
+    trouble: str = ""
+    from_round: bool = false
+    troubled: u64 = 0
+    is_told: bool = false
+    again: u64 = 0
+}
+
+/// One look at both sides, and a round when they rest. Fails only when waiting does not help.
+pub fn Linked.step(mut l: Linked, mut w: Watched) needs { Side } fails { Trouble } {
+    let now = now_ms()
+    match (try l.look(mut w, now)) {
+        .Ok(_) => {}
+        .Err(e) => {
+            if e.ends { fail e.clone() }
+            if e.why != w.trouble {
+                w.trouble = e.why.clone()
+                w.troubled = now
+                w.is_told = false
+            }
+        }
+    }
+    if w.trouble != "" && !w.is_told && (w.from_round || now - w.troubled >= TELL_AFTER_MS) {
+        std.sys.Stdio.eprintln(w.trouble)
+        w.is_told = true
+    }
+}
+
+priv fn Watched.go_on(mut w: Watched) needs { std.sys.Stdio } {
+    if w.is_told { say("Going on.") }
+    w.trouble = ""
+    w.from_round = false
+    w.is_told = false
+}
+
+priv fn Linked.look(mut l: Linked, mut w: Watched, now: u64) needs { Side } fails { Trouble } {
+    l.check_git()?
+    let folder = "${l.head()}\n${l.disk.mark()?}"
+    let tells = w.heard == 0 || now - w.heard >= TELL_MS
+    let there = l.ask(tells)?
+    if tells { w.heard = now }
+    if w.trouble != "" && !w.from_round { w.go_on() }
+    let seen = "$folder\n${there.seq} ${std.json.encode(there.name)} ${id_of(there.system)}"
+    if seen != w.seen {
+        if w.seen == w.done { w.first = now }
+        w.since = now
+        w.seen = seen.clone()
+    }
+    let is_new = seen != w.done || (w.trouble != "" && now >= w.again)
+    // The folder always has to rest. A design on which somebody draws without a break gets its turn all the same.
+    let rests = now - w.since >= REST_MS || (folder == w.folder && now - w.first >= RESTLESS_MS)
+    w.folder = folder
+    if !is_new || !rests { return }
+    w.again = now + AGAIN_MS
+    w.first = now
+    let moved = l.round(w.how) catch { e => {
+        w.done = seen.clone()
+        w.from_round = true
+        fail e.clone()
+    } }
+    if !moved { w.done = seen }
+    if w.trouble != "" { w.go_on() }
+}
+
+// ── The commands ──
+
+/// Asks somebody at the terminal. Anything but yes is no.
+priv fn agrees(question: str) -> bool needs { std.sys.Stdio } fails { Trouble } {
+    let _ = try std.sys.Stdio.write_out_or_broken_pipe("$question [y/N] ")
+    let line = std.bytes.Bytes.new()
+    let _ = std.sys.Stdio.read_in(mut line) catch { _ => fail Trouble { why: "The answer could not be read." } }
+    let said = std.text.lower(std.text.from_utf8_lossy(line.view_of()).trim())
+    said == "y" || said == "yes"
+}
+
+priv fn full_path(folder: str) -> str needs { std.sys.Fs } fails { Trouble } {
+    let path = std.sys.Fs.resolve(folder) catch { _ => fail Trouble { why: "$folder is no place for a folder." } }
+    if (try std.sys.Fs.lstat(path)) is .Ok(s) { if !(s.kind is .Dir) { fail Trouble { why: "$path is no folder." } } }
+    path
+}
+
+/// The linked folder that somebody means: this one, one above it, or the only one below.
+priv fn linked_folder(from: str) -> str needs { std.sys.Fs } fails { Trouble } {
+    let at = from.clone()
+    loop {
+        if is_there("$at/$OWN/$STATE") { return at }
+        let up = at.rfind("/") ?? break
+        at = at[0..up].clone()
+    }
+    let found: Vec<str> = []
+    let left: u64 = 3000
+    linked_below(from, 0, mut left, mut found)
+    if found.len() == 1 { return found[0].clone() }
+    if found.len() > 1 { fail Trouble { why: "There are several designs here. Say which one: blooddesign sync ${found[0]}" } }
+    fail Trouble { why: "No folder here belongs to a design. Link one first: blooddesign link DESIGN FOLDER" }
+}
+
+priv fn linked_below(folder: str, depth: u64, mut left: u64, mut found: Vec<str>) needs { std.sys.Fs } {
+    for e in std.sys.Fs.list(folder) ?? [] {
+        if left == 0 || !(e.kind is .Dir) || e.name.starts_with(".") || e.name == "node_modules" { continue }
+        left -= 1
+        let at = "$folder/${e.name}"
+        if is_there("$at/$OWN/$STATE") { found.push(at) } else if depth < 3 { linked_below(at, depth + 1, mut left, mut found) }
+    }
+}
+
+/// Keeps every other `sync` out of the folder.
+priv fn alone(disk: Disk) -> std.sys.Fs.Lock needs { std.sys.Fs } fails { Trouble } {
+    disk.own()?
+    let got = std.sys.Fs.try_lock_path("${disk.root}/$OWN/$STATE") catch { _ => fail Trouble { why: "${disk.root}/$OWN cannot be used." } }
+    if move got is .Some(lock) { return move lock }
+    fail Trouble { why: "Another blooddesign works in ${disk.root} already.", ends: true }
+}
+
+priv fn check_take(take: str) fails { Trouble } { if take != "" && take != "folder" && take != "design" { fail Trouble { why: "--take is folder or design: whose side counts where both changed the same." } } }
+
+priv fn run_sync(folder: str, address: str, how: How, fonts: bool) needs { Side } fails { Trouble } {
+    check_take(how.take)?
+    let root = if folder == "" { linked_folder(full_path(".")?)? } else { full_path(folder)? }
+    let disk = Disk { root: root.clone() }
+    if disk.kind("$OWN/$STATE") is .None { fail Trouble { why: if disk.kind("design.json") is .Some(_) { "This folder belongs to no design on a server yet. Make one from it: blooddesign link $root" } else { "$root belongs to no design. Link it first: blooddesign link DESIGN $root" } } }
+    let lock = alone(disk)?
+    defer std.sys.Fs.Lock.release(move lock)
+    let .Some(state) = disk.state()? else { fail Trouble { why: "$root belongs to no design." } }
+    if state.address != address { fail Trouble { why: "This folder belongs to ${state.address}, and you are logged in to $address. Run: blooddesign login ${state.address}" } }
+    let l = Linked { disk: disk.clone(), repo: repo_of(root), state }
+    if fonts { l.with_fonts()? }
+    if how.watch { l.watch(how)? } else {
+        l.settle(how)?
+        say("In step.")
+    }
+}
+
+/// Lets the files of typefaces into the folder from now on.
+priv fn Linked.with_fonts(mut l: Linked) needs { std.sys.Fs } fails { Trouble } {
+    if l.state.fonts { return }
+    l.state.fonts = true
+    l.save()?
+}
+
+const ATTRIBUTES: str = "*.json text eol=lf merge=blooddesign\nlive/*.html -text\n"
+
+/// Makes a pair of a design and a folder. Without a design it makes one from the folder.
+priv fn run_link(design: str, folder: str, address: str, how: How, fonts: bool) needs { Side } fails { Trouble } {
+    check_take(how.take)?
+    let root = full_path(folder)?
+    let disk = Disk { root: root.clone() }
+    let has_design = disk.kind("design.json") is .Some(_)
+    if disk.state()? is .Some(old) {
+        if old.address != address || (design != "" && old.design != design) { fail Trouble { why: "$root belongs to another design: ${old.address}/d/${old.design}. A folder holds one design. Take another folder for this one." } }
+        return run_sync(root, address, how, fonts)?
+    }
+    if design == "" && !has_design { fail Trouble { why: "There is no design in $root. Say which one belongs there: blooddesign link DESIGN $folder" } }
+    if repo_of(root) is .Some(r) { if r.busy() is .Some(why) { fail Trouble { why } } }
+    if !has_design { free_folder(disk, how)? }
+    let near: Option<Near> = if has_design { .Some(disk.design()?) } else { .None }
+    // Looks first, so that a wrong address leaves nothing behind.
+    if design != "" { let _ = far("POST", "/folder/$design/here", "{}")? }
+    std.sys.Fs.make_dir_all(root) catch { _ => fail Trouble { why: "$root cannot be made." } }
+    let lock = alone(disk)?
+    defer std.sys.Fs.Lock.release(move lock)
+    let id = if design != "" { design.clone() } else {
+        let label = if near is .Some(n) { n.label.clone() } else { engine.Label { name: "" } }
+        read_as<FarId>(far("POST", "/folder", std.json.encode(FarNew { name: label.name.clone(), system: id_of(label.system) }))?)?.id
+    }
+    let none = engine.Label { name: "" }
+    let l = Linked { disk: disk.clone(), repo: repo_of(root), state: State { address: address.clone(), design: id.clone(), base: "", label: none.clone(), there: none, fonts } }
+    l.pair(near, design == "", how)?
+    if disk.kind(".gitattributes") is .None { disk.write(".gitattributes", ATTRIBUTES)? }
+    l.settle(How { take: "", yes: how.yes || how.take != "" || design == "", ..how.clone() })?
+    say("$address/d/$id and $root belong together now.\nCommit the folder, and run this while you work: blooddesign sync --watch")
+    if l.repo.is_some() { say("Let Git merge designs by layer. Each person does this once in a repository:\n  git config merge.blooddesign.driver 'blooddesign merge-file %O %A %B %P'") }
+}
+
+/// Refuses a folder in which something would be in the way, and asks before it writes beside other files.
+priv fn free_folder(disk: Disk, how: How) needs { std.sys.Fs, std.sys.Stdio } fails { Trouble } {
+    let there = std.sys.Fs.list(disk.root) ?? []
+    // Pictures without a design are from a link that did not come to its end.
+    let is_again = disk.kind(OWN) is .Some(_)
+    let others = there.filter({ e => e.name != OWN && e.name != ".git" && e.name != ".gitattributes" && !(is_again && e.name == "assets") })
+    if others.len() == 0 { return }
+    let (files, _) = disk.paths()?
+    if files.len() > 0 { fail Trouble { why: "${disk.root}/${files[0]} is in the way. Take a folder of its own for the design." } }
+    let words = "There are other files in ${disk.root}, such as ${others[0].name}."
+    if how.yes { return }
+    if !std.sys.Stdio.is_tty(0) { fail Trouble { why: "$words Nothing was written. Take a folder of its own, or add --yes." } }
+    if !agrees("$words Write the design beside them?")? { fail Trouble { why: "Nothing was written." } }
+}
+
+/// Decides what both sides count to have had, which says whose changes the first round sees, and keeps it.
+priv fn Linked.pair(mut l: Linked, near: Option<Near>, is_new: bool, how: How) needs { Side } fails { Trouble } {
+    let held = Map.new<str, Vec<u8>>()
+    let there = l.there(mut held, engine.Doc.empty(), [])?
+    let .Some(n) = near else {
+        // An empty folder gets all of it.
+        l.state.base = there.doc.save()
+        l.state.label = there.label.clone()
+        l.state.there = there.label.clone()
+        let assets: Vec<str> = []
+        l.write_assets(there.doc, mut assets, mut held)?
+        l.state.plan = there.doc.folder(there.label, Map.new<str, str>(), assets).map({ f => Planned { path: f.path.clone(), after: .Some(f.text.clone()) } })
+        l.state.head = l.head()
+        l.state.seq = there.seq
+        return l.save()?
+    }
+    let is_equal = there.doc.compare(n.doc).is_empty() && there.doc.save() == n.doc.save()
+    if !is_new && !is_equal && how.take == "" {
+        fail Trouble { why: "The folder and the design differ, and nobody knows yet which one is newer. Nothing was changed. Say which one counts: --take folder, or --take design\n${there.doc.compare(n.doc).words()}" }
+    }
+    let from_design = how.take == "design" && !is_new
+    l.state.base = if from_design || is_equal { n.doc.save() } else { there.doc.save() }
+    l.state.label = if from_design || is_equal { n.label.clone() } else { there.label.clone() }
+    l.state.there = if from_design { n.label.clone() } else { there.label.clone() }
+    l.save()?
+}

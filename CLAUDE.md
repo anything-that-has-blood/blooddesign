@@ -13,6 +13,8 @@ what needs one, and links and files of the start page and the editor go through 
 | Check and test all | `sh tools/check.sh` |
 | A model without a key | `node tools/try/model.mjs`, then add `http://127.0.0.1:9444/v1` as a custom model |
 | Logins, payments and mail, with stand-ins | `node tools/try/money.mjs` (takes `bin/`) |
+| Merge two branches with a design | `node tools/try/merge.mjs` (takes `bin/`) |
+| A day with a design in Git, with a server and a clone of its own | `node tools/try/sync.mjs` (takes `bin/`) |
 | The demo on GitHub Pages | `sh tools/build.sh`, `sh tools/demo.sh`, then `node tools/try/demo.mjs` |
 | Take the pictures of the editor for the start page | `sh tools/demo.sh`, then `node tools/start.mjs` (`CHROME_BIN` names the browser) |
 | Use the page as people do | `(cd tools/try && npm ci)`, then `SERVER=http://localhost:5180 node tools/try/page.mjs` |
@@ -43,6 +45,12 @@ what needs one, and links and files of the start page and the editor go through 
 - `.blooddesign` files: `engine/bundle.blood` has the form, `server/bundles.blood` makes and takes them. Whatever a design begins to need
   from its workspace has to go into the file too. When an older blooddesign could no longer read it, raise `BUNDLE_VERSION`. Files come
   from strangers: everything in them goes through the same checks as a drawing.
+- A design as a folder for Git: `engine/folder.blood` writes and reads the files (`docs/folder.md`), `diff.blood` finds the `Op`s from one design
+  to another, `merge.blood` puts two designs together that came from the same one, and `mergefile.blood` does it for one file, for Git. The same
+  design has to give the same bytes. Whatever a design begins to keep has to go into the folder and into `diff.blood` too.
+- `cli/sync.blood` keeps a folder and a design in step. `.blooddesign/state.json` in the folder has what both had last. The server takes changes
+  first, then the plan for the files is kept, then they are written, so that it may stop anywhere: `sync_tests.blood` stops it at each
+  step. `server/sync.blood` answers it, takes a key of the kind `api` only, and never hears of a path.
 - `reader/` reads Figma files and is WebAssembly of its own, `figma.wasm`: everybody loads the engine, so keep it small.
 - The page opens a design before it hears of changes. `here` answers the number of the last change, and `catchUp` in `studio.ts` loads
   the design again if one was missed. The engine is built with `--opt z`, and `tools/pack.mjs` puts a `.br` beside each file of the page.

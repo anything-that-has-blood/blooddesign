@@ -70,6 +70,8 @@ export class Studio {
   readonly about = cell<About>(nothing)
   readonly saving = cell<Saving>('saved')
   readonly visitors = cell<Visitor[]>([])
+  /** The folder that `blooddesign sync` keeps in step with the design, while it says so. */
+  readonly folder = cell<{ name: string; branch: string; seen: number } | undefined>(undefined)
   /** The agent from outside that last read the design during this visit. */
   readonly reader = cell('')
   /** The visit whose view this one goes along with. */
@@ -481,6 +483,7 @@ export class Studio {
       this.sayHere(true)
       const now = Date.now()
       this.visitors.set(this.visitors.now.filter((v) => now - v.seen < 50_000))
+      if (this.folder.now && now - this.folder.now.seen >= 50_000) this.folder.set(undefined)
       if (!this.leader) this.follow('')
     }, 20_000)
     this.sayHere(true)
@@ -506,6 +509,7 @@ export class Studio {
       const seen = Date.now()
       this.visitors.set(this.visitors.now.map((v) => (v.visit === visit ? { ...v, seen } : v)))
     })
+    on<{ name: string; branch: string }>('folder', (f) => this.folder.set({ ...f, seen: Date.now() }))
     on<Card>('card', (card) => this.card.set(card))
     on('comments', () => this.readRemarks())
     on('votes', () => this.readVotes())

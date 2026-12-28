@@ -90,6 +90,24 @@ blooddesign look DESIGN -o page.png
 
 `blooddesign help` lists all commands.
 
+### Beside your code, in Git
+
+A design can lie in your repository as a folder of text files, one for each screen. It works with any Git, and blooddesign needs no account there:
+
+```sh
+blooddesign link DESIGN design/    # write a design to a folder
+blooddesign sync --watch           # keep both in step while people work
+```
+
+- What somebody draws changes the files, and what somebody changes in the files shows on the canvas. `git switch` shows the design of the other branch.
+- After a clone, `blooddesign link design/` makes a design of your own from the folder. For two branches at the same time, use two worktrees, each with a design of its own.
+- `sync` never guesses. When both sides changed the same, it changes nothing, names it and waits. `--take folder` or `--take design` decides.
+- It asks before a folder takes more than half of the layers away, and a version of the design stays from before each run of changes from a folder.
+- Typefaces that you uploaded stay out of the folder, because many licences forbid to pass them on. `--fonts` includes them.
+- To let Git merge designs by layer, each person runs this once in the repository: `git config merge.blooddesign.driver 'blooddesign merge-file %O %A %B %P'`
+
+[docs/folder.md](docs/folder.md) describes the files.
+
 ## The library
 
 `server/shelf.blood` has the skills that every workspace gets: moves (work on what is there), pieces (things to design),

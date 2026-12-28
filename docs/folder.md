@@ -94,6 +94,19 @@ Everything in a folder goes through the same checks as a drawing. A file that is
 twice, an instance without its component, a value that cannot be, a key that nobody knows and a mark of a merge such as `<<<<<<<`
 are errors that say the file and the line. Names of files never lead out of the folder.
 
+## In step with a design
+
+`blooddesign link` makes a pair of a folder and a design on a server, and `blooddesign sync` brings each side what the other one has.
+
+- `.blooddesign/` in the folder has what both sides had the last time, the address of the design, and what is left to write. It belongs to one
+  computer: a `.gitignore` of its own keeps it out of Git. It never has a key in it.
+- A file changes only when something in it did. One that says the same in another form stays as you wrote it.
+- Name a picture that you add yourself with letters, digits, `-` and `_`, at most 40, and an ending: `assets/boat.png`. When you change what is in it, give it
+  another name, because `sync` goes by the name.
+- When a server lacks an uploaded typeface or the design system, the folder keeps its name, and the design there goes without it.
+- Nothing moves while Git is in the middle of a merge, a rebase, a cherry-pick or a revert.
+- Links in the folder that lead somewhere else are refused.
+
 ## Merging in Git
 
 Git merges lines and does not know what a layer is. `blooddesign merge-file` merges by layer and property. Each person tells their own Git
@@ -103,9 +116,12 @@ about it once, and the repository says for which files:
 git config merge.blooddesign.driver 'blooddesign merge-file %O %A %B %P'
 ```
 
+`blooddesign link` writes this file into the folder:
+
 ```
-# .gitattributes
-design/**/*.json merge=blooddesign
+# design/.gitattributes
+*.json text eol=lf merge=blooddesign
+live/*.html -text
 ```
 
 - Changes of different layers, and of different properties of one layer, come together. When both sides changed the same property, or

@@ -19,8 +19,16 @@ pub struct Conflict {
 /// The name of a conflict, by which somebody decides it.
 pub fn Conflict.name(c: Conflict) -> str { "${c.what} ${c.id} ${c.key}" }
 
+priv fn Conflict.head(c: Conflict) -> str { "${std.text.upper(c.what[0..1])}${c.what[1..]}${if c.title == "" { "" } else { " \"${cut(c.title, 60)}\"" }}" }
+
+/// The same as `words` for two sides with names, such as "the folder" and "the design".
+pub fn Conflict.between(c: Conflict, ours: str, theirs: str) -> str {
+    if c.key == "gone" { return "${c.head()}: ${if c.ours == "" { "$ours took it away, and $theirs changed it" } else { "$theirs took it away, and $ours changed it" }}" }
+    "${c.head()}, ${c.key}: $ours has ${told_value(c.ours)}, and $theirs has ${told_value(c.theirs)}"
+}
+
 pub fn Conflict.words(c: Conflict) -> str {
-    let head = "${std.text.upper(c.what[0..1])}${c.what[1..]}${if c.title == "" { "" } else { " \"${cut(c.title, 60)}\"" }}"
+    let head = c.head()
     if c.key == "gone" { return "$head: ${if c.ours == "" { "we took it away, and they changed it" } else { "they took it away, and we changed it" }}" }
     "$head, ${c.key}: we have ${told_value(c.ours)}, and they have ${told_value(c.theirs)}"
 }
@@ -32,6 +40,10 @@ pub struct Merged { pub doc: Doc, pub ops: Vec<Op>, pub conflicts: Vec<Conflict>
 
 /// Puts the changes of both sides together. `take` has the names of the conflicts in which theirs counts.
 pub fn merge(base: Doc, ours: Doc, theirs: Doc, take: Set<str>) -> Merged {
+    // Mostly only one side did something. Then there is nothing to put together.
+    let (was, mine, other) = (base.save(), ours.save(), theirs.save())
+    if other == was || other == mine { return Merged { doc: Doc.from_saved(ours.saved()), ops: [], conflicts: [] } }
+    if mine == was { if (try ours.diff(theirs)) is .Ok(ops) { return Merged { doc: Doc.from_saved(theirs.saved()), ops: ops.clone(), conflicts: [] } } }
     let m = Merger { base: base.clone(), ours: ours.clone(), theirs: theirs.clone(), take: take.clone(), stays: Set.new<str>(), parents: Map.new<str, str>(), without: Set.new<str>() }
     if !m.mixes() {
         m.presence()

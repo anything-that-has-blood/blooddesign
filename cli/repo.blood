@@ -1,0 +1,65 @@
+/// The Git repository around a folder, as far as `sync` has to know it. This only reads what Git keeps, and runs nothing.
+namespace cli
+
+/// Where the repository begins, and where Git keeps what belongs to this checkout.
+pub struct Repo { root: str, git: str }
+
+priv fn repo_of(folder: str) -> Option<Repo> needs { std.sys.Fs } {
+    let at = folder.clone()
+    loop {
+        if (try std.sys.Fs.lstat("$at/.git")) is .Ok(s) {
+            if s.kind is .Dir { return .Some(Repo { root: at.clone(), git: "$at/.git" }) }
+            // A worktree and a submodule have a file that says where it is.
+            let text = std.sys.Fs.read_text("$at/.git") ?? ""
+            if text.starts_with("gitdir:") {
+                let to = text["gitdir:".len()..].trim().clone()
+                return .Some(Repo { root: at.clone(), git: if to.starts_with("/") { to } else { "$at/$to" } })
+            }
+        }
+        let up = at.rfind("/") ?? return .None
+        at = at[0..up].clone()
+    }
+}
+
+/// Why this is no moment to read or write files, or nothing.
+pub fn Repo.busy(r: Repo) -> Option<str> needs { std.sys.Fs } {
+    for (file, what) in [("MERGE_HEAD", "merge"), ("rebase-merge", "rebase"), ("rebase-apply", "rebase"), ("CHERRY_PICK_HEAD", "cherry-pick"), ("REVERT_HEAD", "revert")] {
+        if is_there("${r.git}/$file") { return .Some("Git is in the middle of a $what. Finish it first. Nothing was changed.") }
+    }
+    if is_there("${r.git}/index.lock") { .Some("Git is at work in ${r.root}. Nothing was changed.") } else { .None }
+}
+
+/// What is checked out: `ref: refs/heads/main`, or a commit.
+pub fn Repo.head(r: Repo) -> str needs { std.sys.Fs } { (std.sys.Fs.read_text("${r.git}/HEAD") ?? "").trim().clone() }
+
+pub fn Repo.branch(r: Repo) -> str needs { std.sys.Fs } {
+    let head = r.head()
+    if head.starts_with("ref: refs/heads/") { head["ref: refs/heads/".len()..].clone() } else { head[0..std.num.min(head.len(), 7)].clone() }
+}
+
+priv fn last_step(path: str) -> str { if path.contains("/") { path[(path.rfind("/") ?? 0) + 1..].clone() } else { path.clone() } }
+
+/// What people call the folder: the name of the repository and the way in it.
+priv fn name_of_folder(root: str, repo: Option<Repo>) -> str {
+    let .Some(r) = repo else { return last_step(root) }
+    "${last_step(r.root)}${root[r.root.len()..]}"
+}
+
+test "a checkout says what it is doing" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/work/ferry/.git/worktrees/other")?
+        std.sys.Fs.make_dir_all("/work/ferry/app/design")?
+        std.sys.Fs.make_dir_all("/work/other/design")?
+        std.sys.Fs.write("/work/ferry/.git/HEAD", bytes_of("ref: refs/heads/new-checkout\n"))?
+        std.sys.Fs.write("/work/other/.git", bytes_of("gitdir: ../ferry/.git/worktrees/other\n"))?
+        std.sys.Fs.write("/work/ferry/.git/worktrees/other/HEAD", bytes_of("0123456789abcdef\n"))?
+        assert repo_of("/work") is .None
+        let .Some(r) = repo_of("/work/ferry/app/design") else { fail Trouble { why: "no repository" } }
+        assert r.root == "/work/ferry" && r.branch() == "new-checkout" && r.busy() is .None
+        assert name_of_folder("/work/ferry/app/design", .Some(r.clone())) == "ferry/app/design" && name_of_folder("/work/ferry", .Some(r.clone())) == "ferry" && name_of_folder("/a/b", .None) == "b"
+        std.sys.Fs.write("/work/ferry/.git/MERGE_HEAD", bytes_of("x"))?
+        assert r.busy() is .Some(why) && why.contains("merge")
+        let .Some(o) = repo_of("/work/other/design") else { fail Trouble { why: "no worktree" } }
+        assert o.branch() == "0123456" && o.busy() is .None
+    }
+}

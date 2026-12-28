@@ -1,0 +1,446 @@
+/// `sync` against a disk and a server in memory, where each step can fail. The server keeps a design with the real engine.
+namespace cli
+
+/// The server as `server/sync.blood` answers, and a hand on it.
+pub service Shelf {
+    fn answer(method: str, path: str, body: str) -> (u16, Vec<u8>)
+    /// The request with this number, counted from now, fails before or after the server did it. 0 means none.
+    fn trip(before: u64, after: u64)
+    fn doc() -> engine.Doc
+    fn name() -> str
+    /// Somebody draws.
+    fn draw(ops: Vec<engine.Op>)
+    fn rename(name: str)
+    /// How many changes came from the folder.
+    fn pushes() -> u64
+}
+
+priv struct Book {
+    doc: engine.Doc
+    seq: u64 = 1
+    name: str = "Ferry"
+    system: str = ""
+    kept: Map<str, Vec<u8>> = Map.new<str, Vec<u8>>()
+    asked: u64 = 0
+    before: u64 = 0
+    after: u64 = 0
+    came: u64 = 0
+}
+
+priv fn Book.about(b: Book, doc: str) -> Vec<u8> {
+    bytes_of(std.json.encode(FarDesign { name: b.name.clone(), system: if b.system == "" { .None } else { .Some(engine.SystemName { id: b.system.clone(), name: "Workbench" }) }, seq: b.seq, doc: doc.clone() }))
+}
+
+priv fn Book.change(mut b: Book, p: FarPush) -> (u16, Vec<u8>) {
+    if p.base != b.seq { return (409, []) }
+    let next = b.doc.clone()
+    for op in p.ops { if (try next.apply(op)) is .Err(_) { return (422, bytes_of("One of the changes cannot be made.")) } }
+    b.doc = next
+    if p.ops.len() > 0 { b.seq += 1 }
+    b.came += 1
+    if p.name is .Some(n) { b.name = n.clone() }
+    let system = p.system ?? b.system.clone()
+    let is_known = system == "" || system == "workbench"
+    if is_known { b.system = system.clone() }
+    (200, bytes_of("{\"seq\":${b.seq},\"system_known\":$is_known}"))
+}
+
+priv fn Book.answer(mut b: Book, method: str, path: str, body: str) -> (u16, Vec<u8>) {
+    if path.starts_with("/assets/") { return if b.kept.get_cloned(path["/assets/".len()..]) is .Some(raw) { (200, raw) } else { (404, []) } }
+    match (method, path) {
+        ("POST", "/folder") => (201, bytes_of("{\"id\":\"d1\"}"))
+        ("POST", "/folder/d1/assets") => {
+            let f = std.json.decode<FarFile>(body) ?? FarFile { name: "", data: "" }
+            let id = "up${b.kept.len()}.${f.name[(f.name.rfind(".") ?? 0) + 1..]}"
+            b.kept.insert(id.clone(), std.enc.base64_decode_vec(f.data, .Standard) ?? [])
+            (201, bytes_of("{\"src\":\"/assets/$id\"}"))
+        }
+        ("POST", "/folder/d1") => if (try std.json.decode<FarPush>(body)) is .Ok(p) { b.change(p) } else { (400, []) }
+        ("GET", "/folder/d1") => (200, b.about(b.doc.save()))
+        ("POST", "/folder/d1/here") => (200, b.about(""))
+        _ => (404, [])
+    }
+}
+
+priv layer Shelf.Memory(): Shelf {
+    let book: std.sync.Mutex<Book> = std.sync.Mutex.new(Book { doc: engine.Doc.empty() })
+    fn answer(method: str, path: str, body: str) -> (u16, Vec<u8>) {
+        book.with({ mut b => {
+            b.asked += 1
+            if b.asked == b.before { (0, []) } else {
+                let out = b.answer(method, path, body)
+                if b.asked == b.after { (0, []) } else { out }
+            }
+        } })
+    }
+    fn trip(before: u64, after: u64) {
+        book.with({ mut b => {
+            b.asked = 0
+            b.before = before
+            b.after = after
+        } })
+    }
+    fn doc() -> engine.Doc { book.with({ mut b => b.doc.clone() }) }
+    fn name() -> str { book.with({ mut b => b.name.clone() }) }
+    fn draw(ops: Vec<engine.Op>) {
+        book.with({ mut b => {
+            let _ = b.doc.apply_all(ops)
+            b.seq += 1
+        } })
+    }
+    fn rename(name: str) { book.with({ mut b => { b.name = name.clone() } }) }
+    fn pushes() -> u64 { book.with({ mut b => b.came }) }
+}
+
+priv layer Far.Near: Far needs { Shelf } { fn ask(method: str, path: str, body: str) -> (u16, Vec<u8>) { Shelf.answer(method, path, body) } }
+
+priv layer Silent: std.sys.Stdio {
+    fn read_in(mut into: std.bytes.Bytes) -> u64 { 0 }
+    fn write_out(bytes: [u8]) {}
+    fn write_err_bytes(bytes: [u8]) {}
+    fn eprintln(s: str) {}
+    fn is_tty(fd: i32) -> bool { false }
+}
+
+const AT: str = "https://yard.test"
+const PAY: str = "/work/design/screens/pay.json"
+priv bundle Desk = { Shelf, std.sys.Fs, std.sys.Clock, std.sys.Stdio }
+
+priv fn text_layer(id: str, parent: str, text: str) -> engine.Op { .Add { node: engine.Node { id: id.clone(), kind: .Text, parent: parent.clone(), text: text.clone() }, before: "" } }
+priv fn frame(id: str, name: str) -> engine.Op { .Add { node: engine.Node { id: id.clone(), kind: .Frame, parent: "page1", name: name.clone() }, before: "" } }
+priv fn setting(id: str, key: str, value: str) -> engine.Op { .Set { id: id.clone(), key: key.clone(), value: value.clone() } }
+priv fn at_first() -> Vec<engine.Op> { [frame("a", "Pay"), text_layer("b", "a", "Total"), text_layer("c", "a", "24.00"), frame("m", "Map"), text_layer("n", "m", "Harbour")] }
+
+priv fn sync(how: How) needs { Desk } fails { Trouble } { provide { Far.Near } { run_sync("/work/design", AT, how, false)? } }
+priv fn link(design: str, how: How) needs { Desk } fails { Trouble } { provide { Far.Near } { run_link(design, "/work/design", AT, how, false)? } }
+priv fn why(got: Result<(), Trouble>) -> str { if got is .Err(e) { e.why.clone() } else { "" } }
+
+/// The text or the picture of a layer on the server.
+priv fn shown_by(id: str) -> str needs { Shelf } { if Shelf.doc().nodes.get_cloned(id) is .Some(n) { "${n.text}${n.src}" } else { "" } }
+
+/// Somebody changes a file by hand.
+priv fn edit(path: str, old: str, new: str) needs { std.sys.Fs } fails { Trouble } {
+    let text = std.sys.Fs.read_text(path) catch { _ => fail Trouble { why: "$path cannot be read" } }
+    if !text.contains(old) { fail Trouble { why: "$old is not in $path" } }
+    std.sys.Fs.write(path, bytes_of(text.replace(old, new))) catch { _ => fail Trouble { why: "$path cannot be written" } }
+}
+
+priv fn in_folder() -> engine.Doc needs { std.sys.Fs } fails { Trouble } { Disk { root: "/work/design" }.design()?.doc }
+
+/// Both sides have the same, and it is told where they differ.
+priv fn is_in_step() -> bool needs { Desk } fails { Trouble } { in_folder()?.save() == (Shelf.doc().settled() ?? engine.Doc.empty()).save() }
+
+test "a design goes to a folder, and changes go both ways" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Silent, Shelf.Memory() } {
+        std.sys.Fs.make_dir_all("/work/.git")?
+        std.sys.Fs.write("/work/.git/HEAD", bytes_of("ref: refs/heads/main\n"))?
+        Shelf.draw(at_first())
+        link("d1", How {})?
+        assert is_in_step()? && std.sys.Fs.read_text("/work/design/.blooddesign/.gitignore")? == "*\n" && std.sys.Fs.exists("/work/design/.gitattributes")?
+        assert Shelf.pushes() == 0
+        // Nothing new, nothing written.
+        let before = Disk { root: "/work/design" }.mark()?
+        sync(How {})?
+        assert Disk { root: "/work/design" }.mark()? == before && Shelf.pushes() == 0
+
+        Shelf.draw([setting("b", "text", "Sum")])
+        edit(PAY, "24.00", "30.00")?
+        sync(How {})?
+        assert is_in_step()? && shown_by("b") == "Sum" && shown_by("c") == "30.00"
+
+        // The name and the system go with it, and a system that the server does not have stays in the folder.
+        Shelf.rename("Ferry app")
+        sync(How {})?
+        edit("/work/design/design.json", "\"Ferry app\",", "\"Ferry two\",\n  \"system\": {\n    \"id\": \"ours\"\n  },")?
+        sync(How {})?
+        sync(How {})?
+        assert Shelf.name() == "Ferry two" && std.sys.Fs.read_text("/work/design/design.json")?.contains("\"ours\"")
+
+        // A file that says the same in another form keeps its form.
+        edit(PAY, "  \"name\": \"Pay\",\n", "  \"name\":    \"Pay\",\n")?
+        Shelf.draw([setting("n", "text", "Port")])
+        sync(How {})?
+        assert std.sys.Fs.read_text(PAY)?.contains("\"name\":    \"Pay\"") && is_in_step()?
+    }
+}
+
+test "a conflict changes nothing until somebody decides" {
+    for (take, wins) in [("folder", "Ours"), ("design", "Theirs")] {
+        provide { std.sys.MemFs, std.sys.Clock.Test, Silent, Shelf.Memory() } {
+            Shelf.draw(at_first())
+            link("d1", How {})?
+            edit(PAY, "Total", "Ours")?
+            Shelf.draw([setting("b", "text", "Theirs"), setting("n", "text", "Port")])
+            let (file, design) = (std.sys.Fs.read_text(PAY)?, Shelf.doc().save())
+            let said = why(try sync(How {}))
+            assert said.contains("Layer \"Ours\", text: the folder has \"Ours\", and the design has \"Theirs\"")
+            assert std.sys.Fs.read_text(PAY)? == file && Shelf.doc().save() == design && Shelf.pushes() == 0
+            assert why(try sync(How { take: "both" })).contains("--take is folder or design")
+            sync(How { take: take.clone() })?
+            assert is_in_step()? && shown_by("b") == wins && shown_by("n") == "Port"
+        }
+    }
+}
+
+test "a damaged or empty folder never empties a design" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Silent, Shelf.Memory() } {
+        std.sys.Fs.make_dir_all("/work/.git")?
+        Shelf.draw(at_first())
+        link("d1", How {})?
+        let design = Shelf.doc().save()
+        let whole = std.sys.Fs.read_text(PAY)?
+        std.sys.Fs.write(PAY, bytes_of(whole[0..whole.len() / 2]))?
+        assert why(try sync(How {})).contains("screens/pay.json, line")
+        std.sys.Fs.remove(PAY)?
+        assert why(try sync(How {})).contains("screens/pay.json: This file is missing.")
+        std.sys.Fs.write(PAY, bytes_of(whole))?
+        let sheet = std.sys.Fs.read_text("/work/design/design.json")?
+        std.sys.Fs.remove("/work/design/design.json")?
+        assert why(try sync(How {})).contains("design.json is missing")
+        // A folder with less in it, but whole: it asks, and a watch stops.
+        let small = "{\n  \"format\": \"blooddesign-folder\",\n  \"version\": 1,\n  \"name\": \"Ferry\",\n  \"pages\": [{\"id\": \"page1\", \"name\": \"Page 1\"}]\n}\n"
+        std.sys.Fs.write("/work/design/design.json", bytes_of(small))?
+        std.sys.Fs.remove(PAY)?
+        let map = std.sys.Fs.read_text("/work/design/screens/map.json")?
+        std.sys.Fs.remove("/work/design/screens/map.json")?
+        assert why(try sync(How {})).contains("5 of 5 layers")
+        assert (try sync(How { watch: true })) is .Err(e) && e.ends && e.why.contains("5 of 5 layers")
+        assert Shelf.doc().save() == design
+
+        // Nothing moves in the middle of a merge.
+        std.sys.Fs.write("/work/design/design.json", bytes_of(sheet))?
+        std.sys.Fs.write(PAY, bytes_of(whole.replace("Total", "Sum")))?
+        std.sys.Fs.write("/work/design/screens/map.json", bytes_of(map))?
+        std.sys.Fs.write("/work/.git/MERGE_HEAD", bytes_of("x"))?
+        assert why(try sync(How {})).contains("in the middle of a merge") && Shelf.doc().save() == design
+        std.sys.Fs.remove("/work/.git/MERGE_HEAD")?
+        sync(How {})?
+        assert is_in_step()? && shown_by("b") == "Sum"
+    }
+}
+
+test "a link writes into no folder of somebody else" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Silent, Shelf.Memory() } {
+        Shelf.draw(at_first())
+        std.sys.Fs.make_dir_all("/work/design/pages")?
+        std.sys.Fs.write("/work/design/notes.md", bytes_of("mine"))?
+        assert why(try link("d1", How {})).contains("There are other files in /work/design, such as")
+        assert !std.sys.Fs.exists("/work/design/design.json")? && !std.sys.Fs.exists("/work/design/.blooddesign")?
+        std.sys.Fs.write("/work/design/pages/index.json", bytes_of("mine"))?
+        assert why(try link("d1", How { yes: true })).contains("pages/index.json is in the way")
+        std.sys.Fs.remove("/work/design/pages/index.json")?
+        // A link to somewhere else is never followed.
+        std.sys.Fs.make_dir_all("/secret")?
+        std.sys.Fs.symlink("/secret", "/work/design/screens")?
+        assert why(try link("d1", How { yes: true })).contains("is a link")
+        std.sys.Fs.remove("/work/design/screens")?
+        link("d1", How { yes: true })?
+        assert is_in_step()? && std.sys.Fs.list("/secret")?.len() == 0 && std.sys.Fs.read_text("/work/design/notes.md")? == "mine"
+        assert why(try link("d2", How {})).contains("belongs to another design")
+        provide { Far.Near } { assert why(try run_sync("/work/design", "https://evil.test", How {}, false)).contains("belongs to https://yard.test") }
+        // One `sync` at a time.
+        let .Some(lock) = std.sys.Fs.try_lock_path("/work/design/.blooddesign/state.json")? else { fail Trouble { why: "no lock" } }
+        assert why(try sync(How {})).contains("Another blooddesign works")
+        std.sys.Fs.Lock.release(move lock)
+        sync(How {})?
+    }
+}
+
+/// A folder with a picture and a typeface, whose design is on no server.
+priv fn cloned() needs { std.sys.Fs } fails { std.sys.IoError } {
+    let d = engine.Doc.empty()
+    let _ = d.apply_all(at_first())
+    let _ = d.apply_all([.Add { node: engine.Node { id: "p", kind: .Image, parent: "a", src: "/assets/boat.png" }, before: "" }, .SetFace { face: engine.Face { family: "Ferry Sans", src: "/assets/sans.woff2" } }])
+    std.sys.Fs.make_dir_all("/work/design/assets")?
+    std.sys.Fs.make_dir_all("/work/design/screens")?
+    std.sys.Fs.write("/work/design/assets/boat.png", bytes_of("a boat"))?
+    for f in d.folder(engine.Label { name: "Ferry" }, Map.new<str, str>(), ["boat.png"]) { std.sys.Fs.write("/work/design/${f.path}", bytes_of(f.text))? }
+}
+
+test "a design comes out of a folder, with its pictures and without a typeface that is not there" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Silent, Shelf.Memory() } {
+        cloned()?
+        let before = std.sys.Fs.read_text("/work/design/design.json")?
+        link("", How {})?
+        let d = Shelf.doc()
+        assert shown_by("p") == "/assets/up0.png" && d.faces.len() == 0 && d.nodes.len() == 6
+        // The folder still names the typeface, and is as it was.
+        assert std.sys.Fs.read_text("/work/design/design.json")? == before
+        Shelf.draw([setting("b", "text", "Sum")])
+        sync(How {})?
+        assert std.sys.Fs.read_text("/work/design/design.json")? == before && std.sys.Fs.read_text(PAY)?.contains("Sum") && std.sys.Fs.read_text(PAY)?.contains("/assets/boat.png")
+        // Taken out of the folder, it is no change for the server.
+        edit("/work/design/design.json", before[before.find(",\n  \"typefaces\"")?..before.len() - 3], "")?
+        sync(How {})?
+        assert Shelf.doc().faces.len() == 0
+        // A picture that nothing shows any more goes.
+        Shelf.draw([.Remove { id: "p" }])
+        sync(How {})?
+        assert !std.sys.Fs.exists("/work/design/assets/boat.png")? && in_folder()?.nodes.len() == 5
+    }
+}
+
+test "typefaces go into the folder only when somebody says so" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Silent, Shelf.Memory(), Far.Near } {
+        let _ = Shelf.answer("POST", "/folder/d1/assets", std.json.encode(FarFile { name: "sans.woff2", data: "QUJD" }))
+        Shelf.draw(at_first())
+        Shelf.draw([.SetFace { face: engine.Face { family: "Ferry Sans", src: "/assets/up0.woff2" } }])
+        link("d1", How {})?
+        assert !std.sys.Fs.exists("/work/design/assets")? && std.sys.Fs.read_text("/work/design/design.json")?.contains("Ferry Sans")
+        run_sync("/work/design", AT, How {}, true)?
+        let assets = std.sys.Fs.list("/work/design/assets")?
+        assert assets.len() == 1 && std.sys.Fs.read_text("/work/design/assets/${assets[0].name}")? == "ABC"
+        // Another server gets it from there.
+        std.sys.Fs.remove_tree("/work/design/.blooddesign")?
+        provide { Shelf.Memory() } {
+            provide { Far.Near } {
+                run_link("", "/work/design", AT, How {}, false)?
+                assert Shelf.doc().faces.len() == 1 && Shelf.doc().faces[0].src == "/assets/up0.woff2"
+            }
+        }
+    }
+}
+
+test "a folder and a design that both have something need a word" {
+    for take in ["folder", "design"] {
+        provide { std.sys.MemFs, std.sys.Clock.Test, Silent, Shelf.Memory() } {
+            cloned()?
+            Shelf.draw([frame("z", "Other")])
+            assert why(try link("d1", How {})).contains("nobody knows yet which one is newer")
+            assert Shelf.doc().nodes.len() == 1 && in_folder()?.nodes.len() == 6
+            link("d1", How { take: take.clone() })?
+            assert Shelf.doc().nodes.len() == (if take == "folder" { 6 } else { 1 }) && in_folder()?.nodes.len() == Shelf.doc().nodes.len()
+        }
+    }
+}
+
+test "a watch waits until both sides rest" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Silent, Shelf.Memory(), Far.Near } {
+        Shelf.draw(at_first())
+        link("d1", How {})?
+        let disk = Disk { root: "/work/design" }
+        let l = Linked { disk: disk.clone(), repo: .None, state: disk.state()? ?? fail Trouble { why: "no state" } }
+        let w = Watched { how: How { watch: true } }
+        for _ in 0..8 { looked(mut l, mut w)? }
+        let start = Shelf.pushes()
+        // Somebody draws without a break: nothing for a while, then all the same.
+        let waited: u64 = 0
+        while !std.sys.Fs.read_text(PAY)?.contains("step") {
+            Shelf.draw([setting("b", "text", "step $waited")])
+            looked(mut l, mut w)?
+            waited += 1
+            assert waited < 60
+        }
+        assert waited >= RESTLESS_MS / TICK_MS
+        for _ in 0..8 { looked(mut l, mut w)? }
+        assert is_in_step()?
+        // Half a file is told once, and the rest of it goes on its way.
+        let whole = std.sys.Fs.read_text(PAY)?
+        std.sys.Fs.write(PAY, bytes_of(whole[0..40]))?
+        for _ in 0..8 { looked(mut l, mut w)? }
+        assert w.trouble.contains("cannot be read") && Shelf.pushes() == start
+        std.sys.Fs.write(PAY, bytes_of(whole.replace("24.00", "30.00")))?
+        for _ in 0..8 { looked(mut l, mut w)? }
+        assert w.trouble == "" && Shelf.pushes() == start + 1 && is_in_step()?
+        // Without a server it waits, and goes on when it is there again.
+        Shelf.trip(1, 0)
+        looked(mut l, mut w)?
+        assert w.trouble.contains("did not answer")
+        for _ in 0..8 { looked(mut l, mut w)? }
+        assert w.trouble == ""
+    }
+}
+
+priv fn looked(mut l: Linked, mut w: Watched) needs { Side } fails { Trouble } {
+    l.step(mut w)?
+    pause(TICK_MS)
+}
+
+/// Both sides change different things, and a picture comes from each.
+priv fn work_on_both() needs { Desk } fails { Trouble, std.sys.IoError } {
+    let picture = std.json.encode(FarFile { name: "x.png", data: std.enc.base64_str(bytes_of("from the design"), .Standard) })
+    let _ = Shelf.answer("POST", "/folder/d1/assets", picture)
+    Shelf.draw([setting("b", "text", "Sum"), .Add { node: engine.Node { id: "q", kind: .Image, parent: "m", src: "/assets/up0.png" }, before: "" }, .Remove { id: "gone" }, frame("s", "Seats")])
+    std.sys.Fs.make_dir_all("/work/design/assets")?
+    std.sys.Fs.write("/work/design/assets/mine.png", bytes_of("from the folder"))?
+    edit(PAY, "\"text\": \"24.00\"\n    }", "\"text\": \"30.00\"\n    },\n    {\n      \"id\": \"r\",\n      \"kind\": \"image\",\n      \"src\": \"/assets/mine.png\"\n    }")?
+}
+
+/// Everything that both sides did is on both sides.
+priv fn has_all() -> bool needs { Desk } fails { Trouble } {
+    let d = Shelf.doc()
+    let (_, raw) = Shelf.answer("GET", shown_by("r"), "")
+    is_in_text(d) && std.text.from_utf8_lossy(raw) == "from the folder" && !d.has("gone") && in_folder()?.nodes.len() == d.nodes.len() && in_folder()?.outline("page1", 9) == d.outline("page1", 9)
+}
+
+priv fn is_in_text(d: engine.Doc) -> bool {
+    let text = d.save()
+    for one in ["Sum", "30.00", "Seats", "/assets/up0.png"] { if !text.contains(one) { return false } }
+    true
+}
+
+/// Where `sync` stops: a request that does not arrive, an answer that does not, or the end of the program or of the power
+/// before or after the disk did something.
+@derive(Copy, Eq, std.Show)
+priv enum Stop { Lost, Unheard, Ended, NoPower, NoPowerAfter }
+
+/// Stops a `sync` at step `n` and starts it again. Gives whether it stopped, and what went wrong afterwards.
+priv fn stopped(how: Stop, n: u64) -> (bool, str) needs { Desk, std.sim.Disk } fails { Trouble, std.sys.IoError } {
+    match how {
+        .Lost => Shelf.trip(n, 0)
+        .Unheard => Shelf.trip(0, n)
+        _ => { let _ = std.sim.Disk.run(.Cut { at: n, before: how != .NoPowerAfter })? }
+    }
+    let failed = (try sync(How {})) is .Err(_)
+    Shelf.trip(0, 0)
+    if how == .NoPower || how == .NoPowerAfter { let _ = std.sim.Disk.run(.CutCrash { seed: n })? } else if how == .Ended { let _ = std.sim.Disk.run(.Cut { at: 0, before: true })? }
+    let left = why(try sync(How {}))
+    if left != "" { return (failed, "$how at $n: $left") }
+    (failed, if has_all()? { "" } else { "$how at $n: something is lost: ${in_folder()?.outline("page1", 9)} ${Shelf.doc().outline("page1", 9)}" })
+}
+
+test "wherever a sync stops, the next one loses nothing" {
+    for how in [Stop.Lost, .Unheard, .Ended, .NoPower, .NoPowerAfter] {
+        let steps: u64 = 0
+        loop {
+            let failed = false
+            provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Clock.Test, Silent, Shelf.Memory() } {
+                Shelf.draw(at_first())
+                Shelf.draw([frame("gone", "Old")])
+                std.sys.Fs.make_dir_all("/work")?
+                link("d1", How {})?
+                work_on_both()?
+                let (stops, left) = stopped(how, steps + 1)?
+                assert left == ""
+                failed = stops
+            }
+            if !failed { break }
+            steps += 1
+        }
+        assert steps >= 5
+    }
+}
+
+test "wherever a link stops, the next one makes the same pair" {
+    for power in [false, true] {
+        let steps: u64 = 0
+        loop {
+            let failed = false
+            provide { std.sim.SimDisk(), std.sys.SimFs, std.sys.Clock.Test, Silent, Shelf.Memory() } {
+                let _ = Shelf.answer("POST", "/folder/d1/assets", std.json.encode(FarFile { name: "x.png", data: "QUJD" }))
+                Shelf.draw(at_first())
+                Shelf.draw([.Add { node: engine.Node { id: "q", kind: .Image, parent: "m", src: "/assets/up0.png" }, before: "" }])
+                std.sys.Fs.make_dir_all("/work")?
+                let _ = std.sim.Disk.run(.Cut { at: steps + 1, before: true })?
+                failed = (try link("d1", How {})) is .Err(_)
+                let _ = std.sim.Disk.run(if power { .CutCrash { seed: steps } } else { .Cut { at: 0, before: true } })?
+                let left = "$steps ${why(try link("d1", How {}))}"
+                assert left == "$steps "
+                assert in_folder()?.outline("page1", 9) == Shelf.doc().outline("page1", 9) && Shelf.pushes() == 0
+            }
+            if !failed { break }
+            steps += 1
+        }
+        assert steps >= 5
+    }
+}

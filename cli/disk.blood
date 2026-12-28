@@ -24,24 +24,32 @@ pub fn Disk.check(d: Disk, path: str) needs { std.sys.Fs } fails { Trouble } {
     }
 }
 
-/// Writes a file beside its place and puts it there when it is whole.
+/// Writes a file beside its place and puts it there when it is whole and on the disk for good. What comes later counts on it.
 pub fn Disk.write(d: Disk, path: str, bytes: [u8]) needs { std.sys.Fs } fails { Trouble } {
     d.check(path)?
     let file = "${d.root}/$path"
     try {
-        std.sys.Fs.make_dir_all(file[0..file.rfind("/") ?? 0])?
-        std.sys.Fs.write_atomic(file, bytes)?
+        std.sys.Fs.make_dir_all(file[0..file.rfind("/") ?? 0].clone())?
+        std.sys.Fs.write_durable(file, bytes, .Stable)?
     } catch { _ => fail Trouble { why: "$file could not be written." } }
 }
 
-/// Takes a file away. It is fine when there is none.
+/// Takes a file away for good. It is fine when there is none.
 pub fn Disk.remove(d: Disk, path: str) needs { std.sys.Fs } fails { Trouble } {
     d.check(path)?
-    if d.kind(path) is .Some(_) { std.sys.Fs.remove("${d.root}/$path") catch { _ => fail Trouble { why: "${d.root}/$path could not be removed." } } }
+    if d.kind(path) is .None { return }
+    let file = "${d.root}/$path"
+    try {
+        std.sys.Fs.remove(file)?
+        std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(file[0..file.rfind("/") ?? 0]))?
+    } catch { _ => fail Trouble { why: "$file could not be removed." } }
 }
 
 /// Writes one of the files that blooddesign keeps for itself.
 pub fn Disk.keep(d: Disk, path: str, text: str) needs { std.sys.Fs } fails { Trouble } {
-    if d.kind("$OWN/.gitignore") is .None { d.write("$OWN/.gitignore", "*\n")? }
+    d.own()?
     d.write("$OWN/$path", text)?
 }
+
+/// Makes the folder for these files, which Git leaves out.
+pub fn Disk.own(d: Disk) needs { std.sys.Fs } fails { Trouble } { if d.kind("$OWN/.gitignore") is .None { d.write("$OWN/.gitignore", "*\n")? } }
