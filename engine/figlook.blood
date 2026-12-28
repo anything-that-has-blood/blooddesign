@@ -580,25 +580,48 @@ pub fn Taker.words(mut t: Taker, rec: Val) -> str {
         let css = css_text(t.letters(style, false))
         if css != "" { looks.insert(style.num("styleID", 0.0).to_u64(), css) }
     }
-    let kinds = data.list("lines").map({ l => l.text("lineType") })
+    words_as(text, marks, looks, data.list("lines"))
+}
+
+/// Puts a text together from its letters, the number of the look of each one, the looks, and its lines.
+priv fn words_as(text: str, marks: Vec<u64>, looks: Map<u64, str>, lines: Vec<Val>) -> str {
+    let begins = list_marks(lines)
     let out: str = ""
     let now: u64 = 0
     let open = false
     let at: u64 = 0
     let line: u64 = 0
-    let number_in_list: u64 = 0
     let run: str = ""
     let starts = true
+    // Each line of a list is a block, so that what does not fit into it goes on below its words.
+    let listed = false
     for c in text.chars() {
         let look = if at < marks.len() { marks[at] } else { 0u64 }
         // Places in a text are counted as JavaScript does it.
         at += if c >= 0x10000 { 2 } else { 1 }
-        if c == 10 || c == 0x2028 {
+        let ends = c == 10
+        if starts && line < begins.len() && begins[line] != "" {
+            if open { out.push("</span>") }
+            open = false
+            now = 0
+            listed = true
+            out.push(begins[line])
+        }
+        starts = ends
+        if ends || c == 0x2028 {
             out.push(escape(run))
             run = ""
+            if ends && listed && open {
+                out.push("</span>")
+                open = false
+                now = 0
+            }
             out.push("<br>")
-            line += if c == 10 { 1 } else { 0 }
-            starts = c == 10
+            if ends {
+                if listed { out.push("</span>") }
+                listed = false
+                line += 1
+            }
             continue
         }
         if look != now {
@@ -609,22 +632,69 @@ pub fn Taker.words(mut t: Taker, rec: Val) -> str {
             if open { out.push("<span style=\"${escape_attr(looks.get_cloned(look) ?? "")}\">") }
             now = look
         }
-        if starts {
-            starts = false
-            let kind = if line < kinds.len() { kinds[line].clone() } else { "" }
-            if kind == "ORDERED_LIST" {
-                number_in_list += 1
-                run.push("$number_in_list. ")
-            } else {
-                number_in_list = 0
-                if kind == "UNORDERED_LIST" { run.push("• ") }
-            }
-        }
         std.text.push_char(mut run, c)
     }
     out.push(escape(run))
     if open { out.push("</span>") }
+    if listed { out.push("</span>") }
     out
+}
+
+/// How many levels a list may have, and how far each one goes in, in the size of its letters.
+const MOST_LEVELS: u64 = 12
+const LEVEL_EM: f64 = 1.5
+
+/// For each line of a text the beginning of its block with its bullet or number, or nothing when it is in no list.
+priv fn list_marks(lines: Vec<Val>) -> Vec<str> {
+    let out: Vec<str> = []
+    // The last number of each level.
+    let counts = Vec.filled<u64>(MOST_LEVELS + 1, 0)
+    for l in lines {
+        let kind = l.text("lineType")
+        let level = std.num.clamp(l.num("indentationLevel", 1.0), 1.0, MOST_LEVELS.to_f64()).to_u64()
+        let is_list = kind == "ORDERED_LIST" || kind == "UNORDERED_LIST" || kind == "CHECKLIST"
+        // A list further in begins anew below each line that is further out.
+        for i in (if is_list { level + 1 } else { 0 })..counts.len() { counts[i] = 0 }
+        if !is_list {
+            out.push("")
+            continue
+        }
+        if kind == "ORDERED_LIST" {
+            if l.flag("isFirstLineOfList", false) || counts[level] == 0 { counts[level] = std.num.clamp(l.num("listStartOffset", 0.0), 0.0, 1_000_000.0).to_u64() }
+            counts[level] += 1
+        } else { counts[level] = 0 }
+        let (mark, look) = match kind {
+            "ORDERED_LIST" => ("${counted(counts[level], level)}. ", "margin-left:-1.5em;padding-right:0.35em;min-width:1.15em;text-align:right")
+            "CHECKLIST" => (if l.flag("isLineChecked", false) { "☑ " } else { "☐ " }, "margin-left:-1.25em;width:1.25em")
+            _ => ("• ", "margin-left:-0.95em;width:0.95em")
+        }
+        out.push("<span style=\"display:block;padding-left:${number(level.to_f64() * LEVEL_EM)}em;\"><span style=\"display:inline-block;$look;\">$mark</span>")
+    }
+    out
+}
+
+/// A number as lists show it: 1, then a one level further in, then i, and so on.
+priv fn counted(n: u64, level: u64) -> str {
+    let out: str = ""
+    if level % 3 == 2 {
+        let left = n
+        while left > 0 {
+            out = "${std.text.from_utf8([(97 + (left - 1) % 26).to_u8()]) ?? ""}$out"
+            left = (left - 1) / 26
+        }
+        return out
+    }
+    if level % 3 == 0 && n < 4000 {
+        let left = n
+        for one in [(1000u64, "m"), (900u64, "cm"), (500u64, "d"), (400u64, "cd"), (100u64, "c"), (90u64, "xc"), (50u64, "l"), (40u64, "xl"), (10u64, "x"), (9u64, "ix"), (5u64, "v"), (4u64, "iv"), (1u64, "i")] {
+            while left >= one.0 {
+                out.push(one.1)
+                left -= one.0
+            }
+        }
+        return out
+    }
+    "$n"
 }
 
 pub fn Taker.text_style(mut t: Taker, mut s: Map<str, str>, l: Lay) {

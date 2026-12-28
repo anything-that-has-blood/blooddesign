@@ -164,6 +164,7 @@ await step('play shows the size of the screen', async () => {
   await page.keyboard.press('Escape')
   await page.keyboard.press('Shift+Digit1')
   await page.waitForTimeout(300)
+  await page.locator(`.note.label[data-of="${phone.id}"]`).hover()
   await page.getByRole('button', { name: /^Play Home, phone/ }).click({ force: true })
   const inside = page.frameLocator('.play iframe')
   await inside.locator('h1').waitFor()

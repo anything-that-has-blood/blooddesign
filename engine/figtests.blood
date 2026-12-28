@@ -190,3 +190,45 @@ test "an instance changes what is in the component of an instance in it" {
     let again = d.nodes.get(d.children("page1")[5])?
     assert again.over.len() == 1 && !again.over.contains("inner/dot/text") && d.patch_of(again.id).html.unwrap_or("").contains(">b</div>")
 }
+
+priv fn line(kind: str, level: f64, more: Vec<(str, Val)>) -> Val {
+    let of: Vec<(str, Val)> = [("lineType", .Text { s: kind.clone() }), ("indentationLevel", .Num { n: level })]
+    for m in more { of.push(m.clone()) }
+    .Rec { of }
+}
+
+/// Each line as `level mark words`.
+priv fn list_seen(html: str) -> str {
+    let out: Vec<str> = []
+    for part in html.split("<br>") {
+        let level = if part.contains("padding-left:") { part.split("padding-left:")[1].split("em")[0].clone() } else { "0" }
+        out.push("$level ${plain(part)}")
+    }
+    std.text.join(out, "\n")
+}
+
+test "lists from Figma keep their levels, numbers and looks" {
+    let none = Map.new<u64, str>()
+    let bullets = words_as("Lead\nOne\nTwo & more\nThree\n\nEnd", [], none, [line("PLAIN", 0.0, []), line("UNORDERED_LIST", 1.0, []), line("UNORDERED_LIST", 3.0, []), line("UNORDERED_LIST", 2.0, []), line("UNORDERED_LIST", 1.0, []), line("PLAIN", 0.0, [])])
+    std.test.assert_eq("bullets", list_seen(bullets), "0 Lead\n1.5 • One\n4.5 • Two & more\n3 • Three\n1.5 •\n0 End")
+    // What is written is what a design keeps.
+    std.test.assert_eq("kept", clean_inline(bullets), bullets)
+
+    // Further in begins anew, and further out goes on. The kinds of numbers take turns.
+    let o = "ORDERED_LIST"
+    let first: Vec<(str, Val)> = [("isFirstLineOfList", .Bool { on: true })]
+    let numbers = words_as("a\nb\nc\nd\ne\nf\ng\nh\ni", [], none, [line(o, 1.0, first), line(o, 2.0, []), line(o, 2.0, []), line(o, 3.0, []), line(o, 1.0, []), line(o, 2.0, []), line("PLAIN", 0.0, []), line(o, 1.0, first), line("UNORDERED_LIST", 2.0, [])])
+    std.test.assert_eq("numbers", list_seen(numbers), "1.5 1. a\n3 a. b\n3 b. c\n4.5 i. d\n1.5 2. e\n3 a. f\n0 g\n1.5 1. h\n3 • i")
+    std.test.assert_eq("signs", "${counted(27, 2)} ${counted(52, 5)} ${counted(703, 2)} ${counted(49, 3)} ${counted(12, 4)}", "aa az aaa xlix 12")
+    let checks = words_as("x\ny", [], none, [line("CHECKLIST", 1.0, [("isLineChecked", .Bool { on: true })]), line("CHECKLIST", 1.0, [])])
+    std.test.assert_eq("checks", list_seen(checks), "1.5 ☑ x\n1.5 ☐ y")
+
+    // A look that goes on over the end of a line begins again in the next one, and a soft break stays in its line.
+    let looks = Map.new<u64, str>()
+    looks.insert(7, "color:red")
+    let red = words_as("ab\nc\u{2028}d", [0, 7, 7, 7, 7, 7], looks, [line("UNORDERED_LIST", 1.0, []), line("UNORDERED_LIST", 1.0, [])])
+    assert red.contains("a<span style=\"color:red\">b</span><br></span>") && red.ends_with("<span style=\"color:red\">c<br>d</span></span>")
+    // Files that are damaged, or older than the levels.
+    std.test.assert_eq("odd", list_seen(words_as("a\nb\nc", [], none, [line("UNORDERED_LIST", -4.0, []), line("UNORDERED_LIST", 900.0, [])])), "1.5 • a\n18 • b\n0 c")
+    std.test.assert_eq("old", list_seen(words_as("a", [], none, [.Rec { of: [("lineType", .Text { s: "UNORDERED_LIST" })] }])), "1.5 • a")
+}

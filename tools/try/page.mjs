@@ -180,6 +180,35 @@ try {
       'the view goes along with the agent',
     )
     await page.click('.following button')
+    // What lies on a screen has its name above it only while it is picked, and the screen keeps its own.
+    const things = { Screen: [6000, 5000, 800, 600], Mark: [6050, 5200, 300, 60], Beside: [6900, 5000, 300, 600], Arrow: [6700, 4900, 60, 300] }
+    const html = Object.entries(things).map(([name, [, , w, h]]) => `<div data-name="${name}" style="width:${w}px;height:${h}px;background:#cde">${name === 'Screen' ? '<p>Drivers</p>' : ''}</div>`)
+    await tool('draw', { design, html: html.join('') })
+    // New frames get a free place, so they go to theirs afterwards.
+    const outline = (await tool('read_design', { design })).text
+    const edits = Object.entries(things).map(([name, [left, top]]) => ({ id: outline.match(new RegExp(`(\\S+) "${name}"`))[1], style: { left: `${left}px`, top: `${top}px` } }))
+    await tool('edit_nodes', { design, edits })
+    await page.locator('.world [data-id]').nth(5).waitFor()
+    const names = async () => (await page.locator('.note.label').allInnerTexts()).filter((name) => /Screen|Mark|Beside|Arrow/.test(name)).sort().join()
+    await until(names, (all) => all === 'Arrow,Beside,Screen', 'names above what lies on nothing')
+    await page.click('.left .tabs >> text=Layers')
+    await page.locator('.line .title', { hasText: 'Mark' }).click()
+    await until(names, (all) => all === 'Arrow,Beside,Mark,Screen', 'the name of what is picked')
+    // Only a screen has buttons, and only while the pointer is on it or on them.
+    const buttons = (n, what) => until(() => page.locator('.deeds').count(), (now) => now === n, what)
+    const over = (name) => page.locator('.note.label', { hasText: name }).hover()
+    await page.keyboard.press('Shift+1')
+    await buttons(0, 'no buttons without a pointer')
+    await over('Beside')
+    await page.waitForTimeout(100)
+    await buttons(0, 'no buttons above a rectangle')
+    await over('Screen')
+    await buttons(1, 'the buttons of a screen')
+    await page.locator('.deeds [aria-label="Fill the window with Screen"]').hover()
+    await page.waitForTimeout(500)
+    await buttons(1, 'the buttons while the pointer is on them')
+    await shoot(page, 'names')
+    await page.keyboard.press('Escape')
     assert.equal((await tool('look', { design, node })).type, 'image')
     // What the visitor does reaches the agent, and all of it is there again after a while.
     await page.locator('.stage').focus()
@@ -422,7 +451,9 @@ try {
   await step('the buttons above a frame', async () => {
     await page.mouse.move(700, 400)
     await page.mouse.wheel(-300, -200)
+    await page.locator('.note.label').first().hover()
     await page.locator('.deeds').first().getByLabel(/^Fill the window/).click()
+    await page.locator('.note.label').first().hover()
     await page.locator('.deeds').first().getByLabel(/^Play/).click()
     await page.locator('.play iframe').waitFor()
     await page.keyboard.press('Escape')
@@ -434,6 +465,7 @@ try {
   })
 
   await step('options of a page, and one of them wins', async () => {
+    await page.locator('.note.label').first().hover()
     await page.locator('.deeds').first().getByLabel(/^Options of/).click()
     await page.getByLabel('Who draws them').selectOption('copies')
     await shoot(page, 'options')

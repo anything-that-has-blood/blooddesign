@@ -19,6 +19,9 @@ export type Marks = {
 
 export const right = (b: Box) => b.x + b.w
 export const bottom = (b: Box) => b.y + b.h
+/** Whether one box is below most of the upper edge of another, where the name of that one stands. */
+export const isUnderTop = (below: Box, box: Box): boolean =>
+  below.y < box.y && bottom(below) > box.y && Math.min(right(below), right(box)) - Math.max(below.x, box.x) > box.w / 2
 export const around = (all: Box[]): Box => {
   const x = Math.min(...all.map((b) => b.x))
   const y = Math.min(...all.map((b) => b.y))

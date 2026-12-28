@@ -52,6 +52,7 @@ import { type Choice, colorOf, download, Face, Icon, looks, menuUnder, openMenu,
 import { takeWaiting } from '../waiting'
 import { BuildSheet } from './Build'
 import { Chat } from './Chat'
+import { isUnderTop } from './canvas'
 import * as todo from './commands'
 import { Help, ShareSheet, Versions } from './dialogs'
 import { ExportSheet, type Far, pictureName, pictureOf, saidOf } from './Export'
@@ -173,26 +174,55 @@ export function Board(props: {
   const boards = createMemo(() => {
     s.beat.see()
     const tops = s.layers.see().filter((l) => l.depth === 0)
-    return tops
-      .filter((l) => !l.hidden)
-      .flatMap((l) => {
-        const box = s.canvas.box(l.id)
-        return box
-          ? [
-              {
-                id: l.id,
-                title: l.title,
-                part: l.component,
-                size: l.size,
-                badge: badgeOf(tops, l, box.w),
-                more: s.may && !l.component && missing(tops, l, box.w).length > 0,
-                live: l.kind === 'live',
-                letter: letterOf(s.layers.see(), l),
-                ...box,
-              },
-            ]
-          : []
-      })
+    const shown = tops.filter((l) => !l.hidden)
+    const boxes = s.canvas.boxesOf(shown.map((l) => l.id))
+    const picked = s.picked.see()
+    return shown.flatMap((l) => {
+      const box = s.canvas.box(l.id)
+      // Files from Figma have many things that lie on a screen. Their names would hide what is below.
+      const isOnTop = box !== undefined && boxes.some((other) => isUnderTop(other, box))
+      return box && (!isOnTop || picked.includes(l.id))
+        ? [
+            {
+              id: l.id,
+              title: l.title,
+              part: l.component,
+              size: l.size,
+              badge: badgeOf(tops, l, box.w),
+              more: s.may && !l.component && missing(tops, l, box.w).length > 0,
+              live: l.kind === 'live',
+              // Rectangles, words and pictures are nothing to play or to give a phone size.
+              screen:
+                !isOnTop && !l.component && (l.kind === 'frame' ? l.kids > 0 : ['instance', 'live'].includes(l.kind)),
+              letter: letterOf(s.layers.see(), l),
+              ...box,
+            },
+          ]
+        : []
+    })
+  })
+  // The buttons above a screen are there only while the pointer is on it. They stay a moment, so that one gets to them.
+  const [near, setNear] = createSignal('')
+  let leaving = 0
+  const leave = () => {
+    clearTimeout(leaving)
+    leaving = window.setTimeout(() => setNear(''), 300)
+  }
+  createEffect(s.hover.see, (id) => {
+    if (notes?.querySelector('.deeds:hover')) return
+    if (!id) {
+      leave()
+      return
+    }
+    clearTimeout(leaving)
+    setNear(s.canvas.chain(id)[0] ?? '')
+  })
+  // A finger does not hover, so there it is the screen that is picked.
+  const touches = matchMedia('(hover: none)').matches
+  const withDeeds = createMemo(() => {
+    const [one, more] = s.picked.see()
+    const id = touches ? (one && !more ? s.canvas.chain(one)[0] : '') : near()
+    return boards().filter((b) => b.screen && b.id === id)
   })
   const pins = createMemo(() => {
     s.beat.see()
@@ -230,11 +260,13 @@ export function Board(props: {
         </For>
         <Show when={props.play} keyed>
           {(play) => (
-            <For each={boards().filter((b) => !b.part)} keyed={(b) => b.id}>
+            <For each={withDeeds()} keyed={(b) => b.id}>
               {(b) => (
                 <div
                   class={['note live-note deeds', { on: s.picked.see().includes(b().id) }]}
                   style={{ '--x': b().x, '--y': b().y, '--w': b().w }}
+                  onPointerEnter={() => clearTimeout(leaving)}
+                  onPointerLeave={leave}
                 >
                   <button
                     type="button"

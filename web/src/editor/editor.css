@@ -545,7 +545,7 @@
   text-align: center;
 }
 
-/* Stands at the right end above a frame. In a narrow one the buttons wrap out of sight. */
+/* Stands at the right end above the frame under the pointer. In a narrow one the buttons wrap out of sight. */
 .note.deeds {
   display: flex;
   flex-wrap: wrap;
@@ -575,6 +575,18 @@
 .note.deeds button:hover,
 .note.deeds.on button {
   color: var(--mat-text);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .note.deeds {
+    transition: opacity 0.12s ease-out;
+  }
+
+  @starting-style {
+    .note.deeds {
+      opacity: 0;
+    }
+  }
 }
 
 .btn.icon.slim {
