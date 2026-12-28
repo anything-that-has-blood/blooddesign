@@ -104,6 +104,8 @@ export class Studio {
   /** The Figma file or the web pages that somebody is about to import. */
   readonly figma = cell<File | undefined>(undefined)
   readonly web = cell<File | undefined>(undefined)
+  /** Whether the sheet is open that names what repeats. */
+  readonly naming = cell(false)
   /** Fonts that nobody here has, and what goes on when somebody said whether Google may be asked for them. */
   readonly strange = cell<{ fonts: string[]; go: (google: boolean) => void } | undefined>(undefined)
   /** The typefaces that this workspace has. */

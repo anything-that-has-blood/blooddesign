@@ -93,6 +93,11 @@ export function Values(props: { s: Studio; close: () => void }) {
         <p class="hint">
           Name a colour or a size once. Everything that uses it follows, and code gets it as a CSS variable.
         </p>
+        <Show when={s.may}>
+          <button type="button" class="btn small" onClick={() => s.naming.set(true)}>
+            Name what repeats
+          </button>
+        </Show>
       </Part>
       <HousePart s={s} close={props.close} />
       <FontList s={s} id="value-fonts" />

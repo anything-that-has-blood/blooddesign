@@ -73,6 +73,7 @@ import { Pages } from './Pages'
 import { PenBar } from './Pen'
 import { Play } from './Play'
 import { besideOf, type Fresh, goTo, heads, isTight, RemarkBar, RemarkCard, Remarks, spotOf } from './Remarks'
+import { RepeatsSheet } from './Repeats'
 import { badgeOf, missing, sizeChoices } from './Sizes'
 import { Studio, type Tool } from './studio'
 import { isDrawing, saveSvg } from './svg'
@@ -1271,6 +1272,9 @@ export function Bench(props: { s: Studio; join?: string; restart?: () => void; c
       </Show>
       <Show when={s.web.see()} keyed>
         {(file) => <WebSheet s={s} file={file} close={() => s.web.set(undefined)} />}
+      </Show>
+      <Show when={s.naming.see()}>
+        <RepeatsSheet s={s} close={() => s.naming.set(false)} />
       </Show>
       <Show when={sheet() === 'build'}>
         <BuildSheet s={s} close={() => setSheet('')} />

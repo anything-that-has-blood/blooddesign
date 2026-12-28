@@ -48,6 +48,11 @@ export type Breach = {
 export type Stray = { breach: Breach; page: string; screen: string; title: string }
 /** What is outside in a whole design. `same` counts those that the system has too, and `list` ends after some thousand. */
 export type Outside = { count: number; same: number; hints: number; list: Stray[] }
+/** What a design has three times or more without a name. `job` is what a value does, and the first of `ids` becomes the component. */
+export type Repeats = {
+  values: { name: string; job: string; value: string; count: number }[]
+  parts: { name: string; ids: string[] }[]
+}
 export type Component = { id: string; name: string; family: string; variant: string; origin: string }
 export type Parts = { system: string; edition: number; tokens: Token[]; nodes: DesignNode[] }
 export type Token = {
@@ -214,6 +219,9 @@ type Methods = {
   outside_here: [{ system: Token[]; id: string }, Breach[]]
   /** Puts the closest value there, or without a place all that are the same, and says whether that changed something. */
   correct: [{ system: Token[]; node?: string; key?: string; value?: string }, boolean]
+  repeats: [null, Repeats]
+  /** Gives names to what repeats, in one step, and says whether that changed something. */
+  gather: [Repeats, boolean]
   save: [null, string]
 }
 export type Engine = <M extends keyof Methods>(method: M, args: Methods[M][0]) => Methods[M][1]

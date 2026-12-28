@@ -20,6 +20,7 @@ export function ComponentPicture(props: { s: Studio; html: () => string }) {
     const html = placed(props.html())
     if (!frame || html === shown) return
     shown = html
+    frame.style.width = `${PAGE_WIDTH}px`
     frame.srcdoc = html
   }
   const fit = () => {

@@ -4,7 +4,9 @@ import { track } from '../insights'
 import { Sheet, tell } from '../ui'
 import { openWeb, type Screen, type WebFile, webName } from '../webfile'
 import { showAll } from './commands'
+import type { Repeats } from './engine'
 import { AskFonts } from './Figma'
+import { inWords } from './Repeats'
 import type { Studio } from './studio'
 import { WebBring } from './webread'
 
@@ -16,7 +18,7 @@ export function WebSheet(props: { s: Studio; file: File; close: () => void }) {
   const [doing, setDoing] = createSignal('Reading the file')
   const [trouble, setTrouble] = createSignal('')
   const [strange, setStrange] = createSignal<WebBring>()
-  const [notes, setNotes] = createSignal<string[]>([])
+  const [done, setDone] = createSignal<{ notes: string[]; repeats: Repeats }>()
   let bring: WebBring | undefined
   let gone = false
   onCleanup(() => {
@@ -49,7 +51,8 @@ export function WebSheet(props: { s: Studio; file: File; close: () => void }) {
     track('import web', { pages: ids.length })
     s.pick(ids)
     showAll(s)
-    if (notes.length > 0) return void setNotes(notes)
+    const repeats = s.engine('repeats', null)
+    if (notes.length > 0 || inWords(repeats)) return void setDone({ notes, repeats })
     tell('Imported.')
     props.close()
   }
@@ -87,18 +90,42 @@ export function WebSheet(props: { s: Studio; file: File; close: () => void }) {
             {doing()}
           </p>
         </Match>
-        <Match when={notes().length > 0}>
-          <div class="stack">
-            <p>The import is done. A design cannot hold this, so it was left out:</p>
-            <ul class="differs">
-              <For each={notes()}>{(note) => <li>{note}</li>}</For>
-            </ul>
-            <div class="row">
-              <button type="button" class="btn main push" onClick={props.close}>
-                Done
-              </button>
+        <Match when={done()}>
+          {(now) => (
+            <div class="stack">
+              <Show when={now().notes.length > 0} fallback={<p>The import is done.</p>}>
+                <p>The import is done. A design cannot hold this, so it was left out:</p>
+                <ul class="differs">
+                  <For each={now().notes}>{(note) => <li>{note}</li>}</For>
+                </ul>
+              </Show>
+              <Show when={inWords(now().repeats)}>
+                {(words) => (
+                  <p>
+                    Used three times or more, but without a name: {words()}. With a name, you change them once and all
+                    follow.
+                  </p>
+                )}
+              </Show>
+              <div class="row">
+                <Show when={inWords(now().repeats)}>
+                  <button
+                    type="button"
+                    class="btn"
+                    onClick={() => {
+                      props.close()
+                      s.naming.set(true)
+                    }}
+                  >
+                    Name what repeats
+                  </button>
+                </Show>
+                <button type="button" class="btn main push" onClick={props.close}>
+                  Done
+                </button>
+              </div>
             </div>
-          </div>
+          )}
         </Match>
         <Match when={strange()}>
           {(now) => <AskFonts fonts={now().fonts} done={(google) => answered(now(), google)} />}
