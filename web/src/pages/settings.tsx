@@ -19,11 +19,14 @@ import { keepFont, TypefaceSheet, weightName } from '../Typefaces'
 import { Act, copyText, Face, Icon, Sheet, Trouble, tell, tellWhy, useWork } from '../ui'
 import { ways } from '../ways'
 
-export function Head(props: { title: string; about: string }) {
+/** The title of a page, or with `part` of one part of the settings. */
+export function Head(props: { title: string; about: string; part?: boolean }) {
   return (
     <header class="head">
       <div>
-        <h1>{props.title}</h1>
+        <Show when={props.part} fallback={<h1>{props.title}</h1>}>
+          <h2>{props.title}</h2>
+        </Show>
         <p class="hint">{props.about}</p>
       </div>
     </header>
@@ -81,6 +84,7 @@ export function Team(props: { home: Home; load: () => unknown }) {
   return (
     <>
       <Head
+        part
         title="People"
         about={
           me()?.sells
@@ -245,6 +249,7 @@ export function Models(props: { home: Home }) {
   return (
     <>
       <Head
+        part
         title="AI models"
         about="Any model can design here. Add your own with a key, and there is no limit on its runs. Keys are kept encrypted, and nobody can read them again."
       />
@@ -370,6 +375,7 @@ export function Agents(props: { home: Home }) {
   return (
     <>
       <Head
+        part
         title="MCP and keys"
         about={`Agents outside of ${NAME} can read, draw and edit your designs. ${me()?.local ? 'They need no login and no key here.' : 'Most of them ask you to log in and need no key.'}`}
       />
@@ -613,6 +619,7 @@ export function Money(props: { home: Home }) {
   return (
     <>
       <Head
+        part
         title={me()?.sells ? 'Plan and usage' : 'Usage'}
         about={me()?.sells ? `This workspace has the ${props.home.plan.name} plan.` : 'What this workspace uses.'}
       />

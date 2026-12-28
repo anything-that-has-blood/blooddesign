@@ -263,6 +263,9 @@ export function Desk(props: { workspace: string; tab: string; file: string }) {
           <Trash of={designs} />
         </Show>
         <Show when={inSettings()}>
+          <header class="head">
+            <h1>Settings</h1>
+          </header>
           <nav class="pills" aria-label="Settings">
             <For each={settings.filter((t) => t.id !== 'team' || !me()?.local)}>
               {(t) => (

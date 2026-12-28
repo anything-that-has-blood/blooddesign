@@ -118,6 +118,25 @@ try {
     await card(ada, 'Ferry').getByRole('link').click()
     await page.locator('.side.open').waitFor({ state: 'detached' })
     await page.locator('h1', { hasText: 'Ferry' }).waitFor()
+    // Nothing lies under the button of the panel, on any page and however far a row was scrolled.
+    for (const at of ['', '/systems', '/trash', '/models', '/agents', '/team', '/plan']) {
+      await page.goto(`${home}/w/${ada.space}${at}`)
+      await page.locator('main h1').first().waitFor()
+      const under = await page.evaluate(() => {
+        for (const row of document.querySelectorAll('.pills')) row.scrollLeft = 1000
+        const b = document.querySelector('.unpack').getBoundingClientRect()
+        const words = document.createTreeWalker(document.querySelector('main'), NodeFilter.SHOW_TEXT)
+        const lost = []
+        while (words.nextNode()) {
+          const range = document.createRange()
+          range.selectNodeContents(words.currentNode)
+          const r = range.getBoundingClientRect()
+          if (r.width > 0 && r.left < b.right && r.right > b.left && r.top < b.bottom && r.bottom > b.top) lost.push(words.currentNode.data)
+        }
+        return lost
+      })
+      assert.deepEqual(under, [], `under the button of the panel at ${at || 'the designs'}`)
+    }
     await page.setViewportSize({ width: 1440, height: 900 })
   })
 
