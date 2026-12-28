@@ -221,10 +221,10 @@ try {
     await sheet.getByText('This is not a Figma file').waitFor()
     await page.keyboard.press('Escape')
     await page.goto(`${home}/w/${space}/files`)
-    const designs = await page.locator('.card').count()
+    const designs = await page.locator('.designs li').count()
     await page.getByLabel('Figma file').setInputFiles({ name: 'notes.fig', mimeType: 'application/zip', buffer: Buffer.from('nothing') })
     await page.getByRole('alert').getByText('This is not a Figma file').waitFor()
-    assert.equal(await page.locator('.card').count(), designs)
+    assert.equal(await page.locator('.designs li').count(), designs)
   })
 
   await step('an agent sends a file, and the page shows it', async () => {

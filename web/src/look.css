@@ -22,6 +22,7 @@
   --danger: #934600;
   --danger-soft: #fbeddc;
   --shade: 0 1px 2px rgb(24 18 16 / 6%), 0 8px 28px rgb(24 18 16 / 14%);
+  --lift: 0 1px 2px rgb(24 18 16 / 10%), 0 4px 14px rgb(24 18 16 / 8%);
   --r: 7px;
   --mono: "Geist Mono Variable", ui-monospace, monospace;
   font-family: "Geist Variable", system-ui, sans-serif;
@@ -54,6 +55,7 @@
   --danger: #ffb066;
   --danger-soft: #3d2814;
   --shade: 0 1px 2px rgb(0 0 0 / 40%), 0 10px 32px rgb(0 0 0 / 50%);
+  --lift: 0 1px 2px rgb(0 0 0 / 40%), 0 4px 14px rgb(0 0 0 / 40%);
 }
 
 *,

@@ -30,6 +30,7 @@ export function Shared(props: { link: string }) {
           updated: 0,
           trashed: 0,
           source: '',
+          screens: 0,
         },
         role: 'viewer',
         doc,

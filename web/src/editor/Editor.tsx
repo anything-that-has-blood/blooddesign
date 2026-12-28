@@ -488,6 +488,14 @@ export function Bench(props: { s: Studio; join?: string; restart?: () => void; c
     return screens().find((l) => l.id === top) ?? screens()[0]
   }
   const play = () => playFrom(firstScreen()?.id ?? '')
+  // The list of designs has a button to play one at once. The address forgets it, so that loading it again shows the design.
+  onSettled(() => {
+    const asked = new URL(location.href)
+    if (!asked.searchParams.has('play')) return
+    asked.searchParams.delete('play')
+    history.replaceState(history.state, '', asked)
+    requestAnimationFrame(play)
+  })
   const playMenu = (e: { currentTarget: Element }) => {
     const first = firstScreen()?.id
     menuUnder(

@@ -337,13 +337,18 @@ pub fn Doc.versions_of(d: Doc, id: str) -> Vec<Version> {
 }
 
 /// The frames of all pages, in their order. One that has versions for other sizes is there once.
-pub fn Session.screens(s: Session) -> Vec<Screen> {
+pub fn Session.screens(s: Session) -> Vec<Screen> { s.doc.on_pages({ _ => true }) }
+
+/// The same without words, pictures and drawings that lie on a page: what people call the screens of a design.
+pub fn Doc.screens(d: Doc) -> Vec<Screen> { d.on_pages({ n => n.kind == .Frame || n.kind == .Instance || n.kind == .Live }) }
+
+priv fn Doc.on_pages(d: Doc, counts: fn(Node) -> bool) -> Vec<Screen> {
     let out: Vec<Screen> = []
-    for p in s.doc.shown_pages() { for id in s.doc.children(p.id) {
-        let n = s.doc.nodes.get_cloned(id) ?? continue
-        if n.hidden || n.component || n.is_view() { continue }
-        let look = s.doc.look_of(n)
-        out.push(Screen { id: id.clone(), title: s.doc.title_of(id), page: p.id.clone(), w: px(look.get_cloned("width") ?? "", 0.0), h: px(look.get_cloned("height") ?? "", 0.0), sizes: s.doc.versions_of(id) })
+    for p in d.shown_pages() { for id in d.children(p.id) {
+        let n = d.nodes.get_cloned(id) ?? continue
+        if n.hidden || n.component || n.is_view() || !counts(n) { continue }
+        let look = d.look_of(n)
+        out.push(Screen { id: id.clone(), title: d.title_of(id), page: p.id.clone(), w: px(look.get_cloned("width") ?? "", 0.0), h: px(look.get_cloned("height") ?? "", 0.0), sizes: d.versions_of(id) })
     } }
     out
 }

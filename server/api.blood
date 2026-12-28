@@ -5,7 +5,7 @@ namespace server
 priv enum Route {
     Me, SignUp, LogIn, LogOut, Forgot, Reset, Link, Leave, Social, Enter, Rename, Password
     Workspaces, NewWorkspace, Workspace, RenameWorkspace, DeleteWorkspace, ChangeRole, Invite, DropInvite, Offer, Accept
-    Files, NewFile, File, RenameFile, Trash, Restore, DeleteFile, Share, Events, Change, Here, Thumb
+    Files, NewFile, File, RenameFile, Trash, Restore, DeleteFile, Share, Events, Change, Here, Thumb, Screens
     Versions, SaveVersion, VersionDoc, GoBack
     Comments, Comment, Resolve, DeleteComment, Votes, Vote
     Chat, Ask, Stop, ClearChat
@@ -27,7 +27,7 @@ priv const ROUTES: bl.Router<Route> = bl.Router.new<Route>()
     .get("/api/workspaces/{w}/files", .Files).post("/api/workspaces/{w}/files", .NewFile)
     .get("/api/workspaces/{w}/bundle", .ExportDesigns).post("/api/workspaces/{w}/bundle", .ImportDesigns)
     .get("/api/files/{f}", .File).patch("/api/files/{f}", .RenameFile).post("/api/files/{f}/trash", .Trash).post("/api/files/{f}/restore", .Restore).delete("/api/files/{f}", .DeleteFile)
-    .post("/api/files/{f}/share", .Share).get("/api/files/{f}/events", .Events).post("/api/files/{f}/changes", .Change).post("/api/files/{f}/here", .Here).get("/api/files/{f}/thumb", .Thumb)
+    .post("/api/files/{f}/share", .Share).get("/api/files/{f}/events", .Events).post("/api/files/{f}/changes", .Change).post("/api/files/{f}/here", .Here).get("/api/files/{f}/thumb", .Thumb).get("/api/files/{f}/screens", .Screens)
     .get("/api/files/{f}/versions", .Versions).post("/api/files/{f}/versions", .SaveVersion).get("/api/files/{f}/versions/{id}", .VersionDoc).post("/api/files/{f}/versions/{id}", .GoBack)
     .get("/api/files/{f}/comments", .Comments).post("/api/files/{f}/comments", .Comment).post("/api/files/{f}/comments/{id}/resolve", .Resolve).delete("/api/files/{f}/comments/{id}", .DeleteComment)
     .get("/api/files/{f}/votes", .Votes).post("/api/files/{f}/votes", .Vote)
@@ -90,6 +90,7 @@ priv fn visitor_of(req: bl.Req) -> str {
 @derive(std.Json) priv struct IdAnswer { id: str }
 @derive(std.Json) priv struct LinkAnswer { link: str }
 @derive(std.Json) priv struct SeqAnswer { seq: u64 }
+@derive(std.Json) priv struct ScreensAnswer { seq: u64, pages: Vec<engine.Page>, screens: Vec<engine.Screen> }
 
 priv fn api(req: bl.Req) -> bl.Resp needs { Shop, bl.Sessions } fails { bl.Fail } {
     let (route, req) = ROUTES.resolve(req)?
@@ -409,12 +410,20 @@ priv fn in_file(route: Route, req: bl.Req, p: Place) -> bl.Resp needs { Shop } f
             // A page that opened the design before it heard of changes sees from this whether it missed one.
             bl.Resp.json(200, SeqAnswer { seq })
         }
+        .Screens => {
+            let (doc, seq) = Rooms.read(p.file())?
+            bl.Resp.json(200, ScreensAnswer { seq, pages: doc.shown_pages(), screens: doc.screens() })
+        }
         .Thumb => {
-            let (doc, _) = Rooms.read(p.file())?
+            let (doc, seq) = Rooms.read(p.file())?
+            let node = req.query("node") ?? ""
+            if node != "" && !doc.screens().any({ s => s.id == node }) { fail .NotFound }
             let first = doc.children(doc.pages[0].id)
-            // The page shows it in a window that is 1280 wide.
-            let html = if first.len() == 0 { "" } else { doc.with_own_fonts(doc.export_html([first[0].clone()], "", "", .Picture)).replace("</head>", "<style>body{zoom:${1280.0 / width_of(doc, first[0])}}</style></head>") }
-            bl.Resp.html(200, html).with_header("content-security-policy", "default-src 'none'; img-src 'self' https: data:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; sandbox; frame-ancestors 'self'").with_header("x-frame-options", "SAMEORIGIN")
+            // One screen comes in its own size. The first one stands for the design, in a window that is 1280 wide.
+            let html = if node != "" { doc.with_own_fonts(doc.export_html([node.clone()], "", "", .Picture)) } else if first.len() == 0 { "" } else { doc.with_own_fonts(doc.export_html([first[0].clone()], "", "", .Picture)).replace("</head>", "<style>body{zoom:${1280.0 / width_of(doc, first[0])}}</style></head>") }
+            // An address with the number of the last change always shows the same.
+            let keeps = if (req.query("at") ?? "") == "$seq" { "private, max-age=86400, immutable" } else { "no-cache" }
+            bl.Resp.html(200, html).with_header("cache-control", keeps).with_header("content-security-policy", "default-src 'none'; img-src 'self' https: data:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; sandbox; frame-ancestors 'self'").with_header("x-frame-options", "SAMEORIGIN")
         }
         .Versions => bl.Resp.json(200, versions_of(p)?)
         .SaveVersion => bl.Resp.json(201, save_version(p, req.json<NameBody>()?.name)?)

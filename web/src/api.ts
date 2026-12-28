@@ -62,6 +62,8 @@ export type Card = {
   updated: number
   trashed: number
   source: string
+  /** How many it has, or -1 when nobody has counted them yet. */
+  screens: number
 }
 export type Model = {
   id: string

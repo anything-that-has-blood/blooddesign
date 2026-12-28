@@ -47,7 +47,7 @@ try {
   const ada = await join('Ada')
   const bob = await join('Bob')
   const { page } = ada
-  const card = (of, name) => of.page.locator('.cards li', { has: of.page.getByText(name, { exact: true }) })
+  const card = (of, name) => of.page.locator('.designs li', { has: of.page.getByText(name, { exact: true }) })
   let saved
 
   await step('two designs, one with a picture and links across its pages', async () => {
@@ -69,6 +69,51 @@ try {
     await ada.send(`/api/workspaces/${ada.space}/files`, { name: 'Notes' })
   })
 
+  await step('the start shows the designs, and the screens of one of them', async () => {
+    await page.goto(home)
+    await page.waitForURL('**/w/**')
+    await card(ada, 'Ferry').getByText(/^3 screens, /).waitFor()
+    await card(ada, 'Notes').getByText(/^0 screens, /).waitFor()
+    await card(ada, 'Ferry').getByRole('link').click()
+    await page.locator('h1', { hasText: 'Ferry' }).waitFor()
+    const titles = () => page.locator('.shots .title').allTextContents()
+    await page.frameLocator('.shot iframe >> nth=0').getByText('To the tickets').waitFor()
+    assert.deepEqual(await titles(), ['Start', 'Ticket', 'Another'])
+    await page.locator('.pills button', { hasText: 'Tickets' }).click()
+    assert.deepEqual(await titles(), ['Ticket', 'Another'])
+    await ada.shoot('screens')
+    // A screen opens the editor there, and Play begins at once. Loading it again shows the design.
+    await page.locator('.shots a', { hasText: 'Another' }).click()
+    await page.locator('.world [data-id=other]').waitFor()
+    await ada.list()
+    await card(ada, 'Ferry').getByRole('link').click()
+    await page.getByRole('link', { name: 'Play', exact: true }).click()
+    await page.frameLocator('.play iframe').getByText('To the tickets').waitFor()
+    assert.equal(new URL(page.url()).search, '')
+    await page.keyboard.press('Escape')
+  })
+
+  await step('the panel can go away, and is a drawer on a phone', async () => {
+    await ada.list()
+    await page.getByLabel('Hide the panel').click()
+    await page.reload()
+    await page.getByLabel('Show the panel').click()
+    await page.getByLabel('Hide the panel').waitFor()
+    await page.setViewportSize({ width: 390, height: 844 })
+    await card(ada, 'Ferry').waitFor()
+    await page.getByLabel('Open the panel').click()
+    await page.locator('.side.open').getByText('Settings').waitFor()
+    await page.waitForTimeout(400)
+    await ada.shoot('drawer')
+    // A touch beside it only closes it.
+    const address = page.url()
+    await page.mouse.click(375, 200)
+    await page.locator('.side.open').waitFor({ state: 'detached' })
+    assert.equal(page.url(), address)
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'fits a phone')
+    await page.setViewportSize({ width: 1440, height: 900 })
+  })
+
   await step('one design leaves as a file, and its card says so meanwhile', async () => {
     await ada.list()
     await card(ada, 'Ferry').waitFor()
@@ -84,7 +129,7 @@ try {
     const inside = JSON.parse(gunzipSync(readFileSync(saved)))
     assert.deepEqual([inside.format, inside.version, inside.designs.length, inside.files.length], ['blooddesign', 1, 1, 1])
     await page.locator('.toast', { hasText: 'Saved Ferry.blooddesign.' }).waitFor()
-    await card(ada, 'Ferry').getByText('Changed').waitFor()
+    await card(ada, 'Ferry').getByText(/^3 screens, /).waitFor()
     await page.unroute('**/bundle?*')
   })
 
@@ -115,6 +160,7 @@ try {
 
   await step('there it has its picture, and Play goes from page to page', async () => {
     await card(bob, 'Ferry').getByRole('link').click()
+    await bob.page.getByRole('link', { name: 'Open', exact: true }).click()
     await bob.page.locator('.world >> text=To the tickets').waitFor()
     const src = await bob.page.locator('.world img').getAttribute('src')
     assert.equal(await bob.page.evaluate(async (src) => (await fetch(src)).status, src), 200)
@@ -200,7 +246,7 @@ try {
     await bob.page.locator('.toast', { hasText: 'Imported 2 designs.' }).waitFor()
     await card(bob, 'Ferry (2)').waitFor()
     await card(bob, 'Notes').waitFor()
-    assert.equal(await bob.page.locator('.cards li').count(), 3)
+    assert.equal(await bob.page.locator('.designs li').count(), 3)
     await bob.page.getByText('Drop a blooddesign').waitFor({ state: 'detached' })
   })
 
@@ -210,11 +256,12 @@ try {
     await bob.shoot('refused')
     await bob.page.getByLabel('Design file').setInputFiles({ name: 'cut.blooddesign', mimeType: '', buffer: readFileSync(saved).subarray(0, 300) })
     await bob.page.getByRole('alert').getByText('This file is damaged').waitFor()
-    assert.equal(await bob.page.locator('.cards li').count(), 3)
+    assert.equal(await bob.page.locator('.designs li').count(), 3)
   })
 
   await step('an open design is saved from its export dialog', async () => {
     await card(bob, 'Notes').getByRole('link').click()
+    await bob.page.getByRole('link', { name: 'Open', exact: true }).click()
     await bob.page.locator('.stage').waitFor()
     await bob.page.getByRole('button', { name: 'Export', exact: true }).click()
     await bob.page.getByRole('menuitem', { name: 'Design file, to edit elsewhere' }).click()

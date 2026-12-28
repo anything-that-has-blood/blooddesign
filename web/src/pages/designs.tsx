@@ -1,0 +1,755 @@
+import { Check, ChevronLeft, Ellipsis, Import, Play as PlayIcon, Plus, Search } from 'lucide'
+import { createEffect, createMemo, createSignal, For, onSettled, Show } from 'solid-js'
+import { ago, type Card, get, type Home, patch, post, remove, type Skill, why } from '../api'
+import { isDesignFile, openDesigns, saveDesigns } from '../bundle'
+import type { Screen } from '../editor/engine'
+import { go } from '../route'
+import { type Choice, Doing, Icon, menuUnder, openMenu, Sheet, tell, tellWhy } from '../ui'
+import { figmaName, letWait, looksRight } from '../waiting'
+
+const many = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`
+
+/** How many designs from before the count of screens get one when somebody sees the list. */
+const MOST_COUNTED = 30
+
+/** The designs of a workspace and what somebody does with them. The panel and the page beside it share one of these. */
+export function useDesigns(space: () => string, may: () => boolean) {
+  const [cards, setCards] = createSignal<Card[]>()
+  const base = () => `/workspaces/${space()}`
+  const load = () => get<Card[]>(`${base()}/files`).then(setCards, tellWhy)
+  /** A design that nobody has opened for long gets its number of screens now. The server keeps it from then on. */
+  const count = async () => {
+    const old = (cards() ?? []).filter((c) => c.screens < 0).slice(0, MOST_COUNTED)
+    for (const c of old) await get(`/files/${c.id}/screens`).catch(() => undefined)
+    if (old.length > 0) await load()
+  }
+  createEffect(space, () => {
+    setCards(undefined)
+    load().then(count)
+  })
+  // An agent may have drawn while somebody was elsewhere.
+  onSettled(() => {
+    const seen = () => {
+      if (!document.hidden) load()
+    }
+    document.addEventListener('visibilitychange', seen)
+    return () => document.removeEventListener('visibilitychange', seen)
+  })
+  const after = (work: Promise<unknown>, said?: string) =>
+    work.then(() => {
+      if (said) tell(said)
+      return load()
+    }, tellWhy)
+
+  const [making, setMaking] = createSignal(false)
+  const [importing, setImporting] = createSignal(false)
+  const [refused, setRefused] = createSignal('')
+  /** Makes a design for a Figma file. It asks which pages to take when it is open. */
+  const bringFigma = async (file: File) => {
+    if (!(await looksRight(file)))
+      throw new Error(
+        /\.(fig|zip)$/i.test(file.name)
+          ? 'This is not a Figma file. In Figma, choose “Save local copy” in the File menu to get one.'
+          : 'This is neither a blooddesign file nor a Figma file.',
+      )
+    return post<Card>(`${base()}/files`, { name: figmaName(file), system: '' }).then((card) => {
+      letWait(card.id, file)
+      go(`/d/${card.id}`)
+    })
+  }
+  /** Takes a file of either kind: what is in it tells which. */
+  const bring = async (file: File) => {
+    if (importing()) return
+    setRefused('')
+    setImporting(true)
+    try {
+      if (await isDesignFile(file)) {
+        await openDesigns(space(), file)
+        await load()
+      } else await bringFigma(file)
+    } catch (error) {
+      setRefused(why(error))
+    }
+    setImporting(false)
+  }
+
+  /** The designs that somebody chooses to export together. */
+  const [picks, setPicks] = createSignal<string[]>()
+  const [saving, setSaving] = createSignal<string[]>([])
+  /** Why an export did not work, for one design at its name and for several next to the button. */
+  const [failed, setFailed] = createSignal<{ ids: string[]; text: string }>()
+  const save = async (ids: string[]) => {
+    if (saving().length > 0) return
+    setFailed(undefined)
+    setSaving(ids)
+    try {
+      await saveDesigns(space(), ids)
+      setPicks(undefined)
+    } catch (error) {
+      setFailed({ ids, text: why(error) })
+    }
+    setSaving([])
+  }
+  const pick = (id: string) =>
+    setPicks((all) => (all?.includes(id) ? all.filter((p) => p !== id) : [...(all ?? []), id]))
+  const startPicking = (id: string) => {
+    setFailed(undefined)
+    setPicks([id])
+  }
+  const stopPicking = () => {
+    setPicks(undefined)
+    setFailed(undefined)
+  }
+
+  const items = (c: Card): Choice[] => [
+    { text: 'Open', do: () => go(`/d/${c.id}`) },
+    { text: 'Play', do: () => go(`/d/${c.id}?play`) },
+    ...(may()
+      ? [
+          {
+            text: 'Rename',
+            line: true,
+            do: () => {
+              const name = prompt('The name of the design', c.name)
+              if (name) after(patch(`/files/${c.id}`, { name }))
+            },
+          },
+          { text: 'Make a copy', do: () => after(post(`${base()}/files`, { name: `${c.name} copy`, from: c.id })) },
+          { text: 'Export', do: () => save([c.id]) },
+          { text: 'Select', do: () => startPicking(c.id) },
+          {
+            text: 'Move to the trash',
+            danger: true,
+            line: true,
+            do: () => after(post(`/files/${c.id}/trash`), 'It is in the trash.'),
+          },
+        ]
+      : []),
+  ]
+  return {
+    space,
+    may,
+    cards,
+    load,
+    making,
+    setMaking,
+    importing,
+    refused,
+    bring,
+    picks,
+    pick,
+    stopPicking,
+    saving,
+    failed,
+    save,
+    items,
+  }
+}
+export type Designs = ReturnType<typeof useDesigns>
+
+/** The fields that ask for a file, and the page as a place to drop one. They are there once, whatever is open. */
+export function Doors(props: { of: Designs }) {
+  const d = props.of
+  const chosen = (e: { currentTarget: HTMLInputElement }) => {
+    const [file] = e.currentTarget.files ?? []
+    e.currentTarget.value = ''
+    if (file) d.bring(file)
+  }
+  /** Whether files hang over the page. Each element that they enter tells, and each that they leave. */
+  const [over, setOver] = createSignal(false)
+  onSettled(() => {
+    let depth = 0
+    const has = (e: DragEvent) => d.may() && e.dataTransfer?.types.includes('Files')
+    const heard = {
+      dragenter: (e: DragEvent) => {
+        if (has(e)) setOver(++depth > 0)
+      },
+      dragleave: (e: DragEvent) => {
+        if (has(e)) setOver(--depth > 0)
+      },
+      dragover: (e: DragEvent) => {
+        if (has(e)) e.preventDefault()
+      },
+      drop: (e: DragEvent) => {
+        if (!has(e)) return
+        e.preventDefault()
+        depth = 0
+        setOver(false)
+        const [file] = e.dataTransfer?.files ?? []
+        if (file) d.bring(file)
+      },
+    }
+    const all = Object.entries(heard) as [string, EventListener][]
+    for (const [name, hear] of all) document.addEventListener(name, hear)
+    return () => {
+      for (const [name, hear] of all) document.removeEventListener(name, hear)
+    }
+  })
+  return (
+    <>
+      <input id="design-file" type="file" hidden aria-label="Design file" onChange={chosen} />
+      <input id="figma-file" type="file" hidden accept=".fig,.zip" aria-label="Figma file" onChange={chosen} />
+      <Show when={over()}>
+        <div class="drop-here">
+          <p>Drop a blooddesign or Figma file to import it</p>
+        </div>
+      </Show>
+    </>
+  )
+}
+
+/** What can be imported. */
+export const imports = (): Choice[] => [
+  { text: 'A blooddesign file', do: () => document.getElementById('design-file')?.click() },
+  { text: 'A Figma file (.fig)', do: () => document.getElementById('figma-file')?.click() },
+]
+
+export function ImportButton(props: { of: Designs }) {
+  return (
+    <button type="button" class="item" disabled={props.of.importing()} onClick={(e) => menuUnder(e, imports())}>
+      <Doing busy={props.of.importing()} text="Import" now="Importing" icon={Import} />
+    </button>
+  )
+}
+
+/** Why an import did not work. */
+export function Refusal(props: { of: Designs }) {
+  return (
+    <Show when={props.of.refused()}>
+      <p class="trouble" role="alert">
+        {props.of.refused()}
+      </p>
+    </Show>
+  )
+}
+
+export function Finder(props: { want: string; set: (to: string) => void; what: string; focus?: boolean }) {
+  return (
+    <label class="search">
+      <Icon of={Search} size={18} />
+      <input
+        type="search"
+        placeholder={props.what}
+        aria-label={props.what}
+        value={props.want}
+        ref={(el) => {
+          if (props.focus) queueMicrotask(() => el.focus())
+        }}
+        onInput={(e) => props.set(e.currentTarget.value)}
+      />
+    </label>
+  )
+}
+
+/** The day of a design in the list. */
+const dayOf = (at: number): 'Today' | 'Yesterday' | 'Earlier' => {
+  const start = new Date().setHours(0, 0, 0, 0)
+  return at >= start ? 'Today' : at >= new Date(start).setDate(new Date(start).getDate() - 1) ? 'Yesterday' : 'Earlier'
+}
+
+/** When a design changed, short enough for the list. */
+const when = (at: number) =>
+  ({ Today: ago(at), Yesterday: 'yesterday', Earlier: undefined })[dayOf(at)] ??
+  new Date(at).toLocaleDateString(undefined, {
+    day: 'numeric',
+    month: 'short',
+    ...(new Date(at).getFullYear() !== new Date().getFullYear() && { year: 'numeric' }),
+  })
+
+/** The designs by the day of their last change. A click shows the screens of one. */
+export function DesignList(props: { of: Designs; want: string; chosen: string }) {
+  const d = props.of
+  const shown = createMemo(() => d.cards()?.filter((c) => c.name.toLowerCase().includes(props.want.toLowerCase())))
+  const days = createMemo(() =>
+    ['Today', 'Yesterday', 'Earlier']
+      .map((day) => ({ day, cards: (shown() ?? []).filter((c) => dayOf(c.updated) === day) }))
+      .filter((g) => g.cards.length > 0),
+  )
+  const line = (c: Card) => {
+    const [only] = d.saving()
+    if (!d.picks() && only === c.id)
+      return (
+        <span class="hint going" role="status">
+          <i class="spin" /> Exporting
+        </span>
+      )
+    const wrong = d.failed()
+    if (!d.picks() && wrong?.ids[0] === c.id)
+      return (
+        <span class="wrong" role="alert">
+          {wrong.text}
+        </span>
+      )
+    return (
+      <span class="hint">
+        {[c.screens >= 0 ? many(c.screens, 'screen') : '', when(c.updated), c.share ? 'shared' : '']
+          .filter(Boolean)
+          .join(', ')}
+      </span>
+    )
+  }
+  const inside = (c: Card) => (
+    <>
+      <span class="mini">
+        <Cover id={c.id} />
+      </span>
+      <span class="name">
+        <strong>{c.name}</strong>
+        {line(c)}
+      </span>
+    </>
+  )
+  return (
+    <div class="designs">
+      <Show when={!d.cards()}>
+        <p class="hint going" role="status">
+          <i class="spin" /> Loading the designs
+        </p>
+      </Show>
+      <Show when={props.want && shown()?.length === 0}>
+        <p class="hint">No design has “{props.want}” in its name.</p>
+      </Show>
+      <For each={days()} keyed={(g) => g.day}>
+        {(group) => (
+          <section>
+            <h2>
+              {group().day} <span>{group().cards.length}</span>
+            </h2>
+            <ul>
+              <For each={group().cards} keyed={(c) => c.id}>
+                {(c) => (
+                  <li
+                    class={props.chosen === c().id && !d.picks() ? 'on' : ''}
+                    onContextMenu={(e) => {
+                      e.preventDefault()
+                      if (!d.picks()) openMenu(e.clientX, e.clientY, d.items(c()))
+                    }}
+                  >
+                    <Show
+                      when={d.picks()}
+                      fallback={
+                        <>
+                          <a
+                            href={`/w/${d.space()}/files/${c().id}`}
+                            aria-current={props.chosen === c().id ? 'true' : undefined}
+                            onDblClick={() => go(`/d/${c().id}`)}
+                          >
+                            {inside(c())}
+                          </a>
+                          <button
+                            type="button"
+                            class="btn plain icon small more"
+                            aria-label={`More for ${c().name}`}
+                            onClick={(e) => menuUnder(e, d.items(c()))}
+                          >
+                            <Icon of={Ellipsis} />
+                          </button>
+                        </>
+                      }
+                    >
+                      {(all) => (
+                        <button
+                          type="button"
+                          class="pick"
+                          aria-label={c().name}
+                          aria-pressed={all().includes(c().id) ? 'true' : 'false'}
+                          disabled={d.saving().length > 0}
+                          onClick={() => d.pick(c().id)}
+                        >
+                          {inside(c())}
+                          <span class="tick">
+                            <Icon of={Check} size={14} />
+                          </span>
+                        </button>
+                      )}
+                    </Show>
+                  </li>
+                )}
+              </For>
+            </ul>
+          </section>
+        )}
+      </For>
+    </div>
+  )
+}
+
+/** Exports the designs that somebody selected. */
+export function Picking(props: { of: Designs }) {
+  const d = props.of
+  return (
+    <Show when={d.picks()}>
+      {(all) => (
+        <div class="picking">
+          <strong>{all().length} selected</strong>
+          <button type="button" class="btn" disabled={d.saving().length > 0} onClick={d.stopPicking}>
+            Cancel
+          </button>
+          <button
+            type="button"
+            class="btn main"
+            disabled={all().length === 0 || d.saving().length > 0}
+            onClick={() => d.save(all())}
+          >
+            <Doing busy={d.saving().length > 0} text="Export as one file" now="Exporting" />
+          </button>
+          <Show when={d.failed()}>
+            {(wrong) => (
+              <span class="wrong" role="alert">
+                {wrong().text}
+              </span>
+            )}
+          </Show>
+        </div>
+      )}
+    </Show>
+  )
+}
+
+type Inside = { file: string; seq: number; pages: { id: string; name: string }[]; screens: Screen[] }
+
+/** From so many screens on there is a field to find one. */
+const MANY = 12
+
+/** All screens of a design. Each opens the editor at its place. */
+export function Screens(props: { of: Designs; card: Card; back: boolean }) {
+  const [inside, setInside] = createSignal<Inside>()
+  const [trouble, setTrouble] = createSignal('')
+  const [page, setPage] = createSignal('')
+  const [want, setWant] = createSignal('')
+  const file = createMemo(() => props.card.id)
+  // The list loads again when somebody comes back, and with a later change come other screens.
+  createEffect(
+    () => [file(), props.card.updated, props.card.screens] as const,
+    ([id]) => {
+      setTrouble('')
+      if (inside()?.file !== id) {
+        setInside(undefined)
+        setPage('')
+        setWant('')
+      }
+      let gone = false
+      get<Omit<Inside, 'file'>>(`/files/${id}/screens`).then(
+        (got) => {
+          if (!gone) setInside({ file: id, ...got })
+        },
+        (error) => {
+          if (!gone) setTrouble(why(error))
+        },
+      )
+      return () => {
+        gone = true
+      }
+    },
+  )
+  const pages = createMemo(() =>
+    (inside()?.pages ?? [])
+      .map((p) => ({ ...p, count: (inside()?.screens ?? []).filter((s) => s.page === p.id).length }))
+      .filter((p) => p.count > 0),
+  )
+  const shown = createMemo(() =>
+    (inside()?.screens ?? []).filter(
+      (s) => (page() === '' || s.page === page()) && s.title.toLowerCase().includes(want().toLowerCase()),
+    ),
+  )
+  const [wide, setWide] = createSignal(0)
+  const measure = (el: HTMLElement) => {
+    const size = new ResizeObserver(() => {
+      const first = el.querySelector('.shot')
+      if (first) setWide(first.clientWidth)
+    })
+    size.observe(el)
+  }
+  return (
+    <>
+      <header class="head">
+        <Show when={props.back}>
+          <a class="btn plain icon" href={`/w/${props.of.space()}`} aria-label="All designs">
+            <Icon of={ChevronLeft} size={20} />
+          </a>
+        </Show>
+        <h1>{props.card.name}</h1>
+        <button
+          type="button"
+          class="btn plain icon"
+          aria-label="More for this design"
+          onClick={(e) => menuUnder(e, props.of.items(props.card))}
+        >
+          <Icon of={Ellipsis} size={18} />
+        </button>
+        <div class="acts-of">
+          <a class="btn" href={`/d/${props.card.id}?play`}>
+            <Icon of={PlayIcon} size={18} /> Play
+          </a>
+          <a class="btn main" href={`/d/${props.card.id}`}>
+            Open
+          </a>
+        </div>
+      </header>
+      <Show when={pages().length > 1 || (inside()?.screens.length ?? 0) > MANY}>
+        <div class="sorts">
+          <Show when={pages().length > 1}>
+            <div class="pills">
+              <For each={[{ id: '', name: 'All', count: inside()?.screens.length ?? 0 }, ...pages()]}>
+                {(p) => (
+                  <button type="button" aria-pressed={page() === p.id ? 'true' : 'false'} onClick={() => setPage(p.id)}>
+                    {p.name} <span>{p.count}</span>
+                  </button>
+                )}
+              </For>
+            </div>
+          </Show>
+          <Show when={(inside()?.screens.length ?? 0) > MANY}>
+            <Finder want={want()} set={setWant} what="Find a screen" />
+          </Show>
+        </div>
+      </Show>
+      <Show when={trouble()}>
+        <p class="trouble" role="alert">
+          {trouble()}
+        </p>
+      </Show>
+      <Show when={!inside() && !trouble()}>
+        <p class="hint going" role="status">
+          <i class="spin" /> Loading the screens
+        </p>
+      </Show>
+      <Show when={inside()?.screens.length === 0}>
+        <div class="empty">
+          <p>This design has no screens yet. Open it and draw a frame, or let your agent draw one.</p>
+        </div>
+      </Show>
+      <Show when={want() && shown().length === 0}>
+        <p class="hint">No screen has “{want()}” in its name.</p>
+      </Show>
+      <ul class="shots" ref={measure}>
+        <For each={shown()}>
+          {(s) => (
+            <li>
+              <a href={`/d/${file()}?node=${s.id}`}>
+                <Shot file={file()} seq={inside()?.seq ?? 0} screen={s} wide={wide()} />
+                <span class="title">{s.title}</span>
+              </a>
+            </li>
+          )}
+        </For>
+      </ul>
+    </>
+  )
+}
+
+/** Up to this width a frame is a phone. It is shown whole, and any other from its top at the full width. */
+const PHONE = 600
+/** How high a phone is for its width. A longer frame is cut there. */
+const TALL = 2.17
+const EDGE = 12
+
+/** One screen, drawn small. It is there only while it is near the window, because a design can have hundreds. */
+function Shot(props: { file: string; seq: number; screen: Screen; wide: number }) {
+  const [near, setNear] = createSignal(false)
+  const watch = (el: HTMLElement) => {
+    const seen = new IntersectionObserver((all) => setNear(all.at(-1)?.isIntersecting ?? false), {
+      rootMargin: '500px',
+    })
+    seen.observe(el)
+  }
+  const place = () => {
+    const w = props.screen.w || 1280
+    const high = (props.wide * 10) / 16
+    if (w <= PHONE) {
+      const h = Math.min(props.screen.h || w * TALL, w * TALL)
+      const scale = Math.min((high - 2 * EDGE) / h, (props.wide - 2 * EDGE) / w)
+      return { w, h, scale, x: (props.wide - w * scale) / 2, y: (high - h * scale) / 2 }
+    }
+    const scale = props.wide / w
+    return { w, h: high / scale, scale, x: 0, y: 0 }
+  }
+  return (
+    <span class="shot" ref={watch}>
+      <Show when={near() && props.wide > 0}>
+        <iframe
+          src={`/api/files/${props.file}/thumb?node=${encodeURIComponent(props.screen.id)}&at=${props.seq}`}
+          style={{
+            width: `${place().w}px`,
+            height: `${place().h}px`,
+            transform: `translate(${place().x}px, ${place().y}px) scale(${place().scale})`,
+          }}
+          onLoad={(e) => {
+            e.currentTarget.style.opacity = '1'
+          }}
+          scrolling="no"
+          tabindex="-1"
+          title="Preview"
+          aria-hidden="true"
+        />
+      </Show>
+    </span>
+  )
+}
+
+/** Designs that were thrown away. */
+export function Trash(props: { of: Designs }) {
+  const [cards, setCards] = createSignal<Card[]>()
+  const load = () => get<Card[]>(`/workspaces/${props.of.space()}/files?trashed=1`).then(setCards, tellWhy)
+  createEffect(props.of.space, () => {
+    load()
+  })
+  const after = (work: Promise<unknown>) => work.then(() => Promise.all([load(), props.of.load()]), tellWhy)
+  const items = (c: Card): Choice[] => [
+    { text: 'Take out of the trash', do: () => after(post(`/files/${c.id}/restore`)) },
+    {
+      text: 'Delete for good',
+      danger: true,
+      do: () => {
+        if (confirm(`Delete “${c.name}” for good? Nobody can bring it back.`)) after(remove(`/files/${c.id}`))
+      },
+    },
+  ]
+  return (
+    <>
+      <header class="head">
+        <h1>Trash</h1>
+      </header>
+      <Show when={cards()?.length === 0}>
+        <div class="empty">
+          <p>The trash is empty.</p>
+        </div>
+      </Show>
+      <ul class="cards">
+        <For each={cards()}>
+          {(c) => (
+            <li
+              onContextMenu={(e) => {
+                e.preventDefault()
+                if (props.of.may()) openMenu(e.clientX, e.clientY, items(c))
+              }}
+            >
+              <div class="cover">
+                <Cover id={c.id} />
+              </div>
+              <div class="row">
+                <div class="name">
+                  <strong>{c.name}</strong>
+                  <span class="hint">Thrown away {ago(c.trashed)}</span>
+                </div>
+                <Show when={props.of.may()}>
+                  <button
+                    type="button"
+                    class="btn plain icon small push"
+                    aria-label={`More for ${c.name}`}
+                    onClick={(e) => menuUnder(e, items(c))}
+                  >
+                    <Icon of={Ellipsis} />
+                  </button>
+                </Show>
+              </div>
+            </li>
+          )}
+        </For>
+      </ul>
+    </>
+  )
+}
+
+/** What a workspace without a design shows. */
+export function First(props: { of: Designs }) {
+  return (
+    <div class="first">
+      <h2>Start your first design</h2>
+      <p class="hint">Draw it by hand, paste HTML, or ask an AI model. It all lands on the same canvas.</p>
+      <Show when={props.of.may()}>
+        <button type="button" class="btn main large" onClick={() => props.of.setMaking(true)}>
+          <Icon of={Plus} /> New design
+        </button>
+      </Show>
+      <a href={`/w/${props.of.space()}/models`}>Connect an AI model</a>
+    </div>
+  )
+}
+
+/** The first frame of a design, drawn small. It has no scripts, and loads only when it comes into view. */
+function Cover(props: { id: string }) {
+  const fit = (frame: HTMLIFrameElement) => {
+    frame.addEventListener('load', () => {
+      const box = frame.parentElement?.getBoundingClientRect()
+      if (box) frame.style.scale = String(box.width / 1280)
+      frame.style.opacity = '1'
+    })
+  }
+  return (
+    <iframe
+      ref={fit}
+      src={`/api/files/${props.id}/thumb`}
+      loading="lazy"
+      tabindex="-1"
+      title="Preview"
+      aria-hidden="true"
+    />
+  )
+}
+
+export function NewDesign(props: { home: Home; close: () => void }) {
+  const [looks, setLooks] = createSignal<Skill[]>([])
+  get<Skill[]>(`/workspaces/${props.home.id}/skills`).then(
+    (all) => setLooks(all.filter((k) => k.kind === 'look')),
+    tellWhy,
+  )
+  const [busy, setBusy] = createSignal(false)
+  const [trouble, setTrouble] = createSignal('')
+  const groups = () => [...new Set(looks().map((k) => k.group))]
+  const make = (e: SubmitEvent & { currentTarget: HTMLFormElement }) => {
+    e.preventDefault()
+    if (busy()) return
+    const form = new FormData(e.currentTarget)
+    setBusy(true)
+    post<Card>(`/workspaces/${props.home.id}/files`, {
+      name: String(form.get('name')),
+      system: String(form.get('system') ?? ''),
+    }).then(
+      (card) => go(`/d/${card.id}`),
+      (error) => {
+        setBusy(false)
+        setTrouble(why(error))
+      },
+    )
+  }
+  return (
+    <Sheet title="New design" close={props.close}>
+      <form class="stack" onSubmit={make}>
+        <label class="label">
+          Name
+          <input class="input" name="name" value="Untitled" autofocus onFocus={(e) => e.currentTarget.select()} />
+        </label>
+        <label class="label">
+          Look
+          <select class="input" name="system">
+            <option value="">Choose later</option>
+            <For each={groups()}>
+              {(group) => (
+                <optgroup label={group === 'Yours' ? 'Your design systems' : group}>
+                  <For each={looks().filter((k) => k.group === group)}>
+                    {(k) => (
+                      <option value={k.id}>
+                        {k.name}: {k.about}
+                      </option>
+                    )}
+                  </For>
+                </optgroup>
+              )}
+            </For>
+          </select>
+        </label>
+        <div class="row">
+          <Show when={trouble()}>
+            <span class="wrong" role="alert">
+              {trouble()}
+            </span>
+          </Show>
+          <button type="submit" class="btn main push" disabled={busy()}>
+            <Doing busy={busy()} text="Create" now="Creating" />
+          </button>
+        </div>
+      </form>
+    </Sheet>
+  )
+}

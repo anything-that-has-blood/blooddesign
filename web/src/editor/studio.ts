@@ -315,7 +315,7 @@ export class Studio {
     if (!this.viewed) {
       this.viewed = true
       const all = this.canvas.boxesSeen()
-      if (all.length > 0) this.canvas.fit(around(all.slice(0, 6)))
+      if (all.length > 0) this.canvas.start(around(all.slice(0, 6)), around(all))
       else this.canvas.look({ x: 80, y: 80, z: 1 })
     }
     this.draw()

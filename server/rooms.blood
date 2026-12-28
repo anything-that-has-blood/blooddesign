@@ -26,6 +26,8 @@ priv struct Room {
     left: Option<i64>
     /// What each visitor last said about where they are, by their name for this visit.
     here: Map<str, Here>
+    /// How many screens the list of designs says it has.
+    screens: i64
     /// The design as answers have it, until it changes.
     packed: Option<Packed>
 }
@@ -80,7 +82,7 @@ pub layer Rooms.Memory: Rooms needs { sql.Db, bl.Live, std.sys.Clock } {
     fn settle() { shelf.with({ mut s => s.settle() }) }
 }
 
-@derive(sql.Row) priv struct DocRow { doc: str, seq: i64 }
+@derive(sql.Row) priv struct DocRow { doc: str, seq: i64, screens: i64 }
 @derive(sql.Row) priv struct ChangeRow { seq: i64, author: str, ops: str }
 @derive(sql.Row) priv struct KeptRow { at: i64 }
 @derive(sql.Row) priv struct LeftRow { room: i64 }
@@ -92,7 +94,7 @@ priv fn Shelf.take(mut s: Shelf, file: str) -> Room needs { sql.Db } fails { bl.
         r.used = s.uses
         return r
     }
-    let kept = row<DocRow>("SELECT doc, seq FROM files WHERE id = ?", [sql.text(file)])?
+    let kept = row<DocRow>("SELECT doc, seq, screens FROM files WHERE id = ?", [sql.text(file)])?
     let doc = engine.Doc.load(kept.doc) catch { _ => fail .Internal }
     let seq = kept.seq
     let author = ""
@@ -104,7 +106,9 @@ priv fn Shelf.take(mut s: Shelf, file: str) -> Room needs { sql.Db } fails { bl.
     }
     let last = row<KeptRow>("SELECT coalesce((SELECT max(at) FROM versions WHERE file = ?1), created) AS at FROM files WHERE id = ?1", [sql.text(file)])?.at
     let left = maybe<LeftRow>("SELECT room FROM guests WHERE file = ?", [sql.text(file)])?.map({ move g => g.room })
-    Room { left, kept: last, author, doc: move doc, seq: seq.to_u64(), noted: kept.seq.to_u64(), used: s.uses, here: Map.new<str, Here>(), packed: .None }
+    let r = Room { left, kept: last, author, screens: kept.screens, doc: move doc, seq: seq.to_u64(), noted: kept.seq.to_u64(), used: s.uses, here: Map.new<str, Here>(), packed: .None }
+    count_screens(file, mut r)?
+    r
 }
 
 priv fn Shelf.put(mut s: Shelf, file: str, move r: Room) needs { sql.Db } {
@@ -164,12 +168,21 @@ priv fn Room.change(mut r: Room, file: str, tag: str, author: str, ops: Vec<engi
     let _ = run("INSERT INTO changes (file, seq, tag, author, ops, at) VALUES (?, ?, ?, ?, ?, ?)", [sql.text(file), sql.int(seq.to_i64()), sql.text(tag), sql.text(author), sql.text(text), sql.int(now_ms())])?
     let _ = r.doc.apply_all(ops)
     r.packed = .None
+    count_screens(file, mut r)?
     r.seq = seq
     r.author = author.clone()
     tell_file(file, "change", std.json.encode(News { seq, tag: tag.clone(), author: author.clone(), ops: ops.clone() }))
     age_cover(file)?
     if seq - r.noted >= NOTE_EVERY { note(file, mut r)? }
     seq
+}
+
+/// Keeps the number of screens beside the design, so that a list of designs has to open none of them.
+priv fn count_screens(file: str, mut r: Room) needs { sql.Db } fails { bl.Fail } {
+    let now = r.doc.screens().len().to_i64()
+    if now == r.screens { return }
+    let _ = run("UPDATE files SET screens = ? WHERE id = ?", [sql.int(now), sql.text(file)])?
+    r.screens = now
 }
 
 /// Keeps what was there before a change as a version, so that nobody has to think of it.
@@ -193,6 +206,7 @@ priv fn Shelf.replace(mut s: Shelf, file: str, doc: str) needs { sql.Db, bl.Live
     let r = s.take(file)?
     r.doc = engine.Doc.load(doc) catch { _ => fail .BadRequest }
     r.packed = .None
+    count_screens(file, mut r)?
     r.seq += 1
     let done = try note(file, mut r)
     let seq = r.seq

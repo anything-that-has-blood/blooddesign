@@ -356,6 +356,7 @@ test "the frames of all pages can be chosen, in their order" {
         .Add { node: Node { id: "d", parent: "page1", name: "Away", hidden: true } }
         .Add { node: Node { id: "e", parent: "page1", name: "Part", component: true } }
     ], "")
+    assert s.doc.screens().map({ x => x.id.clone() }) == ["b", "a"]
     std.test.assert_eq("screens", std.json.encode(s.screens()), r#"[{"id":"b","title":"First","page":"page1","w":0.0,"h":0.0},{"id":"a","title":"Late","page":"page2","w":390.0,"h":844.0}]"#)
 }
 

@@ -551,8 +551,17 @@ export class Canvas {
 
   fit(box: Box, most = 1) {
     const { width, height } = this.size
-    const z = clamp(Math.min((width - 96) / box.w, (height - 112) / box.h), 0.02, most)
+    const side = width < 600 ? 16 : 48
+    const z = clamp(Math.min((width - 2 * side) / box.w, (height - 112) / box.h), 0.02, most)
     this.look({ x: (width - box.w * z) / 2 - box.x * z, y: (height - box.h * z) / 2 - box.y * z + 8, z })
+  }
+
+  /** Shows the first screens of a page. When more follow below, they begin at the top, without an empty space above. */
+  start(first: Box, all: Box) {
+    this.fit(first)
+    const { x, y, z } = this.view
+    const top = 56 - first.y * z
+    if (top < y && bottom(all) * z + y > this.size.height) this.look({ x, y: top, z })
   }
 
   /** Moves the view just as far as it takes to see a box. */

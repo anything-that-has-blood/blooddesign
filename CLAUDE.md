@@ -14,6 +14,7 @@ what needs one, and links and files of the start page and the editor go through 
 | A model without a key | `node tools/try/model.mjs`, then add `http://127.0.0.1:9444/v1` as a custom model |
 | Logins, payments and mail, with stand-ins | `node tools/try/money.mjs` (takes `bin/`) |
 | The demo on GitHub Pages | `sh tools/build.sh`, `sh tools/demo.sh`, then `node tools/try/demo.mjs` |
+| Take the pictures of the editor for the start page | `sh tools/demo.sh`, then `node tools/start.mjs` (`CHROME_BIN` names the browser) |
 | Use the page as people do | `(cd tools/try && npm ci)`, then `SERVER=http://localhost:5180 node tools/try/page.mjs` |
 | Try one design for phone, tablet and desktop | `SERVER=http://localhost:5180 node tools/try/sizes.mjs` |
 | Bring a typeface into a design | `SERVER=http://localhost:5180 node tools/try/fonts.mjs` |
@@ -70,6 +71,9 @@ what needs one, and links and files of the start page and the editor go through 
   on touch screens they are hidden, because Safari keeps their pictures in memory. `decode.ts` decodes pictures beside the page.
   What it cannot draw is in `painter.missing`. `VITE_PAINTER=webgl` makes it the default of a build.
 - `trace.ts` keeps the last steps of the painter for each tab. After a crash the page draws without it and shows them.
+- `web/src/pages/desk.tsx` is the home: the panel and what is beside it. `designs.tsx` has the list of designs and the screens of one.
+  `/api/files/ID/screens` names the screens, and `thumb?node=` draws one. A design keeps how many it has in `files.screens`, which
+  `rooms.blood` counts at each change; -1 means that nobody has counted yet.
 - `web/src/opening.tsx` is the one loading screen, the drop of the logo. Use it for each wait that fills the page, with words for screen readers.
 - `engine/names.blood` says from which zoom on the name above each screen has room, once for each change and not while zooming.
 - `server/tools.blood` has the tools for agents. The agent in the page uses the same ones, with a key for one design.

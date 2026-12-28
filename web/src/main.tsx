@@ -100,7 +100,7 @@ function App() {
               <Consent />
             </Match>
             <Match when={first() === 'w' && me()?.user}>
-              <Desk workspace={second()} tab={at()[2] ?? 'files'} />
+              <Desk workspace={second()} tab={at()[2] ?? 'files'} file={at()[3] ?? ''} />
             </Match>
             <Match when={first() === 'd' && me()?.user}>
               <Editor file={second()} />
