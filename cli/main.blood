@@ -22,9 +22,13 @@ const HELP: str = r##"blooddesign: work on designs from a terminal
   blooddesign call TOOL [JSON]        Call any tool
   blooddesign mcp                     Show how to connect coding agents
   blooddesign logout                  Forget the key
+  blooddesign version                 Show which version this is
 
 DESIGN is the address of a design, with or without ?node=, or its id.
 BLOODDESIGN_ADDRESS and BLOODDESIGN_KEY replace the login, for scripts."##
+
+/// The version of a release. Its tag is this with a v before it.
+const VERSION: str = "0.1.0"
 
 /// Why a command did not work, in words for the person at the terminal.
 priv struct Trouble { why: str }
@@ -66,7 +70,7 @@ priv fn run(args: Vec<str>) needs { Shell } fails { Trouble } {
             flags.insert(a[2..6].clone(), a[7..].clone())
         } else if a.starts_with("--") { flags.insert(a[2..].clone(), "on") } else { words.push(a) }
     }
-    let command = words.get_cloned(0) ?? "help"
+    let command = if flags.contains("version") { "version" } else { words.get_cloned(0) ?? "help" }
     let first = words.get_cloned(1) ?? ""
     let second = words.get_cloned(2) ?? ""
     match command {
@@ -76,6 +80,8 @@ priv fn run(args: Vec<str>) needs { Shell } fails { Trouble } {
             return say("You are logged out. The key itself still works until you take it back on the page.")
         }
         "help" => return say(HELP)
+        "version" => return say(VERSION)
+        "attach" => return attach(first, second, words.get_cloned(3) ?? "")?
         "local" if !flags.contains("help") => return run_local(flags.get_cloned("port") ?? first, flags.get_cloned("host"))?
         _ => {}
     }

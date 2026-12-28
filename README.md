@@ -47,10 +47,11 @@ Open http://localhost:8080. To try the editor without an account, open http://lo
 `blooddesign local` runs everything for you alone. There is no account, and agents need no key.
 
 ```sh
-sh tools/build.sh
-ln -s "$PWD/bin/blooddesign" ~/.local/bin/blooddesign
+curl -fsSL https://github.com/anything-that-has-blood/blooddesign/releases/latest/download/install.sh | sh
 blooddesign local
 ```
+
+It is one program for macOS or Linux with everything in it, also the database. The same line updates it, and your designs stay.
 
 Open http://localhost:8080, or name another port with `blooddesign local --port 9000`. Connect an agent with
 `claude mcp add --transport http blooddesign http://localhost:8080/mcp`. [HOSTING.md](HOSTING.md#on-your-own-computer) has the details.

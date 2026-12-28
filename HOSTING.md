@@ -33,14 +33,21 @@ An entry with an `@domain` in `SIGNUP_ALLOW` works only with a login without a p
 
 ## On your own computer
 
-`blooddesign local` starts the server, the workers and Chrome without a container, and Ctrl-C stops them. It needs
-what `sh tools/build.sh` makes, and works on macOS and Linux. `--port` takes another port than `8080`, and Chrome takes the one after it.
+```sh
+curl -fsSL https://github.com/anything-that-has-blood/blooddesign/releases/latest/download/install.sh | sh
+blooddesign local
+```
+
+`blooddesign local` starts the server, the workers and Chrome without a container, and Ctrl-C stops them. The program is one
+file for macOS or Linux, on ARM or x86-64. You can also take it from the [releases](https://github.com/anything-that-has-blood/blooddesign/releases)
+yourself, or build it with `sh tools/build.sh`, which makes `bin/blooddesign`. `--port` takes another port than `8080`, and Chrome takes the one after it.
 
 - **No login**: every request belongs to one user, who has a workspace from the start. The API and `/mcp` need no key.
 - **Only this computer**: the server listens on `127.0.0.1`. It refuses a request with another `Host`, and one that another
   website sends, with status 403. Any program that runs on the computer can read and change the designs.
 - **Names**: others see each of your devices by its kind, such as Mac or iPhone, and each agent by the name that it gives when it connects.
-- **Data**: designs are in `~/.local/share/blooddesign`, or in the folder that `DATA` names.
+- **Program**: the first start of a version unpacks the server and the page into `~/.cache/blooddesign`, about 40 MB, and removes those of versions that no longer run.
+- **Data**: designs are in a SQLite database in `~/.local/share/blooddesign`, or in the folder that `DATA` names.
 - **Pictures**: PNG, PDF and previews need Chrome or Chromium. `CHROME_BIN` names one that is not found by itself.
 - **Not there**: mail, Google, GitHub, payments and invitations. Their settings are ignored. There is no Share either, because
   whoever reaches it can open every design.

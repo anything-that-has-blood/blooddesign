@@ -1,5 +1,6 @@
 /// `blooddesign local`: the whole service for one person on their own computer, without a login. It starts the server with
-/// `--local`, the workers and a Chrome for pictures, and stops them again. They come from where tools/build.sh puts them.
+/// `--local`, the workers and a Chrome for pictures, and stops them again. They come out of this program, or from
+/// where tools/build.sh puts them.
 namespace cli
 
 /// Runs a program with a larger stack where the system allows it: deep designs need it.
@@ -94,7 +95,15 @@ priv fn run_local(port_text: str, host: Option<str>) needs { Machine } fails { T
     if host.is_some() { check_host(name)? }
     if is_taken(port) { fail Trouble { why: "Port $port is in use. Choose another one: blooddesign local --port ${if port < 60_000 { port + 10 } else { port - 10 }}" } }
     let program = std.sys.Process.self_path() catch { _ => fail Trouble { why: "This program cannot find its own folder." } }
-    let parts = parts_beside(program)?
+    let inside = attached(program) catch { _ => fail Trouble { why: "$program cannot be read." } }
+    let unpacked: Option<str> = .None
+    if inside is .Some(a) {
+        let cache = cache_folder()
+        unpacked = .Some(unpack(program, a, cache, "${std.sys.Process.pid()}")?)
+    }
+    let using: Option<std.os.Fd> = if unpacked is .Some(folder) { (try hold(folder)).ok() } else { .None }
+    defer { if move using is .Some(fd) { std.sys.Fs.close_quiet(move fd) } }
+    let parts = if unpacked is .Some(folder) { Parts { server: "$folder/server", worker: "$folder/worker", page: "$folder/page" } } else { parts_beside(program)? }
     let data = data_folder()
     std.sys.Fs.make_dir_all(data) catch { _ => fail Trouble { why: "$data cannot be made." } }
     let key = std.text.to_hex(std.sys.Random.bytes(32) catch { _ => fail Trouble { why: "This computer gives no random numbers." } })
