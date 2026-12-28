@@ -11,6 +11,8 @@ pub service Shelf {
     /// Somebody draws.
     fn draw(ops: Vec<engine.Op>)
     fn rename(name: str)
+    /// Somebody chooses a design system, or changes its values.
+    fn follow(system: str, values: Vec<engine.Token>)
     /// How many changes came from the folder.
     fn pushes() -> u64
 }
@@ -20,6 +22,7 @@ priv struct Book {
     seq: u64 = 1
     name: str = "Ferry"
     system: str = ""
+    values: Vec<engine.Token> = []
     kept: Map<str, Vec<u8>> = Map.new<str, Vec<u8>>()
     asked: u64 = 0
     before: u64 = 0
@@ -28,7 +31,7 @@ priv struct Book {
 }
 
 priv fn Book.about(b: Book, doc: str) -> Vec<u8> {
-    bytes_of(std.json.encode(FarDesign { name: b.name.clone(), system: if b.system == "" { .None } else { .Some(engine.SystemName { id: b.system.clone(), name: "Workbench" }) }, seq: b.seq, doc: doc.clone() }))
+    bytes_of(std.json.encode(FarDesign { name: b.name.clone(), system: if b.system == "" { .None } else { .Some(engine.SystemName { id: b.system.clone(), name: "Workbench" }) }, seq: b.seq, doc: doc.clone(), values: b.values.clone() }))
 }
 
 priv fn Book.change(mut b: Book, p: FarPush) -> (u16, Vec<u8>) {
@@ -89,6 +92,12 @@ priv layer Shelf.Memory(): Shelf {
         } })
     }
     fn rename(name: str) { book.with({ mut b => { b.name = name.clone() } }) }
+    fn follow(system: str, values: Vec<engine.Token>) {
+        book.with({ mut b => {
+            b.system = system.clone()
+            b.values = values.clone()
+        } })
+    }
     fn pushes() -> u64 { book.with({ mut b => b.came }) }
 }
 
@@ -161,6 +170,29 @@ test "a design goes to a folder, and changes go both ways" {
         Shelf.draw([setting("n", "text", "Port")])
         sync(How {})?
         assert std.sys.Fs.read_text(PAY)?.contains("\"name\":    \"Pay\"") && is_in_step()?
+    }
+}
+
+test "the values of the design system lie beside the design, as the server has them" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Silent, Shelf.Memory() } {
+        let file = "/work/design/system.json"
+        Shelf.draw(at_first())
+        link("d1", How {})?
+        assert !std.sys.Fs.exists(file)?
+        Shelf.follow("workbench", [engine.Token { name: "accent", value: "#1a56db" }])
+        sync(How {})?
+        assert std.sys.Fs.read_text(file)?.contains("\"system\": \"workbench\"") && Disk { root: "/work/design" }.design()?.label.values.len() == 1
+        // A new edition comes without a change of the design, and what somebody wrote into the copy goes.
+        Shelf.follow("workbench", [engine.Token { name: "accent", value: "#0b6bcb" }])
+        sync(How {})?
+        assert std.sys.Fs.read_text(file)?.contains("#0b6bcb")
+        edit(file, "#0b6bcb", "#ff0000")?
+        sync(How {})?
+        assert std.sys.Fs.read_text(file)?.contains("#0b6bcb")
+        // Nobody watches over it any more.
+        Shelf.follow("workbench", [])
+        sync(How {})?
+        assert !std.sys.Fs.exists(file)? && is_in_step()?
     }
 }
 

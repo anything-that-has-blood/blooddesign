@@ -19,7 +19,8 @@ pub layer Far.Web(move who: Login): Far needs { http.Client } {
     }
 }
 
-@derive(std.Json) priv struct FarDesign { name: str, system: Option<engine.SystemName> = .None, seq: u64, doc: str = "" }
+@derive(std.Json) priv struct FarDesign { name: str, system: Option<engine.SystemName> = .None, seq: u64, doc: str = "", values: Vec<engine.Token> = [] }
+priv fn label_from(d: FarDesign) -> engine.Label { engine.Label { name: d.name.clone(), system: d.system.clone(), values: d.values.clone() } }
 @derive(std.Json) priv struct FarId { id: str }
 @derive(std.Json) priv struct FarSource { src: str }
 @derive(std.Json) priv struct FarChanged { seq: u64, system_known: bool }

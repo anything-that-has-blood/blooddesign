@@ -2,6 +2,7 @@
 
 Each release has a file of its own, the latest first. They go by date. Programs to install have version numbers, in the [releases](https://github.com/anything-that-has-blood/blooddesign/releases).
 
+- 29 December 2026: [Review a design in a pull request](2026-12-29-design-review.md)
 - 28 December 2026: [Designs in Git](2026-12-28-designs-in-git.md)
 - 28 December 2026: [Keep to the design system](2026-12-28-system-guard.md)
 - 28 December 2026: [A safer data folder, and a warning for settings that miss a part](2026-12-28-data-folder.md)

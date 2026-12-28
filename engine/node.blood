@@ -53,7 +53,7 @@ pub struct Node {
 pub struct Page { pub id: str, pub name: str }
 
 /// A named value that styles use as `var(--name)`. With `max` above `min` it also is a slider.
-@derive(std.Json)
+@derive(Eq, std.Json)
 pub struct Token {
     pub name: str
     pub value: str

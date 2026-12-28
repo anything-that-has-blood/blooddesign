@@ -77,7 +77,7 @@ priv fn Disk.text(d: Disk, path: str) -> Option<str> needs { std.sys.Fs } fails 
 priv fn Disk.paths(d: Disk) -> (Vec<str>, Vec<str>) needs { std.sys.Fs } fails { Trouble } {
     let files: Vec<str> = []
     let assets: Vec<str> = []
-    for name in ["design.json", "values.json", "screens", "components", "pages", "live", "assets"] {
+    for name in ["design.json", "values.json", "system.json", "screens", "components", "pages", "live", "assets"] {
         let kind = d.kind(name) ?? continue
         d.check(name)?
         if kind is .File && engine.is_folder_path(name) { files.push(name.clone()) }
@@ -106,27 +106,46 @@ pub fn Disk.mark(d: Disk) -> str needs { std.sys.Fs } fails { Trouble } {
     out
 }
 
-/// Reads the design out of the folder, or says what is wrong with it. Nothing half is ever taken.
-pub fn Disk.design(d: Disk) -> Near needs { std.sys.Fs } fails { Trouble } {
+/// The files of a design as they are, on this disk or in a commit, and those that cannot be read.
+pub struct Found { folder: engine.Folder, flaws: Vec<engine.Flaw> = [] }
+
+pub fn Disk.found(d: Disk) -> Found needs { std.sys.Fs } fails { Trouble } {
     if d.kind("design.json") is .None { fail Trouble { why: "There is no design in ${d.root}: design.json is missing." } }
     let (paths, assets) = d.paths()?
-    let folder = engine.Folder { assets: assets.clone() }
-    let texts = Map.new<str, str>()
+    let out = Found { folder: engine.Folder { assets } }
     let size: u64 = 0
     for path in paths {
         size += if (try std.sys.Fs.lstat("${d.root}/$path")) is .Ok(s) { s.len } else { 0 }
         if size > engine.MOST_FOLDER { fail Trouble { why: "The files in ${d.root} are larger than a design can be." } }
-        let text = d.text(path)? ?? continue
-        texts.insert(path.clone(), text.clone())
-        folder.files.push(engine.FolderFile { path: path.clone(), text })
+        match (try d.text(path)) {
+            .Ok(text) => if text is .Some(t) { out.folder.files.push(engine.FolderFile { path: path.clone(), text: t.clone() }) }
+            .Err(_) => out.flaws.push(engine.Flaw { file: path.clone(), why: "This file cannot be read as text." })
+        }
     }
-    let got = folder.open()
+    out
+}
+
+/// The design in these files. What cannot be read at all is not told once more as missing.
+pub fn Found.open(f: Found) -> engine.Opened {
+    let out = f.folder.open()
+    let flaws = f.flaws.clone()
+    for one in out.flaws { if !f.flaws.any({ o => o.file == one.file }) { flaws.push(one.clone()) } }
+    out.flaws = flaws
+    out
+}
+
+/// Reads the design out of the folder, or says what is wrong with it. Nothing half is ever taken.
+pub fn Disk.design(d: Disk) -> Near needs { std.sys.Fs } fails { Trouble } {
+    let found = d.found()?
+    let got = found.open()
+    let texts = Map.new<str, str>()
+    for f in found.folder.files { texts.insert(f.path.clone(), f.text.clone()) }
     if got.flaws.len() > 0 {
         let some = got.flaws[0..std.num.min(got.flaws.len(), 10)].to_vec().map({ f => "  ${f.words()}" })
         let more = if got.flaws.len() > 10 { "\n  and ${got.flaws.len() - 10} more" } else { "" }
         fail Trouble { why: "The design in ${d.root} cannot be read, so nothing was changed:\n${std.text.join(some, "\n")}$more" }
     }
-    Near { doc: got.doc.clone(), label: got.label.clone(), names: got.names.clone(), texts, assets }
+    Near { doc: got.doc.clone(), label: got.label.clone(), names: got.names.clone(), texts, assets: found.folder.assets.clone() }
 }
 
 pub fn Disk.state(d: Disk) -> Option<State> needs { std.sys.Fs } fails { Trouble } {
@@ -179,7 +198,7 @@ priv fn Linked.lacks(l: Linked, base: engine.Doc) -> Vec<engine.Face> {
 /// Reads the design and gives its pictures the names of the folder. What came with it stays in `held`, to write it later.
 priv fn Linked.there(mut l: Linked, mut held: Map<str, Vec<u8>>, base: engine.Doc, assets: Vec<str>) -> There needs { Side } fails { Trouble } {
     let head = l.ask(false)?
-    if l.state.seq > 0 && head.seq == l.state.seq { return There { doc: base.clone(), label: engine.Label { name: head.name.clone(), system: head.system.clone() }, seq: head.seq, lacks: l.lacks(base) } }
+    if l.state.seq > 0 && head.seq == l.state.seq { return There { doc: base.clone(), label: label_from(head), seq: head.seq, lacks: l.lacks(base) } }
     let got = read_as<FarDesign>(far("GET", l.at(), "")?)?
     let known = l.state.assets.len()
     for id in engine.assets_in(got.doc) {
@@ -195,7 +214,7 @@ priv fn Linked.there(mut l: Linked, mut held: Map<str, Vec<u8>>, base: engine.Do
     // A typeface that the server lacks was not taken away there: it never came.
     let lacks = l.lacks(base).filter({ f => !doc.faces.any({ o => o.is_same(f) }) })
     for f in lacks { if !assets.contains(last_step(f.src)) { let _ = try doc.apply(.SetFace { face: f.clone() }) } }
-    There { doc, lacks, label: engine.Label { name: got.name.clone(), system: got.system.clone() }, seq: got.seq }
+    There { doc, lacks, label: label_from(got), seq: got.seq }
 }
 
 /// Brings the pictures and fonts that the design needs to the server.
@@ -249,7 +268,7 @@ priv fn chosen(base: str, was_there: str, ours: str, theirs: str, take: str) -> 
 
 priv fn id_of(s: Option<engine.SystemName>) -> str { if s is .Some(x) { x.id.clone() } else { "" } }
 
-/// The name and the system that stay.
+/// The name and the system that stay. The values of a system are those of the server, as long as it has that system.
 priv fn Linked.label(l: Linked, ours: engine.Label, theirs: engine.Label, take: str, mut conflicts: Vec<engine.Conflict>) -> engine.Label {
     let s = l.state
     let out = ours.clone()
@@ -260,6 +279,7 @@ priv fn Linked.label(l: Linked, ours: engine.Label, theirs: engine.Label, take: 
     if chosen(id_of(s.label.system), id_of(s.there.system), a, b, take) is .Some(id) { if id != a { out.system = theirs.system.clone() } } else {
         conflicts.push(engine.Conflict { what: "design", id: "", title: "", key: "system", base: id_of(s.label.system), ours: a, theirs: b })
     }
+    if id_of(out.system) == id_of(theirs.system) { out.values = theirs.values.clone() }
     out
 }
 
@@ -362,6 +382,8 @@ priv fn planned(before: Vec<engine.FolderFile>, after: Vec<engine.FolderFile>, t
         if was.get_cloned(f.path) != .Some(f.text.clone()) { out.push(Planned { path: f.path.clone(), before: texts.get_cloned(f.path), after: .Some(f.text.clone()) }) }
     }
     for f in before { if !stays.contains(f.path) { out.push(Planned { path: f.path.clone(), before: texts.get_cloned(f.path) }) } }
+    // Values of a design system that the design does not follow are read by nobody, so they are not in `before`.
+    if texts.contains("system.json") && !stays.contains("system.json") && !was.contains("system.json") { out.push(Planned { path: "system.json", before: texts.get_cloned("system.json") }) }
     out
 }
 
@@ -504,7 +526,7 @@ priv fn Linked.look(mut l: Linked, mut w: Watched, now: u64) needs { Side } fail
     let there = l.ask(tells)?
     if tells { w.heard = now }
     if w.trouble != "" && !w.from_round { w.go_on() }
-    let seen = "$folder\n${there.seq} ${std.json.encode(there.name)} ${id_of(there.system)}"
+    let seen = "$folder\n${there.seq} ${std.json.encode(there.name)} ${id_of(there.system)} ${std.json.encode(there.values)}"
     if seen != w.seen {
         if w.seen == w.done { w.first = now }
         w.since = now

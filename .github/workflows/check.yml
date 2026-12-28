@@ -50,6 +50,7 @@ jobs:
       - run: node tools/try/money.mjs
       - run: node tools/try/merge.mjs
       - run: node tools/try/sync.mjs
+      - run: (cd tools/try && npm ci --no-audit --no-fund) && node tools/try/review.mjs
 
       - name: Try the image
         run: |

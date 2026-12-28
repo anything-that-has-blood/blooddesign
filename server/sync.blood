@@ -8,7 +8,7 @@ const FOLDER_TAG: str = "folder"
 const MOST_FOLDER_OPS: u64 = 50_000
 
 @derive(std.Json) priv struct FolderSystem { id: str, name: str }
-@derive(std.Json) priv struct FolderAnswer { name: str, system: Option<FolderSystem>, seq: u64 }
+@derive(std.Json) priv struct FolderAnswer { name: str, system: Option<FolderSystem>, seq: u64, values: Vec<engine.Token> }
 @derive(std.Json) priv struct NewFolderBody { name: str, system: str = "" }
 /// Changes to the design as it was at the number `base`. A name or a system that is not said stays.
 @derive(std.Json) priv struct FolderBody { base: u64, ops: Vec<engine.Op> = [], name: Option<str> = .None, system: Option<str> = .None }
@@ -66,12 +66,13 @@ priv fn folder_request(req: bl.Req, caller: Caller) -> bl.Resp needs { Shop } fa
     }
 }
 
-/// All about a design but what is in it. It is asked for all the time, to see whether anything is new.
+/// All about a design but what is in it. It is asked for all the time, to see whether anything is new. The values are those of its
+/// design system, and there are none when nobody watches over it.
 priv fn about_folder(p: Place) -> FolderAnswer needs { Shop } fails { bl.Fail } {
     let card = card_of(p)?
     let system: Option<FolderSystem> = if card.system == "" { .None } else { .Some(FolderSystem { id: card.system.clone(), name: if (try system_of(p.member(), card.system)) is .Ok(s) { s.name.clone() } else { "" } }) }
     let (_, seq) = Rooms.arrive(p.file(), FOLDER_TAG, "")?
-    FolderAnswer { name: card.name.clone(), system, seq }
+    FolderAnswer { name: card.name.clone(), system, seq, values: if watch_of(p)? is .Some(w) { w.tokens.clone() } else { [] } }
 }
 
 priv fn knows_system(m: Member, id: str) -> bool needs { sql.Db } { id == "" || (try system_of(m, id)) is .Ok(_) }

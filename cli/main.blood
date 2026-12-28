@@ -20,6 +20,11 @@ const HELP: str = r##"blooddesign: work on designs from a terminal
   blooddesign skill NAME              Show a skill; -o FOLDER saves it as FOLDER/NAME/SKILL.md for coding agents
   blooddesign link DESIGN FOLDER      Keep a design in a folder of text files, for Git
   blooddesign link FOLDER             Make a design from such a folder, as after a clone
+  blooddesign check [FOLDER]          Say what is wrong with the design in a folder: files that cannot be read, screens,
+                                    components and pictures that are gone, and values outside of its design
+                                    system. Needs no server
+  blooddesign compare A B [FOLDER]    Say what changed between two commits, in Markdown. -o review.html also makes
+                                    a page with each screen before and after. Needs no server
   blooddesign sync [FOLDER]           Bring the changes of the design to the folder, and those of the folder
                                     to the design. --watch goes on while people work.
                                     --take folder or --take design decides where both changed the same,
@@ -95,6 +100,8 @@ priv fn run(args: Vec<str>) needs { Shell } fails { Trouble } {
         "help" => return say(HELP)
         "version" => return say(VERSION)
         "attach" => return attach(first, second, words.get_cloned(3) ?? "")?
+        "check" if !flags.contains("help") => return run_check(first)?
+        "compare" if !flags.contains("help") => return run_compare(words, flags.get_cloned("out") ?? "")?
         "merge-file" if !flags.contains("help") => return merge_for_git(words)?
         "link" | "sync" if !flags.contains("help") => return keep_in_step(words, flags)?
         "local" if !flags.contains("help") => return run_local(flags.get_cloned("port") ?? first, flags.get_cloned("host"))?
