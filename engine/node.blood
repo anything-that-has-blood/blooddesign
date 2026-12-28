@@ -110,10 +110,12 @@ pub fn Doc.from_saved(move s: Saved) -> Doc {
 
 pub fn Doc.load(text: str) -> Doc fails { std.json.Bad } { Doc.from_saved(std.json.decode<Saved>(text)?) }
 
-pub fn Doc.save(d: Doc) -> str {
+pub fn Doc.save(d: Doc) -> str { std.json.encode(d.saved()) }
+
+pub fn Doc.saved(d: Doc) -> Saved {
     let s = Saved { pages: d.pages.clone(), tokens: d.tokens.clone(), faces: d.faces.clone() }
     for p in d.pages { d.collect(p.id, mut s.nodes) }
-    std.json.encode(s)
+    s
 }
 
 /// Adds everything below `id`, parents first.

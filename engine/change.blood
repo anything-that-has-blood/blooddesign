@@ -184,6 +184,12 @@ priv fn Node.set(mut n: Node, key: str, value: str) -> Vec<(str, str)> fails { R
         return [(key.clone(), old)]
     }
     let old = n.get(key) ?? fail Refused { why: "a node has no \"$key\"" }
+    n.put(key, value)
+    [(key.clone(), old)]
+}
+
+/// Sets one of the `PLAIN_KEYS`.
+pub fn Node.put(mut n: Node, key: str, value: str) {
     match key {
         "name" => n.name = cut_line(value)
         "tag" => n.tag = clean_tag(value)
@@ -203,7 +209,6 @@ priv fn Node.set(mut n: Node, key: str, value: str) -> Vec<(str, str)> fails { R
         "backdrop" => n.backdrop = value == "true"
         _ => {}
     }
-    [(key.clone(), old)]
 }
 
 /// The keys that `Set` takes, without those of styles and of what an instance changes.

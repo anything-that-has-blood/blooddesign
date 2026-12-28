@@ -344,7 +344,7 @@ priv fn Doc.compare_layer(d: Doc, to: Doc, moved: Set<str>, id: str) -> Differen
 }
 
 /// What a frame or a page is called, or nothing for no frame at all.
-priv fn Doc.holder_title(d: Doc, id: str) -> str { if d.pages.find({ p => p.id == id }) is .Some(p) { p.name.clone() } else if id == "" { "" } else { d.title_of(id) } }
+pub fn Doc.holder_title(d: Doc, id: str) -> str { if d.pages.find({ p => p.id == id }) is .Some(p) { p.name.clone() } else if id == "" { "" } else { d.title_of(id) } }
 
 priv fn rank_in(all: Vec<str>, id: str) -> str { if place_in(all, id) is .Some(i) { "${i + 1}" } else { "" } }
 
@@ -377,8 +377,7 @@ priv fn Token.listed(t: Token) -> Listed {
 priv fn Page.listed(p: Page) -> Listed { Listed { id: p.id.clone(), title: p.name.clone(), values: [("name", p.name.clone())] } }
 
 priv fn Face.listed(f: Face) -> Listed {
-    let title = "${f.family} ${f.weight}${if f.italic { " italic" } else { "" }}"
-    Listed { id: title.clone(), title, values: [("src", f.src.clone())] }
+    Listed { id: f.title(), title: f.title(), values: [("src", f.src.clone())] }
 }
 
 /// The comparison as lines for a terminal.

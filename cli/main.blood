@@ -18,6 +18,9 @@ const HELP: str = r##"blooddesign: work on designs from a terminal
                                     --godot a scene for Godot 4, which -o FOLDER saves with its pictures
   blooddesign skills [KIND]           List the library: move, piece, look or rule
   blooddesign skill NAME              Show a skill; -o FOLDER saves it as FOLDER/NAME/SKILL.md for coding agents
+  blooddesign merge-file BASE OURS THEIRS [PATH]
+                                    Merge a file of a design folder by layers, for Git. Tell Git about it once:
+                                    git config merge.blooddesign.driver 'blooddesign merge-file %O %A %B %P'
   blooddesign tools                   List all tools
   blooddesign call TOOL [JSON]        Call any tool
   blooddesign mcp                     Show how to connect coding agents
@@ -31,7 +34,7 @@ BLOODDESIGN_ADDRESS and BLOODDESIGN_KEY replace the login, for scripts."##
 const VERSION: str = "0.2.0"
 
 /// Why a command did not work, in words for the person at the terminal.
-priv struct Trouble { why: str }
+pub struct Trouble { why: str }
 
 @derive(std.Json) priv struct Login { address: str = "", key: str = "" }
 priv struct Spot { design: str, node: str }
@@ -82,6 +85,7 @@ priv fn run(args: Vec<str>) needs { Shell } fails { Trouble } {
         "help" => return say(HELP)
         "version" => return say(VERSION)
         "attach" => return attach(first, second, words.get_cloned(3) ?? "")?
+        "merge-file" if !flags.contains("help") => return merge_for_git(words)?
         "local" if !flags.contains("help") => return run_local(flags.get_cloned("port") ?? first, flags.get_cloned("host"))?
         _ => {}
     }

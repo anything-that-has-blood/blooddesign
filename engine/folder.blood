@@ -214,6 +214,13 @@ priv fn Doc.filed_layer(d: Doc, id: str, mut live: Set<str>, mut out: Vec<Folder
     layer
 }
 
+/// The same for a design out of one file, in which live frames name the file with their code already.
+priv fn filed_alone(d: Doc, id: str) -> FiledLayer {
+    let layer = filed_node(d.nodes.get_cloned(id) ?? Node { id: id.clone(), parent: "" })
+    for kid in d.children(id) { layer.layers.push(filed_alone(d, kid)) }
+    layer
+}
+
 /// The components and pictures that the design names and that are not there.
 priv fn Doc.gone(d: Doc, assets: Vec<str>) -> Vec<str> {
     let here = Set.new<str>()
@@ -305,12 +312,18 @@ priv struct Unfolder {
     /// In which file each layer is.
     from: Map<str, str>
     flaws: Vec<Flaw> = []
+    /// Whether all files are there. For one file alone, the text of a live frame is the name of the file with its code.
+    is_whole: bool = true
+}
+
+priv fn unfolder(files: Map<str, str>) -> Unfolder {
+    Unfolder { files: files.clone(), used: Set.new<str>(), doc: Doc { pages: [], tokens: [], faces: [], nodes: Map.new<str, Node>(), kids: Map.new<str, Vec<str>>() }, names: Map.new<str, str>(), from: Map.new<str, str>() }
 }
 
 /// Reads the files of a folder. They may come from strangers and from merges, so everything goes through the same checks as a
 /// drawing, and what cannot be taken is told.
 pub fn Folder.open(f: Folder) -> Opened {
-    let r = Unfolder { files: Map.new<str, str>(), used: Set.new<str>(), doc: Doc { pages: [], tokens: [], faces: [], nodes: Map.new<str, Node>(), kids: Map.new<str, Vec<str>>() }, names: Map.new<str, str>(), from: Map.new<str, str>() }
+    let r = unfolder(Map.new<str, str>())
     let size: u64 = 0
     for one in f.files {
         size += one.text.len()
@@ -325,16 +338,20 @@ pub fn Folder.open(f: Folder) -> Opened {
         return r.done(Label { name: "" })
     } }
     r.values()
-    for t in sheet.typefaces {
-        let face = Face { family: t.family.clone(), weight: t.weight.clone(), italic: t.italic ?? false, src: t.file.clone() }
-        if (try r.doc.apply(.SetFace { face })) is .Err(e) { r.flaws.push(Flaw { file: SHEET.clone(), why: "The typeface \"${cut(t.family, 80)}\" cannot be used: ${e.why}." }) }
-    }
+    take_typefaces(mut r, sheet)
     for p in sheet.pages { if (try r.doc.apply(.AddPage { page: Page { id: p.id.clone(), name: p.name.clone() }, before: "" })) is .Err(e) { r.flaws.push(Flaw { file: SHEET.clone(), why: "A page cannot be taken: ${e.why}." }) } }
     if r.doc.shown_pages().len() == 0 { r.flaws.push(Flaw { file: SHEET.clone(), why: "There is no page." }) }
     for p in sheet.pages { if r.doc.is_page(p.id) { r.page(p) } }
     for one in f.files { if is_folder_path(one.path) && !r.used.contains(one.path) { r.flaws.push(Flaw { file: one.path.clone(), why: if one.path.starts_with("live/") { "No live frame uses this file." } else { "design.json does not name this file, so it is on no page." } }) } }
     r.check_names(sheet.gone, f.assets)
     r.done(Label { name: sheet.name.clone(), system: sheet.system.clone() })
+}
+
+priv fn take_typefaces(mut r: Unfolder, sheet: DesignFile) {
+    for t in sheet.typefaces {
+        let face = Face { family: t.family.clone(), weight: t.weight.clone(), italic: t.italic ?? false, src: t.file.clone() }
+        if (try r.doc.apply(.SetFace { face })) is .Err(e) { r.flaws.push(Flaw { file: SHEET.clone(), why: "The typeface \"${cut(t.family, 80)}\" cannot be used: ${e.why}." }) }
+    }
 }
 
 priv fn Unfolder.done(r: Unfolder, label: Label) -> Opened { Opened { doc: r.doc.clone(), label: label.clone(), names: r.names.clone(), flaws: r.flaws.clone() } }
@@ -427,12 +444,12 @@ priv fn Unfolder.flaw(mut r: Unfolder, path: str, id: str, why: str) { r.flaws.p
 priv fn Unfolder.values(mut r: Unfolder) {
     let all = try r.read<ValueFile>(VALUES)
     match all {
-        .Ok(file) => for v in file.values { r.value(v) }
+        .Ok(file) => for v in file.values { take_value(mut r, v) }
         .Err(e) => r.flaws.push(e.clone())
     }
 }
 
-priv fn Unfolder.value(mut r: Unfolder, v: FiledValue) {
+priv fn take_value(mut r: Unfolder, v: FiledValue) {
     let name = cut(v.name, 80)
     let why = if r.doc.tokens.any({ t => t.name == v.name }) { "The value \"$name\" is there twice." } else {
         match (try r.doc.apply(.SetToken { token: v.token() })) {
@@ -477,7 +494,7 @@ priv fn Unfolder.page(mut r: Unfolder, p: FiledPage) {
             continue
         }
         match loose.remove(entry) {
-            .Some(l) => r.layer(l, p.id, p.loose)
+            .Some(l) => take_layer(mut r, l, p.id, p.loose)
             .None => r.flaws.push(Flaw { file: SHEET.clone(), layer: cut(entry, 40), why: if r.doc.has(entry) { "The layer ${cut(entry, 40)} is there twice." } else { "The layer ${cut(entry, 40)} of the page \"${cut(p.name, 80)}\" is missing." } })
         }
     }
@@ -489,7 +506,7 @@ priv fn Unfolder.screen(mut r: Unfolder, p: FiledPage, path: str) {
     let read = try r.read<FiledLayer>(path)
     match read {
         .Ok(l) => {
-            r.layer(l, p.id, path)
+            take_layer(mut r, l, p.id, path)
             if r.from.get_cloned(l.id) == .Some(path.clone()) { r.names.insert(l.id.clone(), path.clone()) }
         }
         .Err(e) => r.flaws.push(e.clone())
@@ -497,11 +514,11 @@ priv fn Unfolder.screen(mut r: Unfolder, p: FiledPage, path: str) {
 }
 
 /// Takes a layer and all that is in it. What is in one that cannot be taken goes with it.
-priv fn Unfolder.layer(mut r: Unfolder, l: FiledLayer, parent: str, path: str) {
+priv fn take_layer(mut r: Unfolder, l: FiledLayer, parent: str, path: str) {
     let id = cut(l.id, 40)
     if r.from.get_cloned(l.id) is .Some(other) { return r.flaw(path, l.id, "The id $id is there twice${if other == path { "" } else { ", also in $other" }}.") }
     let n = l.node(parent)
-    if n.kind == .Live && l.code != "" {
+    if r.is_whole && n.kind == .Live && l.code != "" {
         let code = try r.text(l.code)
         match code {
             .Ok(text) => n.text = text.clone()
@@ -512,7 +529,7 @@ priv fn Unfolder.layer(mut r: Unfolder, l: FiledLayer, parent: str, path: str) {
     if (try r.doc.apply(.Add { node: n.clone(), before: "" })) is .Err(e) { return r.flaw(path, l.id, "The layer $id cannot be taken: ${e.why}.") }
     r.from.insert(l.id.clone(), path.clone())
     for key in r.doc.lost_of(n) { r.flaw(path, l.id, "\"${cut(key, 120)}\" of the layer $id cannot be \"${cut(n.get(key) ?? "", 80)}\".") }
-    for kid in l.layers { r.layer(kid, l.id, path) }
+    for kid in l.layers { take_layer(mut r, kid, l.id, path) }
 }
 
 /// The keys of a node whose values did not get into the design.

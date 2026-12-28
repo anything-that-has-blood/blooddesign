@@ -93,3 +93,25 @@ Comments, votes, chats, versions and names of people are never in a folder.
 Everything in a folder goes through the same checks as a drawing. A file that is missing or that no page names, an id that is there
 twice, an instance without its component, a value that cannot be, a key that nobody knows and a mark of a merge such as `<<<<<<<`
 are errors that say the file and the line. Names of files never lead out of the folder.
+
+## Merging in Git
+
+Git merges lines and does not know what a layer is. `blooddesign merge-file` merges by layer and property. Each person tells their own Git
+about it once, and the repository says for which files:
+
+```sh
+git config merge.blooddesign.driver 'blooddesign merge-file %O %A %B %P'
+```
+
+```
+# .gitattributes
+design/**/*.json merge=blooddesign
+```
+
+- Changes of different layers, and of different properties of one layer, come together. When both sides changed the same property, or
+  one took a layer away that the other one changed, there is a conflict: the file keeps our side and stays readable, and theirs lies in
+  `.blooddesign/conflicts/`, which Git leaves out.
+- Git shows one file at a time. A layer that one side moved to another file can be there twice after a merge, or not at all. An id that is
+  there twice is an error when the folder is read.
+- When two branches give the same name to the files of two new screens, that is a conflict too.
+- GitHub does not run merge drivers. When it reports a conflict, merge on your computer.
