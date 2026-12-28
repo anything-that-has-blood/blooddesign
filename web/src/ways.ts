@@ -1,9 +1,9 @@
 import { HANDLE } from './brand'
+import { me } from './me'
 
 const mcp = `${location.origin}/mcp`
 
-/** How each coding agent gets to know this service. */
-export const ways = [
+const all = [
   {
     id: 'claude',
     name: 'Claude Code',
@@ -29,6 +29,17 @@ export const ways = [
     next: 'Add this address as a connector in the settings, and log in.',
   },
 ]
+
+/** How each coding agent gets to know this service. One that runs locally asks for no login, and the web cannot reach it. */
+export const ways = () =>
+  me()?.local
+    ? all
+        .filter((w) => w.id !== 'web')
+        .map((w) => ({
+          ...w,
+          next: w.id === 'cursor' ? 'Put this into the MCP settings of the editor.' : 'Run this in a terminal.',
+        }))
+    : all
 
 export const GUEST_SERVER = `${HANDLE}-try`
 

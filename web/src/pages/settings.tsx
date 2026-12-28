@@ -345,10 +345,10 @@ export function Agents(props: { home: Home }) {
     <>
       <Head
         title="MCP and keys"
-        about={`Agents outside of ${NAME} can read, draw and edit your designs. Most of them ask you to log in and need no key.`}
+        about={`Agents outside of ${NAME} can read, draw and edit your designs. ${me()?.local ? 'They need no login and no key here.' : 'Most of them ask you to log in and need no key.'}`}
       />
       <ul class="ways">
-        <For each={ways}>
+        <For each={ways()}>
           {(w) => (
             <li>
               <strong>{w.name}</strong>
@@ -360,20 +360,22 @@ export function Agents(props: { home: Home }) {
           )}
         </For>
       </ul>
-      <h2 class="sub-head">In a terminal</h2>
-      <p class="hint">
-        The command <code class="mono">blooddesign</code> lists, reads, draws and takes pictures of designs. It runs on
-        Linux (x86-64) and asks for a key.
-      </p>
-      <ul class="ways">
-        <li>
-          <strong>Install</strong>
-          <code class="mono">{install}</code>
-          <button type="button" class="btn small" onClick={() => copyText(install)}>
-            <Icon of={Copy} size={14} /> Copy
-          </button>
-        </li>
-      </ul>
+      <Show when={!me()?.local}>
+        <h2 class="sub-head">In a terminal</h2>
+        <p class="hint">
+          The command <code class="mono">blooddesign</code> lists, reads, draws and takes pictures of designs. It runs
+          on Linux (x86-64) and asks for a key.
+        </p>
+        <ul class="ways">
+          <li>
+            <strong>Install</strong>
+            <code class="mono">{install}</code>
+            <button type="button" class="btn small" onClick={() => copyText(install)}>
+              <Icon of={Copy} size={14} /> Copy
+            </button>
+          </li>
+        </ul>
+      </Show>
       <h2 class="sub-head">Keys and apps</h2>
       <p class="hint">
         For scripts and agents without a login. Send a key as “Authorization: Bearer …”. A key can do what you can do in

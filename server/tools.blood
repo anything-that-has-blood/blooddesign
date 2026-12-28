@@ -80,7 +80,7 @@ priv fn catalog() -> mcp.Catalog fails { mcp.Error } {
 priv fn answer_agent(req: bl.Req) -> bl.Resp needs { Shop } fails { bl.Fail } {
     if req.method == "OPTIONS" { return open_to_all(bl.Resp.empty(204)) }
     let key = req.header("authorization") ?? ""
-    let who = try caller_of(if key.starts_with("Bearer ") { key[7..] } else { "" })
+    let who = if key == "" && Settings.site().local { try local_caller() } else { try caller_of(if key.starts_with("Bearer ") { key[7..] } else { "" }) }
     if who is .Err(_) {
         need_calm("mcp-in", visitor_of(req), 30, 30)?
         let where = "${Settings.site().origin}/.well-known/oauth-protected-resource/mcp"

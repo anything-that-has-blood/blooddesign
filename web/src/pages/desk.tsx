@@ -51,15 +51,19 @@ export function Desk(props: { workspace: string; tab: string }) {
     menuUnder(e, [
       ...looks(),
       ...(offered() ? [{ text: 'Analytics', icon: ChartNoAxesColumn, line: true, do: askAgain }] : []),
-      {
-        text: 'Log out',
-        icon: LogOut,
-        line: true,
-        do: () =>
-          post('/logout').then(() => {
-            location.href = '/login'
-          }, tellWhy),
-      },
+      ...(me()?.local
+        ? []
+        : [
+            {
+              text: 'Log out',
+              icon: LogOut,
+              line: true,
+              do: () =>
+                post('/logout').then(() => {
+                  location.href = '/login'
+                }, tellWhy),
+            },
+          ]),
     ])
   const switchTo = (e: { currentTarget: Element }) =>
     menuUnder(e, [
@@ -93,7 +97,7 @@ export function Desk(props: { workspace: string; tab: string }) {
           <img src="/icon.svg" alt="" width="28" height="28" />
           <span>{here()?.name}</span>
         </button>
-        <For each={tabs}>
+        <For each={tabs.filter((t) => t.id !== 'team' || !me()?.local)}>
           {(t) => (
             <a
               href={`/w/${props.workspace}${t.id === 'files' ? '' : `/${t.id}`}`}

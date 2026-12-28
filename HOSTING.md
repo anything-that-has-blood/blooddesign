@@ -31,6 +31,35 @@ one of these to stay on a version.
 
 An entry with an `@domain` in `SIGNUP_ALLOW` works only with a login without a password.
 
+## On your own computer
+
+`blooddesign local` starts the server, the workers and Chrome without a container, and Ctrl-C stops them. It needs
+what `sh tools/build.sh` makes, and works on macOS and Linux. `--port` takes another port than `8080`, and Chrome takes the one after it.
+
+- **No login**: every request belongs to one user, who has a workspace from the start. The API and `/mcp` need no key.
+- **Only this computer**: the server listens on `127.0.0.1`. It refuses a request with another `Host`, and one that another
+  website sends, with status 403. Any program that runs on the computer can read and change the designs.
+- **Data**: designs are in `~/.local/share/blooddesign`, or in the folder that `DATA` names.
+- **Pictures**: PNG, PDF and previews need Chrome or Chromium. `CHROME_BIN` names one that is not found by itself.
+- **Not there**: mail, Google, GitHub, payments and invitations. Their settings are ignored.
+
+The server alone does the same with `server --local [PORT [HOST]]`.
+
+### From your other devices, with Tailscale
+
+`--host` names the one other address that it answers to. The server still listens on `127.0.0.1` only, and Tailscale forwards to it:
+
+```sh
+blooddesign local --host my-computer.my-tailnet.ts.net
+tailscale serve --bg --https=8080 http://127.0.0.1:8080
+```
+
+Open `https://my-computer.my-tailnet.ts.net:8080`. Agents use the same address with `/mcp`, and all links are built from it.
+When Tailscale serves it on another port than `--port`, add that one to the name: `--host my-computer.my-tailnet.ts.net:443`.
+
+Whoever reaches that address is you, with all rights. In a tailnet with other people, limit who may with its access rules.
+What comes through Tailscale Funnel is refused. `tailscale serve --https=8080 off` ends the forwarding.
+
 ## Log in without a password
 
 Set up mail, Google or GitHub, or all of them. The server then takes no passwords. An account from before stays, and

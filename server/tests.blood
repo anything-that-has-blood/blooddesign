@@ -828,3 +828,64 @@ test "an agent brings a Figma file into a design" {
 priv fn send_figma(key: str, ask: str, body: str) -> bl.Resp needs { bl.Web } {
     bl.Web.respond(bl.Req { raw_query: ask.clone(), ..bl.Req.post("/figma", body.clone()) }.with_header("authorization", "Bearer $key"))
 }
+
+priv fn from(method: str, path: str, body: str, host: str, origin: str, token: str) -> bl.Resp needs { bl.Web } {
+    let req = bl.Req { body: body.clone(), ..bl.Req.new(method, path) }.with_header("content-type", "application/json").with_header("host", host).with_header("x-csrf-token", token)
+    bl.Web.respond(if origin == "" { req } else { req.with_header("origin", origin) })
+}
+
+test "on one's own computer nobody logs in, and nobody else comes in" {
+    let site = Site { origin: "http://localhost:8080", local: true, stripe_key: "", signup_allow: "", ..TEST_SITE.clone() }
+    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Fixed, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(site), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, Pantry.Memory, SqlSessions, App("page") } {
+        let _ = sql.migrate(migrations())?
+        let here = "localhost:8080"
+        let me = from("GET", "/api/me", "", here, "", "")
+        assert me.status == 200 && part(raw_of(me.body, "user"), "name") == "You" && raw_of(me.body, "local") == "true"
+        let token = part(me.body, "csrf")
+        let homes = std.json.decode<Vec<Workspace>>(raw_of(me.body, "workspaces"))?
+        assert homes.len() == 1
+        let made = from("POST", "/api/workspaces/${homes[0].id}/files", r#"{"name":"Mine"}"#, here, "http://localhost:8080", token)
+        assert made.status == 201
+        // The page of Vite has another port, and says so in both headers.
+        assert from("POST", "/api/workspaces", r#"{"name":"Second"}"#, "localhost:5190", "http://localhost:5190", token).status == 201
+
+        // An agent needs no key and sees the same designs. A key that is wrong stays wrong.
+        let list = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_designs","arguments":{}}}"#
+        assert words_of(from("POST", "/mcp", list, here, "", "")).contains(part(made.body, "id"))
+        assert bl.Web.respond(bl.Req.post("/mcp", list.clone()).with_header("host", here).with_header("authorization", "Bearer dy_wrong")).status == 401
+
+        // Other websites, and domains that point to this computer, reach nothing.
+        for (method, path) in [("POST", "/mcp"), ("GET", "/mcp"), ("OPTIONS", "/mcp"), ("POST", "/api/workspaces")] {
+            assert from(method, path, list, here, "https://evil.test", token).status == 403
+            assert from(method, path, list, here, "http://localhost:3000", token).status == 403
+            assert from(method, path, list, here, "null", token).status == 403
+        }
+        for host in ["evil.test", "evil.test:8080", "localhost.evil.test", "127.0.0.1.evil.test", "my-computer.my-tailnet.ts.net", ""] {
+            assert from("GET", "/api/me", "", host, "", "").status == 403
+            assert from("POST", "/mcp", list, host, "", "").status == 403
+        }
+        assert from("GET", "/api/me", "", "127.0.0.1:8080", "", "").status == 200
+        assert from("GET", "/api/me", "", "[::1]:8080", "", "").status == 200
+    }
+}
+
+test "one's own computer has another name too, when somebody gives it one" {
+    assert tidy_host("My-Mac.net.ts.net", 8080) == .Some("my-mac.net.ts.net:8080")
+    assert tidy_host("my-mac.net.ts.net:443", 8080) == .Some("my-mac.net.ts.net")
+    for bad in ["0.0.0.0", "192.168.1.4", "localhost", "https://my-mac.net.ts.net", "a.b/c", "a.b:x", "a.b:0", ".ts.net", "*.ts.net", "a.b@c.d"] { assert tidy_host(bad, 8080) == .None }
+    let site = Site { origin: "https://my-mac.net.ts.net:8080", local: true, local_host: "my-mac.net.ts.net:8080", stripe_key: "", signup_allow: "", ..TEST_SITE.clone() }
+    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Fixed, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(site), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, Pantry.Memory, SqlSessions, App("page") } {
+        let _ = sql.migrate(migrations())?
+        let named = "my-mac.net.ts.net:8080"
+        let token = part(from("GET", "/api/me", "", named, "", "").body, "csrf")
+        assert token != ""
+        assert from("POST", "/api/workspaces", r#"{"name":"From the phone"}"#, named, "https://my-mac.net.ts.net:8080", token).status == 201
+        assert from("POST", "/api/workspaces", r#"{"name":"From here"}"#, "localhost:8080", "http://localhost:8080", token).status == 201
+        let list = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_designs","arguments":{}}}"#
+        assert from("POST", "/mcp", list, named, "", "").status == 200
+        for origin in ["https://evil.test", "https://other.net.ts.net:8080", "http://my-mac.net.ts.net:8140", "null"] { assert from("POST", "/mcp", list, named, origin, "").status == 403 }
+        for host in ["other.net.ts.net:8080", "my-mac.net.ts.net.evil.test", "evil.test"] { assert from("POST", "/mcp", list, host, "", "").status == 403 }
+        // The open internet stays out, even when the name is right.
+        assert bl.Web.respond(bl.Req.new("GET", "/api/me").with_header("host", named).with_header("tailscale-funnel-request", "?1")).status == 403
+    }
+}

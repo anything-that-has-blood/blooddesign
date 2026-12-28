@@ -76,7 +76,7 @@ export function BuildSheet(props: { s: Studio; close: () => void }) {
   const picked = roots(s).filter((id) => all.some((l) => l.id === id))
   const [chosen, setChosen] = createSignal(picked.length > 0 ? picked : all.map((l) => l.id))
   const [goal, setGoal] = createSignal('here')
-  const [way, setWay] = createSignal(ways[0]?.id ?? '')
+  const [way, setWay] = createSignal(ways()[0]?.id ?? '')
   const [known, setKnown] = createSignal<Key[]>()
   const [again, setAgain] = createSignal(false)
   const [given, setGiven] = createSignal(false)
@@ -84,7 +84,7 @@ export function BuildSheet(props: { s: Studio; close: () => void }) {
     get<Key[]>(`/workspaces/${s.opened.card.workspace}/keys`).then(setKnown, tellWhy)
   })
   const connected = () => (known() ?? []).filter((k) => k.used > 0).sort((a, b) => b.used - a.used)[0]
-  const how = () => ways.find((w) => w.id === way())
+  const how = () => ways().find((w) => w.id === way())
   const task = () => {
     const to = goals.find((g) => g.id === goal())
     return to
@@ -113,7 +113,7 @@ export function BuildSheet(props: { s: Studio; close: () => void }) {
                   <Pick
                     title="Agent"
                     value={way()}
-                    options={ways.map((w) => ({ id: w.id, text: w.name }))}
+                    options={ways().map((w) => ({ id: w.id, text: w.name }))}
                     set={setWay}
                   />
                   <div class="row">

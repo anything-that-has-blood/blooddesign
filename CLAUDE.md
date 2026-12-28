@@ -8,6 +8,7 @@ what needs one, and links and files of the start page and the editor go through 
 | To do this | Run this |
 |---|---|
 | Run it here | `sh tools/dev.sh`, then http://localhost:5180 (`--no-page` leaves out Vite). `.env` can set another port, see `.env.example` |
+| Run it as people do on their own computer, without a login | `sh tools/build.sh`, then `bin/blooddesign local` |
 | Check and test all | `sh tools/check.sh` |
 | A model without a key | `node tools/try/model.mjs`, then add `http://127.0.0.1:9444/v1` as a custom model |
 | Logins, payments and mail, with stand-ins | `node tools/try/money.mjs` (takes `bin/`) |
@@ -46,6 +47,8 @@ what needs one, and links and files of the start page and the editor go through 
   `css.blood` lets only those through. `/try?sample=ferry` is the small one that the tests use, from `sample.ts`.
 - `server/guests.blood` has the designs of `/try` whose visitor connected an agent. A key of the kind `guest` is all that opens
   one, for the page and for the agent. Whatever such a key may reach is open to strangers: keep it bounded.
+- `server/local.blood` is the mode without a login: every request gets the session of one user, and an agent without a key is that
+  user too. `is_from_here` is all that protects it, so no route may go around it. `cli/local.blood` starts and stops the programs.
 - `worker/` is another process. It takes jobs from `/internal/claim`: `chat` runs a model with the tools of the MCP server,
   `look` takes a picture with Chromium. It has no database. Chromium reaches no address outside: `camera.blood` gets pictures and
   fonts for it, through a client that refuses private addresses.

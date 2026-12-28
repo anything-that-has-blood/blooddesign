@@ -1,0 +1,80 @@
+/// `server --local`: for one person on their own computer. Nobody logs in, not even agents, so everything rests on who can
+/// reach the server. It listens on 127.0.0.1 only, and `is_from_here` refuses what other websites make a browser send.
+/// With a HOST it also takes what a private proxy such as `tailscale serve` forwards for that name. Whoever reaches that is the user.
+namespace server
+
+/// No address that somebody can sign up with, because it has no dot.
+const LOCAL_EMAIL: str = "you@localhost"
+
+/// Whether a name such as `localhost:8080` means this computer. An address that somebody else's domain points here is not one.
+priv fn is_this_computer(host: str) -> bool {
+    match name_of(host) { "localhost" | "127.0.0.1" | "[::1]" => true, _ => false }
+}
+
+/// A host without its port, in lower case.
+priv fn name_of(host: str) -> str { std.text.lower(if host.starts_with("[") { "${host.split("]")[0]}]" } else { host.split(":")[0].clone() }) }
+
+/// The name and port of `HOST` as links show them, or nothing when it is no name that a certificate can be for.
+priv fn tidy_host(text: str, port: u64) -> Option<str> {
+    let parts = text.split(":")
+    let name = std.text.lower(parts[0])
+    if parts.len() > 2 || name.len() > 253 || !name.contains(".") || name.starts_with(".") || name.ends_with(".") { return .None }
+    let has_letter = false
+    let letters: [u8] = name
+    for c in letters {
+        if c >= 'a' && c <= 'z' { has_letter = true } else if !((c >= '0' && c <= '9') || c == '-' || c == '.') { return .None }
+    }
+    let at = if parts.len() == 2 { std.num.parse_u64(parts[1]) ?? 0 } else { port }
+    if !has_letter || at == 0 || at > 65_535 { return .None }
+    .Some(if at == 443 { name } else { "$name:$at" })
+}
+
+/// Whether a request was meant for this computer, and comes from a program on it or from our own page. Any website can make
+/// a browser ask localhost, and the answers of /mcp may be read from everywhere, so what it sends there counts even for a GET.
+priv fn is_from_here(req: bl.Req) -> bool needs { Settings } {
+    let host = req.header("host") ?? ""
+    let own = Settings.site().local_host
+    let is_named = own != "" && name_of(host) == name_of(own)
+    if !is_named && !is_this_computer(host) { return false }
+    // Tailscale marks what comes from the open internet.
+    if req.header("tailscale-funnel-request").is_some() { return false }
+    let is_read = req.method == "GET" || req.method == "HEAD"
+    if is_read && req.path != "/mcp" { return true }
+    let .Some(origin) = req.header("origin") else { return true }
+    origin == "${if is_named { "https" } else { "http" }}://$host" || origin == Settings.site().origin
+}
+
+/// The one user, who is made with a workspace at the first request.
+priv fn local_user() -> User needs { sql.Db, std.sys.Random, std.sys.Clock } fails { bl.Fail } {
+    if maybe<User>("SELECT id, email, name FROM users WHERE email = ?", [sql.text(LOCAL_EMAIL)])? is .Some(u) { return u }
+    let user = User { id: new_id(12)?, name: "You", email: LOCAL_EMAIL.clone() }
+    let _ = run("INSERT INTO users (id, email, name, password, created, proven) VALUES (?, ?, ?, '', ?, 1)", [sql.text(user.id), sql.text(user.email), sql.text(user.name), sql.int(now_ms())])?
+    let _ = new_workspace(user.id, "My designs")?
+    user
+}
+
+/// The session of every request. It needs no cookie, which some browsers do not keep without HTTPS.
+priv fn local_session() -> bl.Session needs { sql.Db, Settings, std.sys.Random, std.sys.Clock } fails { bl.Fail } {
+    bl.Session { id: hash_of("local ${Settings.site().secret}"), data: local_user()?.id }
+}
+
+/// An agent that shows no key. It works in the first workspace.
+priv fn local_caller() -> Caller needs { sql.Db, std.sys.Random, std.sys.Clock } fails { bl.Fail } {
+    let user = local_user()?
+    let home = workspaces_of(user.id)?.get_cloned(0) ?? fail .NotFound
+    Caller { member: enter(user.id, home.id)?, file: "", name: "Your agent", kind: "api" }
+}
+
+priv fn answer_local(req: bl.Req, page: str) -> bl.Resp needs { Shop, bl.Sessions } fails { bl.Fail } {
+    answer(bl.Req { session: .Some(local_session()?), ..req.clone() }, page)?
+}
+
+/// A secret that is made once and stays in the folder with the data, where only its owner can read it.
+priv fn kept_secret(data: str) -> str needs { std.sys.Fs, std.sys.Random } fails { std.sys.IoError, std.os.Errno } {
+    let kept = (std.sys.Fs.read_text("$data/secret") ?? "").trim().clone()
+    if kept.len() >= 32 { return kept }
+    let secret = std.text.to_hex(std.sys.Random.bytes(32)?)
+    std.sys.Fs.make_dir_all(data)?
+    std.sys.Fs.write("$data/secret", std.slice.to_vec(std.bytes.of_str(secret)))?
+    secret
+}

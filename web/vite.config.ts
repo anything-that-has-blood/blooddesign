@@ -3,7 +3,8 @@ import solid from 'vite-plugin-solid'
 import { putFonts } from './fonts.mjs'
 import { fonts, moreFonts } from './src/editor/fonts'
 
-const server = 'http://localhost:8080'
+// The server sees the address that the browser asked, because with `--local` it lets in nobody else.
+const server = { target: 'http://127.0.0.1:8080', changeOrigin: false }
 
 putFonts([...fonts, ...moreFonts])
 

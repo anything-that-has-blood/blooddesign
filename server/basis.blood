@@ -27,6 +27,10 @@ pub struct Site {
     pub signup_allow: str = ""
     /// How many visitors without an account may have a design here at the same time, for their agents. 0: nobody.
     pub guests: i64 = 0
+    /// Whether it runs for the one person at this computer: nobody logs in, and only this computer is let in. See local.blood.
+    pub local: bool = false
+    /// Another name for this computer that local mode lets in, such as the one that `tailscale serve` forwards. Empty: none.
+    pub local_host: str = ""
     /// The folder with the database and the pictures.
     pub data: str = "data"
     /// What the app is called, for people and agents.

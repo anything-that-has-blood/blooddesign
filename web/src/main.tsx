@@ -34,6 +34,7 @@ function App() {
       if (!now) return ''
       const inside = ['w', 'd', 'authorize'].includes(first())
       if (inside && !now.user) return `/login?next=${encodeURIComponent(location.pathname + location.search)}`
+      if (now.local && ['login', 'signup', 'forgot'].includes(first())) return '/'
       const home = now.workspaces[0]
       if (first() === '' && now.user && home) return `/w/${home.id}`
       return ''

@@ -19,6 +19,8 @@ export type Me = {
   contact: string
   umami?: string
   guests: boolean
+  /** It runs for one person on their own computer, without a login. */
+  local?: boolean
 }
 export type Plan = {
   id: string

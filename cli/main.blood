@@ -3,7 +3,11 @@ namespace cli
 
 const HELP: str = r##"blooddesign: work on designs from a terminal
 
-  blooddesign login ADDRESS           Connect to a server, such as https://blooddesign.example.com
+  blooddesign local                   Run blooddesign on this computer, for you alone and without a login.
+                                    --port PORT takes another port than 8080; --host NAME also lets
+                                    in what "tailscale serve" forwards for that name of this computer
+  blooddesign login ADDRESS           Connect to a server, such as https://blooddesign.example.com. One that
+                                    runs with "blooddesign local" asks for no key
   blooddesign list                    List the designs
   blooddesign new NAME                Make a design
   blooddesign read DESIGN [NODE]      Show what is in it; --html gives the HTML
@@ -30,7 +34,7 @@ priv struct Spot { design: str, node: str }
 /// The answer of a tool: words, or a picture as base64.
 priv struct Got { words: str = "", picture: str = "" }
 
-priv bundle Shell = { http.Client, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Tty }
+priv bundle Shell = { http.Client, Machine, std.sys.Tty }
 
 pub fn main() -> u8 {
     provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup } {
@@ -55,9 +59,11 @@ priv fn run(args: Vec<str>) needs { Shell } fails { Trouble } {
     while i < args.len() {
         let a = args[i].clone()
         i += 1
-        if a == "-o" {
-            flags.insert("out", args.get_cloned(i) ?? "")
+        if a == "-o" || a == "--port" || a == "--host" {
+            flags.insert(if a == "-o" { "out" } else { a[2..].clone() }, args.get_cloned(i) ?? "")
             i += 1
+        } else if a.starts_with("--port=") || a.starts_with("--host=") {
+            flags.insert(a[2..6].clone(), a[7..].clone())
         } else if a.starts_with("--") { flags.insert(a[2..].clone(), "on") } else { words.push(a) }
     }
     let command = words.get_cloned(0) ?? "help"
@@ -70,6 +76,7 @@ priv fn run(args: Vec<str>) needs { Shell } fails { Trouble } {
             return say("You are logged out. The key itself still works until you take it back on the page.")
         }
         "help" => return say(HELP)
+        "local" if !flags.contains("help") => return run_local(flags.get_cloned("port") ?? first, flags.get_cloned("host"))?
         _ => {}
     }
     if flags.contains("help") { return say(HELP) }
@@ -258,7 +265,7 @@ priv fn saved() -> Login needs { std.sys.Env, std.sys.Fs } fails { Trouble } {
     let kept = std.json.decode<Login>(std.sys.Fs.read_text(login_file()) catch { _ => "{}" }) ?? Login {}
     if std.sys.Env.var_non_empty("BLOODDESIGN_ADDRESS") is .Some(a) { kept.address = clean_address(a) }
     if std.sys.Env.var_non_empty("BLOODDESIGN_KEY") is .Some(k) { kept.key = k }
-    if kept.address == "" || kept.key == "" { fail Trouble { why: "You are not logged in. Run: blooddesign login ADDRESS" } }
+    if kept.address == "" || (kept.key == "" && !is_here(kept.address)) { fail Trouble { why: "You are not logged in. Run: blooddesign login ADDRESS" } }
     kept
 }
 
@@ -267,11 +274,19 @@ priv fn clean_address(text: str) -> str {
     if parts.len() < 3 { "https://${text.trim()}" } else { "${parts[0]}//${parts[2]}" }
 }
 
+/// Whether a server is on this computer, where it may run without keys.
+priv fn is_here(address: str) -> bool {
+    let host = address.split("/").get_cloned(2) ?? ""
+    let name = host.split(":")[0]
+    address.starts_with("http://") && (name == "localhost" || name == "127.0.0.1")
+}
+
 priv fn login(address: str) needs { Shell } fails { Trouble } {
     if address == "" { fail Trouble { why: "Say where: blooddesign login https://blooddesign.example.com" } }
     let at = clean_address(address)
     let key = std.sys.Env.var("BLOODDESIGN_KEY") ?? ""
-    if key == "" {
+    let is_free = key == "" && is_here(at) && (match (try post(Login { address: at.clone() }, "tools/list", "{}")) { .Ok(_) => true, .Err(_) => false })
+    if key == "" && !is_free {
         say("Open $at, go to “MCP and keys”, and make a key.")
         let typed = std.sys.Tty.prompt_no_echo("Paste the key here (it stays hidden): ", 400) catch { _ => fail Trouble { why: "There is no terminal to type the key in. Set BLOODDESIGN_KEY." } }
         key = (typed.to_str() ?? "").trim().clone()
@@ -297,7 +312,7 @@ priv fn post(who: Login, method: str, params: str) -> str needs { http.Client } 
     let body = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"$method\",\"params\":$params}"
     let (status, text) = try {
         let req = http.ClientRequest.post("${who.address}/mcp").with_json_body(body).with_timeout(http.ClientTimeout { headers_ms: 60_000, total_ms: 90_000, idle_ms: 60_000 }).with_max_response_bytes(64_000_000)
-        let r = http.Client.execute(req.with_bearer(who.key)?)?
+        let r = http.Client.execute(if who.key == "" { req } else { req.with_bearer(who.key)? })?
         (r.status, r.text()?)
     } catch { _ => fail Trouble { why: "${who.address} did not answer." } }
     if status == 401 { fail Trouble { why: "The key does not work any more. Run: blooddesign login ${who.address}" } }
@@ -325,6 +340,11 @@ test "a design is meant by its address or its id" {
     assert full.design == "abc" && full.node == "n1"
     assert spot("abc", "n2")?.json() == "\"design\":\"abc\",\"node\":\"n2\""
     assert spot("https://yard.test/d/abc", "")?.json() == "\"design\":\"abc\""
+}
+
+test "only a server on this computer may need no key" {
+    assert is_here("http://localhost:8080") && is_here("http://127.0.0.1:8080")
+    assert !is_here("https://yard.test") && !is_here("http://localhost.yard.test") && !is_here("")
 }
 
 test "an address needs no more than its host" {

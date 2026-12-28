@@ -41,6 +41,19 @@ docker run -d --name blooddesign -p 8080:8080 -v blooddesign:/app/data \
 
 Open http://localhost:8080. To try the editor without an account, open http://localhost:8080/try. [HOSTING.md](HOSTING.md) has the settings for a server on the internet.
 
+### On your own computer, without a login
+
+`blooddesign local` runs everything for you alone. There is no account, and agents need no key.
+
+```sh
+sh tools/build.sh
+ln -s "$PWD/bin/blooddesign" ~/.local/bin/blooddesign
+blooddesign local
+```
+
+Open http://localhost:8080, or name another port with `blooddesign local --port 9000`. Connect an agent with
+`claude mcp add --transport http blooddesign http://localhost:8080/mcp`. [HOSTING.md](HOSTING.md#on-your-own-computer) has the details.
+
 ## The library
 
 `server/shelf.blood` has the skills that every workspace gets: moves (work on what is there), pieces (things to design),
