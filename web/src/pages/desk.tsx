@@ -4,12 +4,10 @@ import {
   Cable,
   ChartNoAxesColumn,
   CreditCard,
-  LayoutGrid,
   LogOut,
   Palette,
   PanelLeft,
   Plus,
-  Search,
   Settings,
   Trash2,
   Users,
@@ -18,15 +16,14 @@ import { createEffect, createMemo, createSignal, For, Match, onSettled, Show, Sw
 import { get, type Home, patch, post, type Workspace } from '../api'
 import { askAgain, offered } from '../insights'
 import { me, refresh } from '../me'
-import { go, path } from '../route'
-import { Face, Icon, look, looks, menuUnder, tellWhy } from '../ui'
+import { go, path, prepare } from '../route'
+import { Face, Icon, look, looks, menuUnder, Trouble, tellWhy, useWork } from '../ui'
 import {
   DesignList,
   Doors,
   Finder,
   First,
   ImportButton,
-  imports,
   NewDesign,
   Picking,
   Refusal,
@@ -47,7 +44,7 @@ const settings: { id: Tab; text: string; icon: IconNode }[] = [
   { id: 'plan', text: 'Plan and usage', icon: CreditCard },
 ]
 
-/** On a narrow window the list of designs is a page of its own, and the panel a drawer. */
+/** On a narrow window the panel is a drawer, with the same things in it. */
 const slim = matchMedia('(width < 760px)')
 
 export function Desk(props: { workspace: string; tab: string; file: string }) {
@@ -61,9 +58,14 @@ export function Desk(props: { workspace: string; tab: string; file: string }) {
   const [want, setWant] = createSignal('')
   const [narrow, setNarrow] = createSignal(slim.matches)
   const [open, setOpen] = createSignal(false)
-  const [finding, setFinding] = createSignal(false)
   const [packed, setPacked] = createSignal(localStorage.getItem('panel') === 'hidden')
+  /** Whether the panel is out of sight, on any window. */
+  const hidden = () => (narrow() ? !open() : packed())
   const pack = (to: boolean) => {
+    if (narrow()) {
+      setOpen(!to)
+      return
+    }
     localStorage.setItem('panel', to ? 'hidden' : '')
     setPacked(to)
   }
@@ -72,9 +74,18 @@ export function Desk(props: { workspace: string; tab: string; file: string }) {
     const key = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setOpen(false)
     }
+    // Also a link to what is open already closes the drawer.
+    const follow = (e: MouseEvent) => {
+      if (e.target instanceof Element && e.target.closest('.side a')) setOpen(false)
+    }
+    // What is needed next loads while somebody looks, so that Open answers at once.
+    const soon = setTimeout(() => prepare('d').catch(() => undefined), 1500)
+    document.addEventListener('click', follow)
     slim.addEventListener('change', turn)
     document.addEventListener('keydown', key)
     return () => {
+      clearTimeout(soon)
+      document.removeEventListener('click', follow)
       slim.removeEventListener('change', turn)
       document.removeEventListener('keydown', key)
     }
@@ -82,12 +93,19 @@ export function Desk(props: { workspace: string; tab: string; file: string }) {
   createEffect(path, () => {
     setOpen(false)
   })
+  // Whoever selects designs needs the list.
+  createEffect(
+    () => designs.picks() !== undefined,
+    (picking) => {
+      if (picking && slim.matches) setOpen(true)
+    },
+  )
   const none = () => designs.cards()?.length === 0
-  /** The design whose screens are shown. A wide window has room for the last one that changed, beside the list. */
+  /** The design whose screens are shown: the one in the address, or the last one that changed. */
   const chosen = createMemo(() => {
     if (tab() !== 'files') return
     const all = designs.cards()
-    return all?.find((c) => c.id === props.file) ?? (narrow() ? undefined : all?.[0])
+    return all?.find((c) => c.id === props.file) ?? all?.[0]
   })
   const load = () => get<Home>(`/workspaces/${props.workspace}`).then(setHome, tellWhy)
   createEffect(
@@ -97,6 +115,8 @@ export function Desk(props: { workspace: string; tab: string; file: string }) {
     },
   )
 
+  const people = useWork()
+  const spaces = useWork()
   const account = (e: { currentTarget: Element }) =>
     menuUnder(e, [
       ...looks(),
@@ -109,9 +129,10 @@ export function Desk(props: { workspace: string; tab: string; file: string }) {
               icon: LogOut,
               line: true,
               do: () =>
-                post('/logout').then(() => {
+                people.run(async () => {
+                  await post('/logout')
                   location.href = '/login'
-                }, tellWhy),
+                }),
             },
           ]),
     ])
@@ -123,7 +144,7 @@ export function Desk(props: { workspace: string; tab: string; file: string }) {
         line: true,
         do: () => {
           const name = prompt('The name of the workspace', here()?.name)
-          if (name) patch(`/workspaces/${props.workspace}`, { name }).then(refresh, tellWhy)
+          if (name) spaces.run(() => patch(`/workspaces/${props.workspace}`, { name }).then(refresh), 'Renaming')
         },
       },
       {
@@ -132,10 +153,11 @@ export function Desk(props: { workspace: string; tab: string; file: string }) {
         do: () => {
           const name = prompt('A name for the new workspace')
           if (name)
-            post<{ id: string }>('/workspaces', { name }).then(async ({ id }) => {
+            spaces.run(async () => {
+              const { id } = await post<{ id: string }>('/workspaces', { name })
               await refresh()
-              go(`/w/${id}`)
-            }, tellWhy)
+              await go(`/w/${id}`)
+            }, 'Making a workspace')
         },
       },
     ])
@@ -154,7 +176,7 @@ export function Desk(props: { workspace: string; tab: string; file: string }) {
 
   return (
     <div class={packed() && !narrow() ? 'desk packed' : 'desk'}>
-      <Show when={!narrow() && packed()}>
+      <Show when={hidden()}>
         <button type="button" class="btn plain icon unpack" aria-label="Show the panel" onClick={() => pack(false)}>
           <Icon of={PanelLeft} size={18} />
         </button>
@@ -168,125 +190,74 @@ export function Desk(props: { workspace: string; tab: string; file: string }) {
           onClick={() => setOpen(false)}
         />
       </Show>
-      <nav class={open() ? 'side open' : 'side'} aria-label="Workspace" inert={narrow() ? !open() : packed()}>
+      <nav class={open() ? 'side open' : 'side'} aria-label="Workspace" inert={hidden()}>
         <div class="side-head">
-          <button type="button" class="btn plain who" onClick={switchTo}>
-            <img src="/icon.svg" alt="" width="24" height="24" />
-            <span>{here()?.name}</span>
-          </button>
-          <Show when={!narrow()}>
-            <Show when={designs.may()}>
-              <button
-                type="button"
-                class="btn plain icon"
-                aria-label="New design"
-                title="New design"
-                onClick={() => designs.setMaking(true)}
-              >
-                <Icon of={Plus} size={18} />
-              </button>
+          <button type="button" class="btn plain who" disabled={spaces.busy() !== ''} onClick={switchTo}>
+            <Show when={spaces.busy()} fallback={<img src="/icon.svg" alt="" width="24" height="24" />}>
+              <i class="spin" />
             </Show>
+            <span>{spaces.busy() || here()?.name}</span>
+          </button>
+          <Show when={designs.may()}>
             <button
               type="button"
               class="btn plain icon"
-              aria-label="Hide the panel"
-              title="Hide the panel"
-              onClick={() => pack(true)}
+              aria-label="New design"
+              title="New design"
+              onClick={() => designs.setMaking(true)}
             >
-              <Icon of={PanelLeft} size={18} />
+              <Icon of={Plus} size={18} />
             </button>
           </Show>
+          <button
+            type="button"
+            class="btn plain icon"
+            aria-label="Hide the panel"
+            title="Hide the panel"
+            onClick={() => pack(true)}
+          >
+            <Icon of={PanelLeft} size={18} />
+          </button>
         </div>
-        <Show when={!narrow()} fallback={link('files', 'Designs', LayoutGrid, tab() === 'files')}>
-          <Show when={!designs.picks()} fallback={<Picking of={designs} />}>
-            <Finder want={want()} set={setWant} what="Search designs" />
-          </Show>
-          <DesignList of={designs} want={want()} chosen={chosen()?.id ?? ''} />
+        <Trouble of={spaces} />
+        <Show when={!designs.picks()} fallback={<Picking of={designs} />}>
+          <Finder want={want()} set={setWant} what="Search designs" />
         </Show>
+        <DesignList of={designs} want={want()} chosen={chosen()?.id ?? ''} />
         <div class="side-end">
-          <Show when={designs.may() && !narrow()}>
+          <Show when={designs.may()}>
             <Refusal of={designs} />
             <ImportButton of={designs} />
           </Show>
           {link('systems', 'Design systems', Palette, tab() === 'systems')}
           {link('trash', 'Trash', Trash2, tab() === 'trash')}
           {link('models', 'Settings', Settings, inSettings())}
-          <button type="button" class="item account" onClick={account} aria-label={`Account, look: ${look()}`}>
-            <Face name={me()?.user?.name ?? '?'} />
-            <span>{me()?.user?.name}</span>
+          <button
+            type="button"
+            class="item account"
+            disabled={people.busy() !== ''}
+            onClick={account}
+            aria-label={people.busy() ? 'Logging out' : `Account, look: ${look()}`}
+          >
+            <Show when={people.busy()} fallback={<Face name={me()?.user?.name ?? '?'} />}>
+              <i class="spin" />
+            </Show>
+            <span>{people.busy() ? 'Logging out' : me()?.user?.name}</span>
           </button>
+          <Trouble of={people} />
         </div>
       </nav>
       <main>
-        <Show when={narrow() && !chosen()}>
-          <header class="bar">
-            <button type="button" class="btn plain icon" aria-label="Open the panel" onClick={() => setOpen(true)}>
-              <Icon of={PanelLeft} size={20} />
-            </button>
-            <Show when={inSettings()}>
-              <strong>Settings</strong>
-            </Show>
-            <Show when={tab() === 'files'}>
-              <h1>Designs</h1>
-              <Show when={!none()}>
-                <button
-                  type="button"
-                  class="btn plain icon"
-                  aria-label="Search"
-                  aria-expanded={finding() ? 'true' : 'false'}
-                  onClick={() => {
-                    setWant('')
-                    setFinding(!finding())
-                  }}
-                >
-                  <Icon of={Search} size={20} />
-                </button>
-              </Show>
-              <Show when={designs.may()}>
-                <button
-                  type="button"
-                  class="btn main icon"
-                  aria-label="New design or import"
-                  disabled={designs.importing()}
-                  onClick={(e) =>
-                    menuUnder(e, [
-                      { text: 'New design', icon: Plus, do: () => designs.setMaking(true) },
-                      ...imports().map((c, i) => ({
-                        ...c,
-                        text: `Import ${c.text.replace('A ', 'a ')}`,
-                        line: i === 0,
-                      })),
-                    ])
-                  }
-                >
-                  <Show when={designs.importing()} fallback={<Icon of={Plus} size={20} />}>
-                    <i class="spin" />
-                  </Show>
-                </button>
-              </Show>
-            </Show>
-          </header>
+        <Show when={hidden() && tab() === 'files' && !designs.cards()}>
+          <p class="hint going" role="status">
+            <i class="spin" /> Loading the designs
+          </p>
         </Show>
         <Show when={tab() === 'files'}>
-          <Show when={narrow() && !chosen()}>
-            <Show when={finding() && !designs.picks()}>
-              <Finder want={want()} set={setWant} what="Search designs" focus />
-            </Show>
-            <Picking of={designs} />
-            <Show when={designs.importing()}>
-              <p class="hint going" role="status">
-                <i class="spin" /> Importing
-              </p>
-            </Show>
-            <Refusal of={designs} />
-            <Show when={!none()}>
-              <DesignList of={designs} want={want()} chosen="" />
-            </Show>
-          </Show>
           <Show when={none()}>
             <First of={designs} />
           </Show>
-          <Show when={chosen()}>{(card) => <Screens of={designs} card={card()} back={narrow()} />}</Show>
+          <Show when={chosen()}>{(card) => <Screens of={designs} card={card()} />}</Show>
         </Show>
         <Show when={tab() === 'trash'}>
           <Trash of={designs} />

@@ -94,7 +94,8 @@ blooddesign look DESIGN -o page.png
 `server/shelf.blood` has the skills that every workspace gets: moves (work on what is there), pieces (things to design),
 looks (values and style) and rules (hold for a whole design). People pick them in the Library panel or type `/` in the
 chat. Agents get them with `list_skills` and `get_skill`, or as MCP prompts. The command `blooddesign skill NAME -o FOLDER`
-saves one as a `SKILL.md`. A workspace adds its own on the same shelf, also from a `SKILL.md`. All looks share the names of
+saves one as a `SKILL.md`. `get_principles` gives agents the design
+principles to keep to, in a design and in code; a rule of the workspace named “Design principles” replaces them. A workspace adds its own on the same shelf, also from a `SKILL.md`. All looks share the names of
 their values, so a design that uses these names changes its look at once.
 
 ## Work on it

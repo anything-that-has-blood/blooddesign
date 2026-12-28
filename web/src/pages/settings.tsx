@@ -16,10 +16,8 @@ import {
 import { NAME } from '../brand'
 import { me } from '../me'
 import { keepFont, TypefaceSheet, weightName } from '../Typefaces'
-import { copyText, Face, Icon, Sheet, tell, tellWhy } from '../ui'
+import { Act, copyText, Face, Icon, Sheet, Trouble, tell, tellWhy, useWork } from '../ui'
 import { ways } from '../ways'
-
-export const run = (work: Promise<unknown>, then: () => unknown) => work.then(then, tellWhy)
 
 export function Head(props: { title: string; about: string }) {
   return (
@@ -64,19 +62,21 @@ export function Team(props: { home: Home; load: () => unknown }) {
   const [link, setLink] = createSignal('')
   const manages = () => props.home.role === 'owner' || props.home.role === 'admin'
   const base = () => `/workspaces/${props.home.id}`
+  const inviting = useWork()
   const invite = (e: SubmitEvent & { currentTarget: HTMLFormElement }) => {
     e.preventDefault()
     const box = e.currentTarget
     const form = new FormData(box)
-    post<{ link: string }>(`${base()}/invites`, { email: form.get('email'), role: form.get('role') }).then(
-      ({ link }) => {
-        box.reset()
-        if (me()?.mail) tell('The invitation is on its way.')
-        else setLink(link)
-        props.load()
-      },
-      tellWhy,
-    )
+    inviting.run(async () => {
+      const { link } = await post<{ link: string }>(`${base()}/invites`, {
+        email: form.get('email'),
+        role: form.get('role'),
+      })
+      box.reset()
+      if (me()?.mail) tell('The invitation is on its way.')
+      else setLink(link)
+      await props.load()
+    })
   }
   return (
     <>
@@ -100,70 +100,92 @@ export function Team(props: { home: Home; load: () => unknown }) {
               )}
             </For>
           </select>
-          <button type="submit" class="btn main">
-            Invite
-          </button>
+          <Act of={inviting} class="btn main" text="Invite" now="Inviting" />
+          <Trouble of={inviting} />
         </form>
       </Show>
       <ul class="lines">
         <For each={props.home.people}>
-          {(p) => (
-            <li>
-              <Face name={p.name} />
-              <div class="name">
-                <strong>{p.name}</strong>
-                <span class="hint">{p.email}</span>
-              </div>
-              <Show
-                when={manages() && p.role !== 'owner' && p.id !== me()?.user?.id}
-                fallback={
-                  <span class="hint push">
-                    {p.role === 'owner' ? 'Owner' : roles.find((r) => r.id === p.role)?.text}
-                  </span>
-                }
-              >
-                <select
-                  class="input push short"
-                  aria-label={`What ${p.name} can do`}
-                  value={p.role}
-                  onChange={(e) =>
-                    run(post(`${base()}/members`, { user: p.id, role: e.currentTarget.value }), props.load)
+          {(p) => {
+            const work = useWork()
+            return (
+              <li>
+                <Face name={p.name} />
+                <div class="name">
+                  <strong>{p.name}</strong>
+                  <span class="hint">{p.email}</span>
+                </div>
+                <Show
+                  when={manages() && p.role !== 'owner' && p.id !== me()?.user?.id}
+                  fallback={
+                    <span class="hint push">
+                      {p.role === 'owner' ? 'Owner' : roles.find((r) => r.id === p.role)?.text}
+                    </span>
                   }
                 >
-                  <For each={roles}>{(r) => <option value={r.id}>{r.text}</option>}</For>
-                </select>
-                <button
-                  type="button"
-                  class="btn plain icon"
-                  aria-label={`Take out ${p.name}`}
-                  onClick={() =>
-                    confirm(`Take ${p.name} out of this workspace?`) &&
-                    run(post(`${base()}/members`, { user: p.id, role: '' }), props.load)
-                  }
-                >
-                  <Icon of={Trash2} />
-                </button>
-              </Show>
-            </li>
-          )}
+                  <select
+                    class="input push short"
+                    aria-label={`What ${p.name} can do`}
+                    value={p.role}
+                    disabled={work.busy() !== ''}
+                    onChange={(e) => {
+                      const box = e.currentTarget
+                      work.run(async () => {
+                        try {
+                          await post(`${base()}/members`, { user: p.id, role: box.value })
+                        } catch (error) {
+                          box.value = p.role
+                          throw error
+                        }
+                        await props.load()
+                      }, 'role')
+                    }}
+                  >
+                    <For each={roles}>{(r) => <option value={r.id}>{r.text}</option>}</For>
+                  </select>
+                  <Show when={work.busy() === 'role'}>
+                    <span class="hint going" role="status">
+                      <i class="spin" /> Saving
+                    </span>
+                  </Show>
+                  <Act
+                    of={work}
+                    what="out"
+                    class="btn plain icon"
+                    only
+                    icon={Trash2}
+                    text={`Take out ${p.name}`}
+                    now="Taking out"
+                    sure={`Take ${p.name} out of this workspace?`}
+                    do={() => post(`${base()}/members`, { user: p.id, role: '' }).then(props.load)}
+                  />
+                </Show>
+                <Trouble of={work} />
+              </li>
+            )
+          }}
         </For>
         <For each={props.home.invites}>
-          {(i) => (
-            <li>
-              <Face name={i.email} color="var(--ink-3)" />
-              <div class="name">
-                <strong>{i.email}</strong>
-                <span class="hint">Invited, has not joined yet</span>
-              </div>
-              <button
-                type="button"
-                class="btn small push"
-                onClick={() => run(remove(`${base()}/invites/${i.id}`), props.load)}
-              >
-                Take back
-              </button>
-            </li>
-          )}
+          {(i) => {
+            const work = useWork()
+            return (
+              <li>
+                <Face name={i.email} color="var(--ink-3)" />
+                <div class="name">
+                  <strong>{i.email}</strong>
+                  <span class="hint">Invited, has not joined yet</span>
+                </div>
+                <Act
+                  of={work}
+                  class="btn small push"
+                  text="Take back"
+                  now="Taking back"
+                  do={() => remove(`${base()}/invites/${i.id}`).then(props.load)}
+                />
+                <Trouble of={work} />
+              </li>
+            )
+          }}
         </For>
       </ul>
       <Show when={link()}>
@@ -202,24 +224,23 @@ export function Models(props: { home: Home }) {
   createEffect(base, () => {
     load()
   })
+  const adds = useWork()
   const add = (e: SubmitEvent & { currentTarget: HTMLFormElement }) => {
     e.preventDefault()
     const form = new FormData(e.currentTarget)
     const field = (name: string) => String(form.get(name) ?? '').trim()
-    run(
-      post(base(), {
+    adds.run(async () => {
+      await post(base(), {
         kind: field('kind'),
         name: field('name') || field('model'),
         address: field('address'),
         key: field('key'),
         model: field('model'),
         vision: form.has('vision'),
-      }),
-      () => {
-        setAdding(false)
-        load()
-      },
-    )
+      })
+      await load()
+      setAdding(false)
+    })
   }
   return (
     <>
@@ -229,28 +250,34 @@ export function Models(props: { home: Home }) {
       />
       <ul class="lines">
         <For each={models()}>
-          {(m) => (
-            <li>
-              <Face name={m.name} />
-              <div class="name">
-                <strong>{m.name}</strong>
-                <span class="hint mono">
-                  {m.ours ? 'Included in your plan' : `${m.model} · ${m.address.replace('https://', '')}`}
-                </span>
-              </div>
-              <span class="hint push">{m.vision ? 'Sees its work' : 'Works without seeing'}</span>
-              <Show when={!m.ours && manages()}>
-                <button
-                  type="button"
-                  class="btn plain icon"
-                  aria-label={`Remove ${m.name}`}
-                  onClick={() => confirm(`Remove ${m.name}?`) && run(remove(`${base()}/${m.id}`), load)}
-                >
-                  <Icon of={Trash2} />
-                </button>
-              </Show>
-            </li>
-          )}
+          {(m) => {
+            const work = useWork()
+            return (
+              <li>
+                <Face name={m.name} />
+                <div class="name">
+                  <strong>{m.name}</strong>
+                  <span class="hint mono">
+                    {m.ours ? 'Included in your plan' : `${m.model} · ${m.address.replace('https://', '')}`}
+                  </span>
+                </div>
+                <span class="hint push">{m.vision ? 'Sees its work' : 'Works without seeing'}</span>
+                <Show when={!m.ours && manages()}>
+                  <Act
+                    of={work}
+                    class="btn plain icon"
+                    only
+                    icon={Trash2}
+                    text={`Remove ${m.name}`}
+                    now="Removing"
+                    sure={`Remove ${m.name}?`}
+                    do={() => remove(`${base()}/${m.id}`).then(load)}
+                  />
+                </Show>
+                <Trouble of={work} />
+              </li>
+            )
+          }}
         </For>
       </ul>
       <Show when={models().length === 0}>
@@ -313,9 +340,8 @@ export function Models(props: { home: Home }) {
               <input type="checkbox" name="vision" checked /> Supports images
             </label>
             <div class="row">
-              <button type="submit" class="btn main push">
-                Add
-              </button>
+              <Trouble of={adds} />
+              <Act of={adds} class="btn main push" text="Add" now="Adding" />
             </div>
           </form>
         </Sheet>
@@ -333,13 +359,13 @@ export function Agents(props: { home: Home }) {
     load()
   })
   const install = `curl -fsSL ${location.origin}/install.sh | sh`
-  const make = () => {
+  const makes = useWork()
+  const make = async () => {
     const name = prompt('What is the key for?', 'My agent')
-    if (name)
-      post<{ link: string }>(base(), { name }).then(({ link }) => {
-        setSecret(link)
-        load()
-      }, tellWhy)
+    if (!name) return
+    const { link } = await post<{ link: string }>(base(), { name })
+    setSecret(link)
+    await load()
   }
   return (
     <>
@@ -383,29 +409,32 @@ export function Agents(props: { home: Home }) {
       </p>
       <ul class="lines">
         <For each={keys()}>
-          {(k) => (
-            <li>
-              <div class="name">
-                <strong>{k.name}</strong>
-                <span class="hint">
-                  {k.kind === 'oauth' ? 'App' : 'Key'} · made {ago(k.created)} ·{' '}
-                  {k.used ? `used ${ago(k.used)}` : 'never used'}
-                </span>
-              </div>
-              <button
-                type="button"
-                class="btn small push danger"
-                onClick={() => run(remove(`${base()}/${k.id}`), load)}
-              >
-                Take back
-              </button>
-            </li>
-          )}
+          {(k) => {
+            const work = useWork()
+            return (
+              <li>
+                <div class="name">
+                  <strong>{k.name}</strong>
+                  <span class="hint">
+                    {k.kind === 'oauth' ? 'App' : 'Key'} · made {ago(k.created)} ·{' '}
+                    {k.used ? `used ${ago(k.used)}` : 'never used'}
+                  </span>
+                </div>
+                <Act
+                  of={work}
+                  class="btn small push danger"
+                  text="Take back"
+                  now="Taking back"
+                  do={() => remove(`${base()}/${k.id}`).then(load)}
+                />
+                <Trouble of={work} />
+              </li>
+            )
+          }}
         </For>
       </ul>
-      <button type="button" class="btn main" onClick={make}>
-        <Icon of={Plus} /> New key
-      </button>
+      <Act of={makes} class="btn main" icon={Plus} text="New key" now="Making the key" do={make} />
+      <Trouble of={makes} />
       <Show when={secret()}>
         <Secret text={secret()} about="This key is shown once. Keep it in a safe place." close={() => setSecret('')} />
       </Show>
@@ -426,29 +455,33 @@ function Pictures(props: { home: Home }) {
       <h2>Pictures</h2>
       <ul class="lines">
         <For each={pictures()}>
-          {(p) => (
-            <li>
-              <img class="thumb" src={`/assets/${p.id}`} alt="" loading="lazy" width="40" height="40" />
-              <div class="name">
-                <strong>{p.name}</strong>
-                <span class="hint">
-                  {size(p.size)} · added {ago(p.at)}
-                </span>
-              </div>
-              <Show when={props.home.role !== 'viewer'}>
-                <button
-                  type="button"
-                  class="btn plain icon push"
-                  aria-label={`Delete ${p.name}`}
-                  onClick={() =>
-                    confirm(`Delete ${p.name}? Designs that show it lose it.`) && run(remove(`${base()}/${p.id}`), load)
-                  }
-                >
-                  <Icon of={Trash2} />
-                </button>
-              </Show>
-            </li>
-          )}
+          {(p) => {
+            const work = useWork()
+            return (
+              <li>
+                <img class="thumb" src={`/assets/${p.id}`} alt="" loading="lazy" width="40" height="40" />
+                <div class="name">
+                  <strong>{p.name}</strong>
+                  <span class="hint">
+                    {size(p.size)} · added {ago(p.at)}
+                  </span>
+                </div>
+                <Show when={props.home.role !== 'viewer'}>
+                  <Act
+                    of={work}
+                    class="btn plain icon push"
+                    only
+                    icon={Trash2}
+                    text={`Delete ${p.name}`}
+                    now="Deleting"
+                    sure={`Delete ${p.name}? Designs that show it lose it.`}
+                    do={() => remove(`${base()}/${p.id}`).then(load)}
+                  />
+                </Show>
+                <Trouble of={work} />
+              </li>
+            )
+          }}
         </For>
       </ul>
     </section>
@@ -480,39 +513,42 @@ function Typefaces(props: { home: Home }) {
       <Show when={fonts().length > 0}>
         <ul class="lines">
           <For each={fonts()}>
-            {(f) => (
-              <li>
-                <div class="name">
-                  <strong
-                    class="sample"
-                    style={{
-                      'font-family': `"kept-${f.id}"`,
-                      'font-weight': f.weight.includes(' ') ? '500' : f.weight,
-                      'font-style': f.italic ? 'italic' : 'normal',
-                    }}
-                  >
-                    {f.family}
-                  </strong>
-                  <span class="hint">
-                    {weightName(f.weight)}
-                    {f.italic ? ', italic' : ''} · {size(f.size)} · added {ago(f.at)}
-                  </span>
-                </div>
-                <Show when={edits()}>
-                  <button
-                    type="button"
-                    class="btn plain icon push"
-                    aria-label={`Delete ${f.family}, ${weightName(f.weight)}${f.italic ? ', italic' : ''}`}
-                    onClick={() =>
-                      confirm(`Delete this file of ${f.family}? Designs that use it show another font.`) &&
-                      run(remove(`${base()}/${f.id}`), load)
-                    }
-                  >
-                    <Icon of={Trash2} />
-                  </button>
-                </Show>
-              </li>
-            )}
+            {(f) => {
+              const work = useWork()
+              return (
+                <li>
+                  <div class="name">
+                    <strong
+                      class="sample"
+                      style={{
+                        'font-family': `"kept-${f.id}"`,
+                        'font-weight': f.weight.includes(' ') ? '500' : f.weight,
+                        'font-style': f.italic ? 'italic' : 'normal',
+                      }}
+                    >
+                      {f.family}
+                    </strong>
+                    <span class="hint">
+                      {weightName(f.weight)}
+                      {f.italic ? ', italic' : ''} · {size(f.size)} · added {ago(f.at)}
+                    </span>
+                  </div>
+                  <Show when={edits()}>
+                    <Act
+                      of={work}
+                      class="btn plain icon push"
+                      only
+                      icon={Trash2}
+                      text={`Delete ${f.family}, ${weightName(f.weight)}${f.italic ? ', italic' : ''}`}
+                      now="Deleting"
+                      sure={`Delete this file of ${f.family}? Designs that use it show another font.`}
+                      do={() => remove(`${base()}/${f.id}`).then(load)}
+                    />
+                  </Show>
+                  <Trouble of={work} />
+                </li>
+              )
+            }}
           </For>
         </ul>
       </Show>
@@ -545,15 +581,11 @@ const size = (bytes: number) =>
 const many = (n: number) => (n >= 1e6 ? 'No limit' : n.toLocaleString())
 
 export function Money(props: { home: Home }) {
-  const [busy, setBusy] = createSignal(false)
-  const visit = (path: string, id: string) => {
-    setBusy(true)
-    post<{ url?: string; error?: string }>(`/workspaces/${props.home.id}/${path}`, { id })
-      .then((page) => {
-        if (page.url) location.href = page.url
-        else tell(page.error ?? 'The payment page did not open.')
-      }, tellWhy)
-      .finally(() => setBusy(false))
+  const visits = useWork()
+  const visit = async (path: string, id: string) => {
+    const page = await post<{ url?: string; error?: string }>(`/workspaces/${props.home.id}/${path}`, { id })
+    if (!page.url) throw new Error(page.error ?? 'The payment page did not open.')
+    location.href = page.url
   }
   const meters = () => {
     const { usage, plan } = props.home
@@ -619,9 +651,14 @@ export function Money(props: { home: Home }) {
                   when={p.id === props.home.plan.id}
                   fallback={
                     <Show when={p.id !== 'free' && props.home.role === 'owner'}>
-                      <button type="button" class="btn main" disabled={busy()} onClick={() => visit('buy', p.id)}>
-                        Choose {p.name}
-                      </button>
+                      <Act
+                        of={visits}
+                        what={p.id}
+                        class="btn main"
+                        text={`Choose ${p.name}`}
+                        now="Opening"
+                        do={() => visit('buy', p.id)}
+                      />
                     </Show>
                   }
                 >
@@ -633,10 +670,15 @@ export function Money(props: { home: Home }) {
         </ul>
       </Show>
       <Show when={props.home.paid && props.home.role === 'owner'}>
-        <button type="button" class="btn" disabled={busy()} onClick={() => visit('portal', '')}>
-          Bills, card and ending the plan
-        </button>
+        <Act
+          of={visits}
+          what="portal"
+          text="Bills, card and ending the plan"
+          now="Opening"
+          do={() => visit('portal', '')}
+        />
       </Show>
+      <Trouble of={visits} />
       <Typefaces home={props.home} />
       <Show when={props.home.usage.asset_bytes > 0}>
         <Pictures home={props.home} />

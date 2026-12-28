@@ -298,8 +298,7 @@
   margin-bottom: 20px;
 }
 
-.head h1,
-.bar h1 {
+.head h1 {
   min-width: 0;
   overflow: hidden;
   font-size: 20px;
@@ -391,6 +390,12 @@ main > .pills {
   display: grid;
   gap: 8px;
   text-decoration: none;
+}
+
+.shot-box {
+  position: relative;
+  overflow: hidden;
+  border-radius: 8px;
 }
 
 .shots .title {
@@ -497,10 +502,6 @@ main > .pills {
   height: 12px;
 }
 
-.wrong {
-  color: var(--danger);
-}
-
 .picking {
   display: flex;
   flex-wrap: wrap;
@@ -581,6 +582,15 @@ main > .pills {
   min-height: 56px;
   padding: 8px 0;
   border-bottom: 1px solid var(--line);
+}
+
+/* Why something did not work gets a row of its own there. */
+.lines li:has(> .wrong) {
+  flex-wrap: wrap;
+}
+
+.lines li > .wrong {
+  flex-basis: 100%;
 }
 
 .line-form {
@@ -747,27 +757,22 @@ meter {
     pointer-events: auto;
   }
 
-  .bar {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    margin: 0 0 8px -12px;
+  /* Room for the button of the panel, which lies in the first row as on a wide window. */
+  .unpack {
+    position: absolute;
+    top: 8px;
+    left: 4px;
   }
 
-  .bar h1,
-  .bar strong {
-    flex: 1;
-    font-size: 18px;
-    line-height: 24px;
+  .desk main > :first-child h1 {
+    padding-left: 36px;
+    line-height: 44px;
   }
 
-  .desk .bar .main {
-    margin-left: 4px;
-  }
-
-  .designs {
-    margin: 0 -8px;
-    overflow: visible;
+  .desk main > .pills:first-child,
+  .desk main > .going:first-child {
+    min-height: 44px;
+    padding-left: 48px;
   }
 
   .designs li > a,
@@ -775,13 +780,10 @@ meter {
     height: 64px;
   }
 
-  .desk .search {
-    margin-bottom: 8px;
-  }
-
+  /* The rows down to the screens are 12 px apart, as the screens are. The two buttons stand above their two columns. */
   .head {
     gap: 4px;
-    margin-bottom: 16px;
+    margin-bottom: 12px;
   }
 
   .head:has(.acts-of) {
@@ -794,23 +796,21 @@ meter {
     line-height: 24px;
   }
 
-  .head > .btn.icon:first-child {
-    margin-left: -12px;
-  }
-
   .acts-of {
+    gap: 12px;
     width: 100%;
-    margin-top: 4px;
+    margin-top: 8px;
   }
 
   .acts-of .btn {
-    flex: 1;
+    flex: 1 1 0;
   }
 
   .sorts {
     flex-direction: column;
     align-items: stretch;
     gap: 12px;
+    margin-bottom: 12px;
   }
 
   .desk .sorts .search {

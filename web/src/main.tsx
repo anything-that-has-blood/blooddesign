@@ -12,12 +12,16 @@ import { Consent } from './pages/consent'
 import { Desk } from './pages/desk'
 import { Landing } from './pages/landing'
 import { ComeBack, Enter, Sign } from './pages/sign'
-import { at as address, go, path } from './route'
+import { at as address, go, loadsLater, path } from './route'
 import { Menus, Toasts } from './ui'
 
-const Editor = lazy(() => import('./editor/Editor').then((m) => ({ default: m.Editor })))
-const Try = lazy(() => import('./pages/try').then((m) => ({ default: m.Try })))
+const editor = () => import('./editor/Editor')
+const trial = () => import('./pages/try')
+const Editor = lazy(() => editor().then((m) => ({ default: m.Editor })))
+const Try = lazy(() => trial().then((m) => ({ default: m.Try })))
 const Shared = lazy(() => import('./pages/shared').then((m) => ({ default: m.Shared })))
+loadsLater('d', editor)
+loadsLater('try', trial)
 
 function App() {
   const [trouble, setTrouble] = createSignal('')

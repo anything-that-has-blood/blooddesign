@@ -1,7 +1,7 @@
 import { Component as ComponentIcon, RefreshCw } from 'lucide'
 import { createEffect, createMemo, createSignal, For, Show } from 'solid-js'
 import { get, post, type System } from '../api'
-import { Icon, menuUnder, tell, tellWhy } from '../ui'
+import { Act, Icon, menuUnder, Trouble, tell, tellWhy, useWork } from '../ui'
 import * as todo from './commands'
 import type { Component, Parts } from './engine'
 import type { Studio } from './studio'
@@ -63,16 +63,13 @@ export function Components(props: { s: Studio }) {
     s.card.set({ ...s.card.now, system: from.system })
     post(`/files/${s.file}/system`, { id: from.system, values: false }).catch(tellWhy)
   }
+  const renews = useWork()
   const renew = async (system: System) => {
-    try {
-      const fresh = await get<Parts>(`${base}/${system.id}/parts`)
-      s.engine('renew', fresh)
-      s.changed()
-      s.drawNow()
-      tell(`The components of ${system.name} are up to date. You can undo that.`)
-    } catch (error) {
-      tellWhy(error)
-    }
+    const fresh = await get<Parts>(`${base}/${system.id}/parts`)
+    s.engine('renew', fresh)
+    s.changed()
+    s.drawNow()
+    tell(`The components of ${system.name} are up to date. You can undo that.`)
   }
   const list = (all: ReturnType<typeof grouped>, use: (id: string) => void) => (
     <ul class="component-list">
@@ -96,9 +93,17 @@ export function Components(props: { s: Studio }) {
         {(system) => (
           <div class="stale">
             <p>{system().name} has a new edition.</p>
-            <button type="button" class="btn small" disabled={!s.may} onClick={() => renew(system())}>
-              <Icon of={RefreshCw} size={13} /> Update
-            </button>
+            <Act
+              of={renews}
+              what={system().id}
+              class="btn small"
+              icon={RefreshCw}
+              text="Update"
+              now="Updating"
+              disabled={!s.may}
+              do={() => renew(system())}
+            />
+            <Trouble of={renews} />
           </div>
         )}
       </For>

@@ -149,8 +149,53 @@ priv fn things() -> Vec<Skill> {
     ]
 }
 
+/// What every interface keeps to. `get_principles` gives it to agents, unless the workspace has a rule of its own with this name.
+const PRINCIPLES: str = r#"These principles hold when you draw an interface and when you build one in code. In a design, draw the states that they name, as frames or as variants of a component. In code, build them.
+
+## Feedback
+- Every action that takes time answers at once. The button that was pressed is disabled, shows a small spinner and says what happens, such as "Saving". It cannot be pressed twice, and neither can the buttons next to it.
+- Both states of a button take the same room, with even padding, so that nothing moves.
+- A link that opens a slow view gives the same feedback as a button.
+- Work in the background shows a spinner and its name for as long as it takes. When the progress is known, show how much is done.
+- The end is visible: done, or failed with the reason next to the button, which then works again. What the person typed stays.
+
+## States
+- Each view has a loading, an empty, an error and a full state. The empty one says what belongs there and has the action that begins it.
+- Each control has a default, hover, focus, pressed, disabled and busy state.
+- Test with long names, many entries, none, and one.
+
+## Layout
+- Spacing comes from one scale with steps of 4 px. Equal things have equal gaps, and the padding of a box is even.
+- Controls in one row have one height: 36 px, and 44 px on a touch screen.
+- Text and icons of a column begin on one line. Place near each other what belongs together.
+- One view has one main action.
+
+## Phone and desktop
+- Both have the same content and the same functions, under the same names and in the same order. A small screen changes the arrangement, and hides nothing without another way to it.
+- A side panel becomes a drawer with the same content. A layer lies behind an open drawer or dialog, and a touch on it only closes it.
+- Nothing depends on hover alone. Fields use text of at least 16 px, so that the page does not zoom in.
+
+## Motion
+- Motion explains a change: what opens, closes or moves. It takes 150 to 250 ms and slows down at its end.
+- Keyboard commands and page changes have no motion. With reduced motion, things appear without moving.
+- Animate transform and opacity, not size or position.
+
+## Type and colour
+- Use few sizes, and weight before size for emphasis. Body text has a line height of about 1.5.
+- One accent colour marks the main action and what is selected. Colours, sizes and fonts are shared values, each with a dark one.
+- Text has a contrast of at least 4.5 to 1. Colour is never the only sign.
+
+## Words
+- Use standard terms and sentence case. A button begins with a verb and says what it does.
+- An error says what happened and what to do now.
+- One thing has one name everywhere.
+
+## Before you finish
+Look at the result on a phone and on a desktop, in light and dark. Press each button once and check that it answers."#
+
 priv fn rules() -> Vec<Skill> {
     [
+        rule("design-principles", "For everyone", "Design principles", "Feedback, states, layout, phone and desktop, motion and words. A rule of your own with this name replaces it for agents.", PRINCIPLES)
         rule("access", "For everyone", "Works for everyone", "Contrast, keyboard, size and names, always.", r"Text has a contrast of at least 4.5 to 1, large text and the edges of controls 3 to 1. Colour is never the only sign. Everything works with the keyboard and shows a clear focus. Things to press are at least 44 by 44 px on a phone. Fields have visible labels, and pictures have descriptions. Text can grow to 200 percent without being cut.")
         rule("steady", "For everyone", "Steady picture", "Little movement, and none for those who dislike it.", r"Nothing moves on its own except while something loads. Transitions are shorter than 250 ms and never delay an action. The layout does not jump when content arrives: keep its place free. With prefers-reduced-motion, changes happen at once.")
         rule("languages", "For everyone", "Room for languages", "Texts may grow, and formats may differ.", r"Texts can become 40 percent longer in another language. Buttons, tabs and table headings grow or wrap, and never have a fixed width that fits only this word. No text in pictures. Dates, numbers and currencies follow the language of the person. The layout could be mirrored.")

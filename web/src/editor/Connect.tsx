@@ -1,6 +1,6 @@
 import { Check, Copy } from 'lucide'
 import { createSignal, Show } from 'solid-js'
-import { copyText, Icon, Sheet } from '../ui'
+import { copyText, Doing, Icon, Sheet } from '../ui'
 import { GUEST_SERVER, guestWays } from '../ways'
 import { Pick } from './fields'
 import type { Studio } from './studio'
@@ -38,7 +38,7 @@ export function ConnectSheet(props: {
               the design. Do not put anything secret into it.
             </p>
             <button type="button" class="btn main" disabled={busy()} onClick={begin}>
-              Make a key for my agent
+              <Doing busy={busy()} text="Make a key for my agent" now="Making the key" />
             </button>
           </div>
         }

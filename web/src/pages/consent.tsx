@@ -1,7 +1,8 @@
 import { createSignal, For, onSettled, Show } from 'solid-js'
-import { get, post, why } from '../api'
+import { get, post } from '../api'
 import { NAME } from '../brand'
 import { me } from '../me'
+import { Act, Trouble, useWork } from '../ui'
 import './sign.css'
 
 /** An app asks to work here. Nothing happens until somebody says so. */
@@ -19,6 +20,7 @@ export function Consent() {
       () => setTrouble('This app is not known here. Connect it again.'),
     )
   })
+  const allows = useWork()
   const allow = () =>
     post<{ link: string }>('/apps', {
       client_id: field('client_id'),
@@ -26,12 +28,11 @@ export function Consent() {
       code_challenge: field('code_challenge'),
       state: field('state'),
       workspace: workspace(),
-    }).then(
-      ({ link }) => {
-        location.href = link
-      },
-      (error) => setTrouble(why(error)),
-    )
+    }).then(({ link }) => {
+      location.href = link
+      // The other page is on its way, so the button stays as it is.
+      return new Promise(() => undefined)
+    })
 
   return (
     <main class="sign">
@@ -56,9 +57,8 @@ export function Consent() {
               <For each={me()?.workspaces}>{(w) => <option value={w.id}>{w.name}</option>}</For>
             </select>
           </label>
-          <button type="button" class="btn main large" onClick={allow}>
-            Let it work here
-          </button>
+          <Act of={allows} class="btn main large" text="Let it work here" now="Connecting" do={allow} />
+          <Trouble of={allows} />
           <a class="btn large" href="/">
             No
           </a>

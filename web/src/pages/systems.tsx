@@ -3,8 +3,8 @@ import { createEffect, createSignal, For, Match, Show, Switch } from 'solid-js'
 import { ago, type Card, get, type Home, type Model, post, remove, type Skill, type System } from '../api'
 import { NAME } from '../brand'
 import { go } from '../route'
-import { copyText, Icon, Sheet, tellWhy } from '../ui'
-import { Head, run } from './settings'
+import { Act, copyText, Icon, Sheet, Trouble, tellWhy, useWork, Way } from '../ui'
+import { Head } from './settings'
 
 type Value = { name: string; value: string; kind: string }
 const values = (s: System): Value[] => JSON.parse(s.tokens)
@@ -21,12 +21,14 @@ export function Systems(props: { home: Home }) {
   createEffect(base, () => {
     load()
   })
+  const keeps = useWork()
   const keep = (e: SubmitEvent & { currentTarget: HTMLFormElement }, s: System) => {
     e.preventDefault()
     const form = new FormData(e.currentTarget)
-    run(post(base(), { id: s.id, name: form.get('name'), guide: form.get('guide'), tokens: values(s) }), () => {
+    keeps.run(async () => {
+      await post(base(), { id: s.id, name: form.get('name'), guide: form.get('guide'), tokens: values(s) })
+      await load()
       setOpen(undefined)
-      load()
     })
   }
   return (
@@ -49,47 +51,48 @@ export function Systems(props: { home: Home }) {
       </Show>
       <ul class="lines">
         <For each={systems()}>
-          {(s) => (
-            <li>
-              <span class="swatches">
-                <For
-                  each={values(s)
-                    .filter((v) => v.kind === 'color')
-                    .slice(0, 6)}
-                >
-                  {(v) => <i style={{ background: v.value }} />}
-                </For>
-              </span>
-              <div class="name">
-                <strong>{s.name}</strong>
-                <span class="hint">
-                  {count(s.size, 'component')}, {count(values(s).length, 'value')}
-                  {s.edition > 0 ? ` · edition ${s.edition}` : ''} · changed {ago(s.updated)}
+          {(s) => {
+            const work = useWork()
+            return (
+              <li>
+                <span class="swatches">
+                  <For
+                    each={values(s)
+                      .filter((v) => v.kind === 'color')
+                      .slice(0, 6)}
+                  >
+                    {(v) => <i style={{ background: v.value }} />}
+                  </For>
                 </span>
-              </div>
-              <Show when={s.file}>
-                <a class="btn small push" href={`/d/${s.file}`}>
-                  Open the source
-                </a>
-              </Show>
-              <Show when={may()}>
-                <button type="button" class={s.file ? 'btn small' : 'btn small push'} onClick={() => setOpen(s)}>
-                  Edit rules
-                </button>
-                <button
-                  type="button"
-                  class="btn plain icon"
-                  aria-label={`Delete ${s.name}`}
-                  onClick={() =>
-                    confirm(`Delete ${s.name}? Designs keep their values and components.`) &&
-                    run(remove(`${base()}/${s.id}`), load)
-                  }
-                >
-                  <Icon of={Trash2} />
-                </button>
-              </Show>
-            </li>
-          )}
+                <div class="name">
+                  <strong>{s.name}</strong>
+                  <span class="hint">
+                    {count(s.size, 'component')}, {count(values(s).length, 'value')}
+                    {s.edition > 0 ? ` · edition ${s.edition}` : ''} · changed {ago(s.updated)}
+                  </span>
+                </div>
+                <Show when={s.file}>
+                  <Way class="btn small push" to={`/d/${s.file}`} text="Open the source" />
+                </Show>
+                <Show when={may()}>
+                  <button type="button" class={s.file ? 'btn small' : 'btn small push'} onClick={() => setOpen(s)}>
+                    Edit rules
+                  </button>
+                  <Act
+                    of={work}
+                    class="btn plain icon"
+                    only
+                    icon={Trash2}
+                    text={`Delete ${s.name}`}
+                    now="Deleting"
+                    sure={`Delete ${s.name}? Designs keep their values and components.`}
+                    do={() => remove(`${base()}/${s.id}`).then(load)}
+                  />
+                </Show>
+                <Trouble of={work} />
+              </li>
+            )
+          }}
         </For>
       </ul>
       <Show when={open()} keyed>
@@ -111,9 +114,8 @@ export function Systems(props: { home: Home }) {
                 />
               </label>
               <div class="row">
-                <button type="submit" class="btn main push">
-                  Keep
-                </button>
+                <Trouble of={keeps} />
+                <Act of={keeps} class="btn main push" text="Keep" now="Keeping" />
               </div>
             </form>
           </Sheet>
@@ -126,8 +128,8 @@ export function Systems(props: { home: Home }) {
   )
 }
 
-type Way = 'look' | 'design' | 'words' | 'code'
-const ways: { id: Way; text: string; about: string; icon: typeof Palette }[] = [
+type Begin = 'look' | 'design' | 'words' | 'code'
+const ways: { id: Begin; text: string; about: string; icon: typeof Palette }[] = [
   { id: 'look', text: 'From a look', about: 'Colours, fonts and 21 components to change as you like', icon: Palette },
   {
     id: 'design',
@@ -157,17 +159,17 @@ const codeTask = (name: string) =>
   ].join('\n')
 
 function NewSystem(props: { home: Home; close: () => void }) {
-  const [way, setWay] = createSignal<Way>('look')
+  const [way, setWay] = createSignal<Begin>('look')
   const [name, setName] = createSignal('')
   const [looks, setLooks] = createSignal<Skill[]>([])
   const [designs, setDesigns] = createSignal<Card[]>([])
   const [models, setModels] = createSignal<Model[]>()
-  const [busy, setBusy] = createSignal(false)
+  const makes = useWork()
   const base = `/workspaces/${props.home.id}`
   get<Skill[]>(`${base}/skills`).then((all) => setLooks(all.filter((k) => k.kind === 'look' && !k.own)), tellWhy)
   get<Card[]>(`${base}/files`).then((all) => setDesigns(all.filter((c) => c.source === '')), tellWhy)
   get<Model[]>(`${base}/models`).then(setModels, tellWhy)
-  const make = async (e: SubmitEvent & { currentTarget: HTMLFormElement }) => {
+  const make = (e: SubmitEvent & { currentTarget: HTMLFormElement }) => {
     e.preventDefault()
     const form = new FormData(e.currentTarget)
     const field = (key: string) => String(form.get(key) ?? '')
@@ -175,19 +177,15 @@ function NewSystem(props: { home: Home; close: () => void }) {
       copyText(codeTask(name()), 'Paste it into your coding agent, in the folder of your project.')
       return
     }
-    setBusy(true)
-    try {
+    makes.run(async () => {
       const made = await post<System>(`${base}/new-system`, {
         name: name(),
         look: way() === 'look' ? field('look') : '',
         from: way() === 'design' ? field('from') : '',
       })
       if (way() === 'words') sessionStorage.setItem(`task ${made.file}`, wordsFor(name(), field('about')))
-      go(`/d/${made.file}`)
-    } catch (error) {
-      tellWhy(error)
-      setBusy(false)
-    }
+      await go(`/d/${made.file}`)
+    })
   }
   return (
     <Sheet title="New design system" wide close={props.close}>
@@ -282,20 +280,17 @@ function NewSystem(props: { home: Home; close: () => void }) {
           </Match>
         </Switch>
         <div class="row">
-          <button
-            type="submit"
+          <Trouble of={makes} />
+          <Act
+            of={makes}
             class="btn main push"
+            icon={way() === 'code' ? Copy : undefined}
+            text={way() === 'code' ? 'Copy the task' : 'Create'}
+            now="Creating"
             disabled={
-              busy() ||
-              (way() === 'design' && designs().length === 0) ||
-              (way() === 'words' && (models()?.length ?? 0) === 0)
+              (way() === 'design' && designs().length === 0) || (way() === 'words' && (models()?.length ?? 0) === 0)
             }
-          >
-            <Show when={way() === 'code'}>
-              <Icon of={Copy} />
-            </Show>
-            {way() === 'code' ? 'Copy the task' : 'Create'}
-          </button>
+          />
         </div>
       </form>
     </Sheet>

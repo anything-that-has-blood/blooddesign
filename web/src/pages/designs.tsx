@@ -1,10 +1,10 @@
-import { Check, ChevronLeft, Ellipsis, Import, Play as PlayIcon, Plus, Search } from 'lucide'
+import { Check, Ellipsis, Import, Pencil, Play as PlayIcon, Plus, Search } from 'lucide'
 import { createEffect, createMemo, createSignal, For, onSettled, Show } from 'solid-js'
 import { ago, type Card, get, type Home, patch, post, remove, type Skill, why } from '../api'
 import { isDesignFile, openDesigns, saveDesigns } from '../bundle'
 import type { Screen } from '../editor/engine'
-import { go } from '../route'
-import { type Choice, Doing, Icon, menuUnder, openMenu, Sheet, tell, tellWhy } from '../ui'
+import { go, leaving } from '../route'
+import { Act, type Choice, Doing, Icon, menuUnder, openMenu, Sheet, Trouble, tell, tellWhy, useWork, Way } from '../ui'
 import { figmaName, letWait, looksRight } from '../waiting'
 
 const many = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`
@@ -35,11 +35,22 @@ export function useDesigns(space: () => string, may: () => boolean) {
     document.addEventListener('visibilitychange', seen)
     return () => document.removeEventListener('visibilitychange', seen)
   })
-  const after = (work: Promise<unknown>, said?: string) =>
-    work.then(() => {
+  /** What happens to a design right now, and what did not work, by its id. Both show at its name. */
+  const [doing, setDoing] = createSignal<Record<string, string>>({})
+  const [wrong, setWrong] = createSignal<Record<string, string>>({})
+  const after = async (id: string, what: string, work: () => Promise<unknown>, said?: string) => {
+    if (doing()[id]) return
+    setWrong((all) => ({ ...all, [id]: '' }))
+    setDoing((all) => ({ ...all, [id]: what }))
+    try {
+      await work()
+      await load()
       if (said) tell(said)
-      return load()
-    }, tellWhy)
+    } catch (error) {
+      setWrong((all) => ({ ...all, [id]: why(error) }))
+    }
+    setDoing((all) => ({ ...all, [id]: '' }))
+  }
 
   const [making, setMaking] = createSignal(false)
   const [importing, setImporting] = createSignal(false)
@@ -54,7 +65,7 @@ export function useDesigns(space: () => string, may: () => boolean) {
       )
     return post<Card>(`${base()}/files`, { name: figmaName(file), system: '' }).then((card) => {
       letWait(card.id, file)
-      go(`/d/${card.id}`)
+      return go(`/d/${card.id}`)
     })
   }
   /** Takes a file of either kind: what is in it tells which. */
@@ -111,24 +122,37 @@ export function useDesigns(space: () => string, may: () => boolean) {
             line: true,
             do: () => {
               const name = prompt('The name of the design', c.name)
-              if (name) after(patch(`/files/${c.id}`, { name }))
+              if (name) after(c.id, 'Renaming', () => patch(`/files/${c.id}`, { name }))
             },
           },
-          { text: 'Make a copy', do: () => after(post(`${base()}/files`, { name: `${c.name} copy`, from: c.id })) },
+          {
+            text: 'Make a copy',
+            do: () => after(c.id, 'Copying', () => post(`${base()}/files`, { name: `${c.name} copy`, from: c.id })),
+          },
           { text: 'Export', do: () => save([c.id]) },
           { text: 'Select', do: () => startPicking(c.id) },
           {
             text: 'Move to the trash',
             danger: true,
             line: true,
-            do: () => after(post(`/files/${c.id}/trash`), 'It is in the trash.'),
+            do: () => after(c.id, 'Moving to the trash', () => post(`/files/${c.id}/trash`), 'It is in the trash.'),
           },
         ]
       : []),
   ]
+  /** What goes on with a design, in words, or nothing. */
+  const busy = (c: Card) =>
+    leaving().startsWith(`/d/${c.id}`)
+      ? 'Opening'
+      : !picks() && saving()[0] === c.id
+        ? 'Exporting'
+        : (doing()[c.id] ?? '')
+  const trouble = (c: Card) => (!picks() && failed()?.ids[0] === c.id && failed()?.text) || wrong()[c.id] || ''
   return {
     space,
     may,
+    busy,
+    trouble,
     cards,
     load,
     making,
@@ -223,7 +247,7 @@ export function Refusal(props: { of: Designs }) {
   )
 }
 
-export function Finder(props: { want: string; set: (to: string) => void; what: string; focus?: boolean }) {
+export function Finder(props: { want: string; set: (to: string) => void; what: string }) {
   return (
     <label class="search">
       <Icon of={Search} size={18} />
@@ -232,9 +256,6 @@ export function Finder(props: { want: string; set: (to: string) => void; what: s
         placeholder={props.what}
         aria-label={props.what}
         value={props.want}
-        ref={(el) => {
-          if (props.focus) queueMicrotask(() => el.focus())
-        }}
         onInput={(e) => props.set(e.currentTarget.value)}
       />
     </label>
@@ -266,18 +287,16 @@ export function DesignList(props: { of: Designs; want: string; chosen: string })
       .filter((g) => g.cards.length > 0),
   )
   const line = (c: Card) => {
-    const [only] = d.saving()
-    if (!d.picks() && only === c.id)
+    if (d.busy(c))
       return (
         <span class="hint going" role="status">
-          <i class="spin" /> Exporting
+          <i class="spin" /> {d.busy(c)}
         </span>
       )
-    const wrong = d.failed()
-    if (!d.picks() && wrong?.ids[0] === c.id)
+    if (d.trouble(c))
       return (
         <span class="wrong" role="alert">
-          {wrong.text}
+          {d.trouble(c)}
         </span>
       )
     return (
@@ -412,7 +431,9 @@ type Inside = { file: string; seq: number; pages: { id: string; name: string }[]
 const MANY = 12
 
 /** All screens of a design. Each opens the editor at its place. */
-export function Screens(props: { of: Designs; card: Card; back: boolean }) {
+export function Screens(props: { of: Designs; card: Card }) {
+  /** What goes on here besides opening it, which Play, Open and each screen say themselves. */
+  const busy = () => (props.of.busy(props.card) === 'Opening' ? '' : props.of.busy(props.card))
   const [inside, setInside] = createSignal<Inside>()
   const [trouble, setTrouble] = createSignal('')
   const [page, setPage] = createSignal('')
@@ -463,29 +484,28 @@ export function Screens(props: { of: Designs; card: Card; back: boolean }) {
   return (
     <>
       <header class="head">
-        <Show when={props.back}>
-          <a class="btn plain icon" href={`/w/${props.of.space()}`} aria-label="All designs">
-            <Icon of={ChevronLeft} size={20} />
-          </a>
-        </Show>
         <h1>{props.card.name}</h1>
         <button
           type="button"
           class="btn plain icon"
           aria-label="More for this design"
+          disabled={busy() !== ''}
           onClick={(e) => menuUnder(e, props.of.items(props.card))}
         >
-          <Icon of={Ellipsis} size={18} />
+          <Show when={busy()} fallback={<Icon of={Ellipsis} size={18} />}>
+            <i class="spin" />
+          </Show>
         </button>
         <div class="acts-of">
-          <a class="btn" href={`/d/${props.card.id}?play`}>
-            <Icon of={PlayIcon} size={18} /> Play
-          </a>
-          <a class="btn main" href={`/d/${props.card.id}`}>
-            Open
-          </a>
+          <Way to={`/d/${props.card.id}?play`} icon={PlayIcon} text="Play" />
+          <Way class="btn main" to={`/d/${props.card.id}`} icon={Pencil} text="Open" />
         </div>
       </header>
+      <Show when={props.of.trouble(props.card)}>
+        <p class="trouble" role="alert">
+          {props.of.trouble(props.card)}
+        </p>
+      </Show>
       <Show when={pages().length > 1 || (inside()?.screens.length ?? 0) > MANY}>
         <div class="sorts">
           <Show when={pages().length > 1}>
@@ -527,7 +547,14 @@ export function Screens(props: { of: Designs; card: Card; back: boolean }) {
           {(s) => (
             <li>
               <a href={`/d/${file()}?node=${s.id}`}>
-                <Shot file={file()} seq={inside()?.seq ?? 0} screen={s} wide={wide()} />
+                <span class="shot-box">
+                  <Shot file={file()} seq={inside()?.seq ?? 0} screen={s} wide={wide()} />
+                  <Show when={leaving() === `/d/${file()}?node=${s.id}`}>
+                    <span class="going-there" role="status">
+                      <i class="spin" /> Opening
+                    </span>
+                  </Show>
+                </span>
                 <span class="title">{s.title}</span>
               </a>
             </li>
@@ -594,14 +621,18 @@ export function Trash(props: { of: Designs }) {
   createEffect(props.of.space, () => {
     load()
   })
-  const after = (work: Promise<unknown>) => work.then(() => Promise.all([load(), props.of.load()]), tellWhy)
-  const items = (c: Card): Choice[] => [
-    { text: 'Take out of the trash', do: () => after(post(`/files/${c.id}/restore`)) },
+  const after = (work: Promise<unknown>) => work.then(() => Promise.all([load(), props.of.load()]))
+  const items = (c: Card, work: ReturnType<typeof useWork>): Choice[] => [
+    {
+      text: 'Take out of the trash',
+      do: () => work.run(() => after(post(`/files/${c.id}/restore`)), 'Taking it out'),
+    },
     {
       text: 'Delete for good',
       danger: true,
       do: () => {
-        if (confirm(`Delete “${c.name}” for good? Nobody can bring it back.`)) after(remove(`/files/${c.id}`))
+        if (confirm(`Delete “${c.name}” for good? Nobody can bring it back.`))
+          work.run(() => after(remove(`/files/${c.id}`)), 'Deleting')
       },
     },
   ]
@@ -617,34 +648,43 @@ export function Trash(props: { of: Designs }) {
       </Show>
       <ul class="cards">
         <For each={cards()}>
-          {(c) => (
-            <li
-              onContextMenu={(e) => {
-                e.preventDefault()
-                if (props.of.may()) openMenu(e.clientX, e.clientY, items(c))
-              }}
-            >
-              <div class="cover">
-                <Cover id={c.id} />
-              </div>
-              <div class="row">
-                <div class="name">
-                  <strong>{c.name}</strong>
-                  <span class="hint">Thrown away {ago(c.trashed)}</span>
+          {(c) => {
+            const work = useWork()
+            return (
+              <li
+                onContextMenu={(e) => {
+                  e.preventDefault()
+                  if (props.of.may() && !work.busy()) openMenu(e.clientX, e.clientY, items(c, work))
+                }}
+              >
+                <div class="cover">
+                  <Cover id={c.id} />
                 </div>
-                <Show when={props.of.may()}>
-                  <button
-                    type="button"
-                    class="btn plain icon small push"
-                    aria-label={`More for ${c.name}`}
-                    onClick={(e) => menuUnder(e, items(c))}
-                  >
-                    <Icon of={Ellipsis} />
-                  </button>
-                </Show>
-              </div>
-            </li>
-          )}
+                <div class="row">
+                  <div class="name">
+                    <strong>{c.name}</strong>
+                    <Show when={work.busy()} fallback={<span class="hint">Thrown away {ago(c.trashed)}</span>}>
+                      <span class="hint going" role="status">
+                        <i class="spin" /> {work.busy()}
+                      </span>
+                    </Show>
+                    <Trouble of={work} />
+                  </div>
+                  <Show when={props.of.may()}>
+                    <button
+                      type="button"
+                      class="btn plain icon small push"
+                      aria-label={`More for ${c.name}`}
+                      disabled={work.busy() !== ''}
+                      onClick={(e) => menuUnder(e, items(c, work))}
+                    >
+                      <Icon of={Ellipsis} />
+                    </button>
+                  </Show>
+                </div>
+              </li>
+            )
+          }}
         </For>
       </ul>
     </>
@@ -694,24 +734,18 @@ export function NewDesign(props: { home: Home; close: () => void }) {
     (all) => setLooks(all.filter((k) => k.kind === 'look')),
     tellWhy,
   )
-  const [busy, setBusy] = createSignal(false)
-  const [trouble, setTrouble] = createSignal('')
+  const makes = useWork()
   const groups = () => [...new Set(looks().map((k) => k.group))]
   const make = (e: SubmitEvent & { currentTarget: HTMLFormElement }) => {
     e.preventDefault()
-    if (busy()) return
     const form = new FormData(e.currentTarget)
-    setBusy(true)
-    post<Card>(`/workspaces/${props.home.id}/files`, {
-      name: String(form.get('name')),
-      system: String(form.get('system') ?? ''),
-    }).then(
-      (card) => go(`/d/${card.id}`),
-      (error) => {
-        setBusy(false)
-        setTrouble(why(error))
-      },
-    )
+    makes.run(async () => {
+      const card = await post<Card>(`/workspaces/${props.home.id}/files`, {
+        name: String(form.get('name')),
+        system: String(form.get('system') ?? ''),
+      })
+      await go(`/d/${card.id}`)
+    })
   }
   return (
     <Sheet title="New design" close={props.close}>
@@ -740,14 +774,8 @@ export function NewDesign(props: { home: Home; close: () => void }) {
           </select>
         </label>
         <div class="row">
-          <Show when={trouble()}>
-            <span class="wrong" role="alert">
-              {trouble()}
-            </span>
-          </Show>
-          <button type="submit" class="btn main push" disabled={busy()}>
-            <Doing busy={busy()} text="Create" now="Creating" />
-          </button>
+          <Trouble of={makes} />
+          <Act of={makes} class="btn main push" text="Create" now="Creating" />
         </div>
       </form>
     </Sheet>

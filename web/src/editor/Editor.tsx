@@ -50,7 +50,7 @@ import { me } from '../me'
 import { Opening } from '../opening'
 import { at, go } from '../route'
 import { TypefaceSheet } from '../Typefaces'
-import { type Choice, colorOf, download, Face, Icon, looks, menuUnder, openMenu, tell, tellWhy } from '../ui'
+import { type Choice, colorOf, download, during, Face, Icon, looks, menuUnder, openMenu, tell, tellWhy } from '../ui'
 import { takeWaiting } from '../waiting'
 import { BuildSheet } from './Build'
 import { Chat } from './Chat'
@@ -523,26 +523,26 @@ export function Bench(props: { s: Studio; join?: string; restart?: () => void; c
 
   const rename = (to: string) => {
     if (to === '' || to === name()) return
-    patch(`/files/${s.file}`, { name: to }).then(() => {
-      setName(to)
-      document.title = `${to} · ${NAME}`
-    }, tellWhy)
+    during(
+      'Renaming',
+      patch(`/files/${s.file}`, { name: to }).then(() => {
+        setName(to)
+        document.title = `${to} · ${NAME}`
+      }),
+    )
   }
 
   const publish = () =>
-    s
-      .settled()
-      .then(
-        () =>
-          post<System>(`/files/${s.file}/publish`).then(
-            (system) =>
-              tell(
-                `Edition ${system.edition} of ${system.name} is out, with ${system.size} components. Designs can take it now.`,
-              ),
-            tellWhy,
-          ),
-        tellWhy,
-      )
+    during(
+      'Publishing',
+      (async () => {
+        await s.settled()
+        const system = await post<System>(`/files/${s.file}/publish`)
+        tell(
+          `Edition ${system.edition} of ${system.name} is out, with ${system.size} components. Designs can take it now.`,
+        )
+      })(),
+    )
 
   /** What is picked, or the first screen of the page. */
   const wanted = (): string => {
@@ -554,16 +554,14 @@ export function Bench(props: { s: Studio; join?: string; restart?: () => void; c
   const send = async (format: Far, scale: number) => {
     const node = wanted()
     if (!node) return
-    tell('Making the file.')
-    try {
+    const make = async () => {
       await s.settled()
       const made = await pictureOf(s, node, format, scale)
       const title = s.engine('seen', { id: node })?.title ?? name()
       download(pictureName(title, format, scale), new Blob([made.bytes]))
       tell(saidOf(scale, made.scale))
-    } catch (error) {
-      tellWhy(error)
     }
+    await during('Making the file', make())
   }
   const page = async () => {
     const ids = s.layers.now
@@ -1289,9 +1287,9 @@ export function Bench(props: { s: Studio; join?: string; restart?: () => void; c
         <Versions
           s={s}
           close={() => setSheet('')}
-          open={(id) => {
+          open={async (id) => {
+            await go(`/d/${id}`)
             setSheet('')
-            go(`/d/${id}`)
           }}
         />
       </Show>

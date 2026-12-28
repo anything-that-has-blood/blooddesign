@@ -2,8 +2,8 @@ import { Copy } from 'lucide'
 import { For, Show } from 'solid-js'
 import { DEMO, HANDLE, NAME, SOURCE } from '../brand'
 import { me } from '../me'
-import { at } from '../route'
-import { copyText, Icon, LookButton } from '../ui'
+import { at, leaving } from '../route'
+import { copyText, Icon, LookButton, Way } from '../ui'
 import { Papers } from './papers'
 import './landing.css'
 
@@ -61,9 +61,7 @@ export function Landing() {
               Log in
             </a>
           </Show>
-          <a class="btn main wide-only" href={at('/try')}>
-            Try the editor
-          </a>
+          <Way class="btn main wide-only" to="/try" text="Try the editor" />
         </nav>
       </header>
       <section class="hero">
@@ -71,9 +69,7 @@ export function Landing() {
         <div class="pitch">
           <p>A design tool where you and any AI model work on the same canvas.</p>
           <div class="calls">
-            <a class="btn main" href={at('/try')}>
-              Try it without an account
-            </a>
+            <Way class="btn main" to="/try" text="Try it without an account" />
             <Show
               when={me()?.open}
               fallback={
@@ -93,6 +89,11 @@ export function Landing() {
         </div>
       </section>
       <a class="editor-picture" href={at('/try')} aria-label="Open the editor with this design">
+        <Show when={leaving() === '/try'}>
+          <span class="going-there" role="status">
+            <i class="spin" /> Opening the editor
+          </span>
+        </Show>
         <For each={['light', 'dark']}>
           {(look) => (
             <picture class={look}>

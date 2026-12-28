@@ -2,6 +2,8 @@ import { Portal } from '@solidjs/web'
 import { Check, type IconNode, Monitor, Moon, Sun, X } from 'lucide'
 import type { Element as Piece } from 'solid-js'
 import { createSignal, For, onSettled, Show, untrack } from 'solid-js'
+import { why } from './api'
+import { at, leaving } from './route'
 
 export function Icon(props: { of: IconNode; size?: number }) {
   // Read here: a condition in `of` makes a memo, and Solid does not allow that in a ref.
@@ -30,7 +32,7 @@ export function Icon(props: { of: IconNode; size?: number }) {
   )
 }
 
-const [toasts, setToasts] = createSignal<{ id: number; text: string }[]>([])
+const [toasts, setToasts] = createSignal<{ id: number; text: string; going?: boolean }[]>([])
 let count = 0
 export const tell = (text: string) => {
   const id = ++count
@@ -39,10 +41,29 @@ export const tell = (text: string) => {
 }
 export const tellWhy = (error: unknown) => tell(error instanceof Error ? error.message : 'Something went wrong.')
 
+/** Says what goes on for as long as it takes. For work that begins in a menu, which is gone by then. */
+export const during = async (text: string, work: Promise<unknown>) => {
+  const id = ++count
+  setToasts((all) => [...all.slice(-2), { id, text, going: true }])
+  try {
+    await work
+  } catch (error) {
+    tellWhy(error)
+  }
+  setToasts((all) => all.filter((t) => t.id !== id))
+}
+
 export function Toasts() {
   return (
     <div class="toasts" role="status">
-      <For each={toasts()}>{(t) => <div class="toast">{t.text}</div>}</For>
+      <For each={toasts()}>
+        {(t) => (
+          <div class="toast">
+            {t.going && <i class="spin" />}
+            {t.text}
+          </div>
+        )}
+      </For>
     </div>
   )
 }
@@ -72,7 +93,7 @@ export function Sheet(props: { title: string; wide?: boolean; close: () => void;
 }
 
 /** What a button says, and what it says with a spinner while it works. Both take the same room, so the button stays as it is. */
-export function Doing(props: { busy: boolean; text: string; now: string; icon?: IconNode }) {
+export function Doing(props: { busy: boolean; text: string; now: string; icon?: IconNode | undefined }) {
   return (
     <span class="doing">
       <span class={props.busy ? 'off' : ''}>
@@ -84,6 +105,87 @@ export function Doing(props: { busy: boolean; text: string; now: string; icon?: 
         {props.now}
       </span>
     </span>
+  )
+}
+
+/** Work that one or several buttons start. While it goes on, none of them can be pressed. `what` tells them apart. */
+export function useWork() {
+  const [busy, setBusy] = createSignal('')
+  const [trouble, setTrouble] = createSignal('')
+  let on = false
+  const run = async (make: () => unknown, what = 'it') => {
+    if (on) return
+    on = true
+    setTrouble('')
+    setBusy(what)
+    try {
+      await make()
+    } catch (error) {
+      setTrouble(why(error))
+    }
+    on = false
+    setBusy('')
+  }
+  return { busy, trouble, run }
+}
+export type Work = ReturnType<typeof useWork>
+
+/** A button for something that takes time. Without `do` it sends its form. Put a `Trouble` of the same work beside it. */
+export function Act(props: {
+  of: Work
+  text: string
+  now: string
+  what?: string
+  icon?: IconNode | undefined
+  /** Shows the icon alone, and says the text to screen readers. */
+  only?: boolean
+  class?: string
+  disabled?: boolean
+  /** What to ask before it begins. */
+  sure?: string
+  do?: () => unknown
+}) {
+  const busy = () => props.of.busy() === (props.what ?? 'it')
+  const press = () => {
+    const { do: make, sure, what } = props
+    if (make && (!sure || confirm(sure))) props.of.run(make, what)
+  }
+  return (
+    <button
+      type={props.do ? 'button' : 'submit'}
+      class={props.class ?? 'btn'}
+      disabled={props.disabled || props.of.busy() !== ''}
+      aria-busy={busy() ? 'true' : undefined}
+      aria-label={props.only ? (busy() ? props.now : props.text) : undefined}
+      onClick={press}
+    >
+      <Show when={props.only} fallback={<Doing busy={busy()} text={props.text} now={props.now} icon={props.icon} />}>
+        <Show when={!busy() && props.icon} fallback={<i class="spin" />}>
+          {(icon) => <Icon of={icon()} />}
+        </Show>
+      </Show>
+    </button>
+  )
+}
+
+/** Why it did not work, beside its button. */
+export function Trouble(props: { of: Work }) {
+  return (
+    <Show when={props.of.trouble()}>
+      <span class="wrong" role="alert">
+        {props.of.trouble()}
+      </span>
+    </Show>
+  )
+}
+
+/** A link that looks like a button. It shows when the view behind it still loads. */
+export function Way(props: { to: string; text: string; class?: string; icon?: IconNode | undefined }) {
+  const busy = () => leaving() === props.to
+  return (
+    <a class={props.class ?? 'btn'} href={at(props.to)} aria-busy={busy() ? 'true' : undefined}>
+      <Doing busy={busy()} text={props.text} now="Opening" icon={props.icon} />
+    </a>
   )
 }
 

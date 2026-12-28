@@ -1,7 +1,7 @@
 import { Copy } from 'lucide'
 import { createSignal, For, Show } from 'solid-js'
 import { ago, type Card, get, post, type Version } from '../api'
-import { copyText, Icon, Sheet, tell, tellWhy } from '../ui'
+import { Act, copyText, Icon, Sheet, Trouble, tell, tellWhy, useWork } from '../ui'
 import { Pick } from './fields'
 import { keys } from './menus'
 import type { Studio } from './studio'
@@ -12,11 +12,21 @@ export function ShareSheet(props: { s: Studio; close: () => void }) {
   const pages = () => s.about.see().pages
   const [page, setPage] = createSignal('')
   const address = () => `${location.origin}/s/${link()}${page() && `?page=${page()}`}`
-  const turn = (on: boolean) =>
-    post<{ link: string }>(`/files/${s.file}/share`, { on }).then((made) => {
-      setLink(made.link)
-      s.opened.card.share = made.link
-    }, tellWhy)
+  const work = useWork()
+  const turn = (box: HTMLInputElement) => {
+    const on = box.checked
+    work.run(
+      async () => {
+        const made = await post<{ link: string }>(`/files/${s.file}/share`, { on }).catch((error) => {
+          box.checked = !on
+          throw error
+        })
+        setLink(made.link)
+        s.opened.card.share = made.link
+      },
+      on ? 'Making the link' : 'Ending the link',
+    )
+  }
   return (
     <Sheet title="Share this design" close={props.close}>
       <div class="stack">
@@ -28,11 +38,17 @@ export function ShareSheet(props: { s: Studio; close: () => void }) {
           <input
             type="checkbox"
             checked={link() !== ''}
-            disabled={!s.may}
-            onChange={(e) => turn(e.currentTarget.checked)}
+            disabled={!s.may || work.busy() !== ''}
+            onChange={(e) => turn(e.currentTarget)}
           />
           Everyone with the link can look at it and play it
         </label>
+        <Show when={work.busy()}>
+          <span class="hint row" role="status">
+            <i class="spin" /> {work.busy()}
+          </span>
+        </Show>
+        <Trouble of={work} />
         <Show when={link()}>
           <Show when={pages().length > 1}>
             <div class="label">
@@ -67,46 +83,51 @@ export function ShareSheet(props: { s: Studio; close: () => void }) {
   )
 }
 
-export function Versions(props: { s: Studio; close: () => void; open: (file: string) => void }) {
+export function Versions(props: { s: Studio; close: () => void; open: (file: string) => unknown }) {
   const { s } = props
   const base = `/files/${s.file}/versions`
   const [list, setList] = createSignal<Version[]>()
   const load = () => get<Version[]>(base).then(setList, tellWhy)
   load()
+  const work = useWork()
   const keep = (e: SubmitEvent & { currentTarget: HTMLFormElement }) => {
     e.preventDefault()
     const box = e.currentTarget
-    post(base, { name: new FormData(box).get('name') }).then(() => {
+    work.run(async () => {
+      await post(base, { name: new FormData(box).get('name') })
       box.reset()
-      load()
-    }, tellWhy)
+      await load()
+    }, 'keep')
   }
   const back = (v: Version) =>
-    confirm(`Restore “${v.name}”? Your current design will be saved as a version.`) &&
     post(`${base}/${v.id}`).then(() => {
       tell(`The design is as it was in “${v.name}”. What it was before is a version too.`)
       props.close()
-    }, tellWhy)
+    })
   const copy = () =>
     post<Card>(`/workspaces/${s.opened.card.workspace}/files`, {
       name: `${s.opened.card.name} copy`,
       from: s.file,
-    }).then((c) => props.open(c.id), tellWhy)
+    }).then((c) => props.open(c.id))
   return (
     <Sheet title="Versions" close={props.close}>
       <div class="stack">
         <Show when={s.may}>
           <form class="row" onSubmit={keep}>
             <input class="input" name="name" required placeholder="Version name" aria-label="Version name" />
-            <button type="submit" class="btn main">
-              Save version
-            </button>
+            <Act of={work} what="keep" class="btn main" text="Save version" now="Saving" />
           </form>
         </Show>
         <p class="hint">
           Every change is saved at once. While you or an agent work, a version is kept each 15 minutes, and before each
           run of the agent. Give one a name when you want to find it again.
         </p>
+        <Trouble of={work} />
+        <Show when={!list()}>
+          <p class="hint row" role="status">
+            <i class="spin" /> Loading the versions
+          </p>
+        </Show>
         <Show when={list()?.length === 0}>
           <p class="hint">There are no versions yet.</p>
         </Show>
@@ -121,17 +142,21 @@ export function Versions(props: { s: Studio; close: () => void; open: (file: str
                   </span>
                 </span>
                 <Show when={s.may}>
-                  <button type="button" class="btn small push" onClick={() => back(v)}>
-                    Restore…
-                  </button>
+                  <Act
+                    of={work}
+                    what={v.id}
+                    class="btn small push"
+                    text="Restore…"
+                    now="Restoring"
+                    sure={`Restore “${v.name}”? Your current design will be saved as a version.`}
+                    do={() => back(v)}
+                  />
                 </Show>
               </li>
             )}
           </For>
         </ul>
-        <button type="button" class="btn small" onClick={copy}>
-          Duplicate design
-        </button>
+        <Act of={work} what="copy" class="btn small" text="Duplicate design" now="Duplicating" do={copy} />
       </div>
     </Sheet>
   )

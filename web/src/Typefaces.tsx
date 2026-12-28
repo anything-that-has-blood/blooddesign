@@ -3,7 +3,7 @@ import { createSignal, For, onCleanup, Show } from 'solid-js'
 import { base64, type Font, post, why } from './api'
 import { track } from './insights'
 import { cleanFamily, FONT_FILES, isFont, type Letters, lettersOf } from './typeface'
-import { Icon, Sheet, tell } from './ui'
+import { Doing, Icon, Sheet, tell } from './ui'
 
 const weights: [string, string][] = [
   ['100', 'Thin'],
@@ -181,7 +181,11 @@ export function TypefaceSheet(props: {
           </button>
           <Show when={rows().length > 0}>
             <button type="button" class="btn main" disabled={busy() || ready().length === 0} onClick={save}>
-              Add {ready().length === 1 ? '1 file' : `${ready().length} files`}
+              <Doing
+                busy={busy()}
+                text={`Add ${ready().length === 1 ? '1 file' : `${ready().length} files`}`}
+                now="Adding"
+              />
             </button>
           </Show>
         </div>

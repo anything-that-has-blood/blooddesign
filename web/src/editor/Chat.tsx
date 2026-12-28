@@ -3,7 +3,7 @@ import type { Element as Piece } from 'solid-js'
 import { createEffect, createMemo, createSignal, For, Show } from 'solid-js'
 import { keepPicture, type Message, type Part, post, remove, type Skill } from '../api'
 import { DEMO } from '../brand'
-import { colorOf, Icon, tellWhy } from '../ui'
+import { Act, colorOf, Icon, Trouble, tellWhy, useWork } from '../ui'
 import { choose, loadShelf, rulesOf, search, unchoose } from './skills'
 import { joined, partsOf, type Studio } from './studio'
 
@@ -38,6 +38,7 @@ const tools: Record<string, string> = {
   get_design_system: 'Read the design system',
   save_version: 'Saved a version',
   list_skills: 'Looked in the library',
+  get_principles: 'Read the design principles',
   get_skill: 'Read a skill',
   choose_option: 'Put an option in place',
   save_skill: 'Kept a skill',
@@ -56,6 +57,7 @@ export function Chat(props: { s: Studio; toLibrary: () => void; connect?: () => 
   const setText = s.draft.set
   const [at, setAt] = createSignal(0)
   const [sending, setSending] = createSignal(false)
+  const talk = useWork()
   const [pictures, setPictures] = createSignal<string[]>([])
   let box: HTMLDivElement | undefined
   let area: HTMLTextAreaElement | undefined
@@ -375,18 +377,17 @@ export function Chat(props: { s: Studio; toLibrary: () => void; connect?: () => 
               />
             </label>
             <Show when={s.messages.see().length > 0 && s.may && !busy()}>
-              <button
-                type="button"
+              <Act
+                of={talk}
+                what="clear"
                 class="btn plain icon small"
-                aria-label="Start a new talk"
-                title="Start a new talk"
-                onClick={() =>
-                  confirm('Forget this talk? The design stays as it is.') &&
-                  remove(`/files/${s.file}/chat`).then(() => s.readChat(), tellWhy)
-                }
-              >
-                <Icon of={Eraser} size={15} />
-              </button>
+                only
+                icon={Eraser}
+                text="Start a new talk"
+                now="Forgetting the talk"
+                sure="Forget this talk? The design stays as it is."
+                do={() => remove(`/files/${s.file}/chat`).then(() => s.readChat())}
+              />
             </Show>
             <Show
               when={busy()}
@@ -397,19 +398,24 @@ export function Chat(props: { s: Studio; toLibrary: () => void; connect?: () => 
                   aria-label="Send"
                   disabled={(text().trim() === '' && chosen().length === 0) || sending() || !s.may}
                 >
-                  <Icon of={ArrowUp} size={16} />
+                  <Show when={sending()} fallback={<Icon of={ArrowUp} size={16} />}>
+                    <i class="spin" />
+                  </Show>
                 </button>
               }
             >
-              <button
-                type="button"
+              <Act
+                of={talk}
+                what="stop"
                 class="btn small push"
-                onClick={() => post(`/files/${s.file}/chat/stop`).catch(tellWhy)}
-              >
-                <Icon of={Square} size={12} /> Stop
-              </button>
+                icon={Square}
+                text="Stop"
+                now="Stopping"
+                do={() => post(`/files/${s.file}/chat/stop`)}
+              />
             </Show>
           </div>
+          <Trouble of={talk} />
         </form>
       </Show>
     </div>

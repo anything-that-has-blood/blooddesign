@@ -4,6 +4,7 @@ import { NAME } from '../brand'
 import { me, welcome } from '../me'
 import { go } from '../route'
 import { comeBack, isKind, type Kind, leave, nameOf } from '../social'
+import { Doing, Way as Link } from '../ui'
 import { Papers } from './papers'
 import './sign.css'
 
@@ -186,7 +187,7 @@ export function Sign(props: { way: Way; secret?: string }) {
       const got = await post<Me>(way() === 'reset' ? '/reset' : `/${way()}`, body)
       welcome(got)
       if (props.way === 'join') await accept()
-      else go(next(), true)
+      else await go(next(), true)
     } catch (error) {
       const text = why(error)
       setTrouble(way() === 'login' && text === 'Log in first.' ? 'The address or the password is not right.' : text)
@@ -195,14 +196,27 @@ export function Sign(props: { way: Way; secret?: string }) {
     }
   }
 
+  /** The login elsewhere that somebody is on the way to. */
+  const [doors, setDoors] = createSignal('')
   const Door = (door: { kind: Kind; id: string | undefined }) => (
     <Show when={door.id}>
       <button
         class="btn large"
         type="button"
-        onClick={() => leave(door.kind, after(), offer()?.email).catch((e) => setTrouble(why(e)))}
+        disabled={busy() || doors() !== ''}
+        aria-busy={doors() === door.kind ? 'true' : undefined}
+        onClick={() => {
+          setDoors(door.kind)
+          leave(door.kind, after(), offer()?.email).catch((e) => {
+            setDoors('')
+            setTrouble(why(e))
+          })
+        }}
       >
-        <Mark of={door.kind} /> Continue with {nameOf(door.kind)}
+        <Show when={doors() === door.kind} fallback={<Mark of={door.kind} />}>
+          <i class="spin" />
+        </Show>{' '}
+        Continue with {nameOf(door.kind)}
       </button>
     </Show>
   )
@@ -294,13 +308,19 @@ export function Sign(props: { way: Way; secret?: string }) {
               </Show>
               <Show when={!quick() || me()?.mail}>
                 <button class="btn main large" type="submit" disabled={busy()}>
-                  {quick()
-                    ? 'Mail me a link to log in'
-                    : way() === 'forgot'
-                      ? 'Send me a link'
-                      : way() === 'reset'
-                        ? 'Keep this password'
-                        : titles[way()]}
+                  <Doing
+                    busy={busy()}
+                    text={
+                      quick()
+                        ? 'Mail me a link to log in'
+                        : way() === 'forgot'
+                          ? 'Send me a link'
+                          : way() === 'reset'
+                            ? 'Keep this password'
+                            : titles[way()]
+                    }
+                    now={quick() || way() === 'forgot' ? 'Sending' : way() === 'login' ? 'Logging in' : 'Saving'}
+                  />
                 </button>
               </Show>
             </Show>
@@ -315,15 +335,24 @@ export function Sign(props: { way: Way; secret?: string }) {
               </p>
             }
           >
-            <button class="btn main large" type="button" onClick={() => accept().catch((e) => setTrouble(why(e)))}>
-              Join as {me()?.user?.name}
+            <button
+              class="btn main large"
+              type="button"
+              disabled={busy()}
+              onClick={() => {
+                setBusy(true)
+                accept().catch((e) => {
+                  setBusy(false)
+                  setTrouble(why(e))
+                })
+              }}
+            >
+              <Doing busy={busy()} text={`Join as ${me()?.user?.name}`} now="Joining" />
             </button>
           </Show>
         </Show>
         <Show when={props.way === 'login' || props.way === 'signup'}>
-          <a class={closed() ? 'btn main large' : 'btn large'} href="/try">
-            Try it without an account
-          </a>
+          <Link class={closed() ? 'btn main large' : 'btn large'} to="/try" text="Try it without an account" />
         </Show>
         <p class="hint">
           <Show when={props.way === 'login'}>

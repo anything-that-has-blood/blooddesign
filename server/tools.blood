@@ -5,7 +5,7 @@ namespace server
 const GUIDE: str = r##"blooddesign is a design tool. A design has pages, a page has frames, and frames hold frames, texts, images and drawings (SVG). People see each change at once, and can edit all of it by hand, so build designs as a good designer would: real layers with names, auto layout, and shared values.
 
 How to work:
-1. Call list_designs, or create_design. Then read_design to see what is there.
+1. Call list_designs, or create_design. Then read_design to see what is there. Before you draw a screen, or build one in code, call get_principles and keep to them.
 2. Call get_design_system when the design has one, and follow it. If it has components, call use_components, and place instances of them instead of drawing buttons, fields and the like again.
 3. Draw with HTML and inline CSS. Each screen is one outer frame with a fixed width, such as <div data-name="Login" style="width:390px;height:844px;display:flex;flex-direction:column;...">. Give frames data-name. Use flex or grid with gap and padding instead of absolute positions. Icons are inline <svg>. Pictures are <img> with an https address or an address from add_image.
 4. Use values for colours, sizes and fonts: set_values, then var(--name) in styles. A value can have a dark one, and a frame with data-theme="dark" shows it. If the design has no values yet, use these names, because every look of the library has them: bg, surface, ink, muted, line, accent, on-accent, radius, stroke, shadow, font-head, font-body, weight-head. Then people can change the whole look with one click.
@@ -56,6 +56,7 @@ priv fn tools() -> Vec<Tool> {
         Tool { name: "list_design_systems", reads: true, args: "", about: "Lists the design systems of the workspace and the looks of the library." }
         Tool { name: "get_design_system", reads: true, args: r#""id":{"type":"string"}|id"#, about: "Gives the values, the components and the rules of a design system." }
         Tool { name: "save_design_system", reads: false, args: r#""id":{"type":"string","description":"Change this one. Without it: a new one"},"name":{"type":"string"},"guide":{"type":"string","description":"Rules in Markdown: tone, spacing, when to use what"},"from":{"type":"string","description":"The design that is its source: other designs take its values and its components"}|name,guide,from"#, about: "Makes a design the source of a design system, with written rules. Call it again with the id to publish what changed there: the values and components in a new edition." }
+        Tool { name: "get_principles", reads: true, args: "", about: "Gives the design principles of the workspace: feedback of buttons, states, layout, phone and desktop, motion, words. Read them before you design an interface or build one in code, and check your work against them." }
         Tool { name: "list_skills", reads: true, args: r#""kind":{"type":"string","enum":["move","piece","look","rule"],"description":"move: changes what is there. piece: something to design. look: values and style. rule: holds for all work"}|"#, about: "Lists the library of instructions for design work, with those that this workspace wrote." }
         Tool { name: "get_skill", reads: true, args: r#""id":{"type":"string"}|id"#, about: "Gives the full text of a skill. Read it before the work that it is for, and follow it." }
         Tool { name: "save_skill", reads: false, args: r#""id":{"type":"string","description":"Change this one. Without it: a new one"},"kind":{"type":"string","enum":["move","piece","rule"]},"name":{"type":"string"},"about":{"type":"string","description":"One line that says when to use it"},"text":{"type":"string","description":"The instructions, in Markdown"}|kind,name,text"#, about: "Keeps instructions in the library of the workspace, so that everybody can use them again." }
@@ -245,6 +246,8 @@ priv fn work(caller: Caller, name: str, a: Args, args: str) -> Got needs { Shop 
             for s in skills_in(m)? { if a.kind == "" || a.kind == s.kind { out.push("${s.slug()}  (${s.kind}) ${s.name}: ${s.about}") } }
             .Words(if out.len() == 0 { "The kinds are move, piece, look and rule." } else { std.text.join(out, "\n") })
         }
+        // A rule of the workspace with this name comes first.
+        "get_principles" => .Words((picked_skills(m, ["design-principles"])?.get_cloned(0) ?? fail .NotFound).text)
         "get_skill" => .Words((picked_skills(m, [a.id.clone()])?.get_cloned(0) ?? fail .NotFound).as_task())
         "save_skill" => .Words("Kept as ${keep_skill(m, NewSkill { id: a.id.clone(), kind: a.kind.clone(), name: a.name.clone(), about: a.about.clone(), text: a.text.clone() })?.slug()}.")
         _ => {

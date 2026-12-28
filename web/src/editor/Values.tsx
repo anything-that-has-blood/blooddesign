@@ -2,7 +2,7 @@ import { Minus, Plus } from 'lucide'
 import { createSignal, For, Match, Show, Switch } from 'solid-js'
 import { get, post, type System } from '../api'
 import { accent } from '../brand'
-import { Icon, menuUnder, tell, tellWhy } from '../ui'
+import { Act, during, Icon, menuUnder, Trouble, tell, useWork } from '../ui'
 import { Color } from './color'
 import { px, type Token } from './engine'
 import { FontList, quoted } from './FontList'
@@ -51,17 +51,18 @@ export function Values(props: { s: Studio }) {
     keep({ name: `${kind}-${n}`, value: first, kind })
   }
   const use = (system: System) =>
-    post(`/files/${s.file}/system`, { id: system.id }).then(
-      () => tell(`The design has the values of ${system.name} now.`),
-      tellWhy,
+    during(
+      `Taking the values of ${system.name}`,
+      post(`/files/${s.file}/system`, { id: system.id }).then(() =>
+        tell(`The design has the values of ${system.name} now.`),
+      ),
     )
-  const keepSystem = () => {
+  const keeps = useWork()
+  const keepSystem = async () => {
     const name = prompt('A name for the design system', s.opened.card.name)
-    if (name)
-      post<System>(`/workspaces/${s.opened.card.workspace}/new-system`, { name, from: s.file }).then(
-        () => tell(`${name} is a design system now. This design is its source.`),
-        tellWhy,
-      )
+    if (!name) return
+    await post<System>(`/workspaces/${s.opened.card.workspace}/new-system`, { name, from: s.file })
+    tell(`${name} is a design system now. This design is its source.`)
   }
 
   return (
@@ -200,9 +201,8 @@ export function Values(props: { s: Studio }) {
               </button>
             </Show>
             <Show when={tokens().length > 0 && s.card.see().source === ''}>
-              <button type="button" class="btn small" onClick={keepSystem}>
-                Make this design one
-              </button>
+              <Act of={keeps} class="btn small" text="Make this design one" now="Making it one" do={keepSystem} />
+              <Trouble of={keeps} />
             </Show>
           </div>
         </Part>

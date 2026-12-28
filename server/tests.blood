@@ -564,6 +564,10 @@ test "the library: what is picked reaches the agent, and rules stay" {
         assert words_of(agent(key, "list_skills", r#"{"kind":"rule"}"#)).contains("our-tone  (rule) Our tone!")
         assert words_of(agent(key, "get_skill", r#"{"id":"our-tone"}"#)).contains("Never shout.")
         assert words_of(agent(key, "read_design", "{\"design\":\"$file\"}")).contains("Never shout.")
+        // Agents hear of the principles at the start, and a workspace can have its own.
+        assert GUIDE.contains("get_principles") && words_of(agent(key, "get_principles", "{}")).contains("## Feedback")
+        assert ada.send("POST", "/api/workspaces/$home/skills", r#"{"kind":"rule","name":"Design principles","text":"Ours: be quick."}"#).status < 300
+        std.test.assert_eq("own principles", words_of(agent(key, "get_principles", "{}")), "Ours: be quick.")
         let asked = bl.Web.respond(bl.Req.post("/mcp", r#"{"jsonrpc":"2.0","id":1,"method":"prompts/get","params":{"name":"hud","arguments":{"about":"a racing game"}}}"#).with_header("content-type", "application/json").with_header("authorization", "Bearer $key")).body
         assert asked.contains("a racing game") && asked.contains("The middle stays free")
         let listed = bl.Web.respond(bl.Req.post("/mcp", r#"{"jsonrpc":"2.0","id":1,"method":"prompts/list"}"#).with_header("content-type", "application/json").with_header("authorization", "Bearer $key")).body

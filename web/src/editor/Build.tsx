@@ -33,6 +33,7 @@ const taskFor = (s: Studio, pages: Page[], screens: Screen[], goal: (typeof goal
   const used = pages.filter((p) => screens.some((l) => l.page === p.id))
   const wide = [...new Set(screens.map((l) => Math.round(l.w)).filter((w) => w > 0))].sort((a, b) => b - a)
   const steps = [
+    'Call get_principles, and keep to them in everything that you build.',
     'Call read_design for the outline and the values, look for a picture of each screen, and get_code for its exact sizes and texts.',
     goal.task,
     'Put the colours, fonts and sizes of the design in one place, under the names that they have there.',

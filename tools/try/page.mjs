@@ -519,7 +519,7 @@ try {
 
   await step('from a design to a build', async () => {
     await page.click('header >> text=Build')
-    assert.match(await page.locator('.build-task').inputValue(), /1\. Call read_design/)
+    assert.match(await page.locator('.build-task').inputValue(), /1\. Call get_principles[^]*2\. Call read_design/)
     await page.locator('.build >> text=Copy the task').click()
     const file = page.url().split('/d/')[1].split('?')[0]
     await page.evaluate(async (design) => {

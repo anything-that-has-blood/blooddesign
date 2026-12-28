@@ -84,6 +84,10 @@ what needs one, and links and files of the start page and the editor go through 
 
 ## Rules
 
+- The interface keeps to `PRINCIPLES` in `server/shelf.blood`, which agents get over MCP. For feedback use the parts of `ui.tsx`: `Act` and
+  `Trouble` with `useWork` for a button, `Way` for a link to a view that loads its code later, and `during` for work from a menu.
+  Never call `post`, `patch` or `remove` from a plain button.
+- A narrow window has the same panel and the same functions as a wide one. Only the arrangement differs.
 - A command or a component never searches `s.layers` on each change: a design has thousands. `seen` tells about the picked layer.
 - **The canvas stays fast.** Moving the view changes three transforms, of `world`, `notes` and `over`. No Solid component for a node, no measuring while
   something moves, and one drawing for each frame (`s.draw()`).

@@ -1,7 +1,7 @@
 import { ChevronDown, Copy, FileUp, PenLine, Plus, Search } from 'lucide'
 import { createEffect, createMemo, createSignal, For, Show } from 'solid-js'
 import { post, remove, type Skill } from '../api'
-import { copyText, Icon, menuUnder, Sheet, tell, tellWhy } from '../ui'
+import { Act, copyText, during, Icon, menuUnder, Sheet, Trouble, tell, tellWhy, useWork } from '../ui'
 import { Components } from './Components'
 import { fontLink } from './engine'
 import {
@@ -57,7 +57,10 @@ export function Library(props: { s: Studio; toAgent: () => void }) {
   }
   const drop = (k: Skill) =>
     confirm(`Delete “${k.name}” from the library of this workspace?`) &&
-    remove(`/workspaces/${s.opened.card.workspace}/skills/${k.id}`).then(() => loadShelf(s), tellWhy)
+    during(
+      'Deleting',
+      remove(`/workspaces/${s.opened.card.workspace}/skills/${k.id}`).then(() => loadShelf(s)),
+    )
 
   return (
     <div class="library">
@@ -283,14 +286,16 @@ function LookCard(props: { s: Studio; skill: Skill; take: () => void }) {
 
 function SkillSheet(props: { s: Studio; draft: Draft; close: () => void }) {
   const { s, draft } = props
+  const work = useWork()
   const keep = (e: SubmitEvent & { currentTarget: HTMLFormElement }) => {
     e.preventDefault()
     const form = Object.fromEntries(new FormData(e.currentTarget))
-    post<Skill>(`/workspaces/${s.opened.card.workspace}/skills`, { id: draft.id, ...form }).then((made) => {
+    work.run(async () => {
+      const made = await post<Skill>(`/workspaces/${s.opened.card.workspace}/skills`, { id: draft.id, ...form })
+      await loadShelf(s)
       tell(`${made.name} is in the library of this workspace.`)
-      loadShelf(s)
       props.close()
-    }, tellWhy)
+    })
   }
   return (
     <Sheet title={draft.id ? 'Edit a skill' : 'A skill of your own'} close={props.close}>
@@ -325,9 +330,8 @@ function SkillSheet(props: { s: Studio; draft: Draft; close: () => void }) {
           Everybody in the workspace can use it, and coding agents find it over MCP
           {hasAgent(s) ? '' : ', even without a model here'}.
         </p>
-        <button type="submit" class="btn main">
-          Save
-        </button>
+        <Trouble of={work} />
+        <Act of={work} class="btn main" text="Save" now="Saving" />
       </form>
     </Sheet>
   )
