@@ -3,6 +3,7 @@ import { createEffect, createMemo, createSignal, For, onSettled, Show } from 'so
 import { ago, type Card, get, type Home, patch, post, remove, type Skill, why } from '../api'
 import { isDesignFile, openDesigns, saveDesigns } from '../bundle'
 import type { Screen } from '../editor/engine'
+import { Wait } from '../opening'
 import { go, leaving } from '../route'
 import { Act, type Choice, Doing, Icon, menuUnder, openMenu, Sheet, Trouble, tell, tellWhy, useWork, Way } from '../ui'
 import { figmaName, letWait, looksRight } from '../waiting'
@@ -16,7 +17,13 @@ const MOST_COUNTED = 30
 export function useDesigns(space: () => string, may: () => boolean) {
   const [cards, setCards] = createSignal<Card[]>()
   const base = () => `/workspaces/${space()}`
-  const load = () => get<Card[]>(`${base()}/files`).then(setCards, tellWhy)
+  /** Why there is no list yet. */
+  const [lost, setLost] = createSignal('')
+  const load = () =>
+    get<Card[]>(`${base()}/files`).then(setCards, (error) => {
+      if (cards()) tellWhy(error)
+      else setLost(why(error))
+    })
   /** A design that nobody has opened for long gets its number of screens now. The server keeps it from then on. */
   const count = async () => {
     const old = (cards() ?? []).filter((c) => c.screens < 0).slice(0, MOST_COUNTED)
@@ -25,6 +32,7 @@ export function useDesigns(space: () => string, may: () => boolean) {
   }
   createEffect(space, () => {
     setCards(undefined)
+    setLost('')
     load().then(count)
   })
   // An agent may have drawn while somebody was elsewhere.
@@ -154,6 +162,7 @@ export function useDesigns(space: () => string, may: () => boolean) {
     busy,
     trouble,
     cards,
+    lost,
     load,
     making,
     setMaking,
@@ -321,9 +330,11 @@ export function DesignList(props: { of: Designs; want: string; chosen: string })
   return (
     <div class="designs">
       <Show when={!d.cards()}>
-        <p class="hint going" role="status">
-          <i class="spin" /> Loading the designs
-        </p>
+        <Show when={!d.lost()} fallback={<p class="hint">{d.lost()}</p>}>
+          <p class="hint going" role="status">
+            <i class="spin" /> Loading the designs
+          </p>
+        </Show>
       </Show>
       <Show when={props.want && shown()?.length === 0}>
         <p class="hint">No design has “{props.want}” in its name.</p>
@@ -439,25 +450,28 @@ export function Screens(props: { of: Designs; card: Card }) {
   const [page, setPage] = createSignal('')
   const [want, setWant] = createSignal('')
   const file = createMemo(() => props.card.id)
+  let load = () => Promise.resolve()
   // The list loads again when somebody comes back, and with a later change come other screens.
   createEffect(
     () => [file(), props.card.updated, props.card.screens] as const,
     ([id]) => {
-      setTrouble('')
       if (inside()?.file !== id) {
+        setTrouble('')
         setInside(undefined)
         setPage('')
         setWant('')
       }
       let gone = false
-      get<Omit<Inside, 'file'>>(`/files/${id}/screens`).then(
-        (got) => {
-          if (!gone) setInside({ file: id, ...got })
-        },
-        (error) => {
-          if (!gone) setTrouble(why(error))
-        },
-      )
+      load = () =>
+        get<Omit<Inside, 'file'>>(`/files/${id}/screens`).then(
+          (got) => {
+            if (!gone) setInside({ file: id, ...got })
+          },
+          (error) => {
+            if (!gone) setTrouble(why(error))
+          },
+        )
+      load()
       return () => {
         gone = true
       }
@@ -524,15 +538,8 @@ export function Screens(props: { of: Designs; card: Card }) {
           </Show>
         </div>
       </Show>
-      <Show when={trouble()}>
-        <p class="trouble" role="alert">
-          {trouble()}
-        </p>
-      </Show>
-      <Show when={!inside() && !trouble()}>
-        <p class="hint going" role="status">
-          <i class="spin" /> Loading the screens
-        </p>
+      <Show when={!inside()}>
+        <Wait what="Loading the screens" lost={trouble()} again={() => load()} />
       </Show>
       <Show when={inside()?.screens.length === 0}>
         <div class="empty">
@@ -617,7 +624,12 @@ function Shot(props: { file: string; seq: number; screen: Screen; wide: number }
 /** Designs that were thrown away. */
 export function Trash(props: { of: Designs }) {
   const [cards, setCards] = createSignal<Card[]>()
-  const load = () => get<Card[]>(`/workspaces/${props.of.space()}/files?trashed=1`).then(setCards, tellWhy)
+  const [lost, setLost] = createSignal('')
+  const load = () =>
+    get<Card[]>(`/workspaces/${props.of.space()}/files?trashed=1`).then(setCards, (error) => {
+      if (cards()) tellWhy(error)
+      else setLost(why(error))
+    })
   createEffect(props.of.space, () => {
     load()
   })
@@ -641,6 +653,9 @@ export function Trash(props: { of: Designs }) {
       <header class="head">
         <h1>Trash</h1>
       </header>
+      <Show when={!cards()}>
+        <Wait what="Loading the trash" lost={lost()} again={load} />
+      </Show>
       <Show when={cards()?.length === 0}>
         <div class="empty">
           <p>The trash is empty.</p>

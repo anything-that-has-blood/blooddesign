@@ -7,6 +7,17 @@ const root = import.meta.env.BASE_URL.slice(0, -1)
 /** The address of a view or a file of the page. */
 export const at = (to: string) => `${root}${to}`
 
+/** Ends a wait that has no end of its own. The work may still finish later. */
+export const within = <T>(ms: number, work: Promise<T>): Promise<T> => {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const late = new Promise<never>((_, fail) => {
+    timer = setTimeout(() => fail(new Error('This took too long.')), ms)
+  })
+  return Promise.race([work, late]).finally(() => clearTimeout(timer))
+}
+/** For the code of a view and of the engine. */
+export const CODE_MS = 45_000
+
 const here = () => location.pathname.slice(root.length)
 
 const [path, setPath] = createSignal(here())
@@ -19,7 +30,8 @@ export const loadsLater = (word: string, load: () => Promise<unknown>) => later.
 const wordOf = (to: string) => to.split(/[/?#]/)[1] ?? ''
 /** Has the code of a view there before somebody goes. */
 export const prepare = async (word: string) => {
-  await later.get(word)?.()
+  const load = later.get(word)
+  if (load) await within(CODE_MS, load())
   later.delete(word)
 }
 

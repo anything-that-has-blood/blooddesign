@@ -13,9 +13,10 @@ import {
   Users,
 } from 'lucide'
 import { createEffect, createMemo, createSignal, For, Match, onSettled, Show, Switch } from 'solid-js'
-import { get, type Home, patch, post, type Workspace } from '../api'
+import { get, type Home, patch, post, type Workspace, why } from '../api'
 import { askAgain, offered } from '../insights'
 import { me, refresh } from '../me'
+import { Wait } from '../opening'
 import { go, path, prepare } from '../route'
 import { Face, Icon, look, looks, menuUnder, Trouble, tellWhy, useWork } from '../ui'
 import {
@@ -107,7 +108,12 @@ export function Desk(props: { workspace: string; tab: string; file: string }) {
     const all = designs.cards()
     return all?.find((c) => c.id === props.file) ?? all?.[0]
   })
-  const load = () => get<Home>(`/workspaces/${props.workspace}`).then(setHome, tellWhy)
+  const [lost, setLost] = createSignal('')
+  const load = () =>
+    get<Home>(`/workspaces/${props.workspace}`).then(setHome, (error) => {
+      if (home()) tellWhy(error)
+      else setLost(why(error))
+    })
   createEffect(
     () => props.workspace,
     () => {
@@ -248,10 +254,8 @@ export function Desk(props: { workspace: string; tab: string; file: string }) {
         </div>
       </nav>
       <main>
-        <Show when={hidden() && tab() === 'files' && !designs.cards()}>
-          <p class="hint going" role="status">
-            <i class="spin" /> Loading the designs
-          </p>
+        <Show when={tab() === 'files' && !designs.cards()}>
+          <Wait what="Loading the designs" lost={designs.lost()} again={designs.load} />
         </Show>
         <Show when={tab() === 'files'}>
           <Show when={none()}>
@@ -275,6 +279,9 @@ export function Desk(props: { workspace: string; tab: string; file: string }) {
               )}
             </For>
           </nav>
+        </Show>
+        <Show when={tab() !== 'files' && tab() !== 'trash' && !home()}>
+          <Wait what="Loading" lost={lost()} again={load} />
         </Show>
         <Show when={home()}>
           {(h) => (

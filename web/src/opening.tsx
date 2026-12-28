@@ -1,4 +1,6 @@
-import { onCleanup } from 'solid-js'
+import type { Element as View } from 'solid-js'
+import { onCleanup, Show } from 'solid-js'
+import { Act, useWork } from './ui'
 import './opening.css'
 
 const LOOP = 1440
@@ -41,6 +43,22 @@ export function Opening(props: { what: string }) {
       <i class="ne" />
       <i class="sw" />
       <i class="se" />
+    </div>
+  )
+}
+
+/** A page that still loads: the logo in its middle, or why it did not work and a way to try again. */
+export function Wait(props: { what: string; lost: string; again: () => unknown; children?: View }) {
+  const work = useWork()
+  return (
+    <div class="wait">
+      <Show when={props.lost} fallback={<Opening what={props.what} />}>
+        <div class="lost">
+          <p role="alert">{props.lost}</p>
+          <Act of={work} text="Try again" now="Loading" do={props.again} />
+          {props.children}
+        </div>
+      </Show>
     </div>
   )
 }

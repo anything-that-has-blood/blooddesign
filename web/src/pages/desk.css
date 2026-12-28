@@ -290,6 +290,19 @@
   padding-left: 72px;
 }
 
+/* In the middle of what the panel leaves free, wherever the page has begun. One wait follows another in the same place. */
+.desk main .wait {
+  position: fixed;
+  inset: 0 0 auto 276px;
+  height: 100dvh;
+  min-height: 0;
+  pointer-events: none;
+}
+
+.desk.packed main .wait {
+  left: 0;
+}
+
 .head {
   display: flex;
   align-items: center;
@@ -776,11 +789,6 @@ meter {
     line-height: 44px;
   }
 
-  .desk main > .going:first-child {
-    min-height: 44px;
-    padding-left: 48px;
-  }
-
   .designs li > a,
   .pick {
     height: 64px;
@@ -790,6 +798,10 @@ meter {
   .head {
     gap: 4px;
     margin-bottom: 12px;
+  }
+
+  .desk main .wait {
+    left: 0;
   }
 
   .head:has(.acts-of) {

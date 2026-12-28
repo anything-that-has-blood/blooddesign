@@ -118,6 +118,70 @@ try {
     await card(ada, 'Ferry').getByRole('link').click()
     await page.locator('.side.open').waitFor({ state: 'detached' })
     await page.locator('h1', { hasText: 'Ferry' }).waitFor()
+    // A list that takes long shows the drop in the middle. One that fails says so, and can be tried again.
+    const list = `**/api/workspaces/${ada.space}/files`
+    let answer
+    const held = new Promise((done) => {
+      answer = done
+    })
+    await page.route(list, async (route) => {
+      await held
+      await route.abort()
+    })
+    await page.goto(home)
+    await page.locator('main .opening').waitFor()
+    const drop = await page.locator('main .opening').boundingBox()
+    assert.ok(Math.abs(drop.x + drop.width / 2 - 195) < 2 && Math.abs(drop.y + drop.height / 2 - 422) < 2, JSON.stringify(drop))
+    answer()
+    await page.getByRole('button', { name: 'Try again' }).waitFor()
+    await page.unroute(list)
+    await page.getByRole('button', { name: 'Try again' }).click()
+    await page.locator('h1', { hasText: /Ferry|Notes/ }).waitFor()
+    // Without any answer it ends by itself: for a list, for the design in the editor, and for a change, which is sent again.
+    const late = await page.context().newPage()
+    await late.clock.install()
+    const silent = () => undefined
+    await late.route(list, silent)
+    await late.goto(home)
+    await late.locator('main .opening').waitFor()
+    await late.clock.runFor(21_000)
+    await late.getByText('did not answer in time').last().waitFor()
+    await late.unroute(list)
+    await late.getByRole('button', { name: 'Try again' }).click()
+    await late.locator('h1', { hasText: /Ferry|Notes/ }).waitFor()
+    const { id: slow } = await ada.send(`/api/workspaces/${ada.space}/files`, { name: 'Slow' })
+    await late.route(`**/api/files/${slow}`, silent)
+    await late.goto(`${home}/d/${slow}`)
+    await late.locator('.opening').waitFor()
+    await late.clock.runFor(21_000)
+    await late.getByText('did not answer in time').waitFor()
+    await late.unroute(`**/api/files/${slow}`)
+    await late.getByRole('button', { name: 'Try again' }).click()
+    await late.locator('.bench').waitFor()
+    // The server gets this change, but its answer is lost on the way.
+    let sent = 0
+    await late.route(`**/api/files/${slow}/changes`, async (route) => {
+      sent += 1
+      if (sent > 1) return route.continue()
+      await route.fetch()
+    })
+    await late.setViewportSize({ width: 1200, height: 800 })
+    await late.locator('.stage').focus()
+    await late.keyboard.press('f')
+    await late.mouse.move(500, 300)
+    await late.mouse.down()
+    await late.mouse.move(700, 500, { steps: 5 })
+    await late.mouse.up()
+    for (let i = 0; i < 20 && sent === 0; i++) await late.clock.runFor(200)
+    assert.equal(sent, 1, 'the change goes out')
+    await late.clock.runFor(25_000)
+    await late.locator(`.state[title="Saved"]`).waitFor()
+    await late.reload()
+    await late.locator('.bench').waitFor()
+    const { doc } = await (await late.request.get(`${home}/api/files/${slow}`)).json()
+    assert.equal(JSON.parse(doc).nodes.length, 1, 'the change is there once')
+    await late.close()
+    await ada.send(`/api/files/${slow}/trash`, {})
     // Nothing lies under the button of the panel, on any page and however far a row was scrolled.
     for (const at of ['', '/systems', '/trash', '/models', '/agents', '/team', '/plan']) {
       await page.goto(`${home}/w/${ada.space}${at}`)

@@ -47,7 +47,7 @@ import { patch, post, type System, why } from '../api'
 import { DEMO, NAME } from '../brand'
 import { track } from '../insights'
 import { me } from '../me'
-import { Opening } from '../opening'
+import { Wait } from '../opening'
 import { at, go } from '../route'
 import { TypefaceSheet } from '../Typefaces'
 import { type Choice, colorOf, download, during, Face, Icon, looks, menuUnder, openMenu, tell, tellWhy } from '../ui'
@@ -83,21 +83,27 @@ import './editor.css'
 export function Editor(props: { file: string }) {
   const [studio, setStudio] = createSignal<Studio>()
   const [trouble, setTrouble] = createSignal('')
+  let load = () => Promise.resolve()
   createEffect(
     () => props.file,
     (file) => {
       let open: Studio | undefined
       let gone = false
-      Studio.open(file).then(
-        (s) => {
-          open = s
-          if (gone) s.end()
-          else setStudio(s)
-          const figma = takeWaiting(file)
-          if (figma && !gone && s.may) s.figma.set(figma)
-        },
-        (error) => setTrouble(why(error)),
-      )
+      setTrouble('')
+      load = () =>
+        Studio.open(file).then(
+          (s) => {
+            open = s
+            if (gone) s.end()
+            else setStudio(s)
+            const figma = takeWaiting(file)
+            if (figma && !gone && s.may) s.figma.set(figma)
+          },
+          (error) => {
+            if (!gone) setTrouble(why(error))
+          },
+        )
+      load()
       return () => {
         gone = true
         open?.end()
@@ -110,15 +116,9 @@ export function Editor(props: { file: string }) {
       when={studio()}
       keyed
       fallback={
-        <div class="wait">
-          {trouble() ? (
-            <p>
-              {trouble()} <a href="/">Go to the designs</a>
-            </p>
-          ) : (
-            <Opening what="Opening the design" />
-          )}
-        </div>
+        <Wait what="Opening the design" lost={trouble()} again={() => load()}>
+          <a href="/">Go to the designs</a>
+        </Wait>
       }
     >
       {(s) => <Bench s={s} />}

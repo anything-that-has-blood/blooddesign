@@ -1,6 +1,6 @@
 import { render } from '@solidjs/web'
 import { createEffect, createMemo, createSignal, Loading, lazy, Match, onSettled, Show, Switch } from 'solid-js'
-import { Opening } from './opening'
+import { Opening, Wait } from './opening'
 import '@fontsource-variable/geist'
 import '@fontsource-variable/geist-mono'
 import { why } from './api'
@@ -12,14 +12,24 @@ import { Consent } from './pages/consent'
 import { Desk } from './pages/desk'
 import { Landing } from './pages/landing'
 import { ComeBack, Enter, Sign } from './pages/sign'
-import { at as address, go, loadsLater, path } from './route'
+import { at as address, CODE_MS, go, loadsLater, path, within } from './route'
 import { Menus, Toasts } from './ui'
 
 const editor = () => import('./editor/Editor')
 const trial = () => import('./pages/try')
-const Editor = lazy(() => editor().then((m) => ({ default: m.Editor })))
-const Try = lazy(() => trial().then((m) => ({ default: m.Try })))
-const Shared = lazy(() => import('./pages/shared').then((m) => ({ default: m.Shared })))
+/** Stands in for a view whose code did not come. Browsers keep the failure, so only a new page tries again. */
+const unloaded = () => ({
+  default: () => (
+    <Wait
+      what="Loading"
+      lost="This page did not load. Check the connection and try again."
+      again={() => location.reload()}
+    />
+  ),
+})
+const Editor = lazy(() => within(CODE_MS, editor()).then((m) => ({ default: m.Editor }), unloaded))
+const Try = lazy(() => within(CODE_MS, trial()).then((m) => ({ default: m.Try }), unloaded))
+const Shared = lazy(() => within(CODE_MS, import('./pages/shared')).then((m) => ({ default: m.Shared }), unloaded))
 loadsLater('d', editor)
 loadsLater('try', trial)
 
@@ -29,8 +39,9 @@ function App() {
   // The demo has no more than these two.
   const first = () => (DEMO && at().length > 0 && at()[0] !== 'try' ? 'nothing' : (at()[0] ?? ''))
   const second = () => at()[1] ?? ''
+  const load = () => refresh().catch((error) => setTrouble(why(error)))
   onSettled(() => {
-    refresh().catch((error) => setTrouble(why(error)))
+    load()
   })
   // Whoever has to log in first comes back to where they wanted to go.
   createEffect(
@@ -50,7 +61,7 @@ function App() {
   )
   return (
     <>
-      <Show when={me()} fallback={<div class="wait">{trouble() || <Opening what="Loading" />}</div>}>
+      <Show when={me()} fallback={<Wait what="Loading" lost={trouble()} again={load} />}>
         <Loading
           fallback={
             <div class="wait">

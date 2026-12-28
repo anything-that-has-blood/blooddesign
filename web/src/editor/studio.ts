@@ -47,6 +47,8 @@ type Change = { seq: number; tag: string; author: string; ops: Op[] }
 type Said = { job: string; t: 'start' | 'text' | 'tool' | 'miss' | 'trouble' | 'end'; v: string }
 
 /** How long the live line may say nothing before the page goes on without it. */
+/** A change that got no answer for this long is sent again. */
+const SEND_MS = 20_000
 const SILENT_MS = 1200
 /** How long the layers that an agent changed are marked, and how long it stays when it does nothing more. */
 const MARKED_MS = 5000
@@ -383,13 +385,13 @@ export class Studio {
     }
     this.due = tx.tag
     try {
-      const { seq } = await post<{ seq: number }>(`${this.place}/changes`, tx)
+      const { seq } = await post<{ seq: number }>(`${this.place}/changes`, tx, SEND_MS)
       // The live line brings changes back in their order. When it is silent, the answer has to do.
       setTimeout(() => {
         if (this.due === tx.tag) this.take({ ...tx, seq, author: '' })
       }, SILENT_MS)
     } catch (error) {
-      if (error instanceof Refused && error.status !== 0 && error.status !== 429 && error.status < 500) {
+      if (error instanceof Refused && ![0, 408, 429].includes(error.status) && error.status < 500) {
         tellWhy(error)
         setTimeout(() => location.reload(), 1500)
         return

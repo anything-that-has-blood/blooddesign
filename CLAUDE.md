@@ -75,6 +75,7 @@ what needs one, and links and files of the start page and the editor go through 
   `/api/files/ID/screens` names the screens, and `thumb?node=` draws one. A design keeps how many it has in `files.screens`, which
   `rooms.blood` counts at each change; -1 means that nobody has counted yet.
 - `web/src/opening.tsx` is the one loading screen, the drop of the logo. Use it for each wait that fills the page, with words for screen readers.
+  `Wait` beside it also shows why it failed, with a button to try again: prefer it wherever something loads from the server.
 - `engine/names.blood` says from which zoom on the name above each screen has room, once for each change and not while zooming.
 - `server/tools.blood` has the tools for agents. The agent in the page uses the same ones, with a key for one design.
 - Commenting is the tool `note`, which stays on until somebody leaves it and only reads. A new key, button or gesture that changes the design
@@ -87,6 +88,8 @@ what needs one, and links and files of the start page and the editor go through 
 - The interface keeps to `PRINCIPLES` in `server/shelf.blood`, which agents get over MCP. For feedback use the parts of `ui.tsx`: `Act` and
   `Trouble` with `useWork` for a button, `Way` for a link to a view that loads its code later, and `during` for work from a menu.
   Never call `post`, `patch` or `remove` from a plain button.
+- Requests go through `ask` in `api.ts`, which ends one that gets no answer. Bloodline limits only what the server waits for, and a
+  connection that a phone lost is silent. Code of a view loads through `within` in `route.ts`.
 - A narrow window has the same panel and the same functions as a wide one. Only the arrangement differs.
 - A command or a component never searches `s.layers` on each change: a design has thousands. `seen` tells about the picked layer.
 - **The canvas stays fast.** Moving the view changes three transforms, of `world`, `notes` and `over`. No Solid component for a node, no measuring while

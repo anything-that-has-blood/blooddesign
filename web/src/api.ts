@@ -141,6 +141,7 @@ export class Refused extends Error {
 
 export const words: Record<number, string> = {
   0: 'There is no connection to the server.',
+  408: 'The server did not answer in time. Check the connection and try again.',
   401: 'Log in first.',
   403: 'You may not do that here.',
   404: 'This does not exist, or not for you.',
@@ -165,17 +166,57 @@ const said = (status: number, text: string): string => {
   return `${field}${field ? first.message : `${first.message[0]?.toUpperCase()}${first.message.slice(1)}`}.`
 }
 
+/** How long the server may be silent, before and during its answer. What it still sends slowly goes on. */
+const SILENT_MS = 20_000
+/** Some answers wait for another service, for which the server allows 90 seconds. */
+const SLOW_MS = 100_000
+/** The slowest connection for which an upload still has time, in bytes for each millisecond. */
+const SLOWEST = 16
+
+/** Fetches with an end: a phone that changes its network can leave a request without any answer. */
+async function reach(url: string, how: RequestInit, first: number): Promise<{ res: Response; data: Blob }> {
+  const stop = new AbortController()
+  let timer = setTimeout(() => stop.abort(), first)
+  const wait = () => {
+    clearTimeout(timer)
+    timer = setTimeout(() => stop.abort(), SILENT_MS)
+  }
+  try {
+    const res = await fetch(url, { ...how, signal: stop.signal })
+    wait()
+    const parts: Uint8Array<ArrayBuffer>[] = []
+    const reader = res.body?.getReader()
+    while (reader) {
+      const { done, value } = await reader.read()
+      if (done) break
+      parts.push(value)
+      wait()
+    }
+    return { res, data: new Blob(parts, { type: res.headers.get('content-type') ?? '' }) }
+  } catch {
+    const status = stop.signal.aborted ? 408 : 0
+    throw new Refused(status, words[status] ?? '')
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 /** Asks the server. What comes back is what the server's own types say. A blob is JSON that the engine wrote. */
-export async function ask<T>(method: string, path: string, body?: unknown): Promise<T> {
+export async function ask<T>(method: string, path: string, body?: unknown, patience?: number): Promise<T> {
   // The demo has the answers that it needs as files.
   if (DEMO && method !== 'GET') throw new Refused(501, words[501] ?? '')
-  const res = await fetch(at(`/api${path}${DEMO ? '.json' : ''}`), {
-    method,
-    headers: { 'content-type': (body instanceof Blob && body.type) || 'application/json', 'x-csrf-token': csrf },
-    ...(body === undefined ? {} : { body: body instanceof Blob ? body : JSON.stringify(body) }),
-  }).catch(() => undefined)
-  if (!res) throw new Refused(0, words[0] ?? '')
-  const text = await res.text()
+  const sent = body === undefined || body instanceof Blob ? body : JSON.stringify(body)
+  const size = sent instanceof Blob ? sent.size : (sent?.length ?? 0)
+  const { res, data } = await reach(
+    at(`/api${path}${DEMO ? '.json' : ''}`),
+    {
+      method,
+      headers: { 'content-type': (body instanceof Blob && body.type) || 'application/json', 'x-csrf-token': csrf },
+      ...(sent === undefined ? {} : { body: sent }),
+    },
+    (patience ?? (method === 'GET' ? SILENT_MS : SLOW_MS)) + size / SLOWEST,
+  )
+  const text = await data.text()
   if (!res.ok) throw new Refused(res.status, said(res.status, text))
   trackRequest(method, path)
   return JSON.parse(text || 'null')
@@ -183,11 +224,10 @@ export async function ask<T>(method: string, path: string, body?: unknown): Prom
 
 /** Gets a file, with the name that the server gives it, and how much of it was gone already. */
 export async function getFile(path: string): Promise<{ name: string; data: Blob; missing: number }> {
-  const res = await fetch(at(`/api${path}`)).catch(() => undefined)
-  if (!res) throw new Refused(0, words[0] ?? '')
-  if (!res.ok) throw new Refused(res.status, said(res.status, await res.text()))
+  const { res, data } = await reach(at(`/api${path}`), {}, SLOW_MS)
+  if (!res.ok) throw new Refused(res.status, said(res.status, await data.text()))
   const name = res.headers.get('content-disposition')?.match(/filename="([^"]+)"/)?.[1] ?? 'Design'
-  return { name, data: await res.blob(), missing: Number(res.headers.get('x-missing') ?? 0) }
+  return { name, data, missing: Number(res.headers.get('x-missing') ?? 0) }
 }
 
 /** Sends something that must arrive although the page goes away. */
@@ -204,7 +244,8 @@ export const postLast = (path: string, body: unknown) => {
 }
 
 export const get = <T>(path: string) => ask<T>('GET', path)
-export const post = <T = unknown>(path: string, body: unknown = {}) => ask<T>('POST', path, body)
+export const post = <T = unknown>(path: string, body: unknown = {}, patience?: number) =>
+  ask<T>('POST', path, body, patience)
 export const patch = <T = unknown>(path: string, body: unknown) => ask<T>('PATCH', path, body)
 export const remove = <T = unknown>(path: string) => ask<T>('DELETE', path, {})
 

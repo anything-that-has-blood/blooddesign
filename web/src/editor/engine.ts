@@ -1,4 +1,4 @@
-import { at } from '../route'
+import { at, CODE_MS, within } from '../route'
 import { openDesk } from './wasm'
 
 export type Kind = 'frame' | 'text' | 'image' | 'svg' | 'instance' | 'live'
@@ -193,9 +193,23 @@ type Methods = {
 export type Engine = <M extends keyof Methods>(method: M, args: Methods[M][0]) => Methods[M][1]
 
 /** The compiled engine. The server names its version in the page, so that a browser can keep it. */
-const code = WebAssembly.compileStreaming(
-  fetch(document.querySelector<HTMLMetaElement>('meta[name=engine]')?.content ?? at('/engine.wasm')),
-)
+const compile = () =>
+  within(
+    CODE_MS,
+    WebAssembly.compileStreaming(
+      fetch(document.querySelector<HTMLMetaElement>('meta[name=engine]')?.content ?? at('/engine.wasm')),
+    ),
+  )
+let code: Promise<WebAssembly.Module> | undefined = compile()
+/** When it did not load, the next one who needs it tries again. */
+const compiled = () => {
+  code ??= compile()
+  return code.catch(() => {
+    code = undefined
+    throw new Error('The editor did not load. Check the connection and try again.')
+  })
+}
+code.catch(() => undefined)
 
 const read = new TextDecoder()
 /** What the engine answered. It says so when something is wrong. */
@@ -206,7 +220,7 @@ export const heard = (bytes: Uint8Array, asked = '') => {
 }
 
 export const openEngine = async (doc: string, seq: number, me: string): Promise<Engine> => {
-  const desk = await openDesk(await code)
+  const desk = await openDesk(await compiled())
   const engine: Engine = (method, args) => heard(desk.call(method, args), `${method}: `)
   engine('doc', new TextEncoder().encode(doc))
   engine('open', { seq, me })

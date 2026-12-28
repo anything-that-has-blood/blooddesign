@@ -2,6 +2,7 @@
 
 Each release has a file of its own, the latest first. They go by date. Programs to install have version numbers, in the [releases](https://github.com/anything-that-has-blood/blooddesign/releases).
 
+- 28 December 2026: [Clear words when a connection fails](2026-12-28-lost-connections.md)
 - 28 December 2026: [Design principles for agents](2026-12-28-design-principles.md)
 - 28 December 2026: [All screens on the home page](2026-12-28-new-home.md)
 - 28 December 2026: [Telemetry for your own server](2026-12-28-telemetry.md)

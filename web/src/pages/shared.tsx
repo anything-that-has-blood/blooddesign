@@ -6,7 +6,7 @@ import { Board } from '../editor/Editor'
 import { Pages } from '../editor/Pages'
 import { Play } from '../editor/Play'
 import { Studio } from '../editor/studio'
-import { Opening } from '../opening'
+import { Wait } from '../opening'
 import { Icon } from '../ui'
 
 /** A design that somebody shared by a link: to look at and to play, without an account. */
@@ -14,6 +14,7 @@ export function Shared(props: { link: string }) {
   const [studio, setStudio] = createSignal<Studio>()
   const [trouble, setTrouble] = createSignal('')
   const [playing, setPlaying] = createSignal(false)
+  let begin: () => Promise<unknown> = () => Promise.resolve()
   onSettled(() => {
     let open: Studio | undefined
     const load = async () => {
@@ -47,7 +48,8 @@ export function Shared(props: { link: string }) {
       setStudio(open)
       if (asked.has('play')) requestAnimationFrame(() => setPlaying(true))
     }
-    load().catch((error) => setTrouble(why(error)))
+    begin = () => load().catch((error) => setTrouble(why(error)))
+    begin()
     return () => open?.end()
   })
   /** The address names the page that is open, so that it can be sent on. */
@@ -62,11 +64,7 @@ export function Shared(props: { link: string }) {
     },
   )
   return (
-    <Show
-      when={studio()}
-      keyed
-      fallback={<div class="wait">{trouble() ? <p>{trouble()}</p> : <Opening what="Opening the design" />}</div>}
-    >
+    <Show when={studio()} keyed fallback={<Wait what="Opening the design" lost={trouble()} again={() => begin()} />}>
       {(s) => (
         <div class="bench bare">
           <header class="top">

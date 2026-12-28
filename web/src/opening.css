@@ -296,6 +296,16 @@
     opacity: 0;
   }
 }
-.wait:has(.opening) {
+.wait:has(.opening, .lost) {
   min-height: 100dvh;
+}
+
+.lost {
+  display: grid;
+  justify-items: center;
+  gap: 16px;
+  max-width: 44ch;
+  padding: 0 24px;
+  text-align: center;
+  pointer-events: auto;
 }
