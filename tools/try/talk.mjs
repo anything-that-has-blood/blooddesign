@@ -35,7 +35,7 @@ try {
   const shoot = async (of, name) => process.env.SHOTS && of.screenshot({ path: `${process.env.SHOTS}/talk-${name}.png`, scale: 'css' })
   await page.goto(home)
   await page.evaluate(async () => {
-    const body = JSON.stringify({ email: `ada${Date.now()}@example.com`, name: 'Ada', password: 'long enough for this' })
+    const body = JSON.stringify({ email: `talk${Date.now()}@example.com`, name: 'Ada', password: 'long enough for this' })
     await fetch('/api/signup', { method: 'POST', headers: { 'content-type': 'application/json' }, body })
   })
   const send = (path, body) =>
@@ -79,6 +79,39 @@ try {
     const inside = [one, two].every((r) => r && r.x >= 0 && r.y >= 0 && r.x + r.width <= width && r.y + r.height <= height)
     return inside && (one.x + one.width <= two.x || two.x + two.width <= one.x || one.y + one.height <= two.y || two.y + two.height <= one.y)
   }
+  /** One scale for the card: the same space at every edge, buttons of one size, and few sizes of letters. */
+  const isEven = async (of) => {
+    const got = await card(of).evaluate((el) => {
+      const at = (one) => one.getBoundingClientRect()
+      const all = at(el)
+      const text = (one) => {
+        const range = document.createRange()
+        range.selectNodeContents(one)
+        return range.getBoundingClientRect()
+      }
+      const acts = [...el.querySelectorAll('.remark-acts .btn')]
+      const parts = [...el.children].map(at)
+      return {
+        edges: [at(el.querySelector('.spot')).left - all.left, at(el.querySelector('header svg')).right - all.right, at(acts[0]).left - all.left, all.right - at(acts.at(-1)).right, all.bottom - at(acts[0]).bottom, parts[0].top - all.top].map((n) => Math.round(Math.abs(n))),
+        gaps: parts.slice(1).map((one, i) => Math.round(one.top - parts[i].bottom)),
+        heights: [...new Set(acts.map((one) => Math.round(at(one).height)))].length,
+        widths: Math.max(...acts.map((one) => at(one).width)) - Math.min(...acts.map((one) => at(one).width)),
+        off: acts.map((one) => {
+          const words = text([...one.querySelectorAll('.doing > span:not(.off)')][0] ?? one)
+          return Math.round(Math.abs(words.left - at(one).left - (at(one).right - words.right)))
+        }),
+        room: Math.min(...acts.flatMap((one) => [...one.querySelectorAll('.doing > span')].map((words) => at(one).width - words.scrollWidth))),
+        letters: [...new Set([...el.querySelectorAll('.spot, strong, .hint, p, .input, .btn')].map((one) => getComputedStyle(one).fontSize))].length,
+      }
+    })
+    assert.deepEqual([...new Set(got.edges)], [16], `the edges of the card: ${got.edges}`)
+    assert.deepEqual([...new Set(got.gaps)], [12], `between its parts: ${got.gaps}`)
+    assert.equal(got.heights, 1, 'one height for the buttons')
+    assert.ok(got.widths < 1, 'one width for the buttons')
+    assert.ok(got.off.every((n) => n <= 1), `words in the middle of the buttons: ${got.off}`)
+    assert.ok(got.room >= 8, `room around the longest words: ${got.room}`)
+    assert.ok(got.letters <= 2, `sizes of letters: ${got.letters}`)
+  }
   let before
 
   await page.goto(`${home}/d/${file}`)
@@ -112,6 +145,8 @@ try {
     assert.match(await card(page).locator('.spot').textContent(), /› Start › Where to\?$/)
     await until('the layer has an outline', () => isOutlined(page, 'hello'))
     await page.keyboard.type('Ask for the day too')
+    await page.waitForTimeout(250)
+    await isEven(page)
     await shoot(page, 'desk-new')
     await page.keyboard.press('Enter')
     await card(page).getByText('Ask for the day too').waitFor()
@@ -131,6 +166,7 @@ try {
     await page.unroute('**/comments')
     await card(page).getByRole('button', { name: 'Reply' }).click()
     await card(page).locator('.talked').getByText('And the time').waitFor()
+    await isEven(page)
     await shoot(page, 'desk-thread')
   })
 
@@ -190,6 +226,7 @@ try {
     assert.ok((await field.evaluate((el) => parseFloat(getComputedStyle(el).fontSize))) >= 16, 'Safari would zoom in')
     await field.fill('Larger, please')
     await until('the pin is in sight', () => isClear(hand, card(hand), hand.locator('.pin.new')))
+    await isEven(hand)
     await shoot(hand, 'phone-new')
     await card(hand).getByRole('button', { name: 'Comment', exact: true }).tap()
     await card(hand).locator('.talked').getByText('Larger, please').waitFor()
@@ -203,6 +240,8 @@ try {
     await entry(hand, 'Too expensive').tap()
     await until('the layer has an outline', () => isOutlined(hand, 'price'))
     await until('the pin is in sight', () => isClear(hand, card(hand), hand.locator('.pin.on')))
+    await hand.waitForTimeout(250)
+    await isEven(hand)
     await shoot(hand, 'phone-thread')
   })
 

@@ -1,4 +1,5 @@
-import { Check, List, MessageCircle, Trash2, X } from 'lucide'
+import { List, MessageCircle, X } from 'lucide'
+import type { Element as Piece } from 'solid-js'
 import { createEffect, createMemo, createSignal, For, onSettled, Show } from 'solid-js'
 import { ago, post, type Remark, remove, why as whyOf } from '../api'
 import { Doing, Face, Icon } from '../ui'
@@ -56,7 +57,9 @@ const makeRoom = (s: Studio, at: Point, card: HTMLElement) => {
   const { width, height, top, left } = s.canvas.size
   const { x, y, z } = s.canvas.view
   const now = { x: at.x * z + x, y: at.y * z + y }
-  const its = card.getBoundingClientRect()
+  // Its own size, because the card is a little smaller while it opens.
+  const { left: from, top: over } = card.getBoundingClientRect()
+  const its = { right: from + card.offsetWidth, top: over, bottom: over + card.offsetHeight, height: card.offsetHeight }
   const move = { x: 0, y: 0 }
   if (isTight(s)) {
     // The keyboard of a phone lies on the page and makes nothing smaller.
@@ -114,12 +117,14 @@ const createWork = () => {
   return { busy, why, run }
 }
 
+/** A field, and one row of buttons of the same size. `more` are those that stand before the one that sends. */
 function Writing(props: {
   hint: string
   act: string
-  now: string
   send: (body: string) => Promise<unknown>
   first?: boolean
+  why?: string
+  more: () => Piece
 }) {
   const [text, setText] = createSignal('')
   const work = createWork()
@@ -132,7 +137,7 @@ function Writing(props: {
     if (body) work.run('send', () => props.send(body).then(() => setText('')))
   }
   return (
-    <div class="writing">
+    <>
       <textarea
         class="input"
         rows="2"
@@ -152,15 +157,18 @@ function Writing(props: {
           send()
         }}
       />
-      <Show when={work.why()}>
+      <Show when={work.why() || props.why}>
         <p class="trouble" role="alert">
-          {work.why()}
+          {work.why() || props.why}
         </p>
       </Show>
-      <button type="button" class="btn main small" disabled={text().trim() === '' || work.busy() !== ''} onClick={send}>
-        <Doing busy={work.busy() !== ''} text={props.act} now={props.now} />
-      </button>
-    </div>
+      <div class="remark-acts">
+        {props.more()}
+        <button type="button" class="btn main" disabled={text().trim() === '' || work.busy() !== ''} onClick={send}>
+          <Doing busy={work.busy() !== ''} text={props.act} now="Sending" />
+        </button>
+      </div>
+    </>
   )
 }
 
@@ -229,16 +237,26 @@ export function RemarkCard(props: {
         s.canvas.stage.focus({ preventScroll: true })
       }}
     >
-      <header class="row">
+      <header>
         <p class="spot" title={about()}>
           {about()}
         </p>
-        <button type="button" class="btn plain icon small push" aria-label="Close" onClick={() => props.close()}>
-          <Icon of={X} size={15} />
+        <button type="button" class="btn plain icon" aria-label="Close" onClick={() => props.close()}>
+          <Icon of={X} />
         </button>
       </header>
       <Show when={props.fresh}>
-        <Writing first hint="Write a comment" act="Comment" now="Sending" send={start} />
+        <Writing
+          first
+          hint="Write a comment"
+          act="Comment"
+          send={start}
+          more={() => (
+            <button type="button" class="btn" onClick={() => props.close()}>
+              Cancel
+            </button>
+          )}
+        />
       </Show>
       <Show when={props.fresh ? undefined : head()?.id} keyed>
         {(id) => <Thread s={s} id={id} close={props.close} />}
@@ -259,13 +277,13 @@ export function RemarkBar(props: { s: Studio; list: () => void; done: () => void
       </span>
       <button
         type="button"
-        class="btn plain small all"
+        class="btn plain all"
         aria-label={`All comments, ${count()} open`}
         onClick={() => props.list()}
       >
         <Icon of={List} size={15} /> {count()}
       </button>
-      <button type="button" class="btn small" onClick={() => props.done()}>
+      <button type="button" class="btn" onClick={() => props.done()}>
         Done
       </button>
     </div>
@@ -358,7 +376,10 @@ function Thread(props: { s: Studio; id: string; close: () => void }) {
         <For each={s.remarks.see().filter((r) => r.id === props.id || r.thread === props.id)} keyed={(r) => r.id}>
           {(r) => (
             <div>
-              <strong>{r().author}</strong> <span class="hint">{ago(r().at)}</span>
+              <header>
+                <strong>{r().author}</strong>
+                <span class="hint">{ago(r().at)}</span>
+              </header>
               <p>{r().body}</p>
             </div>
           )}
@@ -367,32 +388,28 @@ function Thread(props: { s: Studio; id: string; close: () => void }) {
       <Writing
         hint="Write a reply"
         act="Reply"
-        now="Sending"
         send={async (body) => {
           const { node = '', page = '', x = 0, y = 0 } = head() ?? {}
           await say(s, { thread: props.id, page, node, x, y }, body)
         }}
+        why={work.why()}
+        more={() => (
+          <>
+            <Show when={mine()}>
+              <button type="button" class="btn danger" disabled={work.busy() !== ''} onClick={drop}>
+                <Doing busy={work.busy() === 'delete'} text="Delete" now="Deleting" />
+              </button>
+            </Show>
+            <button type="button" class="btn" disabled={work.busy() !== ''} onClick={resolve}>
+              <Doing
+                busy={work.busy() === 'resolve'}
+                text={head()?.resolved ? 'Reopen' : 'Resolve'}
+                now={head()?.resolved ? 'Opening' : 'Resolving'}
+              />
+            </button>
+          </>
+        )}
       />
-      <Show when={work.why()}>
-        <p class="trouble" role="alert">
-          {work.why()}
-        </p>
-      </Show>
-      <div class="row">
-        <button type="button" class="btn small" disabled={work.busy() !== ''} onClick={resolve}>
-          <Doing
-            busy={work.busy() === 'resolve'}
-            icon={Check}
-            text={head()?.resolved ? 'Reopen' : 'Resolve'}
-            now={head()?.resolved ? 'Reopening' : 'Resolving'}
-          />
-        </button>
-        <Show when={mine()}>
-          <button type="button" class="btn plain small push" disabled={work.busy() !== ''} onClick={drop}>
-            <Doing busy={work.busy() === 'delete'} icon={Trash2} text="Delete" now="Deleting" />
-          </button>
-        </Show>
-      </div>
     </>
   )
 }
