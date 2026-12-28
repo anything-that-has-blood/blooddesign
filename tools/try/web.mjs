@@ -267,6 +267,7 @@ try {
     await door().setInputFiles(zipped('notes.zip', await packed({ 'notes.txt': 'nothing' })))
     await page.locator('.toast', { hasText: 'neither a web page nor a Figma design' }).waitFor()
     await page.goto(`${home}/w/${space}/files`)
+    await page.locator('.designs li').first().waitFor()
     const designs = await page.locator('.designs li').count()
     for (const [file, words] of [[zipped('notes.zip', await packed({ 'notes.txt': 'nothing' })), 'There is no design in this file'], [zipped('shop.zip', whole.subarray(0, 900)), 'damaged']]) {
       await page.getByLabel('HTML file').setInputFiles(file)
