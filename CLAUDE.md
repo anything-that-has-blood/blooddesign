@@ -80,9 +80,30 @@ what needs one, and links and files of the start page and the editor go through 
 ## Blood
 
 `. tools/env.sh` puts the right version on the path. `blood guide` and `blood show NAME` explain the language and the library.
+Read `.claude/skills/blood/SKILL.md` before you write or change Blood code; open its `references/` and `examples/` only when you
+need them. This page wins where they disagree. If `tools/env.sh` finds no `blood`, install it as the "Install" section of the skill says.
 
 - There is no `+` for texts: use `"$a ${b.c}"` or `out.push(..)`.
 - A slice or a view that is kept needs `.clone()`. A parameter that is changed is `mut p: T`, and the call says `mut x`.
 - Text with `"` is easiest as `r#"..."#`; nothing is filled in there.
 - `match (try f()) { .Ok(x) => .., .Err(e) => .. }` handles a failure, `f() ?? other` replaces it, and `f()?` passes it on.
 - Bloodline runs one handler at a time, so nothing in a handler may wait. Slow work is a job, and its answer a `Later`.
+
+### Keep the skill at the version of `toolchain`
+
+When `toolchain` in `workspace.blood` changes, or differs from the "snapshot" version near the top of `SKILL.md`, run this from the
+root of the repository and commit the result with the new version. Do not edit the copy by hand: the next update replaces it.
+
+```sh
+(
+  set -e
+  . tools/env.sh
+  v=$(sed -n 's/.*toolchain: "\(.*\)".*/\1/p' workspace.blood); d=.claude/skills/blood; t=$(mktemp -d)
+  [ -d ~/.blood/toolchains/"v$v" ] || blood toolchain install "$v"
+  git clone -q --depth 1 --branch "v$v" https://github.com/anomalyco/blood "$t/blood"
+  git rm -rq "$d"; mkdir -p "$d"
+  cp -r "$t/blood/skills/blood/." "$t/blood/LICENSE" "$d/"
+  cat ~/.blood/toolchains/"v$v"/share/skill/SKILL.md > "$d/SKILL.md"
+  git add "$d"; git diff --cached --stat; grep -n snapshot "$d/SKILL.md"
+)
+```
