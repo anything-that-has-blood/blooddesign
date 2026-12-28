@@ -1,4 +1,5 @@
 import { at } from '../route'
+import { cased, levelOf } from './reading'
 import { crashed, lost, step } from './trace'
 
 /**
@@ -764,22 +765,3 @@ export class Painter {
 /** The page itself cuts off the elements of a design, so what the design says stands in their own style. */
 const clipOf = (el: Element, look: CSSStyleDeclaration) =>
   el instanceof HTMLElement && el.classList.contains('n') ? el.style.clipPath || 'none' : look.clipPath
-
-/** What lies above what among siblings: below all, in the flow, placed, and then by `z-index`. */
-const levelOf = (look: CSSStyleDeclaration, laid: boolean) => {
-  const placed = look.position !== 'static'
-  const z = placed || laid ? Number.parseInt(look.zIndex, 10) || 0 : 0
-  if (z !== 0) return z > 0 ? z + 1 : z
-  return placed || look.opacity !== '1' || look.transform !== 'none' || look.rotate !== 'none' || look.filter !== 'none'
-    ? 1
-    : 0
-}
-
-const cased = (text: string, how: string) =>
-  how === 'uppercase'
-    ? text.toUpperCase()
-    : how === 'lowercase'
-      ? text.toLowerCase()
-      : how === 'capitalize'
-        ? text.charAt(0).toUpperCase() + text.slice(1)
-        : text
