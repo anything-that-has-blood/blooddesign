@@ -2,6 +2,7 @@
 
 Each release has a file of its own, the latest first. blooddesign has no version numbers yet, so they go by date.
 
+- 28 December 2026: [A smoother canvas](2026-12-28-smoother-canvas.md)
 - 28 December 2026: [Cleaner imports from Figma](2026-12-28-cleaner-imports.md)
 - 28 December 2026: [See where agents work](2026-12-28-agent-cursors.md)
 - 28 December 2026: [On your own computer, without a login](2026-12-28-local.md)

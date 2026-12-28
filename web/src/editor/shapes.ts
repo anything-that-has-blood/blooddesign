@@ -302,8 +302,8 @@ export class Shapes {
   }
 
   draw() {
-    const { x, y, z } = this.s.canvas.view
-    const onScreen = (p: Spot): Spot => ({ x: p.x * z + x, y: p.y * z + y })
+    const { z } = this.s.canvas.view
+    const onScreen = (p: Spot): Spot => ({ x: p.x * z, y: p.y * z })
     const { draft, points } = this
     const now = !draft && this.look() ? this.now : undefined
     const strands = now

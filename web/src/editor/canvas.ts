@@ -46,7 +46,7 @@ export const isHandle = (text: string | undefined): text is Handle => HANDLES.so
 
 /**
  * Draws a design and what lies over it. It knows nothing about changes: the engine says what to draw.
- * Moving the view only moves two layers. The places of nodes are measured once, and again only after a change.
+ * Moving the view only moves three layers. The places of nodes are measured once, and again only after a change.
  */
 export class Canvas {
   readonly stage = document.createElement('div')
@@ -54,6 +54,8 @@ export class Canvas {
   /** Things that stay at a place of the design but keep their size, such as names and pins. */
   readonly notes = make('notes', this.stage)
   readonly over = make('over', this.stage)
+  private readonly movers = [this.world, this.notes, this.over]
+  private readonly grabbed = make('grabbed', this.stage)
   private readonly sheet = document.createElement('style')
   private readonly faces = document.createElement('style')
   private readonly els = new Map<string, HTMLElement>()
@@ -385,20 +387,35 @@ export class Canvas {
     return { x: width / 2 - (box.x + box.w / 2) * z, y: height / 2 - (box.y + box.h / 2) * z, z }
   }
 
+  /** Shows the closed hand over everything, and gets the pointer. A cursor on the stage would give each node a new style. */
+  holdView(pointerId: number) {
+    this.grabbed.style.display = 'block'
+    this.grabbed.setPointerCapture(pointerId)
+  }
+
+  get holdsView() {
+    return this.grabbed.style.display !== ''
+  }
+
+  letViewGo() {
+    this.grabbed.style.display = ''
+  }
+
   // ── Drawing ──
 
   draw(marks: Marks) {
     const { x, y, z } = this.view
     const was = this.drawn
     if (x !== was.x || y !== was.y || z !== was.z) {
-      this.world.style.willChange = 'transform'
+      for (const el of this.movers) el.style.willChange = 'transform'
       this.world.style.transform = `translate(${x}px, ${y}px) scale(${z})`
       this.notes.style.transform = `translate(${x}px, ${y}px)`
+      this.over.style.transform = `translate(${x}px, ${y}px)`
       if (z !== was.z) this.notes.style.setProperty('--z', String(z))
       this.drawn = this.view
       clearTimeout(this.calm)
       this.calm = window.setTimeout(() => {
-        this.world.style.willChange = ''
+        for (const el of this.movers) el.style.willChange = ''
       }, 180)
     }
     marks.others.forEach(({ id, colour }, i) => {
@@ -435,7 +452,8 @@ export class Canvas {
     this.grip.classList.toggle('thin', Math.min(box.w, box.h) * this.view.z < 24)
     this.grip.classList.toggle('many', all.length > 1)
     this.badge.classList.toggle('up', this.covers(marks.picked[0] ?? '', box))
-    this.badge.textContent = `${Math.round(box.w * 10) / 10} × ${Math.round(box.h * 10) / 10}`
+    const size = `${Math.round(box.w * 10) / 10} × ${Math.round(box.h * 10) / 10}`
+    if (this.badge.textContent !== size) this.badge.textContent = size
   }
 
   /** Whether something of the design lies where the size of `box` is written. */
@@ -448,12 +466,12 @@ export class Canvas {
   }
 
   private drawLines(lines: Line[]) {
-    const { x, y, z } = this.view
+    const { z } = this.view
     lines.forEach((line, i) => {
       const el = this.rules[i] ?? make('rule', this.over)
       this.rules[i] = el
       const size = Math.max(1, line.length * z)
-      el.style.cssText = `transform:translate(${line.x * z + x}px, ${line.y * z + y}px);width:${line.upright ? 1 : size}px;height:${line.upright ? size : 1}px`
+      el.style.cssText = `transform:translate(${line.x * z}px, ${line.y * z}px);width:${line.upright ? 1 : size}px;height:${line.upright ? size : 1}px`
       el.dataset.text = line.text ?? ''
       el.classList.toggle('upright', line.upright)
     })
@@ -465,9 +483,9 @@ export class Canvas {
       el.style.display = 'none'
       return
     }
-    const { x, y, z } = this.view
+    const { z } = this.view
     el.style.display = ''
-    el.style.transform = `translate(${box.x * z + x}px, ${box.y * z + y}px)${box.turn ? ` rotate(${box.turn}deg)` : ''}`
+    el.style.transform = `translate(${box.x * z}px, ${box.y * z}px)${box.turn ? ` rotate(${box.turn}deg)` : ''}`
     el.style.width = `${box.w * z}px`
     el.style.height = `${box.h * z}px`
   }

@@ -59,7 +59,7 @@ what needs one, and links and files of the start page and the editor go through 
 ## Rules
 
 - A command or a component never searches `s.layers` on each change: a design has thousands. `seen` tells about the picked layer.
-- **The canvas stays fast.** Moving the view changes two transforms. No Solid component for a node, no measuring while
+- **The canvas stays fast.** Moving the view changes three transforms, of `world`, `notes` and `over`. No Solid component for a node, no measuring while
   something moves, and one drawing for each frame (`s.draw()`).
 - Values that commands and components share are a `cell`: `.now` for commands, `.see()` in components.
 - HTML from people and agents goes through `engine/import.blood`, which keeps only what it knows. Never put it in the page

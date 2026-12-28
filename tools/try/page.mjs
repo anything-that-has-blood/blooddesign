@@ -74,6 +74,32 @@ try {
     await until(ground, (now) => now === before, 'the ground after undo')
   })
 
+  await step('moving the view changes nothing but its layers', async () => {
+    await demo(page)
+    await page.locator('.world >> text=Hold my seats').click()
+    await page.locator('.rim:visible').first().waitFor()
+    const gap = () =>
+      page.evaluate(() => {
+        const [rim, node] = ['.rim:not(.soft, .home, .theirs)', '.world [data-id]'].map((of) => document.querySelector(of).getBoundingClientRect())
+        return [rim.x - node.x, rim.y - node.y].map(Math.round)
+      })
+    const [place, apart] = [await middle(page), await gap()]
+    const { x, y } = await page.locator('.stage').boundingBox()
+    await page.mouse.move(x + 30, y + 300)
+    await page.waitForTimeout(300)
+    await page.evaluate(() => {
+      window.changed = new Set()
+      const seer = new MutationObserver((all) => all.forEach((one) => window.changed.add(one.target.className)))
+      seer.observe(document.querySelector('.stage'), { subtree: true, childList: true, attributes: true, characterData: true })
+    })
+    await page.mouse.down({ button: 'middle' })
+    await page.mouse.move(x + 90, y + 340, { steps: 8 })
+    await until(() => middle(page), (now) => now[0] < place[0] && now[1] < place[1], 'the view')
+    await page.mouse.up({ button: 'middle' })
+    assert.deepEqual(await page.evaluate(() => [...window.changed].sort()), ['grabbed', 'notes', 'over', 'world dy'])
+    assert.deepEqual(await gap(), apart, 'the rim stays on what is picked')
+  })
+
   await step('no plans without payments, and an invitation where accounts are closed', async () => {
     await page.goto(home)
     await page.locator('.hero').waitFor()

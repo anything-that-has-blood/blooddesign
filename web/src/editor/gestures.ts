@@ -158,14 +158,14 @@ export const takeGestures = (s: Studio, onNote: (at: Point, node: string) => voi
     const from = { ...canvas.view }
     const x = e.clientX
     const y = e.clientY
-    stage.classList.add('panning')
+    canvas.holdView(e.pointerId)
     return {
       move: (m) => {
         canvas.look({ x: from.x + m.clientX - x, y: from.y + m.clientY - y, z: from.z })
         s.draw()
       },
-      end: () => stage.classList.remove('panning'),
-      drop: () => stage.classList.remove('panning'),
+      end: () => canvas.letViewGo(),
+      drop: () => canvas.letViewGo(),
     }
   }
 
@@ -825,7 +825,7 @@ export const takeGestures = (s: Studio, onNote: (at: Point, node: string) => voi
     }
     e.preventDefault()
     s.point('')
-    stage.setPointerCapture(e.pointerId)
+    if (!canvas.holdsView) stage.setPointerCapture(e.pointerId)
   }
 
   const move = (e: PointerEvent) => {

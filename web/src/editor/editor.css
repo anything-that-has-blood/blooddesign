@@ -451,8 +451,11 @@
   cursor: grab;
 }
 
-.stage.panning,
-.stage.panning * {
+.grabbed {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: none;
   cursor: grabbing;
 }
 
