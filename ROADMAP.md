@@ -1,6 +1,6 @@
 # Roadmap
 
-As of 25 December 2026. The order is a proposal; real use decides.
+As of 28 December 2026. The order is a proposal; real use decides.
 
 ## Next features
 
@@ -12,7 +12,8 @@ As of 25 December 2026. The order is a proposal; real use decides.
 - Small pictures of components in the Library, in place of names only.
 - Votes on options for guests with a link. Today only members of the workspace can vote.
 - Export for Unity UI Toolkit, next to Godot.
-- The CLI for macOS, Windows and Linux on ARM. Today it is Linux x86-64 only.
+- The program for Windows without WSL.
+- WebGL as the default of the canvas. Today it is a trial.
 
 ## Before version 1.0
 
@@ -24,6 +25,8 @@ As of 25 December 2026. The order is a proposal; real use decides.
 ## Done
 
 - Editor with layers, auto layout, values, live frames, comments, versions and work together in real time
+- One program for macOS and Linux that runs everything on your own computer, without a login
+- Phone, tablet and desktop versions of one frame
 - Any AI model, MCP for coding agents, CLI, library of skills, looks and rules
 - Workspaces, roles, plans, payments (optional), demo at `/try`
 - Import from Figma, as a file, by paste and for agents, with copies linked to their components

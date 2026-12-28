@@ -5,7 +5,7 @@ on:
   push:
     tags: ['v*']
     branches: ['**']
-    paths: [cli/**, tools/release.sh, tools/install.sh, tools/try/one.sh, .github/workflows/release.yml]
+    paths: [cli/**, tools/release.sh, tools/install.sh, tools/try/one.sh, tools/try/install.sh, .github/workflows/release.yml]
   workflow_dispatch:
 
 permissions:
@@ -14,6 +14,7 @@ permissions:
 jobs:
   linux:
     strategy:
+      fail-fast: false
       matrix:
         include:
           - runner: ubuntu-24.04
@@ -60,6 +61,7 @@ jobs:
           file "$one" | tee /dev/stderr | grep -qE 'static(ally|-pie) linked'
           if command -v google-chrome > /dev/null; then export PICTURE=1; fi
           sh tools/try/one.sh "$one"
+          sh tools/try/install.sh dist
           for system in alpine:3.20 debian:11-slim; do
             echo "== $system"
             tools=""

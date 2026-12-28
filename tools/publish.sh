@@ -10,6 +10,7 @@ tag="v$(sed -n 's/^const VERSION: str = "\(.*\)"$/\1/p' cli/main.blood)"
 rm -rf dist
 sh tools/release.sh
 sh tools/try/one.sh dist/blooddesign-macos-arm64
+sh tools/try/install.sh dist
 gh release download "$tag" --dir dist --pattern 'blooddesign-linux-*'
 cp tools/install.sh dist/
 (cd dist && for name in macos-arm64 macos-x86_64 linux-x86_64 linux-arm64; do test -s "blooddesign-$name"; done && shasum -a 256 blooddesign-* > SHA256SUMS && cat SHA256SUMS)

@@ -14,25 +14,58 @@ A design tool where you and any AI model work on the same canvas. Ask for a page
 - **[Connect your agent](https://designyard.app/try?connect)**: Claude Code, Codex or Cursor draws in the demo while you watch, also without an account.
 - **[Log in](https://designyard.app)**: with an invitation, your team, your agents and your designs are in one place, without limits for now.
 
-Or [run your own](#run-it), with one container.
+Or [run it yourself](#run-it): one program on your own computer, or one container on a server.
 
 [![The editor with two phone screens of a ferry app](docs/editor.png)](https://designyard.app/try)
 
 ## What it does
 
+**Design**
+
+- **A full editor**: layers, auto layout, a pen, lines and arrows, several fills and shadows, blur and blend, and image cropping.
+- **Phone, tablet and desktop**: versions of one frame that share its layers and keep only their differences.
+- **Components and design systems**: variants, shared values for colours and sizes, and looks that restyle a design at once.
+- **Your own typefaces**: upload them once, and use them on the canvas, in pictures and in exported code.
+- **Play**: click through linked screens, with fades, slides and layers that move from one screen to the next. A line shows where to tap.
+
+**With agents and people**
+
 - **Any model**: Anthropic, OpenAI, Gemini, Mistral, OpenRouter, or a model on your own computer.
-- **Your coding agent too**: Claude Code, Codex and Cursor read and draw designs over MCP.
-- **From Figma**: import a `.fig` file, or copy in Figma and paste here. Agents can import, too.
-- **Together**: live changes, comments, versions, shared links, and options to vote on.
-- **Out again**: HTML, React, PNG, PDF, or a scene for Godot 4 with real `Control` nodes.
-- **To somebody else's**: save designs as one file with all that they show, and import it in another blooddesign.
-- **On your server**: one container, and all data in one folder. [Your own name, logo and colours](HOSTING.md#your-own-name-logo-and-colours) if you like.
+- **Your coding agent too**: Claude Code, Codex and Cursor read and draw designs over MCP, and you see where they work.
+- **Together**: live changes and cursors, comments, versions, shared links, and options to vote on.
+
+**In and out**
+
+- **From Figma**: import a `.fig` file, or copy in Figma and paste here. Copies stay linked to their components.
+- **To code**: HTML with `@media` rules for each size, React, or a scene for Godot 4 with real `Control` nodes.
+- **To pictures**: PNG, JPG, WebP and PDF, and drawings as SVG.
+- **To another blooddesign**: one or more designs as a `.blooddesign` file, with their pictures, typefaces and design system.
 
 What is new is in the [changelogs](changelogs/README.md), with pictures.
 
 ## Run it
 
-To use it without a server of your own, go to [designyard.app](https://designyard.app).
+### On your own computer
+
+```sh
+curl -fsSL https://github.com/anything-that-has-blood/blooddesign/releases/latest/download/install.sh | sh
+blooddesign local
+```
+
+Open http://localhost:8080. There is no account, and agents need no key:
+
+```sh
+claude mcp add --transport http blooddesign http://localhost:8080/mcp
+```
+
+It is one program with everything in it: the server, the page and a SQLite database. It runs on macOS and Linux, on ARM and x86-64,
+and on Windows in WSL. PNG, PDF and previews need Chrome or Chromium on the computer.
+
+- **Update**: run the first line again. It finds the blooddesign that you have, wherever it is on your `PATH`, and replaces it. Your designs are in `~/.local/share/blooddesign` and stay as they are.
+- **Another port**: `blooddesign local --port 9000`.
+- **From your other devices**: [with Tailscale](HOSTING.md#from-your-other-devices-with-tailscale).
+
+### On a server, for a team
 
 ```sh
 docker run -d --name blooddesign -p 8080:8080 -v blooddesign:/app/data \
@@ -40,21 +73,21 @@ docker run -d --name blooddesign -p 8080:8080 -v blooddesign:/app/data \
   ghcr.io/anything-that-has-blood/blooddesign:latest
 ```
 
-Open http://localhost:8080. To try the editor without an account, open http://localhost:8080/try. [HOSTING.md](HOSTING.md) has the settings for a server on the internet.
+Open http://localhost:8080 and make an account, or try the editor without one at http://localhost:8080/try. All data is in one folder.
+[HOSTING.md](HOSTING.md) has the settings for a server on the internet, and for [your own name, logo and colours](HOSTING.md#your-own-name-logo-and-colours).
 
-### On your own computer, without a login
+### From a terminal
 
-`blooddesign local` runs everything for you alone. There is no account, and agents need no key.
+The same program works on the designs of any blooddesign. Log in once with its address:
 
 ```sh
-curl -fsSL https://github.com/anything-that-has-blood/blooddesign/releases/latest/download/install.sh | sh
-blooddesign local
+blooddesign login http://localhost:8080
+blooddesign new "Ferry app"
+blooddesign draw DESIGN page.html
+blooddesign look DESIGN -o page.png
 ```
 
-It is one program for macOS or Linux with everything in it, also the database. The same line updates it, and your designs stay.
-
-Open http://localhost:8080, or name another port with `blooddesign local --port 9000`. Connect an agent with
-`claude mcp add --transport http blooddesign http://localhost:8080/mcp`. [HOSTING.md](HOSTING.md#on-your-own-computer) has the details.
+`blooddesign help` lists all commands.
 
 ## The library
 
@@ -73,11 +106,14 @@ It is written in [Blood](https://blood-lang.org) on [Bloodline](https://github.c
 | `engine/` | The design itself: nodes, changes, undo, import and export. Runs in the server and, as WebAssembly, in the page |
 | `server/` | Accounts, workspaces, live changes, plans, and the MCP server |
 | `worker/` | Talks to models and takes pictures of designs |
+| `painter/` | Draws the canvas with WebGL, as a trial: add `?painter=webgl` to the address of a design |
+| `reader/` | Reads Figma files, as WebAssembly in the page |
 | `web/` | The page |
-| `cli/` | The command `blooddesign`, for terminals and scripts |
+| `cli/` | The program `blooddesign`: runs everything on your computer, and works on designs from a terminal |
 | `deploy/` | The image |
+| `tools/` | Scripts that build, check, try and release |
 
-`sh tools/dev.sh` runs everything on your computer, `sh tools/check.sh` checks and tests it, and `sh tools/build.sh` builds a release into `release/`. [CLAUDE.md](CLAUDE.md) explains how the parts fit together, for people and agents. What comes next is in [ROADMAP.md](ROADMAP.md).
+`sh tools/dev.sh` runs everything on your computer, `sh tools/check.sh` checks and tests it, `sh tools/build.sh` builds the image's parts into `release/`, and `sh tools/release.sh` makes the one-file programs in `dist/`. [CLAUDE.md](CLAUDE.md) explains how the parts fit together, for people and agents. What comes next is in [ROADMAP.md](ROADMAP.md).
 
 ## Status
 

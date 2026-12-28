@@ -31,7 +31,9 @@ top="$(printf '<div style="width:300px;height:200px;background:#e33;font-size:30
 ./blooddesign read "$boat" --html | grep -c Ahoy > /dev/null
 echo "a design: ok"
 if [ "${PICTURE:-}" = 1 ]; then
-  ./blooddesign look "$boat" "$top" -o "$t/boat.png"
+  # Chrome needs some seconds when it starts for the first time.
+  i=0
+  until ./blooddesign look "$boat" "$top" -o "$t/boat.png" 2> "$t/why"; do i=$((i + 1)); [ $i -lt 20 ] || { cat "$t/why"; exit 1; }; sleep 1; done
   test "$(head -c 4 "$t/boat.png" | tail -c 3)" = PNG
   echo "a picture: ok"
 fi
