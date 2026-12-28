@@ -195,6 +195,7 @@ priv fn setting(name: str, other: str) -> str needs { std.sys.Env } { std.sys.En
 /// Listens until the process is told to stop.
 priv fn listen(address: [u8; 4], port: u16, site: Site, page: str) needs { std.sys.Host } fails { std.os.Errno, std.sys.IoError, http.RouteConflict, sql.Error } {
     std.sys.Fs.make_dir_all("${site.data}/assets")?
+    std.sys.Fs.make_dir_all("${site.data}/copies")?
     std.sys.Fs.make_dir_all("${site.data}/covers")?
     let topics = http.SseHubConfig { max_topics_per_conn: 4 }
     let limits = bl.server.Limits { body: MOST_BODY, connections: 2000 }

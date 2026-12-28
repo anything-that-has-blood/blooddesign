@@ -100,7 +100,10 @@ priv fn keep_figma(m: Member, source: engine.FigSource, taken: Vec<engine.FigTak
             size += raw.len()
             let kept: Result<Asset, bl.Fail> = if size > MOST_FIGMA_PICTURES { .Err(say_no("The pictures of these pages are too large together. Import fewer pages at once.")) } else { try keep_asset(m, engine.cut(name, 8), kind, raw) }
             match kept {
-                .Ok(a) => out.insert(name.clone(), "/assets/${a.id}")
+                .Ok(a) => {
+                    order_copies(a.id)?
+                    out.insert(name.clone(), "/assets/${a.id}")
+                }
                 .Err(e) => {
                     drop_kept(m, out)
                     fail e

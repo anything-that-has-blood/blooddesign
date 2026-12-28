@@ -1,4 +1,4 @@
-import { fontLink, type Patch, placed, px } from './engine'
+import { type Choice, fontLink, type Patch, placed, px, type Shown } from './engine'
 import { Runner } from './live'
 
 export type Box = { x: number; y: number; w: number; h: number; turn: number }
@@ -39,6 +39,9 @@ const make = (name: string, into: Element, tag = 'div'): HTMLElement => {
 
 /** How many live frames go on running when nobody sees them. */
 const AWAKE = 12
+
+/** The address of a picture without which copy of it. */
+const whole = (src: string | null | undefined) => (src ?? '').split('?side=')[0]
 
 const HANDLES = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'] as const
 export type Handle = (typeof HANDLES)[number]
@@ -83,6 +86,10 @@ export class Canvas {
   typing = ''
   /** The live frame that somebody uses. */
   using = ''
+  /** The engine says which copy of each picture is sharp enough. */
+  choose: (shown: Shown[]) => Choice[] = () => []
+  private readonly asked = new Map<string, number>()
+  private sharp = 0
 
   constructor() {
     this.stage.className = 'stage'
@@ -97,6 +104,7 @@ export class Canvas {
     this.watcher.disconnect()
     this.seer.disconnect()
     this.runner.end()
+    clearTimeout(this.sharp)
     this.sheet.remove()
     this.faces.remove()
     for (const link of this.fonts.values()) link.remove()
@@ -122,6 +130,7 @@ export class Canvas {
     this.boxes.clear()
     for (const el of this.world.querySelectorAll<HTMLElement>('[data-kind]')) this.els.set(el.dataset.id ?? '', el)
     this.lay(this.world)
+    this.sharpen()
   }
 
   // ── Live frames ──
@@ -220,7 +229,10 @@ export class Canvas {
   }
 
   apply(patches: Patch[]) {
-    if (patches.length > 0) this.boxes.clear()
+    if (patches.length > 0) {
+      this.boxes.clear()
+      this.sharpen()
+    }
     for (const p of patches) {
       const old = this.els.get(p.id)
       if (p.gone) {
@@ -231,7 +243,8 @@ export class Canvas {
       if (el.getAttribute('style') !== p.css) el.setAttribute('style', p.css ?? '')
       if (p.theme) el.dataset.theme = p.theme
       else if (el.dataset.theme) delete el.dataset.theme
-      if (el instanceof HTMLImageElement && el.getAttribute('src') !== p.src) el.setAttribute('src', p.src ?? '')
+      if (el instanceof HTMLImageElement && whole(el.getAttribute('src')) !== whole(p.src))
+        el.setAttribute('src', p.src ?? '')
       if (p.kind === 'live') {
         el.dataset.doc = placed(p.html ?? '')
         this.renew(el)
@@ -275,6 +288,58 @@ export class Canvas {
   stale(ids?: string[]) {
     if (ids) for (const id of ids) this.boxes.delete(id)
     else this.boxes.clear()
+  }
+
+  // ── Pictures ──
+
+  /** Gives each picture the copy that fits how large it is seen, a moment after things stand still. */
+  private sharpen(wait = 200) {
+    clearTimeout(this.sharp)
+    this.sharp = window.setTimeout(() => this.sharpenNow(), wait)
+  }
+
+  private sharpenNow() {
+    const all = [...this.world.querySelectorAll<HTMLImageElement>('img[src*="?side="]')].filter((img) => img.complete)
+    if (all.length < this.world.querySelectorAll('img[src*="?side="]').length) this.sharpen(500)
+    if (all.length === 0) return
+    const { left, top, width, height } = this.size
+    const dots = devicePixelRatio
+    const chosen = this.choose(
+      all.map((img) => {
+        const at = img.getBoundingClientRect()
+        const near =
+          at.right > left - width && at.left < left + 2 * width && at.bottom > top - height && at.top < top + 2 * height
+        const side = Number(img.getAttribute('src')?.match(/side=(\d+)/)?.[1])
+        return {
+          w: at.width * dots,
+          h: at.height * dots,
+          own_w: img.naturalWidth,
+          own_h: img.naturalHeight,
+          side,
+          near,
+        }
+      }),
+    )
+    all.forEach((img, i) => {
+      const old = img.getAttribute('src') ?? ''
+      const { side, again } = chosen[i] ?? { side: 0, again: false }
+      const next = `${whole(old)}?side=${side}`
+      const tries = this.asked.get(next) ?? 0
+      if (again && tries < 3) {
+        this.asked.set(next, tries + 1)
+        window.setTimeout(() => this.swap(img, old, `${next}&again=${tries + 1}`), 8000 * 3 ** tries)
+      } else if (!again && !old.startsWith(next)) this.swap(img, old, next)
+    })
+  }
+
+  /** The old one stays until the new one can be drawn, so nothing flickers. */
+  private async swap(img: HTMLImageElement, old: string, next: string) {
+    const early = new Image()
+    early.src = next
+    await early.decode().catch(() => undefined)
+    if (!early.naturalWidth || !img.isConnected || img.getAttribute('src') !== old) return
+    img.src = next
+    this.sharpen()
   }
 
   // ── Finding things ──
@@ -416,6 +481,7 @@ export class Canvas {
       clearTimeout(this.calm)
       this.calm = window.setTimeout(() => {
         for (const el of this.movers) el.style.willChange = ''
+        this.sharpen(0)
       }, 180)
     }
     marks.others.forEach(({ id, colour }, i) => {

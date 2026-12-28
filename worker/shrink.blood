@@ -1,0 +1,198 @@
+/// Smaller copies of pictures. A canvas that shows a picture at a tenth of its size takes one, so the browser does not decode all of it.
+namespace worker
+
+const MOST_READ: u64 = 40_000_000
+const JPEG_QUALITY: u32 = 86
+/// The chunks of a PNG that say what its colours mean.
+const COLOUR_CHUNKS: Vec<str> = ["iCCP", "cICP", "sRGB", "gAMA", "cHRM"]
+
+@derive(std.Json) priv struct Shrink { picture: str, sides: Vec<u32> }
+@derive(std.Json) priv struct Copy { side: u32, data: str }
+
+/// The picture with its longer side at `side`.
+priv struct Small { side: u32, bytes: Vec<u8> }
+
+priv fn shrink(input: str) -> str needs { Home } fails { Trouble } {
+    let s = std.json.decode<Shrink>(input) catch { _ => fail Trouble { why: "This is not a picture to make smaller." } }
+    let bytes = Home.picture(s.picture) ?? fail Trouble { why: "The picture ${s.picture} did not come." }
+    std.json.encode(smaller(bytes, s.sides).map({ c => Copy { side: c.side, data: std.enc.base64_str(c.bytes, .Standard) } }))
+}
+
+/// The copies that are worth it. There are none of a picture that moves, that a browser would turn, or that cannot be read:
+/// a copy that looks different is worse than a slow picture.
+priv fn smaller(bytes: [u8], sides: Vec<u32>) -> Vec<Small> {
+    let out: Vec<Small> = []
+    let caps = image.Caps { max_pixels: MOST_READ }
+    let head = image.probe(bytes, caps) ?? return out
+    let colours = colours_of(bytes) ?? return out
+    let longest = std.num.max(head.w, head.h)
+    let wanted = sides.filter({ side => side.to_u64() * 4 <= longest.to_u64() * 3 })
+    if wanted.len() == 0 { return out }
+    wanted.sort_by({ a, b => b.cmp(a) })
+    let now = image.decode(bytes, caps) ?? return out
+    for side in wanted {
+        let (w, h) = (now.w.to_u64(), now.h.to_u64())
+        let long = std.num.max(w, h)
+        now = image.resample(now, part(w, side, long), part(h, side, long), .Lanczos) ?? return out
+        let made = written(now, bytes, colours) ?? return out
+        out.push(Small { side, bytes: made })
+    }
+    out
+}
+
+priv fn part(n: u64, side: u32, long: u64) -> u32 { std.num.max((n * side.to_u64() + long / 2) / long, 1).to_u32() }
+
+/// In the format of the picture itself, because what its colours mean is written differently in each. A WebP becomes one of the others.
+priv fn written(small: image.Image, first: [u8], colours: Vec<u8>) -> Vec<u8> fails { image.Error } {
+    let as_png = if is_png(first) { true } else if is_jpeg(first) { false } else { !is_opaque(small) }
+    let plain = if as_png { image.png_encode(small)? } else { image.jpeg_encode_420(small, JPEG_QUALITY)? }
+    // Behind the size in a PNG, and behind the first mark in a JPEG.
+    let at: u64 = if as_png { 33 } else { 2 }
+    let out: Vec<u8> = plain[0..at].to_vec()
+    out.append_cloned(colours)
+    out.append_move(plain[at..].to_vec())
+    out
+}
+
+priv fn is_opaque(p: image.Image) -> bool {
+    let i: u64 = 3
+    while i < p.pixels.len() {
+        if p.pixels[i] != 255 { return false }
+        i += 4
+    }
+    true
+}
+
+priv fn is_png(b: [u8]) -> bool { b.len() > 33 && b[0..4] == b"\x89PNG" }
+priv fn is_jpeg(b: [u8]) -> bool { b.len() > 4 && b[0..3] == b"\xff\xd8\xff" }
+
+/// The part of the file that says what its colours mean, as it is there. Nothing for a picture that must stay as it is.
+priv fn colours_of(b: [u8]) -> Option<Vec<u8>> {
+    if is_png(b) { return colours_of_png(b) }
+    if is_jpeg(b) { return colours_of_jpeg(b) }
+    // A simple WebP has neither colours of its own nor movement. VP8X says in its flags whether it has.
+    if b.len() > 21 && b[0..4] == b"RIFF" && b[8..12] == b"WEBP" && (b[12..16] != b"VP8X" || b[20] & 0x2e == 0) { return .Some([]) }
+    .None
+}
+
+priv fn colours_of_png(b: [u8]) -> Option<Vec<u8>> {
+    let out: Vec<u8> = []
+    let at: u64 = 8
+    while at + 12 <= b.len() {
+        let long = std.bytes.load_u32_be(b, at).to_u64()
+        let end = at + 12 + long
+        if end > b.len() { return .None }
+        let name = std.text.from_utf8_lossy(b[at + 4..at + 8])
+        if name == "acTL" || (name == "eXIf" && is_turned(b[at + 8..end - 4])) { return .None }
+        if name == "IDAT" { return .Some(out) }
+        if COLOUR_CHUNKS.contains(name) { out.append_move(b[at..end].to_vec()) }
+        at = end
+    }
+    .None
+}
+
+priv fn colours_of_jpeg(b: [u8]) -> Option<Vec<u8>> {
+    let out: Vec<u8> = []
+    let at: u64 = 2
+    while at + 4 <= b.len() {
+        if b[at] != 0xff { return .None }
+        let mark = b[at + 1]
+        if mark == 0xff {
+            at += 1
+            continue
+        }
+        if mark == 0xda { return .Some(out) }
+        let end = at + 2 + std.bytes.load_u16_be(b, at + 2).to_u64()
+        if end > b.len() { return .None }
+        let body = b[at + 4..std.num.max(end, at + 4)]
+        // Four colours are for print. What they mean does not fit the three of the copy.
+        if mark >= 0xc0 && mark <= 0xc2 && body.len() > 5 && body[5] == 4 { return .None }
+        if mark == 0xe1 && body.len() > 6 && body[0..4] == b"Exif" && is_turned(body[6..]) { return .None }
+        if mark == 0xe2 && body.len() > 12 && body[0..11] == b"ICC_PROFILE" { out.append_move(b[at..end].to_vec()) }
+        at = end
+    }
+    .None
+}
+
+/// Whether a camera was held another way, so that a browser turns the picture.
+priv fn is_turned(t: [u8]) -> bool {
+    if t.len() < 8 { return false }
+    let small_first = t[0..2] == b"II"
+    let first = if small_first { std.bytes.load_u32_le(t, 4).to_u64() } else { std.bytes.load_u32_be(t, 4).to_u64() }
+    for i in 0..two(t, first, small_first) {
+        let at = first + 2 + i * 12
+        if at + 10 > t.len() { return false }
+        if two(t, at, small_first) == 0x0112 { return two(t, at + 8, small_first) > 1 }
+    }
+    false
+}
+
+priv fn two(t: [u8], at: u64, small_first: bool) -> u64 {
+    if at + 2 > t.len() { 0 } else if small_first { std.bytes.load_u16_le(t, at).to_u64() } else { std.bytes.load_u16_be(t, at).to_u64() }
+}
+
+priv fn painted(w: u32, h: u32, alpha: u8) -> image.Image {
+    let pixels: Vec<u8> = []
+    for y in 0..h { for x in 0..w { for c in [(x / 7 % 256).to_u8(), (y / 5 % 256).to_u8(), 90u8, alpha] { pixels.push(c) } } }
+    image.Image { w, h, pixels }
+}
+
+test "copies are smaller, keep their shape and their kind" {
+    let png = image.png_encode(painted(900, 300, 255))?
+    let made = smaller(png, [256, 512, 1024])
+    assert made.map({ c => c.side }) == [512, 256]
+    let small = image.decode(made[0].bytes, image.Caps.default())?
+    assert (small.w, small.h) == (512, 171) && is_png(made[0].bytes)
+    let jpeg = image.jpeg_encode(painted(300, 900, 255), 90)?
+    let tall = smaller(jpeg, [512])
+    assert tall.len() == 1 && is_jpeg(tall[0].bytes) && image.decode(tall[0].bytes, image.Caps.default())?.h == 512
+}
+
+test "a WebP keeps what one can see through" {
+    let clear = smaller(image.webp_encode(painted(800, 800, 120))?, [256])
+    assert clear.len() == 1 && is_png(clear[0].bytes) && image.decode(clear[0].bytes, image.Caps.default())?.pixels[3] == 120
+    assert is_jpeg(smaller(image.webp_encode(painted(800, 800, 255))?, [256])[0].bytes)
+}
+
+/// A JPEG with one more part at its start.
+priv fn with(plain: [u8], mark: u8, body: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = plain[0..2].to_vec()
+    for b in [0xffu8, mark, 0u8, (body.len() + 2).to_u8()] { out.push(b) }
+    out.append_move(body.to_vec())
+    out.append_move(plain[2..].to_vec())
+    out
+}
+
+priv fn turned(how: u8) -> Vec<u8> {
+    let out: Vec<u8> = b"Exif\x00\x00MM\x00\x2a\x00\x00\x00\x08\x00\x01\x01\x12\x00\x03\x00\x00\x00\x01\x00".to_vec()
+    out.push(how)
+    out
+}
+
+/// A PNG with what a camera says, behind its size.
+priv fn png_with(plain: [u8], body: [u8]) -> Vec<u8> {
+    let part = b"eXIf".to_vec()
+    part.append_move(body.to_vec())
+    let sum = std.hash.crc32(part)
+    let out: Vec<u8> = plain[0..33].to_vec()
+    for b in [0u8, 0u8, 0u8, body.len().to_u8()] { out.push(b) }
+    out.append_move(move part)
+    for by in [24u32, 16u32, 8u32, 0u32] { out.push((sum >> by).to_u8()) }
+    out.append_move(plain[33..].to_vec())
+    out
+}
+
+test "the meaning of the colours stays, and turned or broken pictures stay as they are" {
+    let plain = image.jpeg_encode(painted(800, 400, 255), 90)?
+    let profile = b"ICC_PROFILE\x00\x01\x01what they mean".to_vec()
+    let made = smaller(with(plain, 0xe2, profile.clone()), [256])
+    assert made.len() == 1 && std.text.from_utf8_lossy(made[0].bytes[0..60]).contains("what they mean")
+    assert image.decode(made[0].bytes, image.Caps.default())?.w == 256
+    assert smaller(with(plain, 0xe1, turned(6)), [256]).len() == 0 && smaller(with(plain, 0xe1, turned(1)), [256]).len() == 1
+    assert smaller(b"\x89PNG and then nothing that anybody could read as a picture".to_vec(), [256]).len() == 0
+    // Screenshots of a Mac say in each PNG that nobody turned them.
+    let shot = image.png_encode(painted(800, 400, 255))?
+    assert smaller(png_with(shot, turned(1)[6..]), [256]).len() == 1 && smaller(png_with(shot, turned(6)[6..]), [256]).len() == 0
+    let cut_off = image.png_encode(painted(800, 400, 255))?
+    assert smaller(cut_off[0..cut_off.len() / 2], [256]).len() == 0
+}

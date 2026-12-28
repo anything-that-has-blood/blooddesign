@@ -12,6 +12,8 @@ pub service Home {
     fn post(path: str, body: str, key: str) -> (u16, str) from {}
     /// Opens an empty page in the browser beside us and gives its id.
     fn fresh_page() -> str from {}
+    /// A picture that somebody uploaded.
+    fn picture(id: str) -> Option<Vec<u8>> from {}
 }
 
 pub layer Home.At(move address: str, move worker_key: str, move chrome: str): Home needs { http.Client } {
@@ -27,6 +29,12 @@ pub layer Home.At(move address: str, move worker_key: str, move chrome: str): Ho
     fn fresh_page() -> str {
         try { text(http.Client.execute(http.ClientRequest.new(.Put, "http://$chrome/json/new?about:blank"))?.text()?, "id") } catch { _ => "" }
     }
+    fn picture(id: str) -> Option<Vec<u8>> {
+        match (try http.Client.execute(http.ClientRequest.get("$address/assets/$id").with_max_response_bytes(24 * MB))) {
+            .Ok(r) => if r.status == 200 { .Some(r.body.clone()) } else { .None }
+            .Err(_) => .None
+        }
+    }
 }
 
 @derive(std.Json) pub struct Job { pub id: str, pub kind: str, pub input: str }
@@ -38,7 +46,7 @@ pub struct Trouble { pub why: str }
 pub fn main() -> u8 {
     provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup } {
         let mode = std.os.args().get_cloned(0) ?? ""
-        let kinds = match mode { "chat" => "[\"chat\"]", "quick" => "[\"look\",\"mail\",\"stripe\",\"social\"]", _ => {
+        let kinds = match mode { "chat" => "[\"chat\"]", "quick" => "[\"look\",\"shrink\",\"mail\",\"stripe\",\"social\"]", _ => {
             std.sys.Stdio.eprintln("usage: worker chat | quick")
             return 2
         } }
@@ -101,6 +109,7 @@ priv fn do_job(job: Job, mut done: Done) -> str needs { Tools } fails { Trouble 
             ""
         }
         "look" => take_picture(job.input, mut done)?
+        "shrink" => shrink(job.input)?
         "mail" => send_mail(job.input)?
         "stripe" => ask_stripe(job.input)?
         "social" => ask_social(job.input)?

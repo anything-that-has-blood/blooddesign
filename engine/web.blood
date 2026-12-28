@@ -119,6 +119,7 @@ priv fn Session.answer(mut s: Session, name: str, text: str) -> str fails { std.
         "undo" => std.json.encode(s.step(false))
         "redo" => std.json.encode(s.step(true))
         "picture" => std.json.encode(s.picture())
+        "copies" => std.json.encode(std.json.decode<Vec<Shown>>(text)?.map({ p => choose(p) }))
         "mount" => std.json.encode(s.mount(std.json.decode<IdArgs>(text)?.id))
         "layers" => std.json.encode(s.layers())
         "screens" => std.json.encode(s.screens())

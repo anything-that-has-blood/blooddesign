@@ -234,7 +234,9 @@ pub fn keep_picture(m: Member, name: str, data: str) -> Asset needs { sql.Db, Se
     let raw = from_base64(data, .Standard) ?? fail bl.invalid("data", "is not base64")
     if raw.len() > MOST_PICTURE { fail .PayloadTooLarge }
     let kind = kind_of_picture(raw) ?? fail .UnsupportedMediaType
-    keep_asset(m, tidy(name, "Picture"), kind, raw)?
+    let a = keep_asset(m, tidy(name, "Picture"), kind, raw)?
+    order_copies(a.id)?
+    a
 }
 
 /// Keeps a file, when the workspace still has room for it.
@@ -257,7 +259,45 @@ pub fn delete_picture(m: Member, id: str) needs { sql.Db, Settings, std.sys.Fs }
     drop_picture(id)
 }
 
-priv fn drop_picture(id: str) needs { Settings, std.sys.Fs } { std.sys.Fs.remove("${Settings.site().data}/assets/$id") ?? () }
+priv fn drop_picture(id: str) needs { Settings, std.sys.Fs } {
+    std.sys.Fs.remove("${Settings.site().data}/assets/$id") ?? ()
+    for side in engine.SIDES { std.sys.Fs.remove(copy_path(id, side)) ?? () }
+}
+
+// ── Smaller copies ──
+
+@derive(std.Json) priv struct Shrink { picture: str, sides: Vec<u32> }
+@derive(std.Json) priv struct Copy { side: u32, data: str }
+@derive(sql.Row) priv struct Copied { workspace: str, copies: i64 }
+
+priv fn copy_path(id: str, side: u32) -> str needs { Settings } { "${Settings.site().data}/copies/$id-$side" }
+
+/// Asks the worker for the copies of a picture, unless somebody did.
+priv fn order_copies(id: str) needs { sql.Db, std.sys.Random, std.sys.Clock } fails { bl.Fail } {
+    let .Some(a) = maybe<Copied>("SELECT workspace, copies FROM assets WHERE id = ? AND copies = 0", [sql.text(id)])? else { return }
+    let _ = run("UPDATE assets SET copies = 1 WHERE id = ?", [sql.text(id)])?
+    let _ = new_job("shrink", a.workspace, "", "", std.json.encode(Shrink { picture: id.clone(), sides: engine.SIDES.clone() }))?
+}
+
+/// Keeps what the worker made, if the picture is still there.
+priv fn keep_copies(input: str, answer: str) needs { sql.Db, Settings, std.sys.Fs } fails { bl.Fail } {
+    let s = std.json.decode<Shrink>(input) catch { _ => fail .Internal }
+    if count("SELECT count(*) FROM assets WHERE id = ?", [sql.text(s.picture)])? == 0 { return }
+    for c in std.json.decode<Vec<Copy>>(answer) ?? [] {
+        let raw = from_base64(c.data, .Standard) ?? continue
+        if !engine.SIDES.contains(c.side) || kind_of_picture(raw).is_none() { continue }
+        std.sys.Fs.write(copy_path(s.picture, c.side), raw) catch { _ => fail .Internal }
+    }
+    let _ = run("UPDATE assets SET copies = 2 WHERE id = ?", [sql.text(s.picture)])?
+}
+
+/// The copy of a picture. Nothing means that the whole one goes out, and the flag says whether a copy is still to come.
+priv fn copy_of(id: str, side: u32) -> (Option<Vec<u8>>, bool) needs { sql.Db, Settings, std.sys.Fs, std.sys.Random, std.sys.Clock } fails { bl.Fail } {
+    if !engine.SIDES.contains(side) { return (.None, false) }
+    if (try std.sys.Fs.read(copy_path(id, side))) is .Ok(raw) { return (.Some(raw), false) }
+    order_copies(id)?
+    (.None, count("SELECT count(*) FROM assets WHERE id = ? AND copies = 1", [sql.text(id)])? > 0)
+}
 
 // ── Typefaces ──
 

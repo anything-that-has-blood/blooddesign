@@ -499,11 +499,18 @@ priv fn width_of(doc: engine.Doc, id: str) -> f64 {
 }
 
 /// An uploaded picture or font. Its address cannot be guessed, and what it names never changes.
-priv fn picture(req: bl.Req) -> bl.Resp needs { Settings, std.sys.Fs } fails { bl.Fail } {
+priv fn picture(req: bl.Req) -> bl.Resp needs { sql.Db, Settings, std.sys.Fs, std.sys.Random, std.sys.Clock } fails { bl.Fail } {
     let name = req.path["/assets/".len()..].clone()
     let parts = name.split(".")
     if parts.len() != 2 || !engine.is_id(parts[0]) { fail .NotFound }
-    let kind = match parts[1] { "png" => "image/png", "jpg" => "image/jpeg", "gif" => "image/gif", "webp" => "image/webp", "woff2" => "font/woff2", "woff" => "font/woff", "ttf" => "font/ttf", "otf" => "font/otf", _ => fail .NotFound }
-    let data = std.sys.Fs.read("${Settings.site().data}/assets/$name") catch { _ => fail .NotFound }
-    bl.Resp.bytes(200, data, kind).with_header("cache-control", "public, max-age=31536000, immutable").with_header("access-control-allow-origin", "*")
+    let kind = kind_of_file(parts[1]) ?? fail .NotFound
+    let (copy, waits) = copy_of(name, std.num.parse_u32(req.query("side") ?? "") ?? 0)?
+    let data = copy ?? std.sys.Fs.read("${Settings.site().data}/assets/$name") catch { _ => fail .NotFound }
+    // A copy of a WebP is of another kind.
+    let is_kind = kind_of_file(kind_of_picture(data) ?? "") ?? kind
+    bl.Resp.bytes(200, data, is_kind).with_header("cache-control", if waits { "no-store" } else { "public, max-age=31536000, immutable" }).with_header("access-control-allow-origin", "*")
+}
+
+priv fn kind_of_file(end: str) -> Option<str> {
+    .Some(match end { "png" => "image/png", "jpg" => "image/jpeg", "gif" => "image/gif", "webp" => "image/webp", "woff2" => "font/woff2", "woff" => "font/woff", "ttf" => "font/ttf", "otf" => "font/otf", _ => return .None }.clone())
 }

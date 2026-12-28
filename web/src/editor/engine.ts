@@ -59,6 +59,11 @@ export type Op =
   | { op: 'rename_token'; name: string; to: string }
   | { op: 'set_face'; face: Face }
   | { op: 'remove_face'; face: Face }
+/** A picture on the canvas, in pixels of the screen, and what it has loaded. The side 0 is the whole picture. */
+export type Shown = { w: number; h: number; own_w: number; own_h: number; side: number; near: boolean }
+/** Which copy it should have, and whether that one was not made yet. */
+export type Choice = { side: number; again?: boolean }
+
 export type Patch = {
   id: string
   gone: boolean
@@ -163,6 +168,7 @@ type Methods = {
   faces: [{ faces: Face[] }, boolean]
   detach: [{ id: string }, string[]]
   /** Where layers from Figma are about to go. The engine remembers pictures and answers for the whole visit. */
+  copies: [Shown[], Choice[]]
   figma_start: [{ workspace: string; fonts: string[]; memory: string }, boolean]
   /** Takes the layers from the engine that has the file, and gives the fonts to ask about. */
   figma_hold: [Uint8Array, { turn: number; fonts: string[]; lines: number; trouble: string }]

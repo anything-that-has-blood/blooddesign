@@ -306,8 +306,24 @@ test "what the review found stays fixed" {
         assert kept.status == 201
         let picture = part(kept.body, "id")
         assert bl.Web.respond(bl.Req.new("GET", "/assets/$picture")).status == 200
+
+        // The worker makes smaller copies. Until they are there, the whole picture goes out, and nobody keeps it.
+        std.sys.Fs.make_dir_all("${TEST_SITE.data}/copies")?
+        let early = bl.Web.respond(bl.Req.new("GET", "/assets/$picture?side=256"))
+        assert early.status == 200 && early.header("cache-control") == .Some("no-store")
+        let job = worker("/internal/claim", r#"{"kinds":["shrink"]}"#).body
+        assert job.contains(picture) && worker("/internal/claim", r#"{"kinds":["shrink"]}"#).status == 204
+        let copies = std.json.encode("[{\"side\":256,\"data\":\"/9j/4AAQSkZJRgABAQ==\"},{\"side\":300,\"data\":\"/9j/4AAQSkZJRgABAQ==\"},{\"side\":512,\"data\":\"QUJD\"}]")
+        assert worker("/internal/done", "{\"job\":\"${part(job, "id")}\",\"answer\":$copies}").status == 204
+        let small = bl.Web.respond(bl.Req.new("GET", "/assets/$picture?side=256"))
+        assert small.header("content-type") == .Some("image/jpeg") && (small.header("cache-control") ?? "").contains("immutable")
+        for side in ["0", "300", "512", "x", "../a"] {
+            let all = bl.Web.respond(bl.Req.new("GET", "/assets/$picture?side=$side"))
+            assert all.header("content-type") == .Some("image/png") && (all.header("cache-control") ?? "").contains("immutable")
+        }
         assert ada.send("DELETE", "/api/workspaces/$home/pictures/$picture", "{}").status == 200
         assert bl.Web.respond(bl.Req.new("GET", "/assets/$picture")).status == 404
+        assert bl.Web.respond(bl.Req.new("GET", "/assets/$picture?side=256")).status == 404
 
         // Runs count when they are asked for.
         let _ = run("INSERT INTO usage (workspace, month, runs, tokens_in, tokens_out) VALUES (?, ?, 24, 0, 0)", [sql.text(home), sql.text(month())])?

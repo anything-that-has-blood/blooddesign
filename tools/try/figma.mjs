@@ -124,6 +124,39 @@ try {
     await until(layers, (n) => n === 0, 'layers after undo')
   })
 
+  await step('a large picture comes in a copy that fits how large it is seen', async () => {
+    const id = await page.evaluate(async () => {
+      const file = location.pathname.split('/').at(-1)
+      const { csrf } = await (await fetch('/api/me')).json()
+      const send = async (path, body) =>
+        (await fetch(`/api${path}`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-csrf-token': csrf }, body: JSON.stringify(body) })).json()
+      const [space] = await (await fetch('/api/workspaces')).json()
+      const canvas = Object.assign(document.createElement('canvas'), { width: 1600, height: 800 })
+      const pen = canvas.getContext('2d')
+      for (let i = 0; i < 40; i++) {
+        pen.fillStyle = `hsl(${i * 9} 80% 50%)`
+        pen.fillRect(i * 40, 0, 40, 800)
+      }
+      const kept = await send(`/workspaces/${space.id}/pictures`, { name: 'Stripes', data: canvas.toDataURL('image/png').split(',')[1] })
+      const page = document.querySelector('.world') && (await (await fetch(`/api/files/${file}`)).json()).doc.match(/"id":"([^"]+)"/)[1]
+      const style = { position: 'absolute', left: '0px', top: '0px', width: '1600px', height: '800px' }
+      await send(`/files/${file}/changes`, { tag: 'stripes', ops: [{ op: 'add', node: { id: 'stripes', kind: 'image', parent: page, src: `/assets/${kept.id}`, style } }] })
+      return kept.id
+    })
+    const copy = (side) => page.request.get(`${home}/assets/${id}?side=${side}`)
+    await until(async () => (await copy(256)).headers()['cache-control'], (kept) => kept.includes('immutable'), 'the copy')
+    await page.reload()
+    const seen = () => world.locator('img[src*="side="]').evaluate((img) => [img.naturalWidth, img.offsetWidth])
+    await page.locator('.stage').focus()
+    await page.keyboard.press('Shift+1')
+    await until(seen, ([own, wide]) => own === 1024 && wide === 1600, 'the picture from near')
+    await page.mouse.move(700, 450)
+    await page.keyboard.down(mod)
+    for (let i = 0; i < 12; i++) await page.mouse.wheel(0, 60)
+    await page.keyboard.up(mod)
+    await until(seen, ([own, wide]) => own === 256 && wide === 1600, 'the picture from far away')
+  })
+
   await step('dropping a file on the canvas asks the same', async () => {
     await page.evaluate((bytes) => {
       const data = new DataTransfer()

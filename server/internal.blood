@@ -44,7 +44,7 @@ priv fn claim(c: Claim) -> bl.Resp needs { Shop } fails { bl.Fail } {
     }
     let marks = std.text.join(c.kinds.map({ _ => "?" }), ",")
     let kinds = c.kinds.map({ k => sql.text(k) })
-    let .Some(j) = maybe<Job>("$JOB WHERE state = 'waiting' AND kind IN ($marks) ORDER BY file IN (SELECT file FROM guests), at LIMIT 1", kinds)? else { return bl.Resp.empty(204) }
+    let .Some(j) = maybe<Job>("$JOB WHERE state = 'waiting' AND kind IN ($marks) ORDER BY kind = 'shrink', file IN (SELECT file FROM guests), at LIMIT 1", kinds)? else { return bl.Resp.empty(204) }
     let _ = run("UPDATE jobs SET state = 'running', beat = ? WHERE id = ?", [sql.int(now_ms()), sql.text(j.id)])?
     if j.kind == "chat" {
         match (try begin_run(j)) {
@@ -126,6 +126,7 @@ priv fn done(d: Done) -> bl.Resp needs { Shop } fails { bl.Fail } {
             let _ = bl.Later.keep(j.user, if d.trouble != "" { "{\"error\":$trouble}" } else { d.answer.clone() })
         }
         "social" => { let _ = bl.Later.keep(j.user, social_answer(d)?) }
+        "shrink" => keep_copies(j.input, d.answer)?
         "look" => {
             let shot = std.json.decode<Shot>(j.input) catch { _ => fail .Internal }
             if shot.way == "cover" {

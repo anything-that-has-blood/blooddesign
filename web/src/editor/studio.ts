@@ -139,6 +139,7 @@ export class Studio {
     /** Where the server has the design. Empty: it has not. */
     readonly place: string,
   ) {
+    this.canvas.choose = (shown) => this.engine('copies', shown)
     this.may = opened.role !== 'viewer'
     this.card = cell(opened.card)
     const task = `task ${file}`

@@ -1,0 +1,73 @@
+/// Which copy of a picture the canvas loads. The server keeps smaller ones of each upload, so that a page full of large pictures
+/// does not have to be decoded whole to be seen from far away.
+namespace engine
+
+/// How long the longer side of a copy is.
+pub const SIDES: Vec<u32> = [256, 512, 1024]
+/// What comes first, before the canvas knows how large it is seen.
+const FIRST_SIDE: u32 = 512
+
+/// The address for the canvas. Without a width or height in pixels a picture is as large as its file, so that one stays whole.
+pub fn light_src(src: str, style: Map<str, str>) -> str {
+    let fit = style.get_cloned("object-fit") ?? ""
+    let fixed = ["width", "height"].any({ k => (style.get_cloned(k) ?? "").ends_with("px") })
+    if src.starts_with("/assets/") && fixed && fit != "none" && fit != "scale-down" { "$src?side=$FIRST_SIDE" } else { src.clone() }
+}
+
+/// A picture on the canvas: how large it is seen in pixels of the screen, how large what it loaded is, and which copy that is.
+/// The side 0 is the whole picture.
+@derive(std.Json)
+pub struct Shown { pub w: f64, pub h: f64, pub own_w: f64 = 0.0, pub own_h: f64 = 0.0, pub side: u32 = 0, pub near: bool = true }
+
+@derive(std.Json, Eq)
+pub struct Choice {
+    pub side: u32
+    /// The server gave the whole picture, because the copy was not made yet.
+    pub again: bool = false
+}
+
+/// The smallest copy that looks sharp. One that is a little too large stays, so that small steps of the zoom load nothing.
+pub fn choose(p: Shown) -> Choice {
+    let known = p.own_w > 0.0 && p.own_h > 0.0
+    let long = if known { std.f64.max(p.w / p.own_w, p.h / p.own_h) * std.f64.max(p.own_w, p.own_h) } else { std.f64.max(p.w, p.h) }
+    let need = if p.near { long * 0.9 } else { 0.0 }
+    let best: u32 = 0
+    for side in SIDES { if side.to_f64() >= need { best = side; break } }
+    let again = p.side > 0 && has_copy(std.f64.max(p.own_w, p.own_h), p.side)
+    if size_of(p.side) >= size_of(best) && size_of(p.side) <= size_of(best) * 2 { return Choice { side: p.side, again } }
+    Choice { side: best, again: again && best == p.side }
+}
+
+priv fn size_of(side: u32) -> u32 { if side == 0 { 4096 } else { side } }
+
+/// Whether a picture is so much larger than the side that a copy is worth it.
+pub fn has_copy(long: f64, side: u32) -> bool { side.to_f64() * 4.0 <= long * 3.0 }
+
+test "only an uploaded picture with a size of its own comes smaller" {
+    let sized = Map.new<str, str>()
+    sized.insert("width", "320px")
+    assert light_src("/assets/a.png", sized) == "/assets/a.png?side=512"
+    assert light_src("https://example.com/a.png", sized) == "https://example.com/a.png"
+    let free = Map.new<str, str>()
+    free.insert("width", "100%")
+    assert light_src("/assets/a.png", free) == "/assets/a.png"
+    sized.insert("object-fit", "none")
+    assert light_src("/assets/a.png", sized) == "/assets/a.png"
+}
+
+test "the copy is sharp, and small steps keep it" {
+    assert choose(Shown { w: 90.0, h: 60.0 }).side == 256
+    assert choose(Shown { w: 700.0, h: 400.0, own_w: 512.0, own_h: 300.0, side: 512 }).side == 1024
+    assert choose(Shown { w: 3000.0, h: 400.0, own_w: 1024.0, own_h: 137.0, side: 1024 }).side == 0
+    // A wide picture that fills a high box is drawn much larger than the box.
+    assert choose(Shown { w: 200.0, h: 400.0, own_w: 512.0, own_h: 128.0, side: 512 }).side == 0
+    assert choose(Shown { w: 200.0, h: 100.0, own_w: 512.0, own_h: 256.0, side: 512 }).side == 512
+    assert choose(Shown { w: 200.0, h: 100.0, own_w: 1024.0, own_h: 512.0, side: 1024 }).side == 256
+    assert choose(Shown { w: 3000.0, h: 2000.0, own_w: 900.0, own_h: 600.0, near: false }).side == 256
+}
+
+test "a copy that was not ready is asked for again, and a small picture is not" {
+    assert choose(Shown { w: 400.0, h: 300.0, own_w: 2000.0, own_h: 1500.0, side: 512 }) == Choice { side: 512, again: true }
+    assert choose(Shown { w: 400.0, h: 300.0, own_w: 600.0, own_h: 450.0, side: 512 }) == Choice { side: 512 }
+    assert choose(Shown { w: 400.0, h: 300.0, own_w: 512.0, own_h: 384.0, side: 512 }) == Choice { side: 512 }
+}

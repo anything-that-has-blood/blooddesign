@@ -62,7 +62,7 @@ pub fn Doc.patch_of(d: Doc, id: str) -> Patch {
         before: d.next_of(id)
         css: d.css_of(n.to_owned())
         kind: kind_name(n.kind)
-        src: n.src.clone()
+        src: light_src(n.src, n.style)
         theme: d.theme_of(n.to_owned())
         html
     }
@@ -89,7 +89,7 @@ priv fn Doc.push_inside(d: Doc, id: str, inst: Node, path: str, depth: u64, mut 
         let css = escape_attr(d.css_of(n))
         let theme = if n.theme == "" { "" } else { " data-theme=\"${n.theme}\"" }
         if n.kind == .Image {
-            out.push("<img data-id=\"$full\" class=\"n\" style=\"$css\" src=\"${escape_attr(n.src)}\" draggable=\"false\">")
+            out.push("<img data-id=\"$full\" class=\"n\" style=\"$css\" src=\"${escape_attr(light_src(n.src, n.style))}\" draggable=\"false\">")
             continue
         }
         let doc = if n.kind == .Live { " data-doc=\"${escape_attr(d.with_own_fonts(d.live_doc(n.text)))}\"" } else { "" }

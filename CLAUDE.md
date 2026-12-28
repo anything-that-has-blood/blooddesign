@@ -66,6 +66,9 @@ what needs one, and links and files of the start page and the editor go through 
   another way. Live frames run in a closed frame, see `live.ts` and `LIVE_POLICY`.
 - Typefaces come from our own server: `web/fonts.mjs` takes those of `web/src/editor/fonts.ts` from their packages. A look uses only
   these. The browser of a visitor asks Google only for a name that somebody typed by hand.
+- Uploaded pictures have smaller copies. `worker/shrink.blood` makes them as a job, `copy_of` in `files.blood` sends one for `?side=`, and
+  `engine/pictures.blood` chooses which one the canvas loads. Only a picture with a width or height in pixels may have one, because any other
+  is as large as its file.
 - Typefaces that people upload (`engine/faces.blood`) are files of the workspace, and a design keeps where they are. Whoever names one
   gets its files first, from `Rooms.change`, so that nobody asks Google for the name of a brand's font.
 - Everything a browser may load is in `POLICY` in `server/main.blood`.
