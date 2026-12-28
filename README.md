@@ -37,6 +37,7 @@ Or [run it yourself](#run-it): one program on your own computer, or one containe
 **In and out**
 
 - **From Figma**: import a `.fig` file, or copy in Figma and paste here. Copies stay linked to their components.
+- **From the web**: open HTML and ZIP exports, also from Claude Design. Each page or slide becomes a frame with layers.
 - **To code**: HTML with `@media` rules for each size, React, or a scene for Godot 4 with real `Control` nodes.
 - **To pictures**: PNG, JPG, WebP and PDF, and drawings as SVG.
 - **To PowerPoint**: a slide for each frame, with texts and shapes that people can edit.
