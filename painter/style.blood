@@ -1,0 +1,175 @@
+/// What the browser says about how an element looks, read once for each different look.
+namespace painter
+
+/// A colour with its parts from 0 to 1.
+@derive(Copy, Eq)
+pub struct Colour { r: f32 = 0.0, g: f32 = 0.0, b: f32 = 0.0, a: f32 = 0.0 }
+
+@derive(Copy, Eq)
+pub struct Shadow { colour: Colour, x: f32, y: f32, blur: f32, spread: f32 }
+
+/// The numbers of a matrix without its shift: where the axes go.
+@derive(Copy, Eq)
+pub struct Turn { a: f32 = 1.0, b: f32 = 0.0, c: f32 = 0.0, d: f32 = 1.0 }
+
+pub struct Style {
+    fill: Colour = Colour {}
+    /// Top, right, bottom, left.
+    border: Vec<f32> = [0.0, 0.0, 0.0, 0.0]
+    edges: Vec<Colour> = []
+    /// From the upper left corner clockwise.
+    radii: Vec<f32> = [0.0, 0.0, 0.0, 0.0]
+    shadows: Vec<Shadow> = []
+    opacity: f32 = 1.0
+    clips: bool = false
+    turn: Turn = Turn {}
+    blur: f32 = 0.0
+    fit: str = ""
+    ink: Colour = Colour {}
+    /// A line under the words, and one through them.
+    under: bool = false
+    through: bool = false
+    /// 1 is dashed, 2 is dotted.
+    broken: f32 = 0.0
+    outline: f32 = 0.0
+    outline_off: f32 = 0.0
+    outline_edge: Colour = Colour {}
+    /// How far the line of the letters lies below the top of a word, and the size of the letters.
+    rise: f32 = 0.0
+    letters: f32 = 16.0
+    /// What the painter cannot draw yet.
+    missing: Vec<str> = []
+}
+
+/// The fields of a style in the order in which the page writes them, with a tab between.
+const FIELDS: u64 = 33
+
+pub fn Style.read(line: str) -> Style {
+    let f = line.split("\t")
+    let s = Style {}
+    if f.len() < FIELDS { return s }
+    s.fill = s.colour(f[0])
+    for i in 0..4 {
+        s.border[i] = number(f[1 + i])
+        let edge = s.colour(f[5 + i])
+        s.edges.push(edge)
+        s.radii[i] = number(f[9 + i])
+    }
+    s.read_shadows(f[13])
+    s.opacity = number(f[14])
+    s.clips = f[15] == "hidden" || f[15] == "clip" || f[15] == "auto" || f[15] == "scroll"
+    s.read_turn(f[16], f[17])
+    if f[18].starts_with("blur(") && f[18].split("(").len() == 2 { s.blur = number(f[18][5..]) } else if f[18] != "none" { s.missing.push("filter") }
+    s.fit = f[19].clone()
+    s.ink = s.colour(f[20])
+    if f[21] != "none" { s.missing.push("background-image") }
+    if f[22] != "normal" { s.missing.push("mix-blend-mode") }
+    if f[23] != "none" { s.missing.push("clip-path") }
+    s.under = f[24].contains("underline")
+    s.through = f[24].contains("line-through")
+    if f[24].contains("overline") { s.missing.push("overline") }
+    if f[25] == "dashed" { s.broken = 1.0 } else if f[25] == "dotted" { s.broken = 2.0 } else if f[25] != "none" && f[25] != "solid" && f[25] != "hidden" { s.missing.push("border-style") }
+    if f[26] != "none" {
+        s.outline = number(f[27])
+        s.outline_edge = s.colour(f[28])
+        s.outline_off = number(f[29])
+    }
+    if f[30] != "normal" && f[30] != "\"tnum\"" { s.missing.push("font-feature-settings") }
+    s.rise = number(f[31])
+    s.letters = number(f[32])
+    s
+}
+
+/// The number at the start of a text, such as of `12.5px`.
+pub fn number(text: str) -> f32 {
+    let b: [u8] = text
+    let end: u64 = 0
+    while end < b.len() && ((b[end] >= '0' && b[end] <= '9') || b[end] == '.' || b[end] == '-' || b[end] == '+' || (b[end] == 'e' && end > 0 && end + 1 < b.len() && (b[end + 1] == '-' || b[end + 1] == '+'))) { end += 1 }
+    (std.num.parse_f64(text[0..end]) ?? 0.0).to_f32()
+}
+
+/// The numbers between the brackets of `name(..)`.
+priv fn inside(text: str) -> Vec<f32> {
+    let from = text.find("(") ?? return []
+    let out: Vec<f32> = []
+    for part in text[from + 1..].clone().replace(",", " ").replace("/", " ").replace(")", " ").split(" ") {
+        let p = part.trim()
+        let c = if p.len() == 0 { ' ' } else { p.byte(0) }
+        if (c >= '0' && c <= '9') || c == '-' || c == '.' { out.push(number(p)) }
+    }
+    out
+}
+
+/// Browsers give colours as `rgb()`, and those of newer ways to write them as `color(srgb ..)`.
+priv fn Style.colour(mut s: Style, text: str) -> Colour {
+    let n = inside(text)
+    let a: f32 = if n.len() > 3 { n[3] } else { 1.0 }
+    if n.len() >= 3 && text.starts_with("rgb") { return Colour { r: n[0] / 255.0, g: n[1] / 255.0, b: n[2] / 255.0, a } }
+    if n.len() >= 3 && text.starts_with("color(srgb ") { return Colour { r: n[0], g: n[1], b: n[2], a } }
+    if text != "" && text != "transparent" { s.missing.push("colour") }
+    Colour {}
+}
+
+/// Shadows are `rgba(0, 0, 0, 0.2) 0px 6px 18px 0px, ..`, the first above the others.
+priv fn Style.read_shadows(mut s: Style, text: str) {
+    if text == "none" || text == "" { return }
+    let from: u64 = 0
+    let depth: i64 = 0
+    let b: [u8] = text
+    for i in 0..b.len() + 1 {
+        if i < b.len() {
+            if b[i] == '(' { depth += 1 }
+            if b[i] == ')' { depth -= 1 }
+            if b[i] != ',' || depth > 0 { continue }
+        }
+        let one = text[from..i].trim().clone()
+        from = i + 1
+        if one.ends_with("inset") {
+            s.missing.push("inset shadow")
+            continue
+        }
+        let close = one.find(")") ?? continue
+        let sizes = one[close + 1..].trim().split(" ").map({ p => number(p) })
+        let colour = s.colour(one[0..close + 1].clone())
+        if sizes.len() >= 4 && colour.a > 0.0 { s.shadows.push(Shadow { colour, x: sizes[0], y: sizes[1], blur: sizes[2], spread: sizes[3] }) }
+    }
+}
+
+priv fn Style.read_turn(mut s: Style, transform: str, rotate: str) {
+    if transform.starts_with("matrix(") {
+        let n = inside(transform)
+        if n.len() == 6 { s.turn = Turn { a: n[0], b: n[1], c: n[2], d: n[3] } }
+    } else if transform != "none" { s.missing.push("transform") }
+    if rotate.ends_with("deg") {
+        let by = number(rotate) * 0.017453292
+        s.turn = Turn { a: by.cos(), b: by.sin(), c: -by.sin(), d: by.cos() }.then(s.turn)
+    }
+}
+
+pub fn Turn.then(t: Turn, u: Turn) -> Turn {
+    Turn { a: t.a * u.a + t.c * u.b, b: t.b * u.a + t.d * u.b, c: t.a * u.c + t.c * u.d, d: t.b * u.c + t.d * u.d }
+}
+
+pub fn Turn.is_none(t: Turn) -> bool { t.a == 1.0 && t.b == 0.0 && t.c == 0.0 && t.d == 1.0 }
+
+priv fn line_with(changes: Vec<(u64, str)>) -> str {
+    let f: Vec<str> = ["rgba(0, 0, 0, 0)", "0px", "0px", "0px", "0px", "rgb(0, 0, 0)", "rgb(0, 0, 0)", "rgb(0, 0, 0)", "rgb(0, 0, 0)", "0px", "0px", "0px", "0px", "none", "1", "visible", "none", "none", "none", "fill", "rgb(17, 17, 17)", "none", "normal", "none", "none", "solid", "none", "0px", "rgb(0, 0, 0)", "0px", "normal", "15", "16px"]
+    for c in changes { f[c.0] = c.1.clone() }
+    std.text.join(f, "\t")
+}
+
+test "a look is read as browsers write it" {
+    let s = Style.read(line_with([(0, "rgb(255, 0, 51)"), (1, "1.5px"), (9, "8px"), (13, "rgba(0, 0, 0, 0.2) 0px 6px 18px -2px, color(srgb 1 0 0 / 0.5) 1px 2px 3px 4px"), (15, "hidden")]))
+    assert s.fill == Colour { r: 1.0, g: 0.0, b: 0.2, a: 1.0 } && s.border[0] == 1.5 && s.radii[0] == 8.0 && s.clips
+    assert s.shadows.len() == 2 && s.shadows[0].spread == -2.0 && s.shadows[1].colour == Colour { r: 1.0, a: 0.5 } && s.missing.len() == 0
+    let odd = Style.read(line_with([(0, "oklch(0.7 0.1 30)"), (13, "rgb(0, 0, 0) 0px 0px 4px 0px inset"), (18, "blur(4px)"), (21, "linear-gradient(red, blue)")]))
+    assert odd.missing == ["colour", "inset shadow", "background-image"] && odd.blur == 4.0
+    let line = Style.read(line_with([(24, "underline"), (25, "dashed"), (26, "solid"), (27, "2px"), (29, "1px"), (31, "12")]))
+    assert line.under && !line.through && line.broken == 1.0 && line.outline == 2.0 && line.outline_off == 1.0 && line.rise == 12.0 && line.letters == 16.0
+    assert Style.read("nothing").missing.len() == 0
+}
+
+test "a quarter turn moves the axes" {
+    let t = Style.read(line_with([(17, "90deg")])).turn
+    assert t.a.abs() < 0.0001 && t.b > 0.9999 && t.c < -0.9999 && !t.is_none() && Turn {}.is_none()
+}

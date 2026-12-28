@@ -1,0 +1,6 @@
+/// Draws a design with WebGL. It knows boxes, pictures and words with their places, and answers with what the graphics card gets.
+/// It knows nothing of designs, so that other programs can use it too.
+Package {
+    name: "painter"
+    ffi: Ffi { symbols: ["pt_*"] }
+}

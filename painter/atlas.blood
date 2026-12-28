@@ -1,0 +1,58 @@
+/// Words and small drawings, painted once and then used like stamps. They lie on pages, which are textures.
+namespace painter
+
+/// How long the side of a page is, in pixels.
+pub const PAGE: f32 = 2048.0
+/// Letters reach over their line and beside their first and last place.
+const PAD: f32 = 6.0
+/// With more pages than these, those for sharp stamps begin again.
+const MOST_SHARP: u64 = 6
+/// Nothing is painted wider or higher than this for the pages that serve each zoom.
+const MOST_SIDE: f32 = 1000.0
+
+/// `part` is where the first letter stands between two pixels, in quarters.
+@derive(Copy)
+struct Stamp { kind: u32, what: u32, style: u32, w: f32, h: f32, part: u32 = 0 }
+
+/// The same word in the same style is as large everywhere, but a drawing is not. What a drawing looks like is all in itself.
+fn Stamp.key(s: Stamp, sharp: u32, part: u32) -> str {
+    if s.kind == WORD { "${s.what} ${s.style} $sharp $part" } else { "d${s.what} $sharp $part ${s.w.round().to_i64()} ${s.h.round().to_i64()}" }
+}
+
+/// Where a stamp lies on its page, with the space around it.
+@derive(Copy)
+struct Spot { x: f32, y: f32, w: f32, h: f32, page: u64, scale: f32 }
+
+struct Atlas { spots: Map<str, Spot> = Map.new<str, Spot>(), pages: u64 = 0, x: f32 = 0.0, y: f32 = 0.0, high: f32 = 0.0 }
+
+fn Atlas.has(a: Atlas, s: Stamp) -> bool { a.spots.contains(s.key(0, 0)) || a.spots.contains(s.key(1, s.part)) }
+
+/// Finds places in rows, the highest first, and asks for the stamps to be painted there. A job has nine numbers: kind, what,
+/// style, where its upper left corner is, the page, the scale, and the size before the scale.
+fn Atlas.add(mut a: Atlas, move wanted: Vec<Stamp>, scale: f32, mut jobs: Vec<f32>) {
+    wanted.sort_by({ (p: Stamp, q: Stamp) -> Ordering => if q.h < p.h { Ordering.Less } else if q.h > p.h { Ordering.Greater } else { Ordering.Equal } })
+    let sharp: u32 = if scale == 1.0 { 0 } else { 1 }
+    for s in wanted {
+        let key = s.key(sharp, s.part)
+        if a.spots.contains(key) { continue }
+        let by = if sharp == 1 { scale } else { std.num.min(1.0, MOST_SIDE / std.num.max(s.w, s.h)) }
+        let w = (s.w * by).ceil() + PAD * 2.0 + 1.0
+        let h = (s.h * by).ceil() + PAD * 2.0 + 1.0
+        if a.pages == 0 || a.x + w > PAGE {
+            a.x = 0.0
+            a.y += a.high
+            a.high = 0.0
+        }
+        if a.pages == 0 || a.y + h > PAGE {
+            a.pages += 1
+            a.x = 0.0
+            a.y = 0.0
+            a.high = 0.0
+        }
+        let spot = Spot { x: a.x, y: a.y, w, h, page: a.pages - 1, scale: by }
+        a.x += w
+        a.high = std.num.max(a.high, h)
+        for v in [s.kind.to_f32(), s.what.to_f32(), s.style.to_f32(), spot.x + PAD + s.part.to_f32() / 4.0, spot.y + PAD, spot.page.to_f32(), by, s.w, s.h] { jobs.push(v) }
+        a.spots.insert(key, spot)
+    }
+}

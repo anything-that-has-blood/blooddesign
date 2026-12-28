@@ -18,6 +18,7 @@ what needs one, and links and files of the start page and the editor go through 
 | Bring a typeface into a design | `SERVER=http://localhost:5180 node tools/try/fonts.mjs` |
 | Play frames that give way to each other with motion | `SERVER=http://localhost:5180 node tools/try/motion.mjs` |
 | Bring in a Figma file, by hand and by an agent | `SERVER=http://localhost:5180 node tools/try/figma.mjs` |
+| See a design drawn with WebGL | Add `?painter=webgl` to its address, and `?painter=dom` to go back. The tab remembers it |
 | Try the looks of words in a text | `SERVER=http://localhost:5180 node tools/try/words.mjs` |
 
 ## How it fits together
@@ -52,6 +53,13 @@ what needs one, and links and files of the start page and the editor go through 
 - `worker/` is another process. It takes jobs from `/internal/claim`: `chat` runs a model with the tools of the MCP server,
   `look` takes a picture with Chromium. It has no database. Chromium reaches no address outside: `camera.blood` gets pictures and
   fonts for it, through a client that refuses private addresses.
+- `painter/` draws the canvas with WebGL and is off unless somebody asks for it. The browser still lays out the design: `painter.ts` reads
+  where elements and words are and how they look, `scene.blood` turns that into quads, `atlas.blood` finds places for words and
+  drawings on textures, and `shaders.blood` has the programs. The elements stay in the page, cut off, for screen readers and to type in;
+  on touch screens they are hidden, because Safari keeps their pictures in memory. `decode.ts` decodes pictures beside the page.
+  What it cannot draw is in `painter.missing`. `VITE_PAINTER=webgl` makes it the default of a build.
+- `trace.ts` keeps the last steps of the painter for each tab. After a crash the page draws without it and shows them.
+- `engine/names.blood` says from which zoom on the name above each screen has room, once for each change and not while zooming.
 - `server/tools.blood` has the tools for agents. The agent in the page uses the same ones, with a key for one design.
 - `web/src/editor/canvas.ts` draws and measures, `studio.ts` holds what is open, `gestures.ts` and `keys.ts` listen, and
   `commands.ts` does things. `words.ts` is there while somebody writes in a text, and `letters.ts` keeps its markup tidy. The engine decides which elements change; the page does not compare anything.
@@ -79,6 +87,9 @@ what needs one, and links and files of the start page and the editor go through 
   `changelogs/README.md`.
 - The names `designyard.db`, `designyard` and `designyard-seal` in `server/` come from the first name of the project. A change makes
   the kept designs, logins and model keys of each running server unreadable.
+
+- On touch screens the painter keeps only pictures near the view, at most `MOST_BYTES`, and lets go of a page when another opens. Phones
+  end a page that takes more. Check memory in Safari, not only in Chrome.
 
 ## Blood
 

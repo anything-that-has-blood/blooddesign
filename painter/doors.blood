@@ -1,0 +1,114 @@
+/// What the page calls. Numbers go in and out as they are, because a design has many of them. `pt_out` copies one of the lists.
+namespace painter
+
+@export("pt_new")
+pub fn pt_new() -> u64 { std.hot.box_new<Scene>(Scene.new()) }
+
+/// Looks that are new, one in each line. Their numbers go on from those before.
+@export("pt_styles")
+pub fn pt_styles(scene: u64, text: [u8]) {
+    let lines = std.text.from_utf8_lossy(text)
+    let _ = std.hot.try_with_box_mut<Scene, u32>(scene) { mut s =>
+        for line in lines.split("\n") { s.styles.push(Style.read(line)) }
+        0u32
+    }
+}
+
+@export("pt_screen")
+pub fn pt_screen(scene: u64, at: u32, n: [f32]) {
+    let _ = std.hot.try_with_box_mut<Scene, u32>(scene) { mut s =>
+        s.set_screen(at.to_u64(), n)
+        0u32
+    }
+}
+
+@export("pt_keep")
+pub fn pt_keep(scene: u64, count: u32) {
+    let _ = std.hot.try_with_box_mut<Scene, u32>(scene) { mut s =>
+        s.keep_screens(count.to_u64())
+        0u32
+    }
+}
+
+/// Paints all words again, because a typeface has come.
+@export("pt_forget")
+pub fn pt_forget(scene: u64) {
+    let _ = std.hot.try_with_box_mut<Scene, u32>(scene) { mut s =>
+        s.styles.clear()
+        s.base = Atlas {}
+        s.sharp = Atlas {}
+        s.sharp_scale = 0.0
+        0u32
+    }
+}
+
+@export("pt_picture")
+pub fn pt_picture(scene: u64, what: u32, w: f32, h: f32) {
+    let _ = std.hot.try_with_box_mut<Scene, u32>(scene) { mut s =>
+        s.set_picture(what, w, h)
+        0u32
+    }
+}
+
+@export("pt_build")
+pub fn pt_build(scene: u64) {
+    let _ = std.hot.try_with_box_mut<Scene, u32>(scene) { mut s =>
+        s.build()
+        0u32
+    }
+}
+
+@export("pt_sharpen")
+pub fn pt_sharpen(scene: u64, scale: f32, left: f32, top: f32, right: f32, bottom: f32) -> u32 {
+    std.hot.try_with_box_mut<Scene, u32>(scene) { mut s => if s.sharpen(scale, Rect { left, top, right, bottom }) { 1u32 } else { 0u32 } } ?? 0
+}
+
+@export("pt_frame")
+pub fn pt_frame(scene: u64, left: f32, top: f32, right: f32, bottom: f32) {
+    let _ = std.hot.try_with_box_mut<Scene, u32>(scene) { mut s =>
+        s.frame(Rect { left, top, right, bottom })
+        0u32
+    }
+}
+
+@export("pt_at")
+pub fn pt_at(scene: u64, x: f32, y: f32) {
+    let _ = std.hot.try_with_box_mut<Scene, u32>(scene) { mut s =>
+        s.at(x, y)
+        0u32
+    }
+}
+
+/// How long a list is: 0 the quads, 1 stamps to paint, 2 calls of a frame, 3 what is at a place, 4 and 5 the pages of the stamps.
+@export("pt_count")
+pub fn pt_count(scene: u64, list: u32) -> u32 {
+    std.hot.try_with_box_mut<Scene, u32>(scene) { mut s =>
+        match list { 0 => s.quads.len().to_u32(), 1 => s.jobs.len().to_u32(), 2 => s.calls.len().to_u32(), 3 => s.hits.len().to_u32(), 4 => s.base.pages.to_u32(), _ => s.sharp.pages.to_u32() }
+    } ?? 0
+}
+
+@export("pt_out")
+pub fn pt_out(scene: u64, list: u32, mut out: [f32]) {
+    let s = match move std.hot.try_box_claim<Scene>(scene) { .Claimed { value } => value, _ => return }
+    match list {
+        0 => if s.quads.len() == out.len() { let _ = std.slice.copy_from(mut out, s.quads) }
+        1 => if s.jobs.len() == out.len() { let _ = std.slice.copy_from(mut out, s.jobs) }
+        2 => if s.calls.len() == out.len() { let _ = std.slice.copy_from(mut out, s.calls) }
+        _ => if s.hits.len() == out.len() { let _ = std.slice.copy_from(mut out, s.hits) }
+    }
+    std.hot.box_put(scene, move s)
+}
+
+/// What the painter cannot draw yet in the looks of this design, with how many looks need it.
+@export("pt_text")
+pub fn pt_text(scene: u64, which: u32, mut out: [u8]) -> u32 {
+    let text = match which { 0 => VERTEX.clone(), 1 => FRAGMENT.clone(), _ => std.hot.try_with_box_mut<Scene, str>(scene) { mut s => s.missing() } ?? "" }
+    if text.len() <= out.len() { let _ = std.slice.copy_from(mut out[0..text.len()], std.bytes.of_str(text)) }
+    text.len().to_u32()
+}
+
+fn Scene.missing(s: Scene) -> str {
+    let all = Map.new<str, u64>()
+    for st in s.styles { for m in st.missing { all.insert(m.clone(), (all.get_cloned(m) ?? 0) + 1) } }
+    std.text.join(all.keys_view().to_vec().map({ k => "$k ${all.get_cloned(k) ?? 0}" }), ", ")
+}

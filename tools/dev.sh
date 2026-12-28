@@ -5,6 +5,7 @@ set -eu
 cd "$(dirname "$0")/.."
 . tools/env.sh
 blood build engine --release --opt z --target wasm32-unknown-unknown --emit cdylib -o web/public/engine.wasm
+blood build painter --release --opt 2 --target wasm32-unknown-unknown --emit cdylib -o web/public/painter.wasm
 blood build reader --release --target wasm32-unknown-unknown --emit cdylib -o web/public/figma.wasm
 mkdir -p bin .data
 blood build server -o bin/server

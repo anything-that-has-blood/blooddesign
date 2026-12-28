@@ -473,6 +473,52 @@
   contain: layout style;
 }
 
+/* The painter draws the design. Its elements only say where things are, except those that people type into or use. */
+.paint {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+/* What is cut off costs nothing while the view moves, and screen readers and the search of the browser still find it. */
+.by-painter .world {
+  clip-path: inset(100%);
+}
+
+/* What people type into or use is shown, so what holds it cannot be cut off. */
+.by-painter.mixed .world {
+  clip-path: none;
+}
+
+.by-painter.mixed .world .n:not(.holds, .typing, [data-doc], .typing *) {
+  /* biome-ignore lint/complexity/noImportantStyles: a design sets this for its elements itself. */
+  clip-path: inset(100%) !important;
+}
+
+.by-painter.mixed .holds {
+  visibility: hidden;
+}
+
+.by-painter.mixed .holds > .n:not(.holds) {
+  visibility: visible;
+}
+
+/* Safari keeps pictures of what is only cut off, and a phone ends a page that takes so much memory. The price is that a screen
+   reader on a phone does not find the words of the design. */
+@media (pointer: coarse) {
+  .by-painter .world,
+  .by-painter.mixed .holds > .n:not(.holds) {
+    visibility: hidden;
+  }
+
+  .by-painter .world .typing,
+  .by-painter .world [data-doc] {
+    visibility: visible;
+  }
+}
+
 .world .n {
   cursor: inherit;
 }
@@ -2999,4 +3045,31 @@
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: 4px;
+}
+
+/* The trial of the painter tells what it did before the page ended. */
+.trace {
+  position: fixed;
+  inset: 64px 12px auto;
+  z-index: 50;
+  max-width: 480px;
+  padding: 12px;
+  border: 1px solid #ccc;
+  border-radius: 8px;
+  background: #fff;
+  color: #111;
+}
+.trace pre {
+  margin: 0 0 12px;
+  font:
+    12px / 1.5 ui-monospace,
+    monospace;
+  white-space: pre-wrap;
+}
+.trace button {
+  min-height: 44px;
+  margin-right: 8px;
+  padding: 0 14px;
+  border: 1px solid #ccc;
+  border-radius: 6px;
 }

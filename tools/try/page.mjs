@@ -86,7 +86,8 @@ try {
     const [place, apart] = [await middle(page), await gap()]
     const { x, y } = await page.locator('.stage').boundingBox()
     await page.mouse.move(x + 30, y + 300)
-    await page.waitForTimeout(300)
+    // The buttons above a frame stay a moment after the pointer has left it.
+    await page.waitForTimeout(600)
     await page.evaluate(() => {
       window.changed = new Set()
       const seer = new MutationObserver((all) => all.forEach((one) => window.changed.add(one.target.className)))

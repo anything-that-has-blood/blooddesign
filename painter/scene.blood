@@ -1,0 +1,398 @@
+/// From elements with their places to quads for the graphics card, in the order in which they are painted.
+namespace painter
+
+/// What an item is. The page writes these numbers.
+const BOX: u32 = 0
+const WORD: u32 = 1
+const PICTURE: u32 = 2
+const DRAWING: u32 = 3
+
+/// How many numbers a quad has. `shaders.blood` says what they mean.
+pub const ROW: u64 = 40
+/// How a quad is painted.
+const FLAT: f32 = 0.0
+const SOFT: f32 = 1.0
+const INKED: f32 = 2.0
+const PHOTO: f32 = 3.0
+const STAMPED: f32 = 4.0
+
+/// An element, or a word in it. `parent` is an item before it on the same screen, or -1. The middle and the size are those before a turn.
+/// `what` is the number of a word, a picture or a drawing.
+@derive(Copy)
+priv struct Item { kind: u32, parent: i64, style: u64, what: u32, x: f32, y: f32, w: f32, h: f32 }
+
+@derive(Copy, Eq)
+pub struct Rect { left: f32, top: f32, right: f32, bottom: f32 }
+const EVERYWHERE: Rect = Rect { left: -1000000000.0, top: -1000000000.0, right: 1000000000.0, bottom: 1000000000.0 }
+
+fn Rect.meets(a: Rect, b: Rect) -> bool { a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom }
+fn Rect.common(a: Rect, b: Rect) -> Rect { Rect { left: std.num.max(a.left, b.left), top: std.num.max(a.top, b.top), right: std.num.min(a.right, b.right), bottom: std.num.min(a.bottom, b.bottom) } }
+fn Rect.holds(a: Rect, x: f32, y: f32) -> bool { x >= a.left && x < a.right && y >= a.top && y < a.bottom }
+
+/// What an item passes on to those in it.
+@derive(Copy)
+priv struct Around { turn: Turn = Turn {}, opacity: f32 = 1.0, clip: Rect = EVERYWHERE, round: Rect = EVERYWHERE, bend: f32 = 0.0, under: Line = Line {}, through: Line = Line {} }
+
+/// A line along the words, in the colour and the size of the element that asks for it.
+@derive(Copy)
+priv struct Line { ink: Colour = Colour {}, letters: f32 = 0.0 }
+
+/// Quads that go to the card together, because they need the same picture. 0 is none.
+@derive(Copy)
+priv struct Batch { first: u64, count: u64, picture: u32 }
+
+/// A word or a drawing on the canvas, and the quad that shows it.
+@derive(Copy)
+priv struct Mark { quad: u64, stamp: Stamp, x: f32, y: f32, screen: u64, turned: bool }
+
+/// Something that lies directly on a page, with all that is in it. It is read again as a whole.
+priv struct Screen { items: Vec<Item> = [], around: Vec<Around> = [], quads: Vec<f32> = [], marks: Vec<Mark> = [], batches: Vec<Batch> = [], reach: Rect = EVERYWHERE, first: u64 = 0, first_mark: u64 = 0, long: u64 = 0, many: u64 = 0, fresh: bool = true }
+
+pub struct Scene {
+    styles: Vec<Style> = []
+    screens: Vec<Screen> = []
+    /// The own size of each picture that has come.
+    sizes: Map<u32, (f32, f32)>
+    base: Atlas = Atlas {}
+    sharp: Atlas = Atlas {}
+    sharp_scale: f32 = 0.0
+    quads: Vec<f32> = []
+    marks: Vec<Mark> = []
+    /// How many screens have their quads in `quads`.
+    placed: u64 = 0
+    /// The marks that show a sharp stamp.
+    sharpened: Vec<u64> = []
+    jobs: Vec<f32> = []
+    calls: Vec<f32> = []
+    hits: Vec<f32> = []
+}
+
+pub fn Scene.new() -> Scene { Scene { sizes: Map.new<u32, (f32, f32)>() } }
+
+/// Eight numbers for each item: kind, parent, style, what, and the place.
+pub fn Scene.set_screen(mut s: Scene, at: u64, n: [f32]) {
+    while s.screens.len() <= at { s.screens.push(Screen {}) }
+    let one = Screen {}
+    one.items.reserve(n.len() / 8)
+    let i: u64 = 0
+    while i + 8 <= n.len() {
+        let parent = n[i + 1].to_i64()
+        // A parent stands before its children.
+        let safe = if parent >= (i / 8).to_i64() { -1 } else { parent }
+        one.items.push(Item { kind: n[i].to_u32(), parent: safe, style: n[i + 2].to_u64(), what: n[i + 3].to_u32(), x: n[i + 4], y: n[i + 5], w: n[i + 6], h: n[i + 7] })
+        i += 8
+    }
+    let old = s.screens.get_view(at)
+    if old is .Some(o) {
+        one.long = o.long
+        one.many = o.many
+        one.first = o.first
+        one.first_mark = o.first_mark
+    }
+    s.screens[at] = move one
+}
+
+pub fn Scene.keep_screens(mut s: Scene, count: u64) { s.screens.truncate(count) }
+
+pub fn Scene.set_picture(mut s: Scene, what: u32, w: f32, h: f32) {
+    s.sizes.insert(what, (w, h))
+    for i in 0..s.screens.len() { if s.screens[i].items.any({ it => it.kind == PICTURE && it.what == what }) { s.screens[i].fresh = true } }
+}
+
+/// Makes the quads of what is new, and asks for the stamps that they need.
+pub fn Scene.build(mut s: Scene) {
+    s.jobs.clear()
+    let wanted: Vec<Stamp> = []
+    let again: Vec<u64> = []
+    // While something is dragged, one screen is new and as long as before. Then the others stay as they are.
+    let same = s.placed == s.screens.len() && s.screens.len() > 0
+    for i in 0..s.screens.len() {
+        if !s.screens[i].fresh { continue }
+        again.push(i)
+        let one = std.mem.replace(mut s.screens[i], Screen {})
+        let (long, many, first, first_mark) = (one.long, one.many, one.first, one.first_mark)
+        s.fill(mut one, i)
+        for m in one.marks { if !s.base.has(m.stamp) { wanted.push(m.stamp) } }
+        if long != one.quads.len() || many != one.marks.len() { same = false }
+        one.long = one.quads.len()
+        one.many = one.marks.len()
+        one.first = first
+        one.first_mark = first_mark
+        s.screens[i] = move one
+    }
+    s.base.add(wanted, 1.0, mut s.jobs)
+    if same {
+        for i in again { s.put(i) }
+        return
+    }
+    s.placed = s.screens.len()
+    s.quads.clear()
+    s.marks.clear()
+    s.sharpened.clear()
+    for i in 0..s.screens.len() {
+        s.screens[i].first = s.quads.len() / ROW
+        s.screens[i].first_mark = s.marks.len()
+        for m in s.screens[i].marks { s.marks.push(Mark { quad: m.quad + s.screens[i].first, ..m }) }
+        s.quads.append_cloned(s.screens[i].quads)
+    }
+    for m in s.marks { s.show_base(m) }
+}
+
+/// Puts the quads of one screen where its old ones were.
+priv fn Scene.put(mut s: Scene, i: u64) {
+    let (first, first_mark) = (s.screens[i].first, s.screens[i].first_mark)
+    let end = first_mark + s.screens[i].marks.len()
+    for k in 0..s.screens[i].quads.len() { s.quads[first * ROW + k] = s.screens[i].quads[k] }
+    s.sharpened = std.mem.take(mut s.sharpened).filter({ m => m < first_mark || m >= end })
+    for k in 0..s.screens[i].marks.len() {
+        let m = s.screens[i].marks[k]
+        let now = Mark { quad: m.quad + first, ..m }
+        s.marks[first_mark + k] = now
+        s.show_base(now)
+    }
+}
+
+priv fn Scene.fill(s: Scene, mut one: Screen, at: u64) {
+    one.fresh = false
+    one.quads.clear()
+    one.marks.clear()
+    one.batches.clear()
+    one.around.clear()
+    let reach = Rect { left: 1000000000.0, top: 1000000000.0, right: -1000000000.0, bottom: -1000000000.0 }
+    for i in 0..one.items.len() {
+        let it = one.items[i]
+        let out = if it.parent < 0 { Around {} } else { one.around[it.parent.to_u64()] }
+        if it.kind == WORD || it.style >= s.styles.len() {
+            one.around.push(out)
+            if it.style < s.styles.len() && it.w > 0.0 {
+                let stamp = Stamp { kind: WORD, what: it.what, style: it.style.to_u32(), w: it.w, h: it.h }
+                one.mark(stamp, it, out, s.styles[it.style].ink, at)
+                one.underline(i, out, s.styles[it.style].rise)
+                reach = widen(reach, it, out.turn)
+            }
+            continue
+        }
+        let st = s.styles.get_view(it.style) ?? continue
+        let own = Around { turn: if st.turn.is_none() { out.turn } else { out.turn.then(st.turn) }, opacity: out.opacity * st.opacity, ..out }
+        if st.under { own.under = Line { ink: st.ink, letters: st.letters } }
+        if st.through { own.through = Line { ink: st.ink, letters: st.letters } }
+        if own.opacity > 0.0 && it.w > 0.0 && it.h > 0.0 {
+            one.shade(it, st, own)
+            one.paint_box(it, st, own)
+            if it.kind == PICTURE && s.sizes.get_cloned(it.what) is .Some(size) { one.paint_picture(it, st, own, size) }
+            if it.kind == DRAWING { one.mark(Stamp { kind: DRAWING, what: it.what, style: it.style.to_u32(), w: it.w, h: it.h }, it, own, st.ink, at) }
+            if st.outline > 0.0 && st.outline_edge.a > 0.0 {
+                let more = st.outline + st.outline_off
+                let width: Vec<f32> = [st.outline, st.outline, st.outline, st.outline]
+                one.push(Quad { x: it.x, y: it.y, w: it.w + more * 2.0, h: it.h + more * 2.0, radii: corners(st.radii.clone(), it.w, it.h, more), border: width, edge: st.outline_edge, way: FLAT }, own)
+            }
+            reach = widen(reach, it, own.turn)
+        }
+        if st.clips && own.turn.is_none() {
+            let inner = Rect { left: it.x - it.w / 2.0 + st.border[3], top: it.y - it.h / 2.0 + st.border[0], right: it.x + it.w / 2.0 - st.border[1], bottom: it.y + it.h / 2.0 - st.border[2] }
+            own.clip = own.clip.common(inner)
+            let bend = std.num.max(st.radii[0], std.num.max(st.radii[1], std.num.max(st.radii[2], st.radii[3]))) - st.border[0]
+            if bend > 0.0 {
+                own.round = inner
+                own.bend = std.num.min(bend, std.num.min(inner.right - inner.left, inner.bottom - inner.top) / 2.0)
+            }
+        }
+        one.around.push(own)
+    }
+    one.reach = reach
+}
+
+/// Shadows and words reach a little over the item.
+priv fn widen(r: Rect, it: Item, t: Turn) -> Rect {
+    let w = (it.w * t.a.abs() + it.h * t.c.abs()) / 2.0 + 60.0
+    let h = (it.w * t.b.abs() + it.h * t.d.abs()) / 2.0 + 60.0
+    Rect { left: std.num.min(r.left, it.x - w), top: std.num.min(r.top, it.y - h), right: std.num.max(r.right, it.x + w), bottom: std.num.max(r.bottom, it.y + h) }
+}
+
+priv struct Quad { x: f32, y: f32, w: f32, h: f32, radii: Vec<f32> = [0.0, 0.0, 0.0, 0.0], fill: Colour = Colour {}, border: Vec<f32> = [0.0, 0.0, 0.0, 0.0], edge: Colour = Colour {}, uv: Rect = Rect { left: 0.0, top: 0.0, right: 1.0, bottom: 1.0 }, way: f32, soft: f32 = 0.0, picture: u32 = 0 }
+
+priv fn Screen.push(mut s: Screen, q: Quad, a: Around) {
+    let at = s.quads.len() / ROW
+    let last = s.batches.len()
+    // Quads without a picture go along with any.
+    if last > 0 && (q.picture == 0 || s.batches[last - 1].picture == q.picture || s.batches[last - 1].picture == 0) {
+        s.batches[last - 1].count += 1
+        if q.picture != 0 { s.batches[last - 1].picture = q.picture }
+    } else { s.batches.push(Batch { first: at, count: 1, picture: q.picture }) }
+    for v in [q.x, q.y, q.w / 2.0, q.h / 2.0, a.turn.a, a.turn.b, a.turn.c, a.turn.d] { s.quads.push(v) }
+    for v in q.radii { s.quads.push(v) }
+    for v in [q.fill.r, q.fill.g, q.fill.b, q.fill.a] { s.quads.push(v) }
+    for v in q.border { s.quads.push(v) }
+    for v in [q.edge.r, q.edge.g, q.edge.b, q.edge.a] { s.quads.push(v) }
+    for r in [a.clip, q.uv, a.round] { for v in [r.left, r.top, r.right, r.bottom] { s.quads.push(v) } }
+    for v in [q.way, q.soft, a.bend, a.opacity] { s.quads.push(v) }
+}
+
+/// The corners as they are drawn: two on one side are never longer than the side.
+priv fn corners(radii: Vec<f32>, w: f32, h: f32, by: f32) -> Vec<f32> {
+    let part: f32 = 1.0
+    for p in [(radii[0] + radii[1], w), (radii[2] + radii[3], w), (radii[1] + radii[2], h), (radii[3] + radii[0], h)] { if p.0 > p.1 && p.0 > 0.0 { part = std.num.min(part, p.1 / p.0) } }
+    radii.map({ r => if r > 0.0 { std.num.max(r * part + by, 0.0) } else { 0.0 } })
+}
+
+priv fn Screen.shade(mut s: Screen, it: Item, st: view Style, a: Around) {
+    let i = st.shadows.len()
+    while i > 0 {
+        i -= 1
+        let d = st.shadows[i]
+        let q = Quad { x: it.x + d.x, y: it.y + d.y, w: it.w + d.spread * 2.0, h: it.h + d.spread * 2.0, radii: corners(st.radii.clone(), it.w, it.h, d.spread), fill: d.colour, way: SOFT, soft: std.num.max(d.blur / 2.0, 0.01) }
+        if q.w > 0.0 && q.h > 0.0 { s.push(q, a) }
+    }
+}
+
+priv fn Screen.paint_box(mut s: Screen, it: Item, st: view Style, a: Around) {
+    let edge = Colour {}
+    for i in 0..4 { if st.border[i] > 0.0 && edge.a == 0.0 && i < st.edges.len() { edge = st.edges[i] } }
+    if st.fill.a == 0.0 && edge.a == 0.0 { return }
+    let radii = corners(st.radii.clone(), it.w, it.h, 0.0)
+    if st.blur > 0.0 {
+        s.push(Quad { x: it.x, y: it.y, w: it.w, h: it.h, radii, fill: st.fill, way: SOFT, soft: st.blur }, a)
+        return
+    }
+    s.push(Quad { x: it.x, y: it.y, w: it.w, h: it.h, radii, fill: st.fill, border: st.border.clone(), edge, way: FLAT, soft: st.broken }, a)
+}
+
+priv fn Screen.paint_picture(mut s: Screen, it: Item, st: view Style, a: Around, size: (f32, f32)) {
+    let uv = Rect { left: 0.0, top: 0.0, right: 1.0, bottom: 1.0 }
+    let (w, h) = (it.w, it.h)
+    if st.fit == "cover" || st.fit == "contain" {
+        let (over, up) = (it.w / size.0, it.h / size.1)
+        if st.fit == "cover" {
+            let by = std.num.max(over, up)
+            let (x, y) = (it.w / (size.0 * by) / 2.0, it.h / (size.1 * by) / 2.0)
+            uv = Rect { left: 0.5 - x, top: 0.5 - y, right: 0.5 + x, bottom: 0.5 + y }
+        } else {
+            let by = std.num.min(over, up)
+            w = size.0 * by
+            h = size.1 * by
+        }
+    }
+    s.push(Quad { x: it.x, y: it.y, w, h, radii: corners(st.radii.clone(), it.w, it.h, 0.0), uv, way: PHOTO, picture: it.what + 1 }, a)
+}
+
+/// The lines along a word, which go on to the next word of the same line.
+priv fn Screen.underline(mut s: Screen, i: u64, a: Around, rise: f32) {
+    if (a.under.letters == 0.0 && a.through.letters == 0.0) || !a.turn.is_none() { return }
+    let it = s.items[i]
+    let (left, top) = (it.x - it.w / 2.0, it.y - it.h / 2.0)
+    let right = left + it.w
+    if i + 1 < s.items.len() {
+        let next = s.items[i + 1]
+        let start = next.x - next.w / 2.0
+        if next.kind == WORD && next.parent == it.parent && (next.y - it.y).abs() < 1.0 && start > right { right = start }
+    }
+    for part in [(a.under, true), (a.through, false)] {
+        let l = part.0
+        if l.letters == 0.0 { continue }
+        let thick = std.num.max(l.letters / 10.0, 1.0)
+        let y = if part.1 { top + rise + std.num.max((thick / 2.0).ceil(), 1.0) + thick / 2.0 } else { top + rise - rise / 3.0 }
+        s.push(Quad { x: (left + right) / 2.0, y, w: right - left, h: thick, fill: l.ink, way: FLAT }, a)
+    }
+}
+
+priv fn Screen.mark(mut s: Screen, stamp: Stamp, it: Item, a: Around, ink: Colour, at: u64) {
+    s.marks.push(Mark { quad: s.quads.len() / ROW, stamp, x: it.x, y: it.y, screen: at, turned: !a.turn.is_none() })
+    s.push(Quad { x: it.x, y: it.y, w: it.w, h: it.h, fill: ink, way: if stamp.kind == WORD { INKED } else { STAMPED } }, a)
+}
+
+// ── Stamps ──
+
+/// Puts a stamp into its quad. `radii` holds the page, and which atlas it is.
+priv fn Scene.show(mut s: Scene, m: Mark, x: f32, y: f32, w: f32, h: f32, p: Spot, which: f32) {
+    let at = m.quad * ROW
+    for part in [(0u64, x), (1u64, y), (2u64, w / 2.0), (3u64, h / 2.0), (8u64, p.page.to_f32()), (9u64, which), (28u64, p.x / PAGE), (29u64, p.y / PAGE), (30u64, (p.x + p.w) / PAGE), (31u64, (p.y + p.h) / PAGE)] { s.quads[at + part.0] = part.1 }
+}
+
+priv fn Scene.show_base(mut s: Scene, m: Mark) {
+    let p = s.base.spots.get_cloned(m.stamp.key(0, 0)) ?? return
+    s.show(m, m.x, m.y, p.w / p.scale, p.h / p.scale, p, 0.0)
+}
+
+/// Sharp stamps for what is in view while nothing moves: drawn for just this zoom, and each on whole pixels of the screen.
+/// Gives the first and the last quad that changed, or nothing.
+pub fn Scene.sharpen(mut s: Scene, scale: f32, view: Rect) -> bool {
+    s.jobs.clear()
+    let again = s.sharp_scale != scale || s.sharp.pages > MOST_SHARP
+    if again {
+        let old = std.mem.take(mut s.sharpened)
+        for i in old { s.show_base(s.marks[i]) }
+        s.sharp = Atlas {}
+        s.sharp_scale = scale
+    }
+    if scale <= 1.0 { return again }
+    let wanted: Vec<Stamp> = []
+    let found: Vec<(u64, Stamp, f32, f32)> = []
+    for i in 0..s.marks.len() {
+        let m = s.marks[i]
+        let half = Rect { left: m.x - m.stamp.w / 2.0, top: m.y - m.stamp.h / 2.0, right: m.x + m.stamp.w / 2.0, bottom: m.y + m.stamp.h / 2.0 }
+        if m.turned || !half.meets(view) || m.stamp.w * scale > PAGE - 80.0 || m.stamp.h * scale > PAGE - 80.0 { continue }
+        let left = half.left * scale
+        // A letter may stand between pixels in steps of a quarter, and its line on whole ones.
+        let step = (left * 4.0).round()
+        let whole = (step / 4.0).floor()
+        let stamp = Stamp { part: (step - whole * 4.0).to_u32(), ..m.stamp }
+        if !s.sharp.has(stamp) { wanted.push(stamp) }
+        // What counts is where the line of the letters lies, not the top of the word.
+        let rise = if stamp.kind == WORD { s.styles[stamp.style.to_u64()].rise } else { 0.0 }
+        found.push((i, stamp, whole, ((half.top + rise) * scale).round() - (rise * scale).round()))
+    }
+    s.sharp.add(wanted, scale, mut s.jobs)
+    s.sharpened.clear()
+    for f in found {
+        let p = s.sharp.spots.get_cloned(f.1.key(1, f.1.part)) ?? continue
+        s.show(s.marks[f.0], (f.2 - PAD + p.w / 2.0) / scale, (f.3 - PAD + p.h / 2.0) / scale, p.w / scale, p.h / scale, p, 1.0)
+        s.sharpened.push(f.0)
+    }
+    true
+}
+
+// ── Each frame ──
+
+/// What the card has to draw for a view: the first quad, how many, and the picture, three numbers for each call.
+pub fn Scene.frame(mut s: Scene, view: Rect) {
+    s.calls.clear()
+    for i in 0..s.screens.len() {
+        if !s.screens[i].reach.meets(view) { continue }
+        let first = s.screens[i].first
+        for b in s.screens[i].batches {
+            let from = (first + b.first).to_f32()
+            let n = s.calls.len()
+            let joins = n > 0 && s.calls[n - 3] + s.calls[n - 2] == from && (b.picture == 0 || s.calls[n - 1] == 0.0 || s.calls[n - 1] == b.picture.to_f32())
+            if joins {
+                s.calls[n - 2] += b.count.to_f32()
+                if b.picture != 0 { s.calls[n - 1] = b.picture.to_f32() }
+            } else { for v in [from, b.count.to_f32(), b.picture.to_f32()] { s.calls.push(v) } }
+        }
+    }
+}
+
+/// The items at a place, the uppermost first: the screen and the item, two numbers for each.
+pub fn Scene.at(mut s: Scene, x: f32, y: f32) {
+    s.hits.clear()
+    let i = s.screens.len()
+    while i > 0 {
+        i -= 1
+        if !s.screens[i].reach.holds(x, y) { continue }
+        let k = s.screens[i].items.len()
+        while k > 0 {
+            k -= 1
+            let it = s.screens[i].items[k]
+            let a = s.screens[i].around[k]
+            let clip = if it.parent < 0 { EVERYWHERE } else { s.screens[i].around[it.parent.to_u64()].clip }
+            if !clip.holds(x, y) || !is_in(it, a.turn, x - it.x, y - it.y) { continue }
+            s.hits.push(i.to_f32())
+            s.hits.push(k.to_f32())
+        }
+    }
+}
+
+priv fn is_in(it: Item, t: Turn, x: f32, y: f32) -> bool {
+    let size = t.a * t.d - t.b * t.c
+    if size == 0.0 { return false }
+    ((x * t.d - y * t.c) / size).abs() <= it.w / 2.0 && ((y * t.a - x * t.b) / size).abs() <= it.h / 2.0
+}

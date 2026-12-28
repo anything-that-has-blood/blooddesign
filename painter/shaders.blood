@@ -1,0 +1,106 @@
+/// The programs of the graphics card. Each quad is one row of ten times four numbers, see `Screen.push`.
+namespace painter
+
+pub const VERTEX: str = r#"#version 300 es
+precision highp float;
+layout(location=0) in vec4 place;   // middle, half of the size
+layout(location=1) in vec4 turn;
+layout(location=2) in vec4 radii;
+layout(location=3) in vec4 fill;
+layout(location=4) in vec4 border;  // top, right, bottom, left
+layout(location=5) in vec4 edge;
+layout(location=6) in vec4 clip;
+layout(location=7) in vec4 uv;
+layout(location=8) in vec4 round;
+layout(location=9) in vec4 how;     // way, softness, bend of the round clip, opacity
+uniform vec4 view;                  // shift and zoom in pixels, one pixel in the design
+uniform vec2 size;
+out vec2 at; out vec2 spot; out vec2 tex;
+flat out vec2 half_; flat out vec4 radii_; flat out vec4 fill_; flat out vec4 border_; flat out vec4 edge_; flat out vec4 clip_; flat out vec4 round_; flat out vec4 how_;
+void main() {
+  vec2 corner = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2.0 - 1.0;
+  float more = how.x == 1.0 ? how.y * 3.0 + view.w : (how.x == 0.0 || how.x == 3.0) ? view.w : 0.0;
+  vec2 reach = place.zw + more;
+  at = corner * reach;
+  spot = place.xy + vec2(turn.x * at.x + turn.z * at.y, turn.y * at.x + turn.w * at.y);
+  tex = mix(uv.xy, uv.zw, at / place.zw * 0.5 + 0.5);
+  half_ = place.zw; radii_ = radii; fill_ = fill; border_ = border; edge_ = edge; clip_ = clip; round_ = round; how_ = how;
+  vec2 p = (spot * view.z + view.xy) / size * 2.0 - 1.0;
+  gl_Position = vec4(p.x, -p.y, 0.0, 1.0);
+}"#
+
+pub const FRAGMENT: str = r#"#version 300 es
+precision highp float;
+precision highp sampler2DArray;
+in vec2 at; in vec2 spot; in vec2 tex;
+flat in vec2 half_; flat in vec4 radii_; flat in vec4 fill_; flat in vec4 border_; flat in vec4 edge_; flat in vec4 clip_; flat in vec4 round_; flat in vec4 how_;
+uniform vec4 view;
+uniform sampler2D photo;
+uniform sampler2DArray base;
+uniform sampler2DArray sharp;
+out vec4 color;
+float corner(vec2 p, vec4 r) { return p.y < 0.0 ? (p.x < 0.0 ? r.x : r.y) : (p.x < 0.0 ? r.w : r.z); }
+float outside(vec2 p, vec2 b, float r) { vec2 q = abs(p) - b + r; return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r; }
+// How much of a pixel lies inside, from the distance to the edge.
+float cover(float d) { return clamp(0.5 - d / view.w, 0.0, 1.0); }
+vec2 bell(vec2 x) { vec2 s = sign(x), a = abs(x); x = 1.0 + (0.278393 + (0.230389 + 0.078108 * (a * a)) * a) * a; x *= x; return s - s / (x * x); }
+float soft_line(float x, float y, float s, float r, vec2 b) {
+  float d = min(b.y - r - abs(y), 0.0);
+  float c = b.x - r + sqrt(max(0.0, r * r - d * d));
+  vec2 i = 0.5 + 0.5 * bell((x + vec2(-c, c)) * (0.70710678 / s));
+  return i.y - i.x;
+}
+float soft_box(vec2 p, vec2 b, float s, float r) {
+  float from = clamp(-3.0 * s, p.y - b.y, p.y + b.y), to = clamp(3.0 * s, p.y - b.y, p.y + b.y);
+  float by = (to - from) / 6.0, y = from + by * 0.5, sum = 0.0;
+  for (int i = 0; i < 6; i++) { sum += soft_line(p.x, p.y - y, s, r, b) * exp(-(y * y) / (2.0 * s * s)) / (2.50662827 * s) * by; y += by; }
+  return sum;
+}
+// How far along the middle of a border a place is, clockwise from the upper left, and how long all of it is.
+vec2 along(vec2 p, vec2 b, float r) {
+  vec2 c = b - r; float x = 2.0 * c.x, y = 2.0 * c.y, q = r * 1.57079633, s;
+  if (abs(p.x) > c.x && abs(p.y) > c.y) {
+    if (p.y < 0.0) s = p.x > 0.0 ? x + r * atan(p.x - c.x, -c.y - p.y) : 2.0 * x + 3.0 * q + 2.0 * y + r * atan(-c.y - p.y, -c.x - p.x);
+    else s = p.x > 0.0 ? x + q + y + r * atan(p.y - c.y, p.x - c.x) : 2.0 * x + 2.0 * q + y + r * atan(-c.x - p.x, p.y - c.y);
+  } else if (abs(p.y) - b.y > abs(p.x) - b.x) s = p.y < 0.0 ? p.x + c.x : x + 2.0 * q + y + c.x - p.x;
+  else s = p.x > 0.0 ? x + q + p.y + c.y : 2.0 * x + 3.0 * q + y + c.y - p.y;
+  return vec2(s, 2.0 * x + 2.0 * y + 4.0 * q);
+}
+// Dashes as browsers set them: as many as fit, with even gaps. Without round corners each side has its own.
+float dashes(vec2 p, vec2 b, float r, float w, float dot_) {
+  float dash = dot_ > 1.5 ? w : w * (w < 3.0 ? 3.0 : 2.0), gap = dot_ > 1.5 ? w : dash; vec2 s; float more = 0.0;
+  if (r > 0.0) s = along(p, b, r);
+  else { bool flat_ = abs(p.y) - b.y > abs(p.x) - b.x; vec2 e = b + w * 0.5; s = flat_ ? vec2(p.x + e.x, 2.0 * e.x) : vec2(p.y + e.y, 2.0 * e.y); more = 1.0; }
+  float n = max(floor((s.y + gap * more) / (dash + gap)), 1.0);
+  float low = (s.y - n * dash) / max(n - more, 1.0), high = (s.y - (n + 1.0) * dash) / max(n + 1.0 - more, 1.0);
+  gap = high > 0.0 && abs(high - gap) < abs(low - gap) ? high : max(low, 0.0);
+  float at_ = mod(s.x, dash + gap);
+  return cover(max(-at_, at_ - dash));
+}
+void main() {
+  vec2 lo = clamp((spot - clip_.xy) / view.w + 0.5, 0.0, 1.0), hi = clamp((clip_.zw - spot) / view.w + 0.5, 0.0, 1.0);
+  float a = lo.x * lo.y * hi.x * hi.y * how_.w;
+  if (how_.z > 0.0) a *= cover(outside(spot - (round_.xy + round_.zw) * 0.5, (round_.zw - round_.xy) * 0.5, how_.z));
+  if (a <= 0.0) discard;
+  if (how_.x == 2.0 || how_.x == 4.0) {
+    vec4 t = radii_.y == 0.0 ? texture(base, vec3(tex, radii_.x)) : texture(sharp, vec3(tex, radii_.x));
+    color = how_.x == 2.0 ? vec4(fill_.rgb * fill_.a, fill_.a) * t.a * a : t * a;
+    return;
+  }
+  float r = corner(at, radii_);
+  if (how_.x == 1.0) { color = vec4(fill_.rgb, 1.0) * fill_.a * soft_box(at, half_, how_.y, r) * a; return; }
+  float d = outside(at, half_, r);
+  float whole = cover(d) * a;
+  if (how_.x == 3.0) { color = texture(photo, tex) * whole; return; }
+  vec4 c = vec4(fill_.rgb, 1.0) * fill_.a;
+  if (edge_.a > 0.0) {
+    // The inner edge has its own middle, because the sides may differ.
+    vec2 low = -half_ + border_.wx, high = half_ - border_.yz, mid = (low + high) * 0.5;
+    float in_ = r > 0.0 ? max(r - max(at.x < mid.x ? border_.w : border_.y, at.y < mid.y ? border_.x : border_.z), 0.0) : 0.0;
+    float line = 1.0 - cover(outside(at - mid, max((high - low) * 0.5, 0.0), in_));
+    if (how_.y > 0.0) line *= dashes(at, half_ - border_.x * 0.5, max(r - border_.x * 0.5, 0.0), border_.x, how_.y);
+    vec4 e = vec4(edge_.rgb, 1.0) * edge_.a * line;
+    c = e + c * (1.0 - e.a);
+  }
+  color = c * whole;
+}"#

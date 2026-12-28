@@ -946,8 +946,10 @@ export const write = (s: Studio, id: string, fresh = false) => {
   s.words.now?.end()
   const was = el.innerHTML
   canvas.typing = id
+  canvas.bringWorld()
   el.contentEditable = 'true'
   el.classList.add('typing')
+  canvas.mix()
   el.focus({ preventScroll: true })
   getSelection()?.selectAllChildren(el)
   s.draw()
@@ -980,6 +982,7 @@ export const write = (s: Studio, id: string, fresh = false) => {
     el.removeEventListener('paste', plain)
     el.removeAttribute('contenteditable')
     el.classList.remove('typing')
+    canvas.mix()
     getSelection()?.removeAllRanges()
     canvas.typing = ''
     const same = el.innerHTML === was

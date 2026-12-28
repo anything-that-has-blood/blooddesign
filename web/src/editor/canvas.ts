@@ -1,5 +1,7 @@
 import { type Choice, fontLink, type Patch, placed, px, type Shown } from './engine'
 import { Runner } from './live'
+import { Painter, wanted } from './painter'
+import { crashed, report } from './trace'
 
 export type Box = { x: number; y: number; w: number; h: number; turn: number }
 export type View = { x: number; y: number; z: number }
@@ -82,6 +84,12 @@ export class Canvas {
   private calm = 0
   view: View = { x: 0, y: 0, z: 1 }
   private drawn: View = { x: 0, y: 0, z: 0 }
+  /** Where the elements of the world are. With the painter they only follow when something of them is seen. */
+  private lies: View = { x: 0, y: 0, z: 0 }
+  private painter: Painter | undefined
+  private toRead: Set<Element> | 'all' | undefined
+  /** If the page has live frames, which only run where somebody sees them. */
+  private live = false
   /** The text that somebody types in. The engine does not draw into it. */
   typing = ''
   /** The live frame that somebody uses. */
@@ -98,16 +106,66 @@ export class Canvas {
     for (const at of HANDLES) make(`handle ${at}`, this.grip).dataset.handle = at
     for (const at of ['nw', 'ne', 'se', 'sw']) make(`turn ${at}`, this.grip).dataset.turn = at
     this.watcher.observe(this.stage)
+    if (wanted()) void this.bringPainter()
+    else if (crashed) requestAnimationFrame(() => report(this.stage))
   }
 
   end() {
     this.watcher.disconnect()
+    document.fonts.removeEventListener('loadingdone', this.newLetters)
+    this.painter?.end()
     this.seer.disconnect()
     this.runner.end()
     clearTimeout(this.sharp)
     this.sheet.remove()
     this.faces.remove()
     for (const link of this.fonts.values()) link.remove()
+  }
+
+  private async bringPainter() {
+    this.painter = await Painter.open(() => this.repaint())
+    this.world.before(this.painter.sheet)
+    this.stage.classList.add('by-painter')
+    document.fonts.addEventListener('loadingdone', this.newLetters)
+    this.toRead = 'all'
+    this.repaint()
+    // For the measurements of the trial.
+    Object.assign(window, { painter: this.painter })
+  }
+
+  private readonly newLetters = (e: FontFaceSetLoadEvent) => {
+    if (!this.painter?.uses(e.fontfaces)) return
+    this.painter?.forget()
+    this.toRead = 'all'
+    this.repaint(true)
+  }
+
+  /** Reads what has changed, and draws. */
+  private repaint(sharp = false) {
+    const { painter } = this
+    if (!painter || this.drawn.z === 0) return
+    const { width, height } = this.size
+    if (this.toRead) {
+      this.live = this.world.querySelector('[data-doc]') !== null
+      this.mix()
+      painter.read(this.world, this.toRead === 'all' ? undefined : this.toRead, (r) => this.inDesign(r))
+      this.toRead = undefined
+      this.takePictures()
+    }
+    if (sharp) painter.sharpen(this.drawn, width, height)
+    painter.frame(this.drawn, width, height)
+  }
+
+  /** The middle and the size of something in the world. */
+  private inDesign(at: DOMRect): [number, number, number, number] {
+    const { left, top } = this.size
+    const { x, y, z } = this.lies
+    return [
+      (at.left + at.width / 2 - left - x) / z,
+      (at.top + at.height / 2 - top - y) / z,
+      at.width / z,
+      at.height / z,
+    ]
   }
 
   private settle() {
@@ -131,6 +189,7 @@ export class Canvas {
     for (const el of this.world.querySelectorAll<HTMLElement>('[data-kind]')) this.els.set(el.dataset.id ?? '', el)
     this.lay(this.world)
     this.sharpen()
+    this.toRead = 'all'
   }
 
   // ── Live frames ──
@@ -210,6 +269,7 @@ export class Canvas {
 
   paint(css: string) {
     this.sheet.textContent = css
+    this.toRead = 'all'
     this.boxes.clear()
   }
 
@@ -257,8 +317,11 @@ export class Canvas {
       }
       const parent = this.els.get(p.parent ?? '') ?? this.world
       const before = this.els.get(p.before ?? '') ?? null
-      if (el.parentElement !== parent || el.nextElementSibling !== before)
+      if (el.parentElement !== parent || el.nextElementSibling !== before) {
+        this.readAgain(el.parentElement)
         parent.insertBefore(el, before?.parentElement === parent ? before : null)
+      }
+      this.readAgain(el)
     }
   }
 
@@ -275,7 +338,14 @@ export class Canvas {
     return el
   }
 
+  private readAgain(el: Element | null) {
+    if (!this.painter || !el || el === this.world || this.toRead === 'all') return
+    this.toRead ??= new Set()
+    this.toRead.add(el)
+  }
+
   private forget(el: HTMLElement) {
+    this.readAgain(el.parentElement)
     this.sleep(el)
     for (const one of [el, ...el.querySelectorAll<HTMLElement>('[data-kind]')]) {
       this.els.delete(one.dataset.id ?? '')
@@ -286,8 +356,15 @@ export class Canvas {
 
   /** Measures some nodes again, or all, such as after fonts or pictures have come. */
   stale(ids?: string[]) {
-    if (ids) for (const id of ids) this.boxes.delete(id)
-    else this.boxes.clear()
+    if (!ids) {
+      this.boxes.clear()
+      this.toRead = 'all'
+      return
+    }
+    for (const id of ids) {
+      this.boxes.delete(id)
+      this.readAgain(this.el(id))
+    }
   }
 
   // ── Pictures ──
@@ -299,20 +376,25 @@ export class Canvas {
   }
 
   private sharpenNow() {
+    // A tab in the background has drawn nothing yet. The first drawing comes back here.
+    if (this.drawn.z === 0) return
     const all = [...this.world.querySelectorAll<HTMLImageElement>('img[src*="?side="]')].filter((img) => img.complete)
     if (all.length < this.world.querySelectorAll('img[src*="?side="]').length) this.sharpen(500)
     if (all.length === 0) return
-    const { left, top, width, height } = this.size
+    const { width, height } = this.size
     const dots = devicePixelRatio
     const chosen = this.choose(
       all.map((img) => {
-        const at = img.getBoundingClientRect()
+        const [midX, midY, ownW, ownH] = this.inDesign(img.getBoundingClientRect())
+        const { x, y, z } = this.drawn
+        const [w, h] = [ownW * z, ownH * z]
         const near =
-          at.right > left - width && at.left < left + 2 * width && at.bottom > top - height && at.top < top + 2 * height
+          Math.abs(midX * z + x - width / 2) < 1.5 * width + w / 2 &&
+          Math.abs(midY * z + y - height / 2) < 1.5 * height + h / 2
         const side = Number(img.getAttribute('src')?.match(/side=(\d+)/)?.[1])
         return {
-          w: at.width * dots,
-          h: at.height * dots,
+          w: w * dots,
+          h: h * dots,
           own_w: img.naturalWidth,
           own_h: img.naturalHeight,
           side,
@@ -340,7 +422,19 @@ export class Canvas {
     if (!early.naturalWidth || !img.isConnected || img.getAttribute('src') !== old) return
     img.src = next
     this.sharpen()
+    if (this.painter) this.takePictures()
   }
+
+  /** The painter gets new pictures, all that come within a moment together. */
+  private takePictures() {
+    clearTimeout(this.brings)
+    this.brings = window.setTimeout(() => {
+      if (this.painter?.loadPictures(this.world)) this.painter.build()
+      this.repaint(true)
+      if ([...this.world.querySelectorAll('img')].some((img) => !img.complete)) this.takePictures()
+    }, 60)
+  }
+  private brings = 0
 
   // ── Finding things ──
 
@@ -365,7 +459,14 @@ export class Canvas {
 
   /** The deepest node at a place of the window, without those that `skip` holds. */
   under(x: number, y: number, skip?: (el: HTMLElement) => boolean): HTMLElement | null {
-    for (const hit of document.elementsFromPoint(x, y)) {
+    // What has just changed counts, also before the next frame.
+    if (this.toRead) this.repaint()
+    const { left, top } = this.size
+    const { x: atX, y: atY, z } = this.drawn
+    const hits = this.painter
+      ? this.painter.at((x - left - atX) / z, (y - top - atY) / z)
+      : document.elementsFromPoint(x, y)
+    for (const hit of hits) {
       if (hit === this.world || !this.world.contains(hit)) continue
       const el = hit.closest<HTMLElement>('[data-id]')
       if (el && !skip?.(el)) return el
@@ -378,10 +479,29 @@ export class Canvas {
     return { x: (e.clientX - left - this.view.x) / this.view.z, y: (e.clientY - top - this.view.y) / this.view.z }
   }
 
+  /** Puts the elements where the view has them. With the painter they follow at once only for what people type into or use,
+   *  and else when the view rests: screen readers and the search of the browser go by them. */
+  bringWorld() {
+    if (this.lies === this.view) return
+    const { x, y, z } = this.view
+    this.world.style.transform = `translate(${x}px, ${y}px) scale(${z})`
+    this.lies = this.view
+  }
+
+  /** Says what holds something that people type into or use, because the browser itself shows that. */
+  mix() {
+    if (!this.painter) return
+    for (const el of this.world.querySelectorAll('.holds')) el.classList.remove('holds')
+    const shown = this.live || this.typing ? this.world.querySelectorAll('.typing, [data-doc]') : []
+    for (const el of shown)
+      for (let up = el.parentElement; up && up !== this.world; up = up.parentElement) up.classList.add('holds')
+    this.stage.classList.toggle('mixed', shown.length > 0)
+  }
+
   measure(el: HTMLElement): Box {
     const at = el.getBoundingClientRect()
     const { left, top } = this.size
-    const { x, y, z } = this.drawn
+    const { x, y, z } = this.lies
     const box = { x: (at.left - left - x) / z, y: (at.top - top - y) / z, w: at.width / z, h: at.height / z, turn: 0 }
     const turn = px(el.style.rotate)
     if (!turn) return box
@@ -498,9 +618,9 @@ export class Canvas {
   draw(marks: Marks) {
     const { x, y, z } = this.view
     const was = this.drawn
+    if (!this.painter || was.z === 0 || this.typing || this.live) this.bringWorld()
     if (x !== was.x || y !== was.y || z !== was.z) {
-      for (const el of this.movers) el.style.willChange = 'transform'
-      this.world.style.transform = `translate(${x}px, ${y}px) scale(${z})`
+      if (!this.painter) for (const el of this.movers) el.style.willChange = 'transform'
       this.notes.style.transform = `translate(${x}px, ${y}px)`
       this.over.style.transform = `translate(${x}px, ${y}px)`
       if (z !== was.z) this.notes.style.setProperty('--z', String(z))
@@ -509,9 +629,15 @@ export class Canvas {
       clearTimeout(this.calm)
       this.calm = window.setTimeout(() => {
         for (const el of this.movers) el.style.willChange = ''
+        this.bringWorld()
         this.sharpen(0)
+        this.repaint(true)
       }, 180)
+    } else if (this.toRead && this.painter) {
+      clearTimeout(this.calm)
+      this.calm = window.setTimeout(() => this.repaint(true), 180)
     }
+    this.repaint()
     marks.others.forEach(({ id, colour }, i) => {
       const rim = this.otherRims[i] ?? make('rim theirs', this.over)
       this.otherRims[i] = rim
