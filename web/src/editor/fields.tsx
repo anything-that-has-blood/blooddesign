@@ -134,6 +134,7 @@ export function Text(props: {
   empty?: string
   list?: string
   mono?: boolean
+  mark?: Piece
   set: (to: string) => void
 }) {
   return (
@@ -151,6 +152,7 @@ export function Text(props: {
         }}
         onChange={(e) => props.set(e.currentTarget.value.trim())}
       />
+      {props.mark}
     </div>
   )
 }

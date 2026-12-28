@@ -7,6 +7,7 @@ import { Color } from './color'
 import { px, type Token } from './engine'
 import { FontList, quoted } from './FontList'
 import { Part, Text } from './fields'
+import { HousePart } from './House'
 import type { Studio } from './studio'
 
 const kinds: { id: Token['kind']; text: string; first: string }[] = [
@@ -25,7 +26,7 @@ const kinds: { id: Token['kind']; text: string; first: string }[] = [
 ]
 
 /** The named values of a design. Change one, and everything that uses it follows. */
-export function Values(props: { s: Studio }) {
+export function Values(props: { s: Studio; close: () => void }) {
   const { s } = props
   const tokens = () => s.about.see().tokens
   const [systems, setSystems] = createSignal<System[]>([])
@@ -93,6 +94,7 @@ export function Values(props: { s: Studio }) {
           Name a colour or a size once. Everything that uses it follows, and code gets it as a CSS variable.
         </p>
       </Part>
+      <HousePart s={s} close={props.close} />
       <FontList s={s} id="value-fonts" />
       <For each={kinds}>
         {(kind) => (
