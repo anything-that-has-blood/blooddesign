@@ -5,12 +5,12 @@ Package {
     deps: [
         Dep {
             name: "bl"
-            source: .Git { url: "https://github.com/anything-that-has-blood/bloodline.git", rev: "19b14413dc7174eec00f630e916897ec83abb3af", path: "packages/core" }
+            source: .Git { url: "https://github.com/anything-that-has-blood/bloodline.git", rev: "cf299e06a1370155499cba81f362d73738b8d440", path: "packages/core" }
             caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio]
         }
         Dep {
             name: "bl.auth"
-            source: .Git { url: "https://github.com/anything-that-has-blood/bloodline.git", rev: "19b14413dc7174eec00f630e916897ec83abb3af", path: "packages/auth" }
+            source: .Git { url: "https://github.com/anything-that-has-blood/bloodline.git", rev: "cf299e06a1370155499cba81f362d73738b8d440", path: "packages/auth" }
             caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
         }
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
