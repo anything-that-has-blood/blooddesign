@@ -83,8 +83,9 @@ priv fn import_figma(req: bl.Req, secret: str, page: str) -> str needs { Shop } 
         fail e
     }
     let _ = run("DELETE FROM keys WHERE id = ?", [sql.text(k.id)])?
-    tell_file(p.file(), "agent-at", std.json.encode(At { name: k.name.clone(), nodes: touched(ops) }))
-    told(Rooms.read(p.file())?.0, ops, done, fonts)
+    let now = Rooms.read(p.file())?.0
+    tell_file(p.file(), "agent-at", at_work(visit_of("figma", k.name), k.name, now, ops))
+    told(now, ops, done, fonts)
 }
 
 /// Keeps the pictures of these pages, all of them or none.

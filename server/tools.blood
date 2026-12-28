@@ -80,7 +80,7 @@ priv fn catalog() -> mcp.Catalog fails { mcp.Error } {
 priv fn answer_agent(req: bl.Req) -> bl.Resp needs { Shop } fails { bl.Fail } {
     if req.method == "OPTIONS" { return open_to_all(bl.Resp.empty(204)) }
     let key = req.header("authorization") ?? ""
-    let who = if key == "" && Settings.site().local { try local_caller() } else { try caller_of(if key.starts_with("Bearer ") { key[7..] } else { "" }) }
+    let who = if key == "" && Settings.site().local { try local_caller(req) } else { try caller_of(if key.starts_with("Bearer ") { key[7..] } else { "" }) }
     if who is .Err(_) {
         need_calm("mcp-in", visitor_of(req), 30, 30)?
         let where = "${Settings.site().origin}/.well-known/oauth-protected-resource/mcp"
@@ -88,7 +88,9 @@ priv fn answer_agent(req: bl.Req) -> bl.Resp needs { Shop } fails { bl.Fail } {
     }
     let caller = who?
     if caller.kind == "guest" { need_calm_guest(caller, req)? } else { need_calm("mcp", caller.member.user(), 120, 600)? }
-    open_to_all(bl.recover(try answer_with(req) { event => reply_to(caller, req, event) }))
+    let out = open_to_all(bl.recover(try answer_with(req) { event => reply_to(caller, req, event) }))
+    if key != "" || !Settings.site().local { return out }
+    match local_visit(req.body)? { .Some(visit) => out.with_header("mcp-session-id", visit), .None => out }
 }
 
 priv fn answer_with(req: bl.Req, handle: mcp.Event -> bl.mcp.Reply from { handle }) -> bl.Resp needs { Settings } fails { bl.Fail } {
@@ -308,7 +310,7 @@ priv fn in_design(caller: Caller, p: Place, name: str, a: Args, args: str) -> Go
     let (doc, _) = Rooms.read(file)?
     let first = doc.pages[0].id.clone()
     let outside = caller.kind != "job"
-    if outside && (name == "read_design" || name == "get_code") { tell_file(file, "read", std.json.encode(At { name: caller.name.clone(), nodes: [] })) }
+    if outside && (name == "read_design" || name == "get_code") { tell_file(file, "read", std.json.encode(At { visit: caller.visit.clone(), name: caller.name.clone(), page: "", nodes: [] })) }
     match name {
         "read_design" => return .Words("${if a.node == "" && outside { house_rules(p)? } else { "" }}${if a.node == "" { own_fonts(p)? } else { "" }}${read_out(doc, a)?}")
         "find_nodes" => return .Words(found(doc, a.text))
@@ -441,14 +443,26 @@ priv fn in_design(caller: Caller, p: Place, name: str, a: Args, args: str) -> Go
     }
     if good.len() > 0 {
         let _ = Rooms.change(file, "agent", "agent:${caller.name}", good)?
-        tell_file(file, "agent-at", std.json.encode(At { name: caller.name.clone(), nodes: touched(good) }))
+        tell_file(file, "agent-at", at_work(caller.visit, caller.name, trial, good))
     }
     let out = if good.len() == 0 { "Nothing was changed." } else if new.len() > 0 { "Done. New: ${std.text.join(new, ", ")}" } else { "Done." }
     if refused.len() > 0 { out.push("\nNot done:\n${std.text.join(refused, "\n")}") }
     .Words(out)
 }
 
-@derive(std.Json) priv struct At { name: str, nodes: Vec<str> }
+/// Which agent it is, and where it works. Pages show it there as they show a person.
+@derive(std.Json) priv struct At { visit: str, name: str, page: str, nodes: Vec<str> }
+
+priv fn at_work(visit: str, name: str, doc: engine.Doc, ops: Vec<engine.Op>) -> str {
+    let nodes = touched(ops)
+    // What it took away is on no page.
+    let page = ""
+    for id in nodes {
+        page = doc.page_of(id.split("/")[0])
+        if page != "" { break }
+    }
+    std.json.encode(At { visit: visit.clone(), name: name.clone(), page, nodes })
+}
 
 /// Code that is taken elsewhere has to find the pictures and fonts that are kept here.
 priv fn reachable(code: str) -> str needs { Settings } {

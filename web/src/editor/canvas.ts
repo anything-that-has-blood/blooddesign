@@ -13,7 +13,6 @@ export type Marks = {
   marquee?: Box
   home?: string
   lines: Line[]
-  agent: string[]
   /** What others picked, each with the colour of the person. */
   others: { id: string; colour: string }[]
 }
@@ -422,8 +421,6 @@ export class Canvas {
       marks,
     )
     this.drawLines(marks.lines)
-    for (const el of this.world.querySelectorAll('.at-work')) el.classList.remove('at-work')
-    for (const id of marks.agent) this.el(id)?.classList.add('at-work')
   }
 
   private drawGrip(all: Box[], marks: Marks) {

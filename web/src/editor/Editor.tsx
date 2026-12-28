@@ -1,5 +1,6 @@
 import type { IconNode } from 'lucide'
 import {
+  Bot,
   Cable,
   ChevronDown,
   Circle,
@@ -203,7 +204,7 @@ export function Board(props: {
         return at ? [{ ...r, x: at.x, y: at.y }] : []
       })
   })
-  const others = createMemo(() => s.visitors.see().filter((v) => v.page === s.about.see().page))
+  const others = createMemo(() => s.visitors.see().filter((v) => v.page === s.about.see().page && v.view.w > 0))
   return (
     <>
       <div class="stage-host" ref={host} />
@@ -321,9 +322,19 @@ export function Board(props: {
         </Show>
         <For each={others()} keyed={(v) => v.visit}>
           {(v) => (
-            <div class="note cursor" style={{ '--x': v().x, '--y': v().y, '--its': colorOf(v().name) }}>
+            <div
+              class={v().agent ? 'note cursor agent' : 'note cursor'}
+              style={{
+                [v().agent ? '--to-x' : '--x']: v().x,
+                [v().agent ? '--to-y' : '--y']: v().y,
+                '--its': v().colour,
+              }}
+            >
               <Icon of={MousePointer2} size={18} />
-              <span>{v().name}</span>
+              <span>
+                {v().agent && <Icon of={Bot} size={12} />}
+                {v().name}
+              </span>
             </div>
           )}
         </For>
@@ -723,7 +734,7 @@ export function Bench(props: { s: Studio; join?: string; restart?: () => void; c
                   title={`Follow ${v().name}`}
                   onClick={() => s.follow(s.following.now === v().visit ? '' : v().visit)}
                 >
-                  <Face name={v().name} />
+                  <Face name={v().name} color={v().colour} />
                 </button>
               )}
             </For>
@@ -893,7 +904,7 @@ export function Bench(props: { s: Studio; join?: string; restart?: () => void; c
         />
         <Show when={leader()}>
           {(v) => (
-            <div class="following" style={{ '--its': colorOf(v().name) }}>
+            <div class="following" style={{ '--its': v().colour }}>
               <p>
                 You follow {v().name}
                 <button type="button" onClick={() => s.follow('')}>

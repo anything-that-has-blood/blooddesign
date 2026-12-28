@@ -58,11 +58,40 @@ priv fn local_session() -> bl.Session needs { sql.Db, Settings, std.sys.Random, 
     bl.Session { id: hash_of("local ${Settings.site().secret}"), data: local_user()?.id }
 }
 
-/// An agent that shows no key. It works in the first workspace.
-priv fn local_caller() -> Caller needs { sql.Db, std.sys.Random, std.sys.Clock } fails { bl.Fail } {
+/// An agent that shows no key. It works in the first workspace, under the name that `local_visit` gave it.
+priv fn local_caller(req: bl.Req) -> Caller needs { sql.Db, std.sys.Random, std.sys.Clock } fails { bl.Fail } {
     let user = local_user()?
     let home = workspaces_of(user.id)?.get_cloned(0) ?? fail .NotFound
-    Caller { member: enter(user.id, home.id)?, file: "", name: "Your agent", kind: "api" }
+    let visit = req.header("mcp-session-id") ?? ""
+    let said = if visit.len() <= 60 && visit.contains("~") { tidy_name(visit.split("~")[0].replace("_", " ")) } else { "" }
+    let name = if said == "" { "Your agent" } else { said }
+    Caller { member: enter(user.id, home.id)?, file: "", name: name.clone(), kind: "api", visit: if said == "" { visit_of("api", name) } else { "agent $visit" } }
+}
+
+@derive(std.Json) priv struct Hello { method: str = "", params: HelloParams = HelloParams {} }
+@derive(std.Json) priv struct HelloParams { clientInfo: HelloClient = HelloClient {} }
+@derive(std.Json) priv struct HelloClient { name: str = "", title: str = "" }
+
+/// Without keys, agents would all look the same. Each says its name when it connects, and sends back what it gets for it
+/// with every message. Nothing is kept here, so a restart changes nothing.
+priv fn local_visit(body: str) -> Option<str> needs { std.sys.Random } fails { bl.Fail } {
+    if body.len() > 10_000 { return .None }
+    let hello = std.json.decode<Hello>(body) catch { _ => return .None }
+    if hello.method != "initialize" { return .None }
+    let client = hello.params.clientInfo
+    let name = tidy_name(if client.title == "" { client.name } else { client.title })
+    if name == "" { return .None }
+    .Some("${name.replace(" ", "_")}~${new_id(6)?}")
+}
+
+/// A name that somebody else chose, short and in letters that a header can have.
+priv fn tidy_name(text: str) -> str {
+    let out = ""
+    for c in text.chars() {
+        if out.len() >= 40 { break }
+        if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '.' || c == ' ' { std.text.push_char(mut out, c) }
+    }
+    out.trim().clone()
 }
 
 priv fn answer_local(req: bl.Req, page: str) -> bl.Resp needs { Shop, bl.Sessions } fails { bl.Fail } {

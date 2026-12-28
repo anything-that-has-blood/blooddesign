@@ -156,6 +156,24 @@ export const colorOf = (text: string): string => {
   return hues[sum % hues.length] ?? '#1f7a5c'
 }
 
+/** The colour of a name, or the next one that nobody else here has. */
+export const freeColor = (name: string, taken: string[]): string => {
+  const first = hues.indexOf(colorOf(name))
+  const order = [...hues.slice(first), ...hues.slice(0, first)]
+  return order.find((hue) => !taken.includes(hue)) ?? colorOf(name)
+}
+
+/** What this device is, for people who have a design open on more than one of their own. */
+export const deviceName = (): string => {
+  const { userAgent, maxTouchPoints } = navigator
+  // An iPad says that it is a Mac, but no Mac has a touch screen.
+  if (/iPad/.test(userAgent) || (/Macintosh/.test(userAgent) && maxTouchPoints > 1)) return 'iPad'
+  return (
+    ['iPhone', 'Android', 'Windows', 'Linux'].find((name) => userAgent.includes(name)) ??
+    (/Mac/.test(userAgent) ? 'Mac' : 'Browser')
+  )
+}
+
 export function Face(props: { name: string; color?: string }) {
   return (
     <span class="face" title={props.name} style={{ background: props.color ?? colorOf(props.name) }}>

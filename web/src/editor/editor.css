@@ -494,11 +494,6 @@
   pointer-events: auto;
 }
 
-.world .at-work {
-  outline: 2px solid var(--mat);
-  outline-offset: 2px;
-}
-
 .notes,
 .over {
   position: absolute;
@@ -1092,6 +1087,40 @@
 
 .cursor svg {
   fill: var(--its);
+}
+
+/* An agent is told of only when it changed something, so it travels there. The view moves without a delay. */
+@property --to-x {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 0;
+}
+
+@property --to-y {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 0;
+}
+
+.cursor.agent {
+  --x: var(--to-x);
+  --y: var(--to-y);
+
+  transition: none;
+}
+
+.cursor.agent span svg {
+  margin-right: 4px;
+  fill: none;
+  vertical-align: -2px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .cursor.agent {
+    transition:
+      --to-x 0.35s ease-out,
+      --to-y 0.35s ease-out;
+  }
 }
 
 .cursor span {

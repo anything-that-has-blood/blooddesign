@@ -366,6 +366,9 @@ test "an agent draws, edits and reads, and a person sees it" {
         let at = r#"{"x":1,"y":2,"picked":[],"page":"page1","view":{"x":0,"y":0,"w":9,"h":9},"follows":""}"#
         let _ = ada.send("POST", "/api/files/$file/here", here("v1", at))
         assert words_of(agent(key, "get_selection", "{\"design\":\"$file\"}")).contains("\"name\":\"ada\"")
+        // With accounts nobody chooses the name that others see.
+        let _ = ada.send("POST", "/api/files/$file/here", here("v1", at.replace("{\"x\":1", "{\"name\":\"Bob\",\"x\":1")))
+        assert !words_of(agent(key, "get_selection", "{\"design\":\"$file\"}")).contains("Bob")
         for about in ["", at] { let _ = ada.send("POST", "/api/files/$file/here", here("v1", about)) }
         assert words_of(agent(key, "get_selection", "{\"design\":\"$file\"}")) == "Nobody has the design open."
 
@@ -853,6 +856,25 @@ test "on one's own computer nobody logs in, and nobody else comes in" {
         let list = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_designs","arguments":{}}}"#
         assert words_of(from("POST", "/mcp", list, here, "", "")).contains(part(made.body, "id"))
         assert bl.Web.respond(bl.Req.post("/mcp", list.clone()).with_header("host", here).with_header("authorization", "Bearer dy_wrong")).status == 401
+
+        // Without keys it is known by the name that it said when it connected, and two of a kind are two.
+        let hello = r#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"claude-code","title":"Claude \"Code\"","version":"1"}}}"#
+        let visits: Vec<str> = []
+        for _ in 0..2 { visits.push(from("POST", "/mcp", hello, here, "", "").header("mcp-session-id") ?? "") }
+        assert visits[0].starts_with("Claude_Code~") && visits[1].starts_with("Claude_Code~") && visits[0] != visits[1]
+        assert from("POST", "/mcp", list, here, "", "").header("mcp-session-id") == .None
+        let named = local_caller(bl.Req.post("/mcp", list.clone()).with_header("mcp-session-id", visits[0]))?
+        std.test.assert_eq("agent", "${named.name}, ${named.visit}", "Claude Code, agent ${visits[0]}")
+        for odd in ["", "abc", "~", "<b>~1", "${std.text.join(Vec.filled<str>(70, "x"), "")}~1"] {
+            let name = local_caller(bl.Req.post("/mcp", list.clone()).with_header("mcp-session-id", odd))?.name
+            assert name == "Your agent" || name == "b"
+        }
+
+        // Everybody is the same user, so a page says on which device it is.
+        let mine = part(made.body, "id")
+        let at = r#"{"name":"iPhone","x":1,"y":2,"picked":[],"page":"page1","view":{"x":0,"y":0,"w":9,"h":9},"follows":""}"#
+        assert from("POST", "/api/files/$mine/here", std.json.encode(HereBody { visit: "v1", about: at.clone() }), here, "http://localhost:8080", token).status == 200
+        assert words_of(from("POST", "/mcp", "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"get_selection\",\"arguments\":{\"design\":\"$mine\"}}}", here, "", "")).contains("\"name\":\"iPhone\"")
 
         // Other websites, and domains that point to this computer, reach nothing.
         for (method, path) in [("POST", "/mcp"), ("GET", "/mcp"), ("OPTIONS", "/mcp"), ("POST", "/api/workspaces")] {

@@ -14,9 +14,10 @@ import {
   type Skill,
   type Vote,
 } from '../api'
+import { me } from '../me'
 import { type Brought, keepFont } from '../Typefaces'
-import { colorOf, tell, tellWhy } from '../ui'
-import { around, type Box, Canvas, type Line, type View } from './canvas'
+import { deviceName, freeColor, tell, tellWhy } from '../ui'
+import { around, type Box, bottom, Canvas, type Line, right, type View } from './canvas'
 import { type Cell, cell } from './cell'
 import { type About, type Engine, type Layer, type Op, openEngine, type Style } from './engine'
 import type { Shapes, Sketch } from './shapes'
@@ -26,6 +27,7 @@ export type Tool = 'move' | 'hand' | 'frame' | 'box' | 'oval' | 'text' | 'line' 
 export type Visitor = {
   visit: string
   name: string
+  colour: string
   x: number
   y: number
   picked: string[]
@@ -35,14 +37,21 @@ export type Visitor = {
   /** The visit that they follow. */
   follows: string
   seen: number
+  /** An agent has no pointer: it is where it changed something last. Without a size of `view`, that is not known yet. */
+  agent?: boolean
 }
+type At = { visit: string; name: string; page: string; nodes: string[] }
 export type Saving = 'saved' | 'saving' | 'offline'
-type Here = Omit<Visitor, 'visit' | 'seen'>
+type Here = Omit<Visitor, 'visit' | 'seen' | 'colour'>
 type Change = { seq: number; tag: string; author: string; ops: Op[] }
 type Said = { job: string; t: 'start' | 'text' | 'tool' | 'miss' | 'trouble' | 'end'; v: string }
 
 /** How long the live line may say nothing before the page goes on without it. */
 const SILENT_MS = 1200
+/** How long the layers that an agent changed are marked, and how long it stays when it does nothing more. */
+const MARKED_MS = 5000
+const AGENT_MS = 30_000
+const nowhere: Box = { x: 0, y: 0, w: 0, h: 0, turn: 0 }
 const nothing: About = { pages: [], tokens: [], components: [], faces: [], page: '', can_undo: false, can_redo: false }
 const chance = () => `v${crypto.getRandomValues(new Uint32Array(2)).reduce((all, n) => all + n.toString(36), '')}`
 
@@ -100,8 +109,9 @@ export class Studio {
   /** The marks on lines and paths, while somebody can change them. */
   shapes: Shapes | undefined
   readonly sketch = cell<Sketch | undefined>(undefined)
-  private agent: string[] = []
-  private rest = 0
+  /** The agents that changed something since the last drawing, and what. */
+  private readonly moved = new Map<string, string[]>()
+  private tidying = 0
   private dirty = false
   private viewed = true
   private asked = 0
@@ -176,6 +186,7 @@ export class Studio {
     clearTimeout(this.again)
     this.stream?.close()
     clearInterval(this.pulse)
+    clearInterval(this.tidying)
     this.canvas.end()
   }
 
@@ -214,6 +225,7 @@ export class Studio {
         this.about.set(this.engine('about', null))
       this.beat.set(this.beat.now + 1)
     }
+    this.placeAgents()
     // A line has marks at its ends, and no box around it.
     const marked = this.shapes?.look()
     canvas.draw({
@@ -223,10 +235,9 @@ export class Studio {
       marquee: this.marquee,
       home: this.home,
       lines: this.lines,
-      agent: this.agent,
       others: this.visitors.now
         .filter((v) => v.page === this.about.now.page)
-        .flatMap((v) => v.picked.map((id) => ({ id, colour: colorOf(v.name) })))
+        .flatMap((v) => v.picked.map((id) => ({ id, colour: v.colour })))
         .slice(0, 100),
     })
     this.shapes?.draw()
@@ -483,16 +494,12 @@ export class Studio {
     on('reload', () => this.reload())
     on<{ visit: string; about: string }>('here', (h) => this.meet(h.visit, h.about))
     on<Said>('agent', (s) => this.hear(s))
-    on<{ name: string; nodes: string[] }>('agent-at', ({ nodes }) => {
-      this.agent = nodes.slice(0, 40)
-      this.draw()
-      clearTimeout(this.rest)
-      this.rest = window.setTimeout(() => {
-        this.agent = []
-        this.draw()
-      }, 5000)
+    on<At>('agent-at', (at) => this.meetAgent(at))
+    on<At>('read', ({ visit, name }) => {
+      this.reader.set(name)
+      const seen = Date.now()
+      this.visitors.set(this.visitors.now.map((v) => (v.visit === visit ? { ...v, seen } : v)))
     })
-    on<{ name: string }>('read', ({ name }) => this.reader.set(name))
     on<Card>('card', (card) => this.card.set(card))
     on('comments', () => this.readRemarks())
     on('votes', () => this.readVotes())
@@ -563,10 +570,94 @@ export class Studio {
     if (others.length === this.visitors.now.length) this.sayHere(true)
     const here: Here = JSON.parse(about)
     const before = this.visitors.now.find((v) => v.visit === visit)
-    const now = { visit, ...here, seen: Date.now() }
+    const now = { visit, ...here, colour: before?.colour ?? this.colourFor(here.name), seen: Date.now() }
     this.visitors.set(before ? this.visitors.now.map((v) => (v === before ? now : v)) : [...others, now])
     if (visit === this.following.now) this.goAlong(now)
     if (before?.page !== here.page || before.picked.join() !== here.picked.join()) this.draw()
+  }
+
+  private meetAgent({ visit, name, page, nodes }: At) {
+    const all = this.visitors.now
+    const before = all.find((v) => v.visit === visit)
+    const own = before?.name ?? this.nameFor(name)
+    const now: Visitor = {
+      visit,
+      name: own,
+      colour: before?.colour ?? this.colourFor(own),
+      x: before?.x ?? 0,
+      y: before?.y ?? 0,
+      view: before?.view ?? nowhere,
+      picked: nodes,
+      page: page || (before?.page ?? this.about.now.page),
+      follows: '',
+      seen: Date.now(),
+      agent: true,
+    }
+    this.moved.set(visit, nodes)
+    this.visitors.set(before ? all.map((v) => (v === before ? now : v)) : [...all, now])
+    if (!this.tidying) this.tidying = window.setInterval(this.tidyAgents, 1000)
+    if (visit === this.following.now && now.page !== this.about.now.page) this.turnTo(now.page)
+    this.draw()
+  }
+
+  private colourFor(name: string) {
+    return freeColor(
+      name,
+      this.visitors.now.map((v) => v.colour),
+    )
+  }
+
+  /** Two agents of the same kind get a number. */
+  private nameFor(name: string) {
+    const taken = this.visitors.now.map((v) => v.name)
+    let free = name
+    for (let i = 2; taken.includes(free); i++) free = `${name} ${i}`
+    return free
+  }
+
+  private readonly tidyAgents = () => {
+    const now = Date.now()
+    const rests = (v: Visitor) => v.agent && v.picked.length > 0 && now - v.seen > MARKED_MS
+    const gone = (v: Visitor) => v.agent && now - v.seen > AGENT_MS
+    const all = this.visitors.now
+    if (all.some((v) => rests(v) || gone(v)))
+      this.setAgents(all.filter((v) => !gone(v)).map((v) => (rests(v) ? { ...v, picked: [] } : v)))
+  }
+
+  private setAgents(all: Visitor[]) {
+    this.visitors.set(all)
+    if (!all.some((v) => v.agent)) {
+      clearInterval(this.tidying)
+      this.tidying = 0
+      this.moved.clear()
+    }
+    if (!this.leader) this.follow('')
+    this.draw()
+  }
+
+  /** Finds the places of agents, once what they changed is on the canvas. */
+  private placeAgents() {
+    if (this.moved.size === 0) return
+    const { canvas } = this
+    const placed = new Map<string, Visitor>()
+    for (const v of this.visitors.now) {
+      const id = v.page === this.about.now.page && this.moved.get(v.visit)?.findLast((one) => canvas.box(one))
+      const box = id && canvas.box(id)
+      if (!box) continue
+      this.moved.delete(v.visit)
+      // Whoever follows sees the frame around it, or a part of one that is long.
+      const frame = canvas.box(canvas.chain(id)[0] ?? id) ?? box
+      const w = frame.w + 160
+      const h = Math.min(frame.h + 160, Math.max(w * 0.8, 1000))
+      const top = frame.y - 80
+      const y = Math.max(top, Math.min(box.y + box.h / 2 - h / 2, top + frame.h + 160 - h))
+      const view = { x: frame.x - 80, y, w, h, turn: 0 }
+      placed.set(v.visit, { ...v, x: right(box), y: Math.min(bottom(box), y + h - 40), view })
+    }
+    if (placed.size === 0) return
+    this.visitors.set(this.visitors.now.map((v) => placed.get(v.visit) ?? v))
+    const { leader } = this
+    if (leader && placed.has(leader.visit)) this.goAlong(leader)
   }
 
   private get leader() {
@@ -592,6 +683,7 @@ export class Studio {
       this.turnTo(who.page)
       this.goal = undefined
     }
+    if (who.view.w === 0) return
     const still = this.goal === undefined
     this.goal = this.canvas.viewOf(who.view)
     if (still) this.glide()
@@ -614,13 +706,13 @@ export class Studio {
   sayHere(always = false, at = this.at) {
     this.at = at
     if (!this.place) return
-    if (!always && this.visitors.now.length === 0 && this.told > 0 && Date.now() - this.told < 3000) return
+    if (!always && this.visitors.now.every((v) => v.agent) && this.told > 0 && Date.now() - this.told < 3000) return
     if (this.told > Date.now()) return
     this.told = Date.now() + 90
     setTimeout(() => {
       this.told = Date.now()
       const here: Here = {
-        name: this.opened.me.name,
+        name: me()?.local ? deviceName() : this.opened.me.name,
         x: Math.round(this.at.x),
         y: Math.round(this.at.y),
         picked: this.picked.now.slice(0, 40),
@@ -683,8 +775,7 @@ export class Studio {
       return
     }
     if (said.t === 'end') {
-      this.agent = []
-      this.draw()
+      this.setAgents(this.visitors.now.filter((v) => v.visit !== 'job'))
       this.readChat()
       return
     }

@@ -165,6 +165,21 @@ try {
     const drawn = (await tool('draw', { design, html: '<div style="width:300px;height:200px;background:#fff"><p>From outside</p></div>' })).text
     await page.locator('.world >> text=From outside').waitFor()
     const node = drawn.match(/[a-z0-9]{5}-\w+/)[0]
+    // It has a cursor with its name at what it drew, and one can follow it.
+    assert.equal((await page.locator('.cursor.agent').innerText()).trim(), 'Your agent')
+    await until(() => page.locator('.rim.theirs:visible').count(), (n) => n === 1, 'what the agent changed')
+    await page.click('[aria-label="Follow Your agent"]')
+    await page.mouse.wheel(0, 0)
+    await tool('draw', { design, html: '<div style="position:absolute;left:6000px;top:4000px;width:300px;height:200px;background:#fff"><p>Far away</p></div>' })
+    await until(
+      () => page.evaluate(() => {
+        const far = [...document.querySelectorAll('.world p, .world [data-kind=text]')].find((el) => el.textContent === 'Far away')?.getBoundingClientRect()
+        return far && far.left > 0 && far.top > 0 && far.right < innerWidth && far.bottom < innerHeight
+      }),
+      (is) => is === true,
+      'the view goes along with the agent',
+    )
+    await page.click('.following button')
     assert.equal((await tool('look', { design, node })).type, 'image')
     // What the visitor does reaches the agent, and all of it is there again after a while.
     await page.locator('.stage').focus()

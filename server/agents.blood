@@ -60,7 +60,11 @@ priv fn model_with_key(workspace: str, id: str) -> (Model, str) needs { sql.Db, 
 pub struct Key { pub id: str, pub kind: str, pub name: str, pub created: i64, pub used: i64 }
 
 /// Somebody or something that showed a key: always for one user in one workspace, and for a job in one design only.
-pub struct Caller { pub member: Member, pub file: str, pub name: str, pub kind: str }
+/// `visit` tells agents apart for whoever has the design open.
+pub struct Caller { pub member: Member, pub file: str, pub name: str, pub kind: str, pub visit: str }
+
+/// The agent in the page is always the same one, so that the page knows whose work has ended.
+priv fn visit_of(kind: str, name: str) -> str { if kind == "job" { "job" } else { "agent $name" } }
 
 pub fn keys_of(m: Member) -> Vec<Key> needs { sql.Db } fails { bl.Fail } {
     rows<Key>("SELECT id, kind, name, created, used FROM keys WHERE workspace = ? AND user = ? AND kind IN ('api', 'oauth') ORDER BY created DESC", [sql.text(m.workspace()), sql.text(m.user())])?
@@ -94,7 +98,7 @@ pub fn caller_of(secret: str) -> Caller needs { sql.Db, std.sys.Clock } fails { 
     if k.expires > 0 && k.expires < now { fail .Unauthorized }
     if now - k.used > 60_000 { let _ = run("UPDATE keys SET used = ? WHERE id = ?", [sql.int(now), sql.text(k.id)])? }
     let member = enter(k.user, k.workspace) catch { _ => fail .Unauthorized }
-    Caller { member, file: k.file.clone(), name: k.name.clone(), kind: k.kind.clone() }
+    Caller { member, file: k.file.clone(), name: k.name.clone(), kind: k.kind.clone(), visit: visit_of(k.kind, k.name) }
 }
 
 // ── The conversation in a design ──
