@@ -125,7 +125,7 @@ priv fn do_job(job: Job, mut done: Done) -> str needs { Tools } fails { Trouble 
 priv fn send_mail(input: str) -> str needs { http.Client, std.sys.Env, std.sys.Stdio } fails { Trouble } {
     let m = std.json.decode<Mail>(input) catch { _ => fail Trouble { why: "This is not a mail." } }
     let key = setting("RESEND_KEY")
-    if key == "" {
+    if key == "" || setting("MAIL_FROM") == "" {
         // Only whoever runs the service reads this.
         std.sys.Stdio.eprintln("No mail is set up. To ${m.to}: ${m.subject}\n${m.text}")
         return ""

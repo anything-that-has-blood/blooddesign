@@ -45,6 +45,6 @@ camera() {
 # The helpers get no more than they need.
 export HOME=/tmp
 (unset SECRET WORKER_KEY STRIPE_KEY STRIPE_WEBHOOK_SECRET RESEND_KEY GOOGLE_SECRET GITHUB_SECRET HOUSE_MODEL; keep camera) &
-(unset SECRET HOUSE_MODEL; keep ./worker quick) &
-for _ in $(seq "${CHAT_WORKERS:-2}"); do (unset SECRET STRIPE_KEY RESEND_KEY GOOGLE_SECRET GITHUB_SECRET HOUSE_MODEL; keep ./worker chat) & done
+(unset SECRET HOUSE_MODEL STRIPE_WEBHOOK_SECRET; keep ./worker quick) &
+for _ in $(seq "${CHAT_WORKERS:-2}"); do (unset SECRET STRIPE_KEY STRIPE_WEBHOOK_SECRET RESEND_KEY GOOGLE_SECRET GITHUB_SECRET HOUSE_MODEL; keep ./worker chat) & done
 exec ./server 0.0.0.0 8080

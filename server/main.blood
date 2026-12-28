@@ -140,6 +140,14 @@ priv fn home_of_file(path: str, page: str) -> str needs { Settings, std.sys.Fs }
     if is_ours && brand != "" && (std.sys.Fs.exists("$brand$path") ?? false) { brand } else { page.clone() }
 }
 
+/// Settings that do nothing without each other, and what does not work then.
+const TOGETHER: Vec<(Vec<str>, str)> = [
+    (["RESEND_KEY", "MAIL_FROM"], "no mail is sent")
+    (["GOOGLE_ID", "GOOGLE_SECRET"], "nobody can log in with Google")
+    (["GITHUB_ID", "GITHUB_SECRET"], "nobody can log in with GitHub")
+    (["STRIPE_KEY", "STRIPE_WEBHOOK_SECRET", "STRIPE_PRICE_PRO", "STRIPE_PRICE_TEAM"], "plans cannot be sold as they should")
+]
+
 pub fn main() -> u8 {
     provide { std.sys.Host } {
         let args = std.os.args()
@@ -159,6 +167,13 @@ pub fn main() -> u8 {
             std.sys.Stdio.eprintln("usage: server [ADDRESS] [PORT]\n       server --local [PORT [HOST]]")
             return 2
         }
+        let held = hold_folder(site.data, "on port $port, process ${std.sys.Process.pid()}", FOLDER_WAIT_S) catch {
+            Unfit { why } => {
+                std.sys.Stdio.eprintln("server: $why.")
+                return 1
+            }
+        }
+        defer { if move held is .Some(l) { std.sys.Fs.Lock.release(move l) } }
         if local {
             let asked = args.get_cloned(2) ?? ""
             let host = if asked == "" { "" } else { tidy_host(asked, port) ?? "" }
@@ -179,6 +194,18 @@ pub fn main() -> u8 {
             // Nobody logs in, pays or is counted.
             site = Site { origin, secret, worker_key, house_model: site.house_model.clone(), local_models: true, local: true, local_host: host, guests: site.guests, data: site.data.clone(), name: site.name.clone(), brand: site.brand.clone(), contact: site.contact.clone() }
         }
+        if !local {
+            for (names, what) in TOGETHER {
+                let missing = names.filter { n => setting(n, "") == "" }
+                if missing.len() == 0 || missing.len() == names.len() { continue }
+                std.sys.Stdio.eprintln("server: $what, because ${std.text.join(missing, " and ")} ${if missing.len() == 1 { "is" } else { "are" }} not set. ${std.text.join(names, ", ")} belong together.")
+            }
+            if site.origin.starts_with("http://") && !is_this_computer(site.origin["http://".len()..]) {
+                std.sys.Stdio.eprintln("server: nobody stays logged in on ${site.origin}, because browsers keep the login only with HTTPS. Put a proxy with TLS in front, and set ORIGIN to its address with https://.")
+            }
+            // Otherwise people would wait for links to log in that never come.
+            if setting("MAIL_FROM", "") == "" { site.mail = false }
+        }
         if site.secret.len() < 32 || site.worker_key.len() < 32 {
             std.sys.Stdio.eprintln("server: SECRET and WORKER_KEY need at least 32 characters")
             return 2
@@ -193,6 +220,10 @@ pub fn main() -> u8 {
             provide { std.tasks.PoolTasks } { listen(address ?? [127, 0, 0, 1], port.to_u16(), site, setting("PAGE", "web/dist"))? }
             0
         } catch {
+            Unfit { why } => {
+                std.sys.Stdio.eprintln("server: $why.")
+                1
+            }
             _ => {
                 std.sys.Stdio.eprintln("server: cannot use that address and port, or the database in DATA")
                 1
@@ -204,7 +235,7 @@ pub fn main() -> u8 {
 priv fn setting(name: str, other: str) -> str needs { std.sys.Env } { std.sys.Env.var(name) ?? other.clone() }
 
 /// Listens until the process is told to stop.
-priv fn listen(address: [u8; 4], port: u16, site: Site, page: str) needs { std.sys.Host, std.tasks.Tasks } fails { std.os.Errno, std.sys.IoError, http.RouteConflict, sql.Error, otel.Error, metrics.Error } {
+priv fn listen(address: [u8; 4], port: u16, site: Site, page: str) needs { std.sys.Host, std.tasks.Tasks } fails { std.os.Errno, std.sys.IoError, http.RouteConflict, sql.Error, otel.Error, metrics.Error, Unfit } {
     std.sys.Fs.make_dir_all("${site.data}/assets")?
     std.sys.Fs.make_dir_all("${site.data}/copies")?
     std.sys.Fs.make_dir_all("${site.data}/covers")?
@@ -214,7 +245,7 @@ priv fn listen(address: [u8; 4], port: u16, site: Site, page: str) needs { std.s
     let telemetry = bl.otel.open("blooddesign")?
     defer bl.otel.close(move telemetry)
     provide { bl.Log.Stderr, bl.otel.Logs(telemetry), bl.otel.Live(telemetry), sql.sqlite.Open("${site.data}/designyard.db", sql.sqlite.OpenOptions {}), http.SseHub.Memory(topics), bl.server.Sender, Settings.Of(site.clone()), bl.ratelimit.Memory, bl.Later.Memory, Rooms.Memory, Pantry.Memory, SqlSessions } {
-        let _ = sql.migrate(migrations())?
+        renew_tables(site.data, migrations())?
         provide { App(page) } { bl.otel.run(telemetry) { bl.server.serve_later_on(address, port, limits)? } }
         Rooms.settle()
     }

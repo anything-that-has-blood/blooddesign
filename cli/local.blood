@@ -78,6 +78,12 @@ priv fn with_settings(settings: [(str, str)]) -> Vec<str> needs { std.sys.Env } 
     out
 }
 
+/// What only the server may know. The same as in deploy/start.sh, and the key of this program for other servers.
+const SERVER_ONLY: Vec<str> = ["SECRET", "HOUSE_MODEL", "STRIPE_KEY", "STRIPE_WEBHOOK_SECRET", "RESEND_KEY", "GOOGLE_SECRET", "GITHUB_SECRET", "BLOODDESIGN_KEY"]
+
+/// The environment for a helper, which gets no more than it needs.
+priv fn without(env: Vec<str>, names: Vec<str>) -> Vec<str> { env.filter { e => !names.any({ n => e.starts_with("$n=") }) } }
+
 priv fn helper(program: str, args: Vec<str>, env: Vec<str>, quiet: bool) -> Helper {
     let command = std.sys.command("/bin/sh")
     command.args = ["-c", WITH_STACK.clone(), program.clone()]
@@ -113,12 +119,13 @@ priv fn run_local(port_text: str, host: Option<str>) needs { Machine } fails { T
     let helpers: Vec<Helper> = Vec.new_linear()
     // The first one is the server: when it ends, all end.
     helpers.push_linear(helper(parts.server, ["--local", "$port", name.clone()], env, false))
-    helpers.push_linear(helper(parts.worker, ["quick"], env, false))
-    for _ in 0..2 { helpers.push_linear(helper(parts.worker, ["chat"], env, false)) }
+    let less = without(env, SERVER_ONLY)
+    helpers.push_linear(helper(parts.worker, ["quick"], less, false))
+    for _ in 0..2 { helpers.push_linear(helper(parts.worker, ["chat"], less, false)) }
     if chrome_of() is .Some(chrome) {
         // The same as in tools/dev.sh: it finds no address but this computer, and has a profile of its own.
         let args: Vec<str> = ["--headless=new", "--disable-gpu", "--no-first-run", "--disable-extensions", "--disable-features=IsolateSandboxedIframes", "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1", "--remote-debugging-port=$eye", "--user-data-dir=$data/chrome", "about:blank"]
-        helpers.push_linear(helper(chrome, args, env, true))
+        helpers.push_linear(helper(chrome, args, without(less, ["WORKER_KEY"]), true))
     } else { std.sys.Stdio.eprintln("There is no Chrome or Chromium, so designs have no pictures and no PNG or PDF. CHROME_BIN names one.") }
     if name != "" {
         let parts = name.split(":")
@@ -207,6 +214,12 @@ test "the port is 8080, or a number that leaves room for Chrome" {
     assert port_of("")? == 8080
     assert port_of("9000")? == 9000
     for bad in ["0", "65535", "70000", "x", "-1"] { assert (try port_of(bad)) is .Err(_) }
+}
+
+test "only the server gets the secrets" {
+    let env: Vec<str> = ["PATH=/bin", "SECRET=s", "SECRETARY=ada", "RESEND_KEY=r", "WORKER_KEY=w", "BLOODDESIGN_KEY=b"]
+    assert without(env, SERVER_ONLY) == ["PATH=/bin", "SECRETARY=ada", "WORKER_KEY=w"]
+    assert without(env, ["WORKER_KEY"]).len() == 5
 }
 
 test "a host is a name, not an address to listen on" {
