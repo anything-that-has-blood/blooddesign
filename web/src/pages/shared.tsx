@@ -85,7 +85,7 @@ export function Shared(props: { link: string }) {
           </header>
           <Pages s={s} />
           <main class="middle">
-            <Board s={s} onNote={() => undefined} closeNote={() => undefined} openRemark={() => undefined} />
+            <Board s={s} onNote={() => undefined} openRemark={() => undefined} />
           </main>
           <Show when={playing()}>
             <Play s={s} first="" close={() => setPlaying(false)} />

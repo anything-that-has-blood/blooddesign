@@ -96,6 +96,7 @@ export type Layer = {
   size: Size
   of: string
 }
+export type Whereabouts = { id: string; page: string; screen: string; title: string }
 export type Screen = { id: string; title: string; page: string; w: number; h: number; sizes?: Version[] }
 export type Version = { id: string; size: Size; w: number }
 export type About = {
@@ -151,6 +152,8 @@ type Methods = {
   layers: [null, Layer[]]
   screens: [null, Screen[]]
   about: [null, About]
+  /** The page of layers, the screen that they are on, and their names. Those that are gone are not in it. */
+  whereabouts: [{ ids: string[] }, Whereabouts[]]
   seen: [{ id: string }, Seen | null]
   copy: [{ ids: string[] }, DesignNode[]]
   paste: [{ nodes: DesignNode[]; parent: string; before: string }, string[]]

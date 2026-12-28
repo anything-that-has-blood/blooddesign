@@ -348,6 +348,29 @@ pub fn Session.screens(s: Session) -> Vec<Screen> {
     out
 }
 
+/// Where a layer is: its page, the outermost layer around it there, and what it is called.
+@derive(std.Json)
+pub struct Whereabouts { pub id: str, pub page: str, pub screen: str, pub title: str }
+
+/// Where these layers are, on whatever page. One that is gone is left out. For a layer in a copy of a component, the copy counts.
+pub fn Session.whereabouts(s: Session, ids: Vec<str>) -> Vec<Whereabouts> {
+    let out: Vec<Whereabouts> = []
+    for id in ids {
+        let own = id.split("/")[0].clone()
+        if !s.doc.has(own) || s.doc.is_page(own) { continue }
+        let top = own.clone()
+        for _ in 0..MOST_DEPTH {
+            let up = s.doc.parent_of(top)
+            if up == "" || s.doc.is_page(up) { break }
+            top = up
+        }
+        let page = s.doc.parent_of(top)
+        if !s.doc.is_page(page) { continue }
+        out.push(Whereabouts { id: id.clone(), page, screen: if top == own { "" } else { s.doc.title_of(top) }, title: s.doc.title_of(own) })
+    }
+    out
+}
+
 /// The layers of the page that is shown, the topmost first.
 pub fn Session.layers(s: Session) -> Vec<Layer> {
     let out: Vec<Layer> = []

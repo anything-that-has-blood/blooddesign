@@ -125,6 +125,7 @@ priv fn Session.answer(mut s: Session, name: str, text: str) -> str fails { std.
         "layers" => std.json.encode(s.layers())
         "screens" => std.json.encode(s.screens())
         "about" => std.json.encode(s.about())
+        "whereabouts" => std.json.encode(s.whereabouts(std.json.decode<IdArgs>(text)?.ids))
         "seen" => std.json.encode(s.seen(std.json.decode<IdArgs>(text)?.id))
         "copy" => std.json.encode(s.doc.copied(std.json.decode<IdArgs>(text)?.ids))
         "paste" => {

@@ -70,7 +70,7 @@ priv fn visitor_of(req: bl.Req) -> str {
 @derive(std.Json) priv struct Whereabouts { name: str = "", x: f64, y: f64, picked: Vec<str>, page: str, view: Seen, follows: str }
 @derive(std.Json) priv struct Seen { x: f64, y: f64, w: f64, h: f64, turn: f64 = 0.0 }
 @derive(std.Json) priv struct VoteBody { node: str, on: bool }
-@derive(std.Json) priv struct CommentBody { thread: str = "", node: str = "", x: f64 = 0.0, y: f64 = 0.0, body: str }
+@derive(std.Json) priv struct CommentBody { thread: str = "", page: str = "", node: str = "", x: f64 = 0.0, y: f64 = 0.0, body: str }
 @derive(std.Json) priv struct ExportBody { node: str, format: str = "png", scale: f64 = 2.0 }
 @derive(std.Json) priv struct PictureBody { name: str, data: str }
 @derive(std.Json) priv struct FontBody { family: str, weight: str = "400", italic: bool = false, data: str }
@@ -427,7 +427,7 @@ priv fn in_file(route: Route, req: bl.Req, p: Place) -> bl.Resp needs { Shop } f
         .Comment => {
             need_calm("comment", p.member().user(), 30, 30)?
             let b = req.json<CommentBody>()?
-            bl.Resp.json(201, comment(p, b.thread, b.node, b.x, b.y, b.body)?)
+            bl.Resp.json(201, comment(p, b.thread, b.page, b.node, b.x, b.y, b.body)?)
         }
         .Resolve => {
             resolve_thread(p, id, req.json<OnBody>()?.on)?

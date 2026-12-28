@@ -21,6 +21,7 @@ what needs one, and links and files of the start page and the editor go through 
 | Bring in a Figma file, by hand and by an agent | `SERVER=http://localhost:5180 node tools/try/figma.mjs` |
 | See a design drawn with WebGL | Add `?painter=webgl` to its address, and `?painter=dom` to go back. The tab remembers it |
 | Give designs to somebody else as a file | `SERVER=http://localhost:5180 node tools/try/share.mjs` |
+| Comment on a design, on a desktop and a phone | `SERVER=http://localhost:5180 node tools/try/talk.mjs` |
 | Try the looks of words in a text | `SERVER=http://localhost:5180 node tools/try/words.mjs` |
 
 ## How it fits together
@@ -70,6 +71,8 @@ what needs one, and links and files of the start page and the editor go through 
 - `web/src/opening.tsx` is the one loading screen, the drop of the logo. Use it for each wait that fills the page, with words for screen readers.
 - `engine/names.blood` says from which zoom on the name above each screen has room, once for each change and not while zooming.
 - `server/tools.blood` has the tools for agents. The agent in the page uses the same ones, with a key for one design.
+- Commenting is the tool `note`, which stays on until somebody leaves it and only reads. A new key, button or gesture that changes the design
+  has to do nothing while `s.tool` is `note`.
 - `web/src/editor/canvas.ts` draws and measures, `studio.ts` holds what is open, `gestures.ts` and `keys.ts` listen, and
   `commands.ts` does things. `words.ts` is there while somebody writes in a text, and `letters.ts` keeps its markup tidy. The engine decides which elements change; the page does not compare anything.
 

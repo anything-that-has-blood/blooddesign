@@ -14,6 +14,8 @@ export type Marks = {
   handles: boolean
   marquee?: Box
   home?: string
+  /** What the open comment is about. */
+  about: string
   lines: Line[]
   /** What others picked, each with the colour of the person. */
   others: { id: string; colour: string }[]
@@ -72,6 +74,7 @@ export class Canvas {
   private readonly otherRims: HTMLElement[] = []
   private readonly hoverRim = make('rim soft', this.over)
   private readonly homeRim = make('rim home', this.over)
+  private readonly aboutRim = make('rim told', this.over)
   private readonly marquee = make('marquee', this.over)
   private readonly grip = make('grip', this.over)
   private readonly badge = make('badge', this.grip)
@@ -168,7 +171,8 @@ export class Canvas {
     ]
   }
 
-  private settle() {
+  /** Finds its own size. It does so by itself when that changes, but only after the next frame. */
+  settle() {
     const at = this.stage.getBoundingClientRect()
     this.frame = { left: at.left, top: at.top, width: at.width, height: at.height }
   }
@@ -655,6 +659,7 @@ export class Canvas {
     for (const rim of this.rims.slice(boxes.length)) rim.style.display = 'none'
     this.place(this.hoverRim, marks.hover && !marks.picked.includes(marks.hover) ? this.box(marks.hover) : undefined)
     this.place(this.homeRim, marks.home ? this.box(marks.home) : undefined)
+    this.place(this.aboutRim, marks.about ? this.box(marks.about) : undefined)
     this.place(this.marquee, marks.marquee)
     this.drawGrip(
       boxes.map((b) => b.box).filter((b) => b !== undefined),

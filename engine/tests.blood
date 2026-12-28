@@ -351,6 +351,17 @@ test "the frames of all pages can be chosen, in their order" {
     std.test.assert_eq("screens", std.json.encode(s.screens()), r#"[{"id":"b","title":"First","page":"page1","w":0.0,"h":0.0},{"id":"a","title":"Late","page":"page2","w":390.0,"h":844.0}]"#)
 }
 
+test "where a layer is, on whatever page" {
+    let s = Session.open(Doc.empty(), 0, "me")
+    s.change([
+        .AddPage { page: Page { id: "page2", name: "Two" } }
+        .Add { node: Node { id: "a", parent: "page2", name: "Screen" } }
+        .Add { node: Node { id: "b", parent: "a", name: "Row" } }
+        .Add { node: Node { id: "c", parent: "b", kind: .Text, text: "Pay" } }
+    ], "")
+    std.test.assert_eq("places", std.json.encode(s.whereabouts(["c", "a", "gone", "page1", "b/x/y"])), r#"[{"id":"c","page":"page2","screen":"Screen","title":"Pay"},{"id":"a","page":"page2","screen":"","title":"Screen"},{"id":"b/x/y","page":"page2","screen":"Screen","title":"Row"}]"#)
+}
+
 test "what comes back stands in the order that it had" {
     let d = Doc.empty()
     let _ = d.apply(.Add { node: Node { id: "a", parent: "page1" }, before: "" })?

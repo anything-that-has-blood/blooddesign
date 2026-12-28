@@ -41,6 +41,7 @@ import {
   Type,
   Undo2,
 } from 'lucide'
+import type { Element as Piece } from 'solid-js'
 import { createEffect, createMemo, createSignal, For, Match, onSettled, Show, Switch } from 'solid-js'
 import { patch, post, type System, why } from '../api'
 import { DEMO, NAME } from '../brand'
@@ -71,7 +72,7 @@ import { Compare, letterOf, OptionsSheet, openOptions, optionsOf } from './Optio
 import { Pages } from './Pages'
 import { PenBar } from './Pen'
 import { Play } from './Play'
-import { type Fresh, heads, NewRemark, Remarks, spotOf } from './Remarks'
+import { besideOf, type Fresh, goTo, heads, isTight, RemarkBar, RemarkCard, Remarks, spotOf } from './Remarks'
 import { badgeOf, missing, sizeChoices } from './Sizes'
 import { Studio, type Tool } from './studio'
 import { isDrawing, saveSvg } from './svg'
@@ -142,8 +143,11 @@ const pen = document.createElement('canvas').getContext('2d')
 export function Board(props: {
   s: Studio
   fresh?: Fresh | undefined
+  /** The thread that is open. */
+  thread?: string
+  /** What stands beside the pin of the thread or the new comment. */
+  card?: () => Piece
   onNote: (fresh: Fresh) => void
-  closeNote: () => void
   openRemark: (id: string) => void
   play?: (id: string) => void
   save?: (e: { currentTarget: Element }) => void
@@ -155,10 +159,7 @@ export function Board(props: {
     host?.append(s.canvas.stage)
     if (notes) s.canvas.notes.append(notes)
     s.canvas.stage.focus({ preventScroll: true })
-    const end = takeGestures(s, (at, node) => {
-      s.tool.set('move')
-      props.onNote({ at, node })
-    })
+    const end = takeGestures(s, (at, node) => props.onNote({ at, node, page: s.about.now.page }))
     s.settle()
     const wanted = new URLSearchParams(location.search).get('node')
     const its = wanted && s.engine('screens', null).find((l) => l.id === wanted)?.page
@@ -256,6 +257,7 @@ export function Board(props: {
   // A finger does not hover, so there it is the screen that is picked.
   const touches = matchMedia('(hover: none)').matches
   const withDeeds = createMemo(() => {
+    if (s.tool.see() === 'note') return []
     const [one, more] = s.picked.see()
     const id = touches ? (one && !more ? s.canvas.chain(one)[0] : '') : near()
     return boards().filter((b) => b.screen && b.id === id)
@@ -264,11 +266,17 @@ export function Board(props: {
     s.beat.see()
     s.layers.see()
     return heads(s.remarks.see())
-      .filter((r) => !r.resolved && (!r.node || s.canvas.el(r.node)))
+      .filter((r) => (!r.resolved || r.id === props.thread) && (!r.node || s.canvas.el(r.node)))
       .flatMap((r) => {
         const at = spotOf(s, r)
         return at ? [{ ...r, x: at.x, y: at.y }] : []
       })
+  })
+  /** The place of the open card. */
+  const spot = createMemo(() => {
+    if (props.fresh) return besideOf(s, props.fresh.at, props.fresh.node)
+    const pin = pins().find((r) => r.id === props.thread)
+    return pin && besideOf(s, pin, pin.node)
   })
   const others = createMemo(() => s.visitors.see().filter((v) => v.page === s.about.see().page && v.view.w > 0))
   return (
@@ -382,7 +390,8 @@ export function Board(props: {
           {(r) => (
             <button
               type="button"
-              class="note live-note pin"
+              class={['note live-note pin', { on: props.thread === r().id }]}
+              aria-expanded={props.thread === r().id ? 'true' : 'false'}
               aria-label={`Comment by ${r().author}: ${r().body.slice(0, 60)}`}
               style={{ '--x': r().x, '--y': r().y, background: colorOf(r().author) }}
               onClick={() => props.openRemark(r().id)}
@@ -391,8 +400,17 @@ export function Board(props: {
             </button>
           )}
         </For>
-        <Show when={props.fresh} keyed>
-          {(fresh) => <NewRemark s={s} fresh={fresh} close={() => props.closeNote()} />}
+        <Show when={props.fresh}>
+          {(fresh) => (
+            <span class="note pin new" style={{ '--x': fresh().at.x, '--y': fresh().at.y }}>
+              <Icon of={Plus} size={14} />
+            </span>
+          )}
+        </Show>
+        <Show when={props.card !== undefined && spot() !== undefined}>
+          <div class="note live-note beside" style={{ '--x': spot()?.x ?? 0, '--y': spot()?.y ?? 0 }}>
+            {props.card?.()}
+          </div>
         </Show>
         <Show when={s.words.see()} keyed>
           {(words) => <WordBar s={s} words={words} />}
@@ -649,10 +667,13 @@ export function Bench(props: { s: Studio; join?: string; restart?: () => void; c
     },
   ]
   const showLeft = (to: Left) => {
+    if (isCommenting()) s.tool.set('move')
     setLeft(to)
     setFront('left')
   }
   const showRight = (to: Right) => {
+    if (to === 'comments') s.tool.set('note')
+    else if (isCommenting()) s.tool.set('move')
     setRight(to)
     setFront('right')
   }
@@ -692,7 +713,7 @@ export function Bench(props: { s: Studio; join?: string; restart?: () => void; c
         type="button"
         title={`Undo (${keys('Ctrl Z')})`}
         aria-label="Undo"
-        disabled={!s.about.see().can_undo}
+        disabled={!s.about.see().can_undo || isCommenting()}
         onClick={() => s.step(true)}
       >
         <Icon of={Undo2} />
@@ -701,18 +722,77 @@ export function Bench(props: { s: Studio; join?: string; restart?: () => void; c
         type="button"
         title={`Redo (${keys('Ctrl Shift Z')})`}
         aria-label="Redo"
-        disabled={!s.about.see().can_redo}
+        disabled={!s.about.see().can_redo || isCommenting()}
         onClick={() => s.step(false)}
       >
         <Icon of={Redo2} />
       </button>
     </>
   )
-  const showThread = (id: string) => {
-    setThread(id)
-    showRight('comments')
-    setPanels(true)
+  const isCommenting = () => s.stays && s.tool.see() === 'note'
+  const [tight, setTight] = createSignal(false)
+  const closeCard = () => {
+    setFresh(undefined)
+    setThread('')
   }
+  /** Shows what a thread is about, on whatever page, and what was said. */
+  const showThread = (id: string) => {
+    s.tool.set('note')
+    setFresh(undefined)
+    setThread(id)
+    if (innerWidth < 760) setPanels(false)
+    // The canvas has its new size once the panel is gone.
+    requestAnimationFrame(() => {
+      s.canvas.settle()
+      const r = s.remarks.now.find((one) => one.id === id)
+      if (r) goTo(s, r)
+      setTight(isTight(s))
+    })
+  }
+  // Commenting changes nothing in the design, so nothing is picked, and what could change it steps back.
+  createEffect(isCommenting, (on, before) => {
+    if (on) {
+      s.pick([])
+      s.hover.set('')
+      setRight('comments')
+      setFront('right')
+      if (innerWidth < 760) setPanels(false)
+      setTight(isTight(s))
+      return
+    }
+    if (!before) return
+    closeCard()
+    s.point('')
+    if (right() === 'comments') {
+      setRight('design')
+      if (innerWidth < 760) setPanels(false)
+    }
+  })
+  // The layer that the card is about has an outline.
+  createEffect(
+    () => fresh()?.node ?? s.remarks.see().find((r) => r.id === thread())?.node ?? '',
+    (node) => s.tell(node),
+  )
+  // Somebody else can delete the thread that is open.
+  createEffect(
+    () => thread() !== '' && !s.remarks.see().some((r) => r.id === thread()),
+    (gone) => {
+      if (gone) setThread('')
+    },
+  )
+  onSettled(() => {
+    const size = new ResizeObserver(() => setTight(isTight(s)))
+    size.observe(s.canvas.stage)
+    return () => size.disconnect()
+  })
+  const card = () => <RemarkCard s={s} fresh={fresh()} open={thread()} show={showThread} close={closeCard} />
+  /** Whether the card has a pin to stand beside. Not on a small canvas, and not when its layer is gone. */
+  const isBeside = createMemo(() => {
+    s.beat.see()
+    s.layers.see()
+    const r = s.remarks.see().find((one) => one.id === thread())
+    return !tight() && (fresh() !== undefined || (r !== undefined && spotOf(s, r) !== undefined))
+  })
   const states = {
     saved: { text: 'Saved', icon: Cloud },
     saving: { text: 'Saving', icon: RefreshCw },
@@ -770,6 +850,7 @@ export function Bench(props: { s: Studio; join?: string; restart?: () => void; c
                 type="button"
                 title="Image (Shift I)"
                 aria-label="Image"
+                disabled={isCommenting()}
                 style={unseen('Image')}
                 onClick={() => files?.click()}
               >
@@ -926,7 +1007,7 @@ export function Bench(props: { s: Studio; join?: string; restart?: () => void; c
         </div>
       </header>
 
-      <aside class="left">
+      <aside class="left" inert={isCommenting()}>
         <nav class="tabs" aria-label="Left side">
           <button type="button" aria-pressed={left() === 'chat' ? 'true' : 'false'} onClick={() => setLeft('chat')}>
             <Icon of={MessagesSquare} size={15} /> Agent
@@ -976,8 +1057,12 @@ export function Bench(props: { s: Studio; join?: string; restart?: () => void; c
         <Board
           s={s}
           fresh={fresh()}
-          onNote={setFresh}
-          closeNote={() => setFresh(undefined)}
+          thread={thread()}
+          {...(isBeside() ? { card } : {})}
+          onNote={(at) => {
+            setThread('')
+            setFresh(at)
+          }}
           openRemark={showThread}
           play={playFrom}
           save={exports}
@@ -995,6 +1080,12 @@ export function Bench(props: { s: Studio; join?: string; restart?: () => void; c
           )}
         </Show>
         <PenBar s={s} />
+        <Show when={isCommenting()}>
+          <RemarkBar s={s} list={() => setPanels(!panels())} done={() => s.tool.set('move')} />
+          <Show when={!isBeside() && (fresh() !== undefined || thread() !== '')}>
+            <div class="docked">{card()}</div>
+          </Show>
+        </Show>
         <Show when={!panels()}>
           <button
             type="button"
@@ -1056,14 +1147,14 @@ export function Bench(props: { s: Studio; join?: string; restart?: () => void; c
           <button
             type="button"
             aria-pressed={right() === 'design' ? 'true' : 'false'}
-            onClick={() => setRight('design')}
+            onClick={() => showRight('design')}
           >
             <Icon of={SlidersHorizontal} size={15} /> Design
           </button>
           <button
             type="button"
             aria-pressed={right() === 'values' ? 'true' : 'false'}
-            onClick={() => setRight('values')}
+            onClick={() => showRight('values')}
           >
             <Icon of={SwatchBook} size={15} /> Values
           </button>
@@ -1071,7 +1162,7 @@ export function Bench(props: { s: Studio; join?: string; restart?: () => void; c
             <button
               type="button"
               aria-pressed={right() === 'comments' ? 'true' : 'false'}
-              onClick={() => setRight('comments')}
+              onClick={() => showRight('comments')}
             >
               <Icon of={MessageCircle} size={15} /> Comments
             </button>
@@ -1086,7 +1177,7 @@ export function Bench(props: { s: Studio; join?: string; restart?: () => void; c
               <Values s={s} />
             </Match>
             <Match when={right() === 'comments'}>
-              <Remarks s={s} open={thread()} show={setThread} />
+              <Remarks s={s} open={thread()} show={showThread} />
             </Match>
           </Switch>
         </fieldset>
@@ -1097,9 +1188,11 @@ export function Bench(props: { s: Studio; join?: string; restart?: () => void; c
           {(d) => (
             <button
               type="button"
-              aria-pressed={panels() && d.on() ? 'true' : 'false'}
+              aria-pressed={(d.text === 'Comments' ? isCommenting() : panels() && d.on()) ? 'true' : 'false'}
               onClick={() => {
-                if (panels() && d.on()) setPanels(false)
+                // Commenting needs the canvas, so this one opens no panel. The bar on the canvas has the list.
+                if (d.text === 'Comments') s.tool.set(isCommenting() ? 'move' : 'note')
+                else if (panels() && d.on()) setPanels(false)
                 else {
                   d.open()
                   setPanels(true)

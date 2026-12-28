@@ -167,20 +167,20 @@ pub fn restore(p: Place, id: str) needs { sql.Db, Rooms, std.sys.Random, std.sys
 
 @derive(std.Json, sql.Row)
 pub struct Comment {
-    pub id: str, pub thread: str, pub node: str, pub x: f64, pub y: f64, pub author: str, pub author_id: str, pub body: str, pub resolved: bool, pub at: i64
+    pub id: str, pub thread: str, pub node: str, pub x: f64, pub y: f64, pub author: str, pub author_id: str, pub body: str, pub resolved: bool, pub at: i64, pub page: str
 }
 
-const COMMENT: str = "SELECT c.id, c.thread, c.node, c.x, c.y, coalesce(u.name, c.author) AS author, c.author AS author_id, c.body, c.resolved, c.at FROM comments c LEFT JOIN users u ON u.id = c.author"
+const COMMENT: str = "SELECT c.id, c.thread, c.node, c.x, c.y, coalesce(u.name, c.author) AS author, c.author AS author_id, c.body, c.resolved, c.at, c.page FROM comments c LEFT JOIN users u ON u.id = c.author"
 
 pub fn comments_of(p: Place) -> Vec<Comment> needs { sql.Db } fails { bl.Fail } { rows<Comment>("$COMMENT WHERE c.file = ? ORDER BY c.at LIMIT 2000", [sql.text(p.file)])? }
 
 /// Starts a thread on a node, or answers in one. Whoever can see a design can talk about it.
-pub fn comment(p: Place, thread: str, node: str, x: f64, y: f64, body: str) -> Comment needs { sql.Db, bl.Live, std.sys.Random, std.sys.Clock } fails { bl.Fail } {
+pub fn comment(p: Place, thread: str, page: str, node: str, x: f64, y: f64, body: str) -> Comment needs { sql.Db, bl.Live, std.sys.Random, std.sys.Clock } fails { bl.Fail } {
     let words = body.trim()
     if words == "" || words.len() > 5000 { fail bl.invalid("body", "needs between 1 and 5000 characters") }
     let id = new_id(12)?
     let head = if thread == "" { id.clone() } else { row<Comment>("$COMMENT WHERE c.id = ? AND c.file = ?", [sql.text(thread), sql.text(p.file)])?.thread }
-    let _ = run("INSERT INTO comments (id, file, thread, node, x, y, author, body, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", [sql.text(id), sql.text(p.file), sql.text(head), sql.text(engine.cut(node, 80)), sql.real(x), sql.real(y), sql.text(p.member.user()), sql.text(words), sql.int(now_ms())])?
+    let _ = run("INSERT INTO comments (id, file, thread, node, x, y, author, body, at, page) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", [sql.text(id), sql.text(p.file), sql.text(head), sql.text(engine.cut(node, 80)), sql.real(x), sql.real(y), sql.text(p.member.user()), sql.text(words), sql.int(now_ms()), sql.text(engine.cut(page, 80))])?
     tell_file(p.file, "comments", "{}")
     row<Comment>("$COMMENT WHERE c.id = ?", [sql.text(id)])?
 }

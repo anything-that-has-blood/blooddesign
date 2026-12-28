@@ -80,7 +80,7 @@ try {
     await page.locator('.rim:visible').first().waitFor()
     const gap = () =>
       page.evaluate(() => {
-        const [rim, node] = ['.rim:not(.soft, .home, .theirs)', '.world [data-id]'].map((of) => document.querySelector(of).getBoundingClientRect())
+        const [rim, node] = ['.rim:not(.soft, .home, .told, .theirs)', '.world [data-id]'].map((of) => document.querySelector(of).getBoundingClientRect())
         return [rim.x - node.x, rim.y - node.y].map(Math.round)
       })
     const [place, apart] = [await middle(page), await gap()]

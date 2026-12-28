@@ -802,6 +802,10 @@
   outline-width: 1.5px;
 }
 
+.rim.told {
+  outline: 2px solid var(--mat);
+}
+
 .rim.home {
   outline-width: 2px;
 }
@@ -1141,12 +1145,139 @@
   cursor: pointer;
 }
 
+.pin.on,
+.pin.new {
+  z-index: 2;
+  outline: 2px solid var(--mat);
+}
+
+.pin.new {
+  background: var(--mat);
+  color: var(--mat-ink);
+  pointer-events: none;
+}
+
+.note.beside {
+  z-index: 3;
+}
+
+/* The card lies on the outline of its layer. */
+.stage[data-tool="note"] .notes {
+  z-index: 1;
+}
+
 .bubble {
-  width: 260px;
-  padding: 6px;
-  border-radius: 10px;
+  display: grid;
+  gap: 10px;
+  width: 300px;
+  padding: 10px;
+  border-radius: 12px;
   background: var(--raised);
   box-shadow: var(--shade);
+  cursor: auto;
+}
+
+.beside > .bubble {
+  margin: -26px 0 0 36px;
+}
+
+/* On a small canvas the card stands at the top, where the keyboard of a phone does not cover it. */
+.docked {
+  position: absolute;
+  z-index: 5;
+  inset: 8px 8px auto;
+}
+
+/* Safari on a phone zooms into a field with smaller letters. */
+@media (pointer: coarse) {
+  .bubble .input {
+    font-size: 16px;
+  }
+
+  .pin::after {
+    position: absolute;
+    inset: -9px;
+    content: "";
+  }
+}
+
+.docked > .bubble {
+  width: auto;
+  max-width: 420px;
+  margin: 0 auto;
+}
+
+.bubble .spot {
+  min-width: 0;
+}
+
+.bubble .writing {
+  display: grid;
+  gap: 8px;
+}
+
+.bubble .writing > .btn {
+  justify-self: end;
+}
+
+.talked {
+  display: grid;
+  gap: 10px;
+  max-height: min(180px, 24dvh);
+  overflow: auto;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.talked p {
+  white-space: pre-wrap;
+}
+
+.spot {
+  overflow: hidden;
+  color: var(--ink-2);
+  font-size: 12px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.spot.gone {
+  font-style: italic;
+}
+
+.remark-bar {
+  position: absolute;
+  z-index: 4;
+  left: 50%;
+  top: 10px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 4px 4px 12px;
+  border-radius: 12px;
+  background: var(--raised);
+  box-shadow: var(--shade);
+  white-space: nowrap;
+  translate: -50% 0;
+}
+
+.remark-bar .now {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.remark-bar .all {
+  display: none;
+}
+
+/* Nothing here can be used while somebody comments. */
+.bench > aside[inert] {
+  color: var(--ink-3);
+}
+
+.bench > aside[inert] > * {
+  opacity: 0.45;
 }
 
 .cursor {
@@ -2452,26 +2583,44 @@
 }
 
 .remarks li {
-  display: grid;
-  gap: 8px;
-  padding: 12px 0;
   border-top: 1px solid var(--line);
-  overflow-wrap: anywhere;
 }
 
 .opener {
-  display: flex;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
   align-items: center;
-  gap: 9px;
-  padding: 0;
+  gap: 3px 9px;
+  width: calc(100% + 16px);
+  margin: 4px -8px;
+  padding: 8px;
   border: 0;
+  border-radius: var(--r);
   background: none;
   text-align: left;
+  overflow-wrap: anywhere;
   cursor: pointer;
 }
 
-.answer {
-  padding-left: 12px;
+.opener > :not(.face, .name) {
+  grid-column: 2;
+}
+
+.opener > .name {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.opener > .words {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+
+.remarks li.on > .opener {
+  background: var(--mat-soft);
 }
 
 .version-list {
@@ -2838,6 +2987,10 @@
   .top .file-name,
   .top .end > :not(.main, .keep) {
     display: none;
+  }
+
+  .remark-bar .all {
+    display: inline-flex;
   }
 
   .drawer {

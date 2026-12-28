@@ -73,6 +73,8 @@ export class Studio {
   /** The visit whose view this one goes along with. */
   readonly following = cell('')
   readonly remarks = cell<Remark[]>([])
+  /** The layer that the open comment is about, or the one that somebody writes about. */
+  readonly outlined = cell('')
   readonly votes = cell<Vote[]>([])
   /** Counts up when a design system that this design uses has a new edition. */
   readonly edition = cell(0)
@@ -235,6 +237,7 @@ export class Studio {
       handles: this.may && !this.busy && canvas.typing === '',
       marquee: this.marquee,
       home: this.home,
+      about: this.outlined.now,
       lines: this.lines,
       others: this.visitors.now
         .filter((v) => v.page === this.about.now.page)
@@ -739,6 +742,18 @@ export class Studio {
 
   readRemarks() {
     if (this.file) get<Remark[]>(`/files/${this.file}/comments`).then((all) => this.remarks.set(all), tellWhy)
+  }
+
+  /** Shows a comment at once. The server tells of it, too. */
+  keepRemark(r: Remark) {
+    this.remarks.set([...this.remarks.now.filter((one) => one.id !== r.id), r])
+  }
+
+  /** Shows for a comment which layer it is about. */
+  tell(id: string) {
+    if (id === this.outlined.now) return
+    this.outlined.set(id)
+    this.draw()
   }
 
   readVotes() {

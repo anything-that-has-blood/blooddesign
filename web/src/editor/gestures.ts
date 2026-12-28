@@ -124,6 +124,9 @@ const choose = (s: Studio, chain: string[], deep: boolean): string => {
   return best
 }
 
+/** What a comment is about: the innermost layer there. The server keeps no longer names than this. */
+const noteOn = (chain: string[]) => chain.findLast((id) => id.length <= 80) ?? ''
+
 /** What Safari on a Mac tells of two fingers on a trackpad. Other browsers send a wheel with Ctrl. */
 const isPinch = (e: Event): e is Event & { scale: number; clientX: number; clientY: number } =>
   'scale' in e && 'clientX' in e
@@ -805,10 +808,13 @@ export const takeGestures = (s: Studio, onNote: (at: Point, node: string) => voi
       drag = stretch(e, e.target.dataset.handle)
     else if (e.target instanceof HTMLElement && e.target.dataset.turn && s.may) drag = turn(e)
     else if (tool === 'note') {
-      const chain = chainAt(e)
-      const node = chain[Math.min(1, chain.length - 1)] ?? ''
-      onNote(canvas.point(e), node)
-      return
+      // Nothing can be changed here: a drag moves the view, and only a tap is a comment.
+      const node = e.target.closest<HTMLElement>('.label')?.dataset.of ?? noteOn(chainAt(e))
+      drag = patient(
+        e,
+        () => pan(e),
+        () => onNote(canvas.point(e), node),
+      )
     } else if (tool === 'pen' && s.may) drag = shapes.pen(e)
     else if ((tool === 'line' || tool === 'arrow') && s.may) drag = shapes.line(e, tool === 'arrow')
     else if (tool !== 'move' && s.may) drag = create(e)
@@ -836,6 +842,10 @@ export const takeGestures = (s: Studio, onNote: (at: Point, node: string) => voi
       return
     }
     shapes.hover(e)
+    if (s.tool.now === 'note' && !space && e.pointerType !== 'touch') {
+      s.point(noteOn(chainAt(e)))
+      return
+    }
     if (canvas.typing || s.tool.now !== 'move' || space) {
       s.point('')
       return
@@ -900,7 +910,7 @@ export const takeGestures = (s: Studio, onNote: (at: Point, node: string) => voi
   const dropFiles = (e: DragEvent) => {
     e.preventDefault()
     const text = e.dataTransfer?.getData('text/plain')
-    if (text && !e.dataTransfer?.files.length) paste(s, text)
+    if (s.tool.now !== 'note' && text && !e.dataTransfer?.files.length) paste(s, text)
   }
 
   for (const type of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel'] as const)

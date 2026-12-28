@@ -274,7 +274,7 @@ priv fn in_design(caller: Caller, p: Place, name: str, a: Args, args: str) -> Go
     match name {
         "list_comments" => return .Words(talk(p)?)
         "comment" => {
-            if a.body != "" { let _ = comment(p, a.thread, a.node, 0.0, 0.0, a.body)? }
+            if a.body != "" { let _ = comment(p, a.thread, "", a.node, 0.0, 0.0, a.body)? }
             if a.resolve && a.thread != "" { resolve_thread(p, a.thread, true)? }
             return .Words("Done.")
         }
@@ -550,7 +550,7 @@ priv fn found(doc: engine.Doc, text: str) -> str {
 priv fn talk(p: Place) -> str needs { sql.Db } fails { bl.Fail } {
     let out: Vec<str> = []
     for c in comments_of(p)? {
-        let on = if c.id == c.thread { "thread ${c.thread}${if c.node == "" { "" } else { " on node ${c.node}" }}${if c.resolved { " (done)" } else { "" }}" } else { "  answer in ${c.thread}" }
+        let on = if c.id == c.thread { "thread ${c.thread}${if c.node != "" { " on node ${c.node}" } else if c.page != "" { " at ${c.x.round()},${c.y.round()} on page ${c.page}" } else { "" }}${if c.resolved { " (done)" } else { "" }}" } else { "  answer in ${c.thread}" }
         out.push("$on, ${c.author}: ${c.body}")
     }
     if out.len() == 0 { "There are no comments." } else { std.text.join(out, "\n") }

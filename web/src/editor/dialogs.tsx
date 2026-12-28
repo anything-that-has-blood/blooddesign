@@ -139,7 +139,8 @@ export function Versions(props: { s: Studio; close: () => void; open: (file: str
 
 export function Help(props: { close: () => void }) {
   const all: [string, string][] = [
-    ['V  H  F  R  O  T  C', 'Move, view, frame, box, oval, text, comment'],
+    ['V  H  F  R  O  T', 'Move, view, frame, box, oval, text'],
+    ['C, then click', 'Comment on what is there. Nothing changes until Esc'],
     ['L  Shift L  P', 'Line, arrow, pen. With Shift they keep to steps of 45 degrees'],
     ['Click, or drag', 'With the pen: a corner, or a curve with handles'],
     ['Enter  Backspace', 'With the pen: end the path, take back the last point'],

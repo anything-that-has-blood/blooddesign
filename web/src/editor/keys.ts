@@ -16,6 +16,12 @@ const tools: Record<string, Tool> = {
   c: 'note',
 }
 
+/** The keys that work while somebody comments: they move the view, choose a tool or lead out again. */
+const isReading = (e: KeyboardEvent, key: string) =>
+  e.ctrlKey || e.metaKey
+    ? ['0', '+', '=', '-', '\\'].includes(key)
+    : !e.altKey && (key in tools || '+-=?'.includes(key) || key === 'escape' || (e.shiftKey && /^[\d!@#]$/.test(key)))
+
 export const takeKeys = (
   s: Studio,
   more: { play: () => void; pictures: () => void; help: () => void; panels: () => void },
@@ -93,7 +99,8 @@ export const takeKeys = (
       }
     if (/^\d$/.test(key) && id && !e.shiftKey) return () => s.set('style.opacity', key === '0' ? '' : `0.${key}`)
     const tool = tools[key]
-    if (tool && (s.may || tool === 'move' || tool === 'hand' || tool === 'note')) return () => s.tool.set(tool)
+    if (tool && (s.may || tool === 'move' || tool === 'hand' || (tool === 'note' && s.stays)))
+      return () => s.tool.set(tool)
     return undefined
   }
 
@@ -114,6 +121,7 @@ export const takeKeys = (
       return
     }
     const key = e.key.toLowerCase()
+    if (s.tool.now === 'note' && !isReading(e, key)) return
     const work = e.ctrlKey || e.metaKey ? withCtrl(e, key) : e.altKey ? withAlt(e) : plain(e, key)
     if (!work) return
     e.preventDefault()
@@ -127,7 +135,7 @@ export const takeKeys = (
     if (e.type === 'cut' && s.may) todo.remove(s)
   }
   const paste = (e: ClipboardEvent) => {
-    if (isField(e.target)) return
+    if (isField(e.target) || s.tool.now === 'note') return
     const files = [...(e.clipboardData?.files ?? [])]
     e.preventDefault()
     if (files.length > 0) todo.addPictures(s, files)
@@ -135,7 +143,7 @@ export const takeKeys = (
   }
   const drop = (e: DragEvent) => {
     const files = [...(e.dataTransfer?.files ?? [])]
-    if (files.length > 0) todo.addPictures(s, files)
+    if (files.length > 0 && s.tool.now !== 'note') todo.addPictures(s, files)
   }
   const over = (e: DragEvent) => e.preventDefault()
 

@@ -2,6 +2,7 @@
 
 Each release has a file of its own, the latest first. They go by date. Programs to install have version numbers, in the [releases](https://github.com/anything-that-has-blood/blooddesign/releases).
 
+- 28 December 2026: [A mode for comments](2026-12-28-comment-mode.md)
 - 28 December 2026: [One program to install](2026-12-28-one-program.md)
 - 28 December 2026: [Designs as a file](2026-12-28-designs-as-a-file.md)
 - 28 December 2026: [The drop while you wait](2026-12-28-loading-drop.md)
