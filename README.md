@@ -75,6 +75,7 @@ docker run -d --name blooddesign -p 8080:8080 -v blooddesign:/app/data \
 ```
 
 Open http://localhost:8080 and make an account, or try the editor without one at http://localhost:8080/try. All data is in one folder.
+Without a container, `blooddesign serve` does [the same](HOSTING.md#without-a-container).
 [HOSTING.md](HOSTING.md) has the settings for a server on the internet, and for [your own name, logo and colours](HOSTING.md#your-own-name-logo-and-colours).
 
 ### From a terminal

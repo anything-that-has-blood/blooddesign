@@ -3,7 +3,7 @@
 ///   worker chat       runs agents in designs
 ///   worker quick      takes pictures, sends mail, and talks to Stripe, Google and GitHub
 ///
-/// The environment has SERVER, WORKER_KEY, CHROME (host and port of its debugger), and the keys that deploy/start.sh lists.
+/// The environment has SERVER, WORKER_KEY, CHROME (host and port of its debugger), and the settings that cli/settings.blood gives it.
 namespace worker
 
 /// The way back to the server.

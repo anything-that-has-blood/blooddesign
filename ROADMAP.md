@@ -24,6 +24,7 @@ As of 28 December 2026. The order is a proposal; real use decides.
 
 - Editor with layers, auto layout, values, live frames, comments, versions and work together in real time
 - One program for macOS and Linux that runs everything on your own computer, without a login
+- `blooddesign serve`: the service for a team without a container, with settings that are checked before the start
 - Phone, tablet and desktop versions of one frame
 - Any AI model, MCP for coding agents, CLI, library of skills, looks and rules
 - Workspaces, roles, plans, payments (optional), demo at `/try`

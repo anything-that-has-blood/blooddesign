@@ -15,6 +15,6 @@ blood build worker --release -o bin/worker
 blood build cli --release -o bin/blooddesign
 rm -rf release
 mkdir -p release
-cp -R bin/server bin/worker web/dist deploy/Dockerfile deploy/start.sh LICENSE THIRD_PARTY.md release/
+cp -R bin/blooddesign bin/server bin/worker web/dist deploy/Dockerfile deploy/start.sh LICENSE THIRD_PARTY.md release/
 mv release/dist release/page
 cp bin/blooddesign release/page/blooddesign-linux-x86_64.bin
