@@ -1,0 +1,489 @@
+/// Which values of a design do not come from its design system. Nothing here changes a design.
+namespace engine
+
+/// A value that is not in the design system.
+@derive(std.Json)
+pub struct Breach {
+    pub node: str
+    /// Where it is, as `Set` names it. For the looks of words in a text the property follows: `text/color`.
+    pub key: str
+    /// Only the part that is outside: one colour of a gradient, and not the whole gradient.
+    pub value: str
+    pub why: str
+    /// The closest value of the design system, such as `--accent`, or an empty text.
+    @std.Json(omit_empty: true) pub near: str = ""
+    /// Whether the closest value is the same one.
+    pub exact: bool = false
+    /// Whether it is only worth a word, because a drawing or a live frame has colours of its own.
+    pub hint: bool = false
+}
+
+/// The values of a design system, ready to be compared with those of layers.
+pub struct Guard {
+    kinds: Map<str, str>
+    /// The values that the design has and its system does not, as they look in light and dark.
+    own: Map<str, (str, str)>
+    samples: Vec<Sample>
+    /// What was found in values that were looked at before. A large design has few different ones.
+    known: Map<str, Vec<Found>> = Map.new<str, Vec<Found>>()
+}
+
+/// A part of a value that is outside, with the closest value of the system.
+priv struct Found { part: str, why: str, near: str, exact: bool }
+
+priv struct Sample { name: str, kind: str, light: str, dark: str, light_color: Option<Rgba>, dark_color: Option<Rgba> }
+
+/// A part of a value that is outside, from one byte to another.
+priv struct Fault { from: u64, to: u64, why: str }
+
+pub fn Guard.of(system: Vec<Token>, own: Vec<Token>) -> Guard {
+    let g = Guard { kinds: Map.new<str, str>(), own: Map.new<str, (str, str)>(), samples: [] }
+    let home = Doc.empty()
+    home.tokens = system.clone()
+    for t in system {
+        let (light, dark) = (home.plain_value(t.value, false), home.plain_value("var(--${t.name})", true))
+        g.kinds.insert(t.name.clone(), t.kind.clone())
+        g.samples.push(Sample { name: t.name.clone(), kind: t.kind.clone(), light_color: color_of(light), dark_color: color_of(dark), light, dark })
+    }
+    let here = Doc.empty()
+    here.tokens = own.clone()
+    for t in own { if !g.kinds.contains(t.name) { g.own.insert(t.name.clone(), (here.plain_value(t.value, false), here.plain_value("var(--${t.name})", true))) } }
+    g
+}
+
+/// The values that changes set and that are outside. What was there before is not among them, and neither are copies of layers.
+pub fn Doc.breaches_of(d: Doc, system: Vec<Token>, ops: Vec<Op>) -> Vec<Breach> {
+    let now = d.clone()
+    let _ = now.apply_all(ops)
+    let g = Guard.of(system, now.tokens)
+    let out: Vec<Breach> = []
+    let seen = Set.new<str>()
+    let there = Set.new<str>()
+    for op in ops {
+        let id = match op {
+            .Add { node, .. } => node.id.clone()
+            .Set { id, .. } => id.clone()
+            _ => continue
+        }
+        if !seen.insert(id.clone()) { continue }
+        let found = g.of_layer(now, id)
+        if found.len() == 0 { continue }
+        if d.has(id) {
+            for b in g.fresh(found, g.of_layer(d, id)) { out.push(b.clone()) }
+            continue
+        }
+        if there.len() == 0 { for n in d.nodes.values_view() { let _ = there.insert(looks_of(n)) } }
+        if now.nodes.get_view(id) is .Some(n) { if there.contains(looks_of(n)) { continue } }
+        for b in found { out.push(b.clone()) }
+    }
+    out
+}
+
+/// Everything in a design that is outside. The components that came from design systems are not its own, so they are left out.
+pub fn Doc.breaches(d: Doc, system: Vec<Token>) -> Vec<Breach> {
+    let g = Guard.of(system, d.tokens)
+    let out: Vec<Breach> = []
+    for p in d.shown_pages() { g.push_below(d, p.id, false, mut out) }
+    out
+}
+
+/// What is outside in one layer, or with `inst/child` in what an instance changes in a layer of its component.
+pub fn Doc.breaches_at(d: Doc, system: Vec<Token>, id: str) -> Vec<Breach> {
+    let steps = id.split("/")
+    let g = Guard.of(system, d.tokens)
+    let all = g.of_layer(d, steps[0])
+    if steps.len() == 1 { all } else { all.filter({ b => b.key.starts_with("over.${id[steps[0].len() + 1..]}/") }) }
+}
+
+/// What of `now` was not in `before`.
+pub fn Guard.fresh(g: Guard, now: Vec<Breach>, before: Vec<Breach>) -> Vec<Breach> { now.filter({ b => !before.any({ o => o.key == b.key && o.value == b.value }) }) }
+
+/// What is outside in one layer.
+pub fn Guard.of_layer(mut g: Guard, d: Doc, id: str) -> Vec<Breach> {
+    let out: Vec<Breach> = []
+    if d.nodes.get_view(id) is .Some(n) { g.push_layer(d, n.to_owned(), d.is_dark(id), mut out) }
+    out
+}
+
+/// The changes that put the closest value of the system in the place of what is outside. Hints stay as they are.
+pub fn Doc.corrected(d: Doc, system: Vec<Token>, wrong: Vec<Breach>) -> Vec<Op> {
+    let g = Guard.of(system, d.tokens)
+    let places: Vec<(str, str, Vec<Breach>)> = []
+    let at = Map.new<str, u64>()
+    for b in wrong {
+        if b.near == "" || b.hint { continue }
+        let key = set_key(b.key)
+        let place = "${b.node} $key"
+        if at.get_cloned(place) is .Some(i) { places[i].2.push(b.clone()) } else {
+            at.insert(place, places.len())
+            places.push((b.node.clone(), key, [b.clone()]))
+        }
+    }
+    let out: Vec<Op> = []
+    for p in places {
+        let n = d.nodes.get_view(p.0) ?? continue
+        let old = n.get(p.1) ?? continue
+        let value = if p.1 != p.2[0].key { g.with_words(old, p.1, p.2) } else { g.with(last_step(p.1), old, p.2) }
+        if value != old { out.push(.Set { id: p.0.clone(), key: p.1.clone(), value }) }
+    }
+    out
+}
+
+priv fn Guard.with(g: Guard, property: str, value: str, wrong: Vec<Breach>) -> str {
+    let out: str = ""
+    let at: u64 = 0
+    for f in g.faults(property, value) {
+        let b = wrong.find({ b => b.value == value[f.from..f.to] }) ?? continue
+        out.push(value[at..f.from])
+        out.push("var(${b.near})")
+        at = f.to
+    }
+    out.push(value[at..])
+    out
+}
+
+/// The same for the words of a text, whose looks are in it.
+priv fn Guard.with_words(g: Guard, text: str, key: str, wrong: Vec<Breach>) -> str {
+    let els = parse_html(text)
+    for i in 0..els.len() {
+        if els[i].attr("style") == "" { continue }
+        let rules = Map.new<str, str>()
+        push_css(mut rules, els[i].attr("style"))
+        for k in rules.keys() { rules.insert(k.clone(), g.with(k, rules.get_cloned(k) ?? "", wrong.filter({ b => b.key == "$key/$k" }))) }
+        els[i].attrs = [("style", css_text(rules)), ("href", els[i].attr("href"))]
+    }
+    let out: str = ""
+    push_inline(els, 0, .Html, mut out)
+    out
+}
+
+priv fn Guard.push_below(mut g: Guard, d: Doc, id: str, dark: bool, mut out: Vec<Breach>) {
+    for kid in d.children(id) {
+        let n = d.nodes.get_view(kid) ?? continue
+        let theme = d.theme_of(n)
+        let deep = if theme == "" { dark } else { theme == "dark" }
+        g.push_layer(d, n, deep, mut out)
+        g.push_below(d, kid, deep, mut out)
+    }
+}
+
+priv fn Guard.push_layer(mut g: Guard, d: Doc, n: Node, dark: bool, mut out: Vec<Breach>) {
+    let hint = has_own_colors(n.kind)
+    g.push_rules(n.id, "style.", n.style, dark, hint, mut out)
+    g.push_rules(n.id, "hover.", n.hover, dark, hint, mut out)
+    g.push_rules(n.id, "press.", n.press, dark, hint, mut out)
+    match n.kind {
+        .Text => g.push_words(n.id, "text", n.text, dark, mut out)
+        .Svg => g.push_drawing(n.id, "text", n.text, dark, mut out)
+        .Live => g.push_code(n.id, n.text, dark, mut out)
+        _ => {}
+    }
+    for k in n.over.keys_view() {
+        let v = n.over.get_view(k) ?? continue
+        let steps = k.split("/")
+        let what = steps[steps.len() - 1].clone()
+        let child = if steps.len() > 1 { steps[steps.len() - 2].clone() } else { "" }
+        let drawn = if d.nodes.get_view(child) is .Some(c) { has_own_colors(c.kind) } else { false }
+        if what.starts_with("style.") { g.push_value(n.id, "over.$k", last_step(what), v, dark, drawn, mut out) }
+        if what == "text" { if v.starts_with("<svg") { g.push_drawing(n.id, "over.$k", v, dark, mut out) } else { g.push_words(n.id, "over.$k", v, dark, mut out) } }
+    }
+}
+
+priv fn Guard.push_rules(mut g: Guard, id: str, head: str, rules: Map<str, str>, dark: bool, hint: bool, mut out: Vec<Breach>) {
+    for k in rules.keys_view() { if kind_for(k) != "" { if rules.get_view(k) is .Some(v) { g.push_value(id, "$head$k", k, v, dark, hint, mut out) } } }
+}
+
+priv fn Guard.push_value(mut g: Guard, id: str, key: str, property: str, value: str, dark: bool, hint: bool, mut out: Vec<Breach>) {
+    for f in g.look_at(property, value, dark) { out.push(Breach { node: id.clone(), key: key.clone(), value: f.part.clone(), why: f.why.clone(), near: f.near.clone(), exact: f.exact, hint }) }
+}
+
+/// What is outside in a value, each part once.
+priv fn Guard.look_at(mut g: Guard, property: str, value: str, dark: bool) -> Vec<Found> {
+    let key = "$property $dark $value"
+    if g.known.get_cloned(key) is .Some(had) { return had }
+    let out: Vec<Found> = []
+    for f in g.faults(property, value) {
+        let part = value[f.from..f.to].clone()
+        if out.any({ o => o.part == part }) { continue }
+        let (near, exact) = g.nearest(property, part, dark)
+        out.push(Found { part, why: f.why.clone(), near, exact })
+    }
+    g.known.insert(key, out.clone())
+    out
+}
+
+priv fn Guard.push_words(mut g: Guard, id: str, key: str, text: str, dark: bool, mut out: Vec<Breach>) {
+    if !text.contains("style=") { return }
+    for e in parse_html(text) {
+        let style = e.attr("style")
+        if style == "" { continue }
+        let rules = Map.new<str, str>()
+        push_css(mut rules, style)
+        for k in rules.keys_view() { g.push_value(id, "$key/$k", k, rules.get_cloned(k) ?? "", dark, false, mut out) }
+    }
+}
+
+const PAINTS: str = " fill stroke color stop-color flood-color "
+
+/// One hint for a drawing, about the first of its fixed colours.
+priv fn Guard.push_drawing(mut g: Guard, id: str, key: str, svg: str, dark: bool, mut out: Vec<Breach>) {
+    let same = "svg $dark $svg"
+    if !g.known.contains(same) { g.known.insert(same.clone(), g.paint_of(svg, dark)) }
+    for f in g.known.get_cloned(same) ?? [] { out.push(Breach { node: id.clone(), key: key.clone(), value: f.part.clone(), why: "This drawing has a fixed colour", near: f.near.clone(), exact: f.exact, hint: true }) }
+}
+
+priv fn Guard.paint_of(mut g: Guard, svg: str, dark: bool) -> Vec<Found> {
+    for e in parse_html(svg) { for a in e.attrs {
+        if !PAINTS.contains(" ${a.0} ") { continue }
+        let found = g.look_at("fill", a.1, dark)
+        if found.len() > 0 { return [found[0].clone()] }
+    } }
+    []
+}
+
+/// One hint for the code of a live frame. Only what can hardly be anything else counts: `#1a2b3c` and `rgb(…)`.
+priv fn Guard.push_code(mut g: Guard, id: str, code: str, dark: bool, mut out: Vec<Breach>) {
+    if !g.has("color") { return }
+    let b: [u8] = code
+    for at in 0..b.len() {
+        let part: str = if b[at] == '#' && (at == 0 || !(is_word(b[at - 1]) || b[at - 1] == '&')) {
+            let end = at + 1
+            while end < b.len() && is_word(b[end]) { end += 1 }
+            let next = end
+            while next < b.len() && is_space(b[next]) { next += 1 }
+            if color_of(code[at..end]) is .None || (next < b.len() && (b[next] == '{' || b[next] == '.' || b[next] == ':')) { continue }
+            code[at..end].clone()
+        } else if (b[at] == 'r' || b[at] == 'h') && (at == 0 || !is_word(b[at - 1])) {
+            let open = at
+            while open < b.len() && open < at + 5 && is_word(b[open]) { open += 1 }
+            if open >= b.len() || b[open] != '(' || !" rgb rgba hsl hsla ".contains(" ${code[at..open]} ") { continue }
+            let end = std.num.min(closing(code[at..std.num.min(code.floor_char_boundary(at + 200), code.len())], open - at) + at + 1, code.len())
+            if code[at..end].contains("var(") { continue }
+            code[at..end].clone()
+        } else { continue }
+        let (near, exact) = g.nearest("fill", part, dark)
+        out.push(Breach { node: id.clone(), key: "text", value: part, why: "This live frame has a fixed colour", near, exact, hint: true })
+        return
+    }
+}
+
+/// The kind of values that a property takes, or an empty text when nobody looks at it.
+priv fn kind_for(property: str) -> str {
+    match property {
+        "color" | "background" | "background-color" | "background-image" | "border-color" | "border-top" | "border-right" | "border-bottom" | "border-left" | "outline" | "fill" | "stroke" | "-webkit-text-fill-color" => "color"
+        "font-family" => "font"
+        "box-shadow" | "text-shadow" => "shadow"
+        _ => ""
+    }
+}
+
+priv fn has_own_colors(k: Kind) -> bool { k == .Svg || k == .Live }
+
+/// `inner/dot/style.color` is about `color`.
+priv fn last_step(key: str) -> str {
+    let steps = key.split(".")
+    steps[steps.len() - 1].clone()
+}
+
+/// The key that `Set` takes: `text/color` is a part of `text`.
+priv fn set_key(key: str) -> str {
+    let steps = key.split("/")
+    if steps.len() == 1 || steps[steps.len() - 1].contains(".") { return key.clone() }
+    std.text.join([steps[i].clone() for i in 0..steps.len() - 1], "/")
+}
+
+priv fn Guard.has(g: Guard, kind: str) -> bool { g.samples.any({ s => s.kind == kind }) }
+
+/// The parts of a value that are outside, from first to last. A kind that the system does not have is not looked at.
+priv fn Guard.faults(g: Guard, property: str, value: str) -> Vec<Fault> {
+    let kind = kind_for(property)
+    if kind == "" || !g.has(kind) { return [] }
+    match kind {
+        "color" => g.color_faults(value)
+        "font" => {
+            let first = args(value)[0].clone()
+            let low = std.text.lower(value.trim())
+            if low == "inherit" { return [] }
+            if first.starts_with("var(") { if g.var_fault(first, "font") is .Some(why) { [Fault { from: 0, to: value.len(), why }] } else { [] } } else { [Fault { from: 0, to: value.len(), why: "This typeface is not in the design system" }] }
+        }
+        _ => {
+            let low = std.text.lower(value.trim())
+            if low == "none" || low == "inherit" { return [] }
+            for part in args(value) {
+                let why = if words(part).len() == 1 && part.starts_with("var(") { g.var_fault(part, "shadow") ?? continue } else { "This shadow is not in the design system" }
+                return [Fault { from: 0, to: value.len(), why }]
+            }
+            []
+        }
+    }
+}
+
+/// Why a `var(--name)` is outside, or nothing. What it falls back to does not matter.
+priv fn Guard.var_fault(g: Guard, part: str, kind: str) -> Option<str> {
+    let name = var_name(part)
+    if g.kinds.get_view(name) is .Some(is) {
+        if kind == "color" || is == kind { return .None }
+        return .Some(if kind == "font" { "--$name is not a typeface" } else { "--$name is not a shadow" })
+    }
+    .Some(if g.own.contains(name) { "--$name is a value of this design, and not of its design system" } else { "The design system has no value --$name" })
+}
+
+/// The name in `var(--name, …)`.
+priv fn var_name(part: str) -> str {
+    let open = part.find("(") ?? return ""
+    let name = args(part[open + 1..closing(part, open)])[0].clone()
+    if name.starts_with("--") { name[2..].clone() } else { name }
+}
+
+const PAINTERS: str = " rgb rgba hsl hsla hwb lab lch oklab oklch color device-cmyk "
+/// The colours that a browser takes from the system of the computer.
+const SYSTEM_COLORS: str = " accentcolor accentcolortext activetext buttonborder buttonface buttontext canvas canvastext field fieldtext graytext highlight highlighttext linktext mark marktext selecteditem selecteditemtext visitedtext "
+
+priv fn Guard.color_faults(g: Guard, value: str) -> Vec<Fault> {
+    let out: Vec<Fault> = []
+    let b: [u8] = value
+    let fixed = "This colour is not in the design system"
+    let at: u64 = 0
+    while at < b.len() {
+        let c = b[at]
+        if c == '"' || c == '\'' {
+            at += 1
+            while at < b.len() && b[at] != c { at += 1 }
+            at += 1
+            continue
+        }
+        if !is_word(c) && c != '#' {
+            at += 1
+            continue
+        }
+        let end = at + 1
+        while end < b.len() && (is_word(b[end]) || b[end] == '.') { end += 1 }
+        if c == '#' {
+            out.push(Fault { from: at, to: end, why: fixed.clone() })
+            at = end
+            continue
+        }
+        let word = std.text.lower(value[at..end])
+        if end == b.len() || b[end] != '(' {
+            if word != "transparent" && (named_color(word).is_some() || SYSTEM_COLORS.contains(" $word ")) { out.push(Fault { from: at, to: end, why: fixed.clone() }) }
+            at = end
+            continue
+        }
+        let close = std.num.min(closing(value, end) + 1, b.len())
+        if word == "var" {
+            if g.var_fault(value[at..close], "color") is .Some(why) { out.push(Fault { from: at, to: close, why }) }
+            at = close
+        } else if PAINTERS.contains(" $word ") {
+            if !g.is_made_of_one(value[end + 1..close - 1]) { out.push(Fault { from: at, to: close, why: fixed.clone() }) }
+            at = close
+        } else if word == "url" { at = close } else { at = end + 1 }
+    }
+    out
+}
+
+/// `hsl(var(--accent) / 50%)`: the numbers of a colour are a value of the system.
+priv fn Guard.is_made_of_one(g: Guard, inside: str) -> bool {
+    let parts = words(inside.replace("/", " / ").trim()).filter({ w => w != "" })
+    if parts.len() == 0 || !parts[0].starts_with("var(") || g.var_fault(parts[0], "color").is_some() { return false }
+    parts.len() == 1 || (parts.len() == 3 && parts[1] == "/")
+}
+
+/// The closest value of the system, as `--name`, and whether it is the same.
+priv fn Guard.nearest(g: Guard, property: str, part: str, dark: bool) -> (str, bool) {
+    let kind = kind_for(property)
+    let (plain, known) = if part.starts_with("var(") {
+        let name = var_name(part)
+        let inside = args(part[4..closing(part, 3)])
+        if g.own.get_cloned(name) is .Some(v) { (if dark { v.1.clone() } else { v.0.clone() }, true) } else { (if inside.len() > 1 { inside[1].clone() } else { "" }, false) }
+    } else { (part.clone(), true) }
+    let best: Option<(str, f64, bool)> = .None
+    let color: Option<Rgba> = if kind == "color" { color_of(plain) } else { .None }
+    if kind == "color" && color.is_none() { return ("", false) }
+    for s in g.samples {
+        if s.kind != kind { continue }
+        let far = match kind {
+            "color" => {
+                let to = (if dark { s.dark_color } else { s.light_color }) ?? continue
+                distance(color ?? to, to)
+            }
+            "font" => font_distance(plain, s.light, s.name)
+            _ => shadow_distance(plain, if dark { s.dark } else { s.light })
+        }
+        let fits = suits(property, s.name)
+        if best is .Some(b) { if far > b.1 || (far == b.1 && (b.2 || !fits)) { continue } }
+        best = .Some((s.name.clone(), far, fits))
+    }
+    if best is .Some(b) { ("--${b.0}", known && b.1 == 0.0) } else { ("", false) }
+}
+
+/// How different two colours look. What differs by less than half a step of a screen is the same.
+priv fn distance(a: Rgba, b: Rgba) -> f64 {
+    let most = std.f64.max(std.f64.max(std.f64.abs(a.r - b.r), std.f64.abs(a.g - b.g)), std.f64.max(std.f64.abs(a.b - b.b), std.f64.abs(a.a - b.a)))
+    if most < 0.002 { return 0.0 }
+    let (x, y) = (seen_as(a), seen_as(b))
+    std.f64.hypot(std.f64.hypot(x.0 - y.0, x.1 - y.1), std.f64.hypot(x.2 - y.2, a.a - b.a))
+}
+
+/// A colour as eyes tell colours apart: how light it is, from green to red, and from blue to yellow. This is OKLab.
+priv fn seen_as(c: Rgba) -> (f64, f64, f64) {
+    let (r, g, b) = (light_of(c.r), light_of(c.g), light_of(c.b))
+    let l = std.f64.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b)
+    let m = std.f64.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b)
+    let s = std.f64.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b)
+    (0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s, 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s, 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s)
+}
+
+priv fn light_of(x: f64) -> f64 { if x <= 0.04045 { x / 12.92 } else { std.f64.pow((x + 0.055) / 1.055, 2.4) } }
+
+priv fn tidy(value: str) -> str { std.text.lower(value).replace("\"", "").replace("'", "").replace(", ", ",").trim().clone() }
+
+priv fn font_distance(a: str, b: str, name: str) -> f64 {
+    let (x, y) = (tidy(a), tidy(b))
+    if x == y { return 0.0 }
+    if args(x)[0] == args(y)[0] { return 1.0 }
+    if x.contains("mono") != (y.contains("mono") || name.contains("mono")) { return 4.0 }
+    if name.contains("body") { 2.0 } else { 3.0 }
+}
+
+priv fn shadow_distance(a: str, b: str) -> f64 {
+    if tidy(a) == tidy(b) { return 0.0 }
+    0.1 + std.f64.abs(reach(a) - reach(b))
+}
+
+/// How far a shadow goes, in pixels.
+priv fn reach(shadow: str) -> f64 {
+    let most: f64 = 0.0
+    for part in args(shadow) { for w in words(part) { if length_of(w) is .Some(l) { most = std.f64.max(most, std.f64.abs(l.px)) } } }
+    most
+}
+
+/// Whether a colour is named after the job that a property does. It only decides between colours that are the same.
+priv fn suits(property: str, name: str) -> bool {
+    let jobs = match property {
+        "color" | "-webkit-text-fill-color" | "fill" => ["text", "ink", "on", "fg", "foreground"]
+        "background" | "background-color" | "background-image" => ["bg", "background", "surface", "ground", "card"]
+        _ => ["line", "border", "stroke", "outline", "divider"]
+    }
+    let parts = name.split("-")
+    jobs.any({ j => parts.contains(j) })
+}
+
+/// Whether a layer is in a dark frame.
+priv fn Doc.is_dark(d: Doc, id: str) -> bool {
+    let at = id.clone()
+    for _ in 0..MOST_DEPTH + 2 {
+        let n = d.nodes.get_view(at) ?? return false
+        let theme = d.theme_of(n)
+        if theme != "" { return theme == "dark" }
+        at = n.parent.clone()
+    }
+    false
+}
+
+/// All that a layer looks like, but not where it is. A copy has the same.
+priv fn looks_of(n: Node) -> str {
+    let out = "${kind_name(n.kind)}|${n.text}|${css_text(n.hover)}|${css_text(n.press)}|"
+    for k in n.style.keys_view() { if !" position left top right bottom ".contains(" $k ") { out.push("$k:${n.style.get_cloned(k) ?? ""};") } }
+    for k in n.over.keys_view() { out.push("|${n.over.get_cloned(k) ?? ""}") }
+    out
+}

@@ -1,0 +1,154 @@
+namespace engine
+
+priv fn house() -> Vec<Token> {
+    [
+        Token { name: "bg", value: "#fafafa", dark: "#101010" }
+        Token { name: "surface", value: "#ffffff", dark: "#1c1c1c" }
+        Token { name: "ink", value: "#111111", dark: "#f0f0f0" }
+        Token { name: "accent", value: "#2563eb", dark: "#60a5fa" }
+        Token { name: "on-accent", value: "#ffffff", dark: "#111111" }
+        Token { name: "accent-numbers", value: "221 83% 53%", kind: "text" }
+        Token { name: "shadow", value: "0 1px 3px rgba(0, 0, 0, 0.2)", kind: "shadow" }
+        Token { name: "shadow-far", value: "0 12px 40px rgba(0, 0, 0, 0.3)", kind: "shadow" }
+        Token { name: "font-head", value: "Fraunces, serif", kind: "font" }
+        Token { name: "font-body", value: "Inter, sans-serif", kind: "font" }
+        Token { name: "font-code", value: "JetBrains Mono, monospace", kind: "font" }
+    ]
+}
+
+/// One line for each: node, key, value and the closest one, with `=` when it is the same and `~` when it is close.
+priv fn lines(all: Vec<Breach>) -> str { std.text.join(all.map({ b => "${b.node} ${b.key} ${b.value} ${if b.hint { "hint" } else if b.exact { "=" } else { "~" }}${b.near}" }), "\n") }
+
+priv fn setting(d: Doc, id: str, key: str, value: str) -> str { lines(d.breaches_of(house(), [.Set { id: id.clone(), key: key.clone(), value: value.clone() }])) }
+
+test "a colour, a typeface or a shadow that is not in the design system is named" {
+    let d = drawn("<div><p>x</p></div>")
+    let rows: Vec<(str, str, str)> = [
+        ("style.color", "#2563EB", "style.color #2563EB =--accent")
+        ("style.color", "rgb(37, 99, 235)", "style.color rgb(37, 99, 235) =--accent")
+        ("style.color", "#3b82f6", "style.color #3b82f6 ~--accent")
+        ("style.color", "#fff", "style.color #fff =--on-accent")
+        ("style.color", "rebeccapurple", "style.color rebeccapurple ~--accent")
+        ("style.color", "lab(50% 40 59)", "style.color lab(50% 40 59) ~")
+        ("style.color", "CanvasText", "style.color CanvasText ~")
+        ("style.background", "white", "style.background-color white =--surface")
+        ("style.background-color", "#fff", "style.background-color #fff =--surface")
+        ("style.background-image", "linear-gradient(90deg, var(--bg), #ffffff 40%, red)", "style.background-image #ffffff =--surface\nn1 style.background-image red ~--accent")
+        ("style.border", "1px solid #111", "style.border-color #111 =--ink")
+        ("style.border-left", "2px solid #111", "style.border-left #111 =--ink")
+        ("style.outline", "2px solid #2563eb", "style.outline #2563eb =--accent")
+        ("style.fill", "black", "style.fill black ~--ink")
+        ("style.stroke", "black", "style.stroke black ~--ink")
+        ("style.-webkit-text-fill-color", "#111", "style.-webkit-text-fill-color #111 =--ink")
+        ("hover.color", "#111", "hover.color #111 =--ink")
+        ("press.color", "#111", "press.color #111 =--ink")
+        ("style.font-family", "Roboto", "style.font-family Roboto ~--font-body")
+        ("style.font-family", "'Fraunces',serif", "style.font-family 'Fraunces',serif =--font-head")
+        ("style.font-family", "Fira Mono, monospace", "style.font-family Fira Mono, monospace ~--font-code")
+        ("style.font-family", "var(--accent)", "style.font-family var(--accent) ~--font-body")
+        ("style.box-shadow", "0 10px 38px #0003", "style.box-shadow 0 10px 38px #0003 ~--shadow-far")
+        ("style.box-shadow", "0 1px 3px rgba(0,0,0,0.2)", "style.box-shadow 0 1px 3px rgba(0,0,0,0.2) =--shadow")
+        ("style.text-shadow", "0 1px 2px var(--ink)", "style.text-shadow 0 1px 2px var(--ink) ~--shadow")
+    ]
+    for (key, value, want) in rows { std.test.assert_eq("$key $value", setting(d, "n1", key, value), "n1 $want") }
+}
+
+test "what the design system has, and what brings no colour, is inside" {
+    let d = drawn("<div><p>x</p></div>")
+    let rows: Vec<(str, str)> = [
+        ("style.color", "var(--accent)"), ("style.color", "var( --accent , #ff0000 )"), ("style.color", "transparent"), ("style.color", "currentColor"), ("style.color", "inherit")
+        ("style.background", "none"), ("style.background-image", "url(https://a.b/red.png)"), ("style.background-image", "linear-gradient(to right, var(--bg) 10%, transparent)")
+        ("style.color", "color-mix(in srgb, var(--accent) 40%, transparent)"), ("style.color", "hsl(var(--accent-numbers))"), ("style.color", "hsl(var(--accent-numbers) / 50%)")
+        ("style.border", "none"), ("style.border", "1px solid var(--ink)"), ("style.border", "2px dashed"), ("style.outline", "none")
+        ("style.font-family", "var(--font-body)"), ("style.font-family", "var(--font-body), sans-serif"), ("style.font-family", "inherit")
+        ("style.box-shadow", "none"), ("style.box-shadow", "var(--shadow)"), ("style.box-shadow", "var(--shadow), var(--shadow-far)")
+        ("style.padding", "13px"), ("style.border-width", "3px"), ("name", "red"), ("text", "A red #ff0000 word")
+    ]
+    for (key, value) in rows { std.test.assert_eq("$key $value", setting(d, "n1", key, value), "") }
+    std.test.assert_eq("mix", setting(d, "n1", "style.color", "color-mix(in srgb, var(--accent), #000 20%)"), "n1 style.color #000 ~--ink")
+}
+
+test "a name that the design system does not have is outside, whatever it falls back to" {
+    let d = drawn("<div><p>x</p></div>")
+    let _ = d.apply_all([.SetToken { token: Token { name: "brand", value: "#2563eb" } }])
+    std.test.assert_eq("fallback", setting(d, "n1", "style.color", "var(--gone, #111)"), "n1 style.color var(--gone, #111) ~--ink")
+    std.test.assert_eq("inside a fallback", setting(d, "n1", "style.color", "var(--gone, var(--accent))"), "n1 style.color var(--gone, var(--accent)) ~")
+    let found = d.breaches_of(house(), [.Set { id: "n1", key: "style.color", value: "var(--brand)" }, .Set { id: "n2", key: "style.color", value: "var(--gone)" }, .SetToken { token: Token { name: "paper", value: "#fff" } }, .Set { id: "n1", key: "style.background-color", value: "var(--paper)" }])
+    std.test.assert_eq("own", lines(found), "n1 style.color var(--brand) =--accent\nn1 style.background-color var(--paper) =--surface\nn2 style.color var(--gone) ~")
+    assert found[0].why == "--brand is a value of this design, and not of its design system" && found[2].why == "The design system has no value --gone"
+}
+
+test "a kind of value that the design system does not have is not looked at" {
+    let d = drawn("<div><p>x</p></div>")
+    let ops: Vec<Op> = [.Set { id: "n1", key: "style.color", value: "red" }, .Set { id: "n1", key: "style.font-family", value: "Roboto" }, .Set { id: "n1", key: "style.box-shadow", value: "0 1px 2px red" }]
+    assert d.breaches_of([], ops).len() == 0
+    std.test.assert_eq("colours only", lines(d.breaches_of([Token { name: "ink", value: "#111" }], ops)), "n1 style.color red ~--ink")
+    std.test.assert_eq("typefaces only", lines(d.breaches_of([Token { name: "font", value: "Inter", kind: "font" }], ops)), "n1 style.font-family Roboto ~--font")
+}
+
+test "what instances change is looked at, however deep" {
+    let d = drawn("<div data-component=\"Card\"><p>x</p></div><div><p>y</p></div>")
+    let _ = d.apply_all([.Set { id: "n1", key: "component", value: "true" }, instance("i1", "n3", "n1")])
+    std.test.assert_eq("own", setting(d, "i1", "over.n2/style.color", "#111"), "i1 over.n2/style.color #111 =--ink")
+    std.test.assert_eq("nested", setting(d, "i1", "over.i9/n2/style.color", "#111"), "i1 over.i9/n2/style.color #111 =--ink")
+    std.test.assert_eq("words", setting(d, "i1", "over.i9/n2/text", "a <b style=\"color:red\">b</b>"), "i1 over.i9/n2/text/color red ~--accent")
+    std.test.assert_eq("good", setting(d, "i1", "over.i9/n2/style.color", "var(--ink)"), "")
+}
+
+test "the looks of words in a text are looked at" {
+    let d = drawn("<p>one</p>")
+    std.test.assert_eq("words", setting(d, "n1", "text", "a <span style=\"color:#2563eb;font-family:Roboto\">b</span> <b style=\"color:var(--ink)\">c</b>"), "n1 text/color #2563eb =--accent\nn1 text/font-family Roboto ~--font-body")
+}
+
+test "drawings and live frames give a hint, and pictures nothing" {
+    let d = drawn("<div><svg viewBox=\"0 0 9 9\"><path fill=\"none\" d=\"M1 1\"/><path fill=\"#111\" stroke=\"red\" d=\"M1 1\"/></svg><svg viewBox=\"0 0 9 9\"><path fill=\"currentColor\" d=\"M1 1\"/></svg><img src=\"https://a.b/red.png\"></div>")
+    std.test.assert_eq("drawing", lines(d.breaches(house())), "n2 text #111 hint--ink")
+    let live = Node { id: "l1", kind: .Live, parent: "page1", text: "<style>#add{x:y} a{color: #3b82f6}</style><a href=\"#top\">red</a>" }
+    std.test.assert_eq("live", lines(d.breaches_of(house(), [.Add { node: live.clone(), before: "" }])), "l1 text #3b82f6 hint--accent")
+    live.text = "<style>#add{x:y} a{color:rgb(var(--ink))}</style>"
+    std.test.assert_eq("live without", lines(d.breaches_of(house(), [.Add { node: live, before: "" }])), "")
+}
+
+test "only what a change sets is new" {
+    let d = drawn("<div style=\"color:#123456;background:linear-gradient(red, blue)\"><p>a <b style=\"color:red\">b</b></p></div><section></section>")
+    let same: Vec<(str, str)> = [("style.color", "#123456"), ("style.padding", "4px"), ("name", "Old"), ("style.background", "linear-gradient(red, var(--ink))"), ("style.color", "")]
+    for (key, value) in same { std.test.assert_eq("$key $value", setting(d, "n1", key, value), "") }
+    std.test.assert_eq("words", setting(d, "n2", "text", "another <b style=\"color:red\">b</b>"), "")
+    std.test.assert_eq("one more", setting(d, "n1", "style.background", "linear-gradient(red, royalblue)"), "n1 style.background royalblue ~--accent")
+    std.test.assert_eq("move", lines(d.breaches_of(house(), [.Move { id: "n1", parent: "n3", before: "" }])), "")
+    let ids = Ids { prefix: "c" }
+    std.test.assert_eq("copy", lines(d.breaches_of(house(), d.paste(d.copied(["n1"]), "n3", "", mut ids))), "")
+    let there = d.save()
+    let _ = setting(d, "n1", "style.color", "red")
+    assert d.save() == there
+    let _ = d.apply_all([.Remove { id: "n2" }])
+    assert d.breaches_of(house(), [.Remove { id: "n1" }]).len() == 0
+}
+
+test "a dark frame is compared with the dark values" {
+    let d = drawn("<div><p>x</p></div>")
+    let _ = d.apply_all([.Set { id: "n1", key: "theme", value: "dark" }])
+    std.test.assert_eq("dark", setting(d, "n2", "style.color", "#60a5fa"), "n2 style.color #60a5fa =--accent")
+    let _ = d.apply_all([.Set { id: "n2", key: "style.color", value: "#60a5fa" }])
+    assert d.breaches(house())[0].exact
+}
+
+test "a whole design is looked at, and put right" {
+    let d = drawn("<div style=\"color:#2563eb;background:linear-gradient(#ffffff, #3b82f6)\"><p>a <b style=\"color:#111111\">b</b> <a href=\"https://a.b\" style=\"color:red\">c</a></p></div>")
+    let _ = d.apply_all([.AddPage { page: Page { id: STORE.clone(), name: "Store" }, before: "" }, .Add { node: Node { id: "s1", parent: STORE.clone() }, before: "" }, .Set { id: "s1", key: "style.color", value: "red" }])
+    let all = d.breaches(house())
+    std.test.assert_eq("all", lines(all), "n1 style.color #2563eb =--accent\nn1 style.background #ffffff =--surface\nn1 style.background #3b82f6 ~--accent\nn2 text/color #111111 =--ink\nn2 text/color red ~--accent")
+    let back = d.apply_all(d.corrected(house(), all.filter({ b => b.exact })))
+    let n = d.nodes.get("n1")?
+    assert n.style.get("color")? == "var(--accent)" && n.style.get("background")? == "linear-gradient(var(--surface), #3b82f6)"
+    std.test.assert_eq("text", d.nodes.get("n2")?.text, "a <b style=\"color:var(--ink);\">b</b> <a href=\"https://a.b\" style=\"color:red;\">c</a>")
+    let _ = d.apply_all(back)
+    std.test.assert_eq("back", lines(d.breaches(house())), lines(all))
+    let _ = d.apply_all(d.corrected(house(), all))
+    assert d.breaches(house()).len() == 0
+}
+
+test "every name that CSS has for a colour is known" {
+    for (name, hex) in [("rebeccapurple", "#663399"), ("transparent", "#00000000"), ("aliceblue", "#f0f8ff"), ("yellowgreen", "#9acd32")] { assert color_of(name) == color_of(hex) && color_of(name).is_some() }
+    for name in ["", "blu", "aliceblue=f0f8ff", "in", "f0f8ff"] { assert color_of(name).is_none() }
+}
