@@ -3,18 +3,18 @@ Lock {
     LockedDep {
       name: "bl"
       url: "https://github.com/anything-that-has-blood/bloodline.git"
-      version: "0.14.0"
-      commit: "cf299e06a1370155499cba81f362d73738b8d440"
-      hash: "blake3:ceacd572b3892e5291c811351c806f9a1c74fb58347816f780916a6152c6bf20"
+      version: "0.16.0"
+      commit: "abd9385d48a0fe1d642674460bc3a98ce8167bdb"
+      hash: "blake3:7ff33c078d2f354d70c077ad4c33cc55cb151e5578bb757b0d5900471da704fe"
       path: "packages/core"
       caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio]
     }
     LockedDep {
       name: "bl.auth"
       url: "https://github.com/anything-that-has-blood/bloodline.git"
-      version: "0.14.0"
-      commit: "cf299e06a1370155499cba81f362d73738b8d440"
-      hash: "blake3:510b22258f7982e67f467ecdad479af8d43ed65aeb91b8f96095ac209f431525"
+      version: "0.16.0"
+      commit: "abd9385d48a0fe1d642674460bc3a98ce8167bdb"
+      hash: "blake3:16119e5db833bc888b7aa9ef278d951f836f1012a090d9f56c6922a24c81fff1"
       path: "packages/auth"
       deps: ["bl", "bl.db", "http", "sql"]
       caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
@@ -22,9 +22,9 @@ Lock {
     LockedDep {
       name: "bl.db"
       url: "https://github.com/anything-that-has-blood/bloodline.git"
-      version: "0.14.0"
-      commit: "cf299e06a1370155499cba81f362d73738b8d440"
-      hash: "blake3:ecc9d096f1e9d4e8f476e56972db1eb69f4af7fa446676f2f0a26c7b17a26c6d"
+      version: "0.16.0"
+      commit: "abd9385d48a0fe1d642674460bc3a98ce8167bdb"
+      hash: "blake3:0a863e085c77db3d174941dc87dc3b9cb924f1d1f13e1c9917a6132efda5b145"
       path: "packages/db"
       deps: ["sql"]
       caps: [.Clock, .Net, .Scheduler]
@@ -32,19 +32,39 @@ Lock {
     LockedDep {
       name: "bl.mcp"
       url: "https://github.com/anything-that-has-blood/bloodline.git"
-      version: "0.14.0"
-      commit: "cf299e06a1370155499cba81f362d73738b8d440"
-      hash: "blake3:0a67dec1442150d006dc828a724e4841f322ca379f1d4abf81bcc83afcc34b44"
+      version: "0.16.0"
+      commit: "abd9385d48a0fe1d642674460bc3a98ce8167bdb"
+      hash: "blake3:2783f811eca8ab6841b15bfac7232a090ce05f9ad0da65d9e36eac96f19e72b0"
       path: "packages/mcp"
       deps: ["bl", "jsonrpc", "mcp"]
       caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio]
     }
     LockedDep {
+      name: "bl.metrics"
+      url: "https://github.com/anything-that-has-blood/bloodline.git"
+      version: "0.16.0"
+      commit: "abd9385d48a0fe1d642674460bc3a98ce8167bdb"
+      hash: "blake3:7130e9bd7ab4a6b9d3c8a95a02117c0a73cda2033993f2faf9e8f75df51abfae"
+      path: "packages/metrics"
+      deps: ["bl", "metrics", "sql"]
+      caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio]
+    }
+    LockedDep {
+      name: "bl.otel"
+      url: "https://github.com/anything-that-has-blood/bloodline.git"
+      version: "0.16.0"
+      commit: "abd9385d48a0fe1d642674460bc3a98ce8167bdb"
+      hash: "blake3:962ee07380072ffc882ace39ab67fbad7598b2583cbb7795aef58f26896495d5"
+      path: "packages/otel"
+      deps: ["bl", "bl.metrics", "http", "metrics", "otel", "sql"]
+      caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+    }
+    LockedDep {
       name: "bl.ratelimit"
       url: "https://github.com/anything-that-has-blood/bloodline.git"
-      version: "0.14.0"
-      commit: "cf299e06a1370155499cba81f362d73738b8d440"
-      hash: "blake3:a29b1551faa687d752d27e8c239a0743ce3eab38e1c93ccbf8617e4c28d47c4a"
+      version: "0.16.0"
+      commit: "abd9385d48a0fe1d642674460bc3a98ce8167bdb"
+      hash: "blake3:a7c40d5e611cb3d16e3a333e561044b39895c14ae0823427b025104add0f610d"
       path: "packages/ratelimit"
       deps: ["bl", "ratelimit"]
       caps: [.Clock, .Fs, .Random, .Scheduler, .Stdio]
@@ -52,9 +72,9 @@ Lock {
     LockedDep {
       name: "bl.server"
       url: "https://github.com/anything-that-has-blood/bloodline.git"
-      version: "0.14.0"
-      commit: "cf299e06a1370155499cba81f362d73738b8d440"
-      hash: "blake3:f583964e7f91de50a41c56093b9422a6de1f6b1939e7caea7d481b3be1eec9f5"
+      version: "0.16.0"
+      commit: "abd9385d48a0fe1d642674460bc3a98ce8167bdb"
+      hash: "blake3:d7c2f3f726499472ccf82f3bd95be4bd8d52becd15e5eedfc7291b04edc9e8cd"
       path: "packages/server"
       deps: ["bl", "http"]
       caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
@@ -114,6 +134,34 @@ Lock {
       hash: "blake3:fc0184269932510c3bcc1390b220882013fa44b8be52c8e8be857caf3225aa56"
       path: "pkg/mcp"
       deps: ["jsonrpc"]
+    }
+    LockedDep {
+      name: "metrics"
+      url: "https://github.com/anomalyco/blood.git"
+      version: "0.1.0"
+      ref: "refs/tags/v0.0.25"
+      commit: "427981f4d5a53da52eaa1f70b75170bd23c2de46"
+      hash: "blake3:32be558b68eebd7826d9558f1eb4d9f741b4fca1af9483d607a76ce3924d52c8"
+      path: "pkg/metrics"
+    }
+    LockedDep {
+      name: "otel"
+      url: "https://github.com/anomalyco/blood.git"
+      version: "0.1.0"
+      ref: "refs/tags/v0.0.25"
+      commit: "427981f4d5a53da52eaa1f70b75170bd23c2de46"
+      hash: "blake3:6641e01eb3c553e3861c11900113f60763f1ea2ba76e9e41ba62fcc409ed545c"
+      path: "pkg/otel"
+      deps: ["http", "proto"]
+      caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler]
+    }
+    LockedDep {
+      name: "proto"
+      url: "https://github.com/anomalyco/blood.git"
+      version: "0.1.0"
+      commit: "427981f4d5a53da52eaa1f70b75170bd23c2de46"
+      hash: "blake3:ec061b2fa95699e662451259f0102f0d1554c05b6800c08de4d7a5ea1469e0d4"
+      path: "pkg/proto"
     }
     LockedDep {
       name: "ratelimit"

@@ -28,7 +28,7 @@ DESIGN is the address of a design, with or without ?node=, or its id.
 BLOODDESIGN_ADDRESS and BLOODDESIGN_KEY replace the login, for scripts."##
 
 /// The version of a release. Its tag is this with a v before it.
-const VERSION: str = "0.1.0"
+const VERSION: str = "0.2.0"
 
 /// Why a command did not work, in words for the person at the terminal.
 priv struct Trouble { why: str }

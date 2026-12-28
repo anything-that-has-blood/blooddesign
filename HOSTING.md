@@ -27,9 +27,24 @@ one of these to stay on a version.
 | `GOOGLE_ID`, `GOOGLE_SECRET` | Lets people log in with Google. `ORIGIN` must start with `https://`, or be on `http://localhost` |
 | `GITHUB_ID`, `GITHUB_SECRET` | Lets people log in with GitHub, with the same rule for `ORIGIN` |
 | `UMAMI_SITE` | The id of a website in [Umami](https://umami.is), which then counts how people use the app, see below |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | Sends traces, metrics and logs to an OpenTelemetry collector, see [Telemetry](#telemetry). Empty: nothing is sent |
 | `SECRET` | Seals the kept model keys. Made and kept in the data folder when it is not set |
 
 An entry with an `@domain` in `SIGNUP_ALLOW` works only with a login without a password.
+
+## Telemetry
+
+The server sends traces, metrics and logs over OTLP/HTTP to any collector that supports OpenTelemetry. It is off until
+`OTEL_EXPORTER_OTLP_ENDPOINT` has an address, such as `http://collector:4318`. The other
+[standard variables](https://anything-that-has-blood.github.io/bloodline/tracing#configuration) work too, for example
+`OTEL_EXPORTER_OTLP_HEADERS` for a key and `OTEL_TRACES_SAMPLER_ARG=0.1` to record a tenth of the requests.
+
+- **Traces** have the route of a request, such as `GET /api/files/{f}`, its status and its SQL statements without their parameters.
+- **Metrics** count and time requests and statements.
+- **Logs** are the lines that the server also writes to stderr, linked to their trace.
+
+Addresses are shortened before they are recorded, because they can hold the secret of a link. The answer to each request has its
+trace id in `x-trace-id`. The workers send nothing yet.
 
 ## On your own computer
 

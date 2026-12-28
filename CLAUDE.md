@@ -59,6 +59,8 @@ what needs one, and links and files of the start page and the editor go through 
 - A release is one file for each system: `tools/release.sh` attaches the server, the worker and the page to the end of the program, and
   `cli/parts.blood` unpacks them. To release, raise `VERSION` in `cli/main.blood`, push the tag `v` with that version, wait for
   `release.yml`, which builds the Linux programs into a draft, and run `sh tools/publish.sh` on a Mac, which adds its own and publishes.
+- Telemetry is `bl.otel`, set up in `listen` in `server/main.blood`. Traces and the log get the address from `loggable` and the name from
+  `route_of`, because an address can hold a secret. Never pass them the whole one.
 - `worker/` is another process. It takes jobs from `/internal/claim`: `chat` runs a model with the tools of the MCP server,
   `look` takes a picture with Chromium. It has no database. Chromium reaches no address outside: `camera.blood` gets pictures and
   fonts for it, through a client that refuses private addresses.

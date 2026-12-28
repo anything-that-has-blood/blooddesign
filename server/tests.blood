@@ -58,7 +58,7 @@ priv fn worker(path: str, body: str) -> bl.Resp needs { bl.Web } {
 }
 
 test "a design belongs to its workspace, and nobody else gets at it" {
-    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Fixed, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(TEST_SITE.clone()), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, Pantry.Memory, SqlSessions, App("page") } {
+    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Fixed, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(TEST_SITE.clone()), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, Pantry.Memory, SqlSessions, bl.otel.Off, App("page") } {
         let _ = sql.migrate(migrations())?
         let ada = joined("ada")
         let bob = joined("bob")
@@ -89,7 +89,7 @@ test "a design belongs to its workspace, and nobody else gets at it" {
 }
 
 test "a shared link says what it shows, and only while it is shared" {
-    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Test, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(TEST_SITE.clone()), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, Pantry.Memory, SqlSessions, App("page") } {
+    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Test, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(TEST_SITE.clone()), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, Pantry.Memory, SqlSessions, bl.otel.Off, App("page") } {
         let _ = sql.migrate(migrations())?
         std.sys.Clock.Test.advance(std.time.seconds(1_000_000))
         std.sys.Fs.make_dir_all("page")?
@@ -138,7 +138,7 @@ test "a shared link says what it shows, and only while it is shared" {
 }
 
 test "invitations, roles and seats" {
-    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Fixed, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(TEST_SITE.clone()), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, Pantry.Memory, SqlSessions, App("page") } {
+    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Fixed, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(TEST_SITE.clone()), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, Pantry.Memory, SqlSessions, bl.otel.Off, App("page") } {
         let _ = sql.migrate(migrations())?
         let ada = joined("ada")
         let bob = joined("bob")
@@ -177,7 +177,7 @@ test "invitations, roles and seats" {
 }
 
 test "only who is listed or invited gets an account" {
-    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Fixed, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(TEST_SITE.clone()), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, Pantry.Memory, SqlSessions, App("page") } {
+    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Fixed, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(TEST_SITE.clone()), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, Pantry.Memory, SqlSessions, bl.otel.Off, App("page") } {
         let _ = sql.migrate(migrations())?
         let nobody = Visitor { cookie: "", csrf: "" }
         for bad in ["eve@else.test", "eve@notyard.test", "eve@yard.test.evil.test", "two@other.test"] { assert nobody.send("POST", "/api/signup", signing(bad, "")).status == 422 }
@@ -203,7 +203,7 @@ priv fn mailed() -> str needs { bl.Web } {
 }
 
 test "with mail, a link lets in whoever may come, and there are no passwords" {
-    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Fixed, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(Site { mail: true, ..TEST_SITE.clone() }), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, Pantry.Memory, SqlSessions, App("page") } {
+    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Fixed, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(Site { mail: true, ..TEST_SITE.clone() }), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, Pantry.Memory, SqlSessions, bl.otel.Off, App("page") } {
         let _ = sql.migrate(migrations())?
         let nobody = Visitor { cookie: "", csrf: "" }
         assert nobody.send("POST", "/api/signup", signing("eve@yard.test", "")).status == 501
@@ -236,7 +236,7 @@ test "with mail, a link lets in whoever may come, and there are no passwords" {
 test "the owner of an address takes the account from whoever made it in their name" {
     provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Fixed, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, Pantry.Memory, SqlSessions } {
         let _ = sql.migrate(migrations())?
-        provide { Settings.Of(TEST_SITE.clone()), App("page") } {
+        provide { Settings.Of(TEST_SITE.clone()), bl.otel.Off, App("page") } {
             let thief = joined("ada")
             assert thief.send("POST", "/api/workspaces/${home_of(thief)}/keys", r#"{"name":"mine"}"#).status == 201
             provide { Settings.Of(Site { mail: true, ..TEST_SITE.clone() }), App("page") } {
@@ -253,7 +253,7 @@ test "the owner of an address takes the account from whoever made it in their na
 }
 
 test "Google and GitHub say who somebody is, and only who may come gets in" {
-    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Fixed, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(Site { github: "hub", github_secret: "hub-secret", ..TEST_SITE.clone() }), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, Pantry.Memory, SqlSessions, App("page") } {
+    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Fixed, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(Site { github: "hub", github_secret: "hub-secret", ..TEST_SITE.clone() }), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, Pantry.Memory, SqlSessions, bl.otel.Off, App("page") } {
         let _ = sql.migrate(migrations())?
         let nobody = Visitor { cookie: "", csrf: "" }
         assert nobody.send("POST", "/api/leave", r#"{"kind":"google"}"#).status == 404
@@ -272,7 +272,7 @@ test "Google and GitHub say who somebody is, and only who may come gets in" {
 }
 
 test "what the review found stays fixed" {
-    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Fixed, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(TEST_SITE.clone()), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, Pantry.Memory, SqlSessions, App("page") } {
+    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Fixed, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(TEST_SITE.clone()), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, Pantry.Memory, SqlSessions, bl.otel.Off, App("page") } {
         let _ = sql.migrate(migrations())?
         let ada = joined("ada")
         let home = home_of(ada)
@@ -341,7 +341,7 @@ test "what the review found stays fixed" {
 }
 
 test "an agent draws, edits and reads, and a person sees it" {
-    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Fixed, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(TEST_SITE.clone()), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, Pantry.Memory, SqlSessions, App("page") } {
+    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Fixed, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(TEST_SITE.clone()), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, Pantry.Memory, SqlSessions, bl.otel.Off, App("page") } {
         let _ = sql.migrate(migrations())?
         let ada = joined("ada")
         let home = home_of(ada)
@@ -411,7 +411,7 @@ test "an agent draws, edits and reads, and a person sees it" {
 }
 
 test "a run in a design goes through the worker, with a key for that design alone" {
-    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Fixed, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(TEST_SITE.clone()), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, Pantry.Memory, SqlSessions, App("page") } {
+    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Fixed, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(TEST_SITE.clone()), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, Pantry.Memory, SqlSessions, bl.otel.Off, App("page") } {
         let _ = sql.migrate(migrations())?
         let ada = joined("ada")
         let home = home_of(ada)
@@ -437,7 +437,7 @@ test "a run in a design goes through the worker, with a key for that design alon
 }
 
 test "an app is let in with OAuth, and must prove that it asked" {
-    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Fixed, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(TEST_SITE.clone()), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, Pantry.Memory, SqlSessions, App("page") } {
+    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Fixed, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(TEST_SITE.clone()), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, Pantry.Memory, SqlSessions, bl.otel.Off, App("page") } {
         let _ = sql.migrate(migrations())?
         let ada = joined("ada")
         let home = home_of(ada)
@@ -500,7 +500,7 @@ test "every look can be read, by day and by night" {
 }
 
 test "the library: what is picked reaches the agent, and rules stay" {
-    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Fixed, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(TEST_SITE.clone()), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, Pantry.Memory, SqlSessions, App("page") } {
+    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Fixed, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(TEST_SITE.clone()), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, Pantry.Memory, SqlSessions, bl.otel.Off, App("page") } {
         let _ = sql.migrate(migrations())?
         let ada = joined("ada")
         let bob = joined("bob")
@@ -542,7 +542,7 @@ test "the library: what is picked reaches the agent, and rules stay" {
 }
 
 test "people choose between options of a page" {
-    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Fixed, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(TEST_SITE.clone()), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, Pantry.Memory, SqlSessions, App("page") } {
+    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Fixed, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(TEST_SITE.clone()), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, Pantry.Memory, SqlSessions, bl.otel.Off, App("page") } {
         let _ = sql.migrate(migrations())?
         let ada = joined("ada")
         let home = home_of(ada)
@@ -571,7 +571,7 @@ test "people choose between options of a page" {
 }
 
 test "a design system gives its components to other designs" {
-    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Fixed, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(TEST_SITE.clone()), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, Pantry.Memory, SqlSessions, App("page") } {
+    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Fixed, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(TEST_SITE.clone()), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, Pantry.Memory, SqlSessions, bl.otel.Off, App("page") } {
         let _ = sql.migrate(migrations())?
         let ada = joined("ada")
         let home = home_of(ada)
@@ -614,7 +614,7 @@ test "a design system gives its components to other designs" {
 }
 
 test "a design keeps versions while people work" {
-    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Fixed, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(TEST_SITE.clone()), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, Pantry.Memory, SqlSessions, App("page") } {
+    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Fixed, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(TEST_SITE.clone()), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, Pantry.Memory, SqlSessions, bl.otel.Off, App("page") } {
         let _ = sql.migrate(migrations())?
         let ada = joined("ada")
         let file = part(ada.send("POST", "/api/workspaces/${home_of(ada)}/files", r#"{"name":"One"}"#).body, "id")
@@ -639,7 +639,7 @@ test "a design keeps versions while people work" {
 
 test "another name and logo take the place of ours" {
     let site = Site { name: "Paint & Co", brand: "brand", umami: "a-website", ..TEST_SITE.clone() }
-    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Test, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(site), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, Pantry.Memory, SqlSessions, App("page") } {
+    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Test, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(site), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, Pantry.Memory, SqlSessions, bl.otel.Off, App("page") } {
         let _ = sql.migrate(migrations())?
         for folder in ["page", "brand"] { std.sys.Fs.make_dir_all(folder)? }
         std.sys.Fs.write("page/index.html", std.slice.to_vec(b"<head><title>blooddesign</title></head>"))?
@@ -664,7 +664,7 @@ test "another name and logo take the place of ours" {
 }
 
 test "a guest's agent draws in one design, within limits, for a day" {
-    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Test, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(Site { guests: 4, ..TEST_SITE.clone() }), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, Pantry.Memory, SqlSessions, App("page") } {
+    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Test, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(Site { guests: 4, ..TEST_SITE.clone() }), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, Pantry.Memory, SqlSessions, bl.otel.Off, App("page") } {
         let _ = sql.migrate(migrations())?
         std.sys.Clock.Test.advance(std.time.seconds(1_000_000))
         let nobody = Visitor { cookie: "", csrf: "" }
@@ -717,7 +717,7 @@ test "a guest's agent draws in one design, within limits, for a day" {
 }
 
 test "a server that did not ask for guests has none" {
-    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Fixed, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(TEST_SITE.clone()), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, Pantry.Memory, SqlSessions, App("page") } {
+    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Fixed, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(TEST_SITE.clone()), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, Pantry.Memory, SqlSessions, bl.otel.Off, App("page") } {
         let _ = sql.migrate(migrations())?
         let nobody = Visitor { cookie: "", csrf: "" }
         assert nobody.get("/api/me").contains("\"guests\":false")
@@ -726,7 +726,7 @@ test "a server that did not ask for guests has none" {
 }
 
 test "where nobody can pay, there are no limits" {
-    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Fixed, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(Site { stripe_key: "", ..TEST_SITE.clone() }), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, Pantry.Memory, SqlSessions, App("page") } {
+    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Fixed, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(Site { stripe_key: "", ..TEST_SITE.clone() }), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, Pantry.Memory, SqlSessions, bl.otel.Off, App("page") } {
         let _ = sql.migrate(migrations())?
         let ada = joined("ada")
         let home = home_of(ada)
@@ -738,7 +738,7 @@ test "where nobody can pay, there are no limits" {
 }
 
 test "an agent gives a frame its phone version and works on it" {
-    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Fixed, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(TEST_SITE.clone()), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, Pantry.Memory, SqlSessions, App("page") } {
+    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Fixed, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(TEST_SITE.clone()), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, Pantry.Memory, SqlSessions, bl.otel.Off, App("page") } {
         let _ = sql.migrate(migrations())?
         let ada = joined("ada")
         let home = home_of(ada)
@@ -761,7 +761,7 @@ test "an agent gives a frame its phone version and works on it" {
 }
 
 test "a workspace keeps typefaces, and designs get them by name" {
-    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Fixed, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(TEST_SITE.clone()), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, Pantry.Memory, SqlSessions, App("page") } {
+    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Fixed, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(TEST_SITE.clone()), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, Pantry.Memory, SqlSessions, bl.otel.Off, App("page") } {
         let _ = sql.migrate(migrations())?
         std.sys.Fs.make_dir_all("${TEST_SITE.data}/assets")?
         let ada = joined("ada")
@@ -802,7 +802,7 @@ test "a workspace keeps typefaces, and designs get them by name" {
 const TICKET: str = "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"
 
 test "an agent brings a Figma file into a design" {
-    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Test, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(TEST_SITE.clone()), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, Pantry.Memory, SqlSessions, App("page") } {
+    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Test, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(TEST_SITE.clone()), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, Pantry.Memory, SqlSessions, bl.otel.Off, App("page") } {
         let _ = sql.migrate(migrations())?
         std.sys.Fs.make_dir_all("${TEST_SITE.data}/assets")?
         let ada = joined("ada")
@@ -855,7 +855,7 @@ priv fn from(method: str, path: str, body: str, host: str, origin: str, token: s
 
 test "on one's own computer nobody logs in, and nobody else comes in" {
     let site = Site { origin: "http://localhost:8080", local: true, stripe_key: "", signup_allow: "", ..TEST_SITE.clone() }
-    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Fixed, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(site), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, Pantry.Memory, SqlSessions, App("page") } {
+    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Fixed, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(site), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, Pantry.Memory, SqlSessions, bl.otel.Off, App("page") } {
         let _ = sql.migrate(migrations())?
         let here = "localhost:8080"
         let me = from("GET", "/api/me", "", here, "", "")
@@ -912,7 +912,7 @@ test "one's own computer has another name too, when somebody gives it one" {
     assert tidy_host("my-mac.net.ts.net:443", 8080) == .Some("my-mac.net.ts.net")
     for bad in ["0.0.0.0", "192.168.1.4", "localhost", "https://my-mac.net.ts.net", "a.b/c", "a.b:x", "a.b:0", ".ts.net", "*.ts.net", "a.b@c.d"] { assert tidy_host(bad, 8080) == .None }
     let site = Site { origin: "https://my-mac.net.ts.net:8080", local: true, local_host: "my-mac.net.ts.net:8080", stripe_key: "", signup_allow: "", ..TEST_SITE.clone() }
-    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Fixed, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(site), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, Pantry.Memory, SqlSessions, App("page") } {
+    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Fixed, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(site), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, Pantry.Memory, SqlSessions, bl.otel.Off, App("page") } {
         let _ = sql.migrate(migrations())?
         let named = "my-mac.net.ts.net:8080"
         let token = part(from("GET", "/api/me", "", named, "", "").body, "csrf")
@@ -948,7 +948,7 @@ priv fn some_font() -> str {
 }
 
 test "designs go to another blooddesign as a file, with all that they show" {
-    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Fixed, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(Site { stripe_key: "", ..TEST_SITE.clone() }), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, Pantry.Memory, SqlSessions, App("page") } {
+    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Fixed, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(Site { stripe_key: "", ..TEST_SITE.clone() }), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, Pantry.Memory, SqlSessions, bl.otel.Off, App("page") } {
         let _ = sql.migrate(migrations())?
         std.sys.Fs.make_dir_all("${TEST_SITE.data}/assets")?
         let ada = joined("ada")
@@ -1020,7 +1020,7 @@ test "designs go to another blooddesign as a file, with all that they show" {
 }
 
 test "only who may see a design exports it, and a bad file leaves nothing behind" {
-    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Fixed, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(TEST_SITE.clone()), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, Pantry.Memory, SqlSessions, App("page") } {
+    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Fixed, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(TEST_SITE.clone()), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, Pantry.Memory, SqlSessions, bl.otel.Off, App("page") } {
         let _ = sql.migrate(migrations())?
         std.sys.Fs.make_dir_all("${TEST_SITE.data}/assets")?
         let ada = joined("ada")
@@ -1066,7 +1066,7 @@ priv fn by_key(method: str, key: str, raw: Vec<u8>) -> bl.Resp needs { bl.Web } 
 }
 
 test "an agent saves designs as a file and brings them in again" {
-    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Test, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(TEST_SITE.clone()), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, Pantry.Memory, SqlSessions, App("page") } {
+    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Test, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(TEST_SITE.clone()), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, Pantry.Memory, SqlSessions, bl.otel.Off, App("page") } {
         let _ = sql.migrate(migrations())?
         let ada = joined("ada")
         let bob = joined("bob")
@@ -1096,5 +1096,24 @@ test "an agent saves designs as a file and brings them in again" {
         let late = words_of(agent(key, "import_designs", "{}")).split("Bearer ")[1].split("\"")[0].clone()
         std.sys.Clock.Test.advance(std.time.seconds(960))
         assert by_key("POST", late, sent.data).status == 401
+    }
+}
+
+test "a trace names the route of a request and never its address or what is in it" {
+    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Fixed, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(TEST_SITE.clone()), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, Pantry.Memory, SqlSessions } {
+        let _ = sql.migrate(migrations())?
+        let map = std.sys.EnvMap.from([("OTEL_EXPORTER_OTLP_ENDPOINT", "http://127.0.0.1:4318")])?
+        let telemetry = provide { std.sys.Env.Fixed(map) } { bl.otel.open("test")? }
+        defer bl.otel.close(move telemetry)
+        provide { bl.otel.Live(telemetry), App("page") } {
+            for path in ["/api/offers/hush1", "/api/guests/hush2", "/join/hush3", "/reset/hush4", "/s/hush5.jpg", "/hush6"] { let _ = bl.Web.respond(bl.Req.get(path)) }
+            let names: Vec<str> = []
+            for span in telemetry.spans.drain_all() {
+                names.push(span.name.clone())
+                for a in span.attributes { if a.value is .Str(text) { assert !text.contains("hush1") && !text.contains("hush2") && !text.contains("hush3") && !text.contains("hush4") && !text.contains("hush5") } }
+            }
+            assert names.contains("GET /api/offers/{secret}") && names.contains("GET /api/guests/{key}") && names.contains("GET /s")
+            for name in names { assert !name.contains("hush") }
+        }
     }
 }

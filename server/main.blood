@@ -38,21 +38,31 @@ case ":$PATH:" in *":$to:"*) ;; *) echo "Add $to to your PATH." ;; esac
 echo "Now run: blooddesign login ORIGIN"
 "##
 
-pub layer App(page: str): bl.Web needs { Shop, bl.Log, bl.Sessions } {
+pub layer App(page: str): bl.Web needs { Shop, bl.Log, bl.Sessions, bl.otel.Tracer, bl.metrics.Meter } {
     fn respond(req: bl.Req) -> bl.Resp {
         // The worker asks several times a second. Nobody wants to read that.
         if req.path.starts_with("/internal/") { return bl.recover(try internal(req)) }
         let local = Settings.site().local
         if local && !is_from_here(req) { return bl.Resp.text(403, "This blooddesign runs for one person, on their own computer only.") }
-        bl.trace(req) { req =>
-            // The log never sees what is asked for, because it could hold a secret.
-            bl.access_log(bl.Req { path: loggable(req.path), ..req.clone() }) { _ =>
-                bl.secure_headers(req) { req =>
-                    if local { bl.recover(try answer_local(req, page)) } else { bl.sessions(req) { req => bl.recover(try answer(req, page)) } }
+        // Neither the log nor a trace sees what is asked for, because it could hold a secret.
+        let whole = req.path.clone()
+        bl.otel.requests(bl.Req { path: loggable(whole), ..req.clone() }, route_of(req)) { seen =>
+            provide { bl.otel.Queries(seen.span()), bl.Log.For(seen.span()) } {
+                bl.access_log(seen) { seen =>
+                    bl.secure_headers(bl.Req { path: whole.clone(), ..seen.clone() }) { req =>
+                        if local { bl.recover(try answer_local(req, page)) } else { bl.sessions(req) { req => bl.recover(try answer(req, page)) } }
+                    }
                 }
             }
         }
     }
+}
+
+/// What traces and metrics call a request: the pattern of its address, never the address itself.
+priv fn route_of(req: bl.Req) -> str {
+    if req.path.starts_with("/api/") { return ROUTES.pattern(req) }
+    let first = "/${req.path.split("/")[1]}"
+    match first { "/mcp" | "/health" | "/figma" | "/bundle" | "/oauth" | "/hooks" | "/assets" | "/built" | "/fonts" | "/s" => first, _ => "/" }
 }
 
 /// The first two parts of the path, which are never a secret.
@@ -180,7 +190,7 @@ pub fn main() -> u8 {
         }
         try {
             if local { std.sys.Stdio.eprintln("${site.name} runs for you alone on ${site.origin}, without a login.") }
-            listen(address ?? [127, 0, 0, 1], port.to_u16(), site, setting("PAGE", "web/dist"))?
+            provide { std.tasks.PoolTasks } { listen(address ?? [127, 0, 0, 1], port.to_u16(), site, setting("PAGE", "web/dist"))? }
             0
         } catch {
             _ => {
@@ -194,15 +204,18 @@ pub fn main() -> u8 {
 priv fn setting(name: str, other: str) -> str needs { std.sys.Env } { std.sys.Env.var(name) ?? other.clone() }
 
 /// Listens until the process is told to stop.
-priv fn listen(address: [u8; 4], port: u16, site: Site, page: str) needs { std.sys.Host } fails { std.os.Errno, std.sys.IoError, http.RouteConflict, sql.Error } {
+priv fn listen(address: [u8; 4], port: u16, site: Site, page: str) needs { std.sys.Host, std.tasks.Tasks } fails { std.os.Errno, std.sys.IoError, http.RouteConflict, sql.Error, otel.Error, metrics.Error } {
     std.sys.Fs.make_dir_all("${site.data}/assets")?
     std.sys.Fs.make_dir_all("${site.data}/copies")?
     std.sys.Fs.make_dir_all("${site.data}/covers")?
     let topics = http.SseHubConfig { max_topics_per_conn: 4 }
     let limits = bl.server.Limits { body: MOST_BODY, connections: 2000 }
-    provide { bl.Log.Stderr, sql.sqlite.Open("${site.data}/designyard.db", sql.sqlite.OpenOptions {}), http.SseHub.Memory(topics), bl.server.Sender, Settings.Of(site.clone()), bl.ratelimit.Memory, bl.Later.Memory, Rooms.Memory, Pantry.Memory, SqlSessions } {
+    // It sends nothing unless OTEL_EXPORTER_OTLP_ENDPOINT names a collector.
+    let telemetry = bl.otel.open("blooddesign")?
+    defer bl.otel.close(move telemetry)
+    provide { bl.Log.Stderr, bl.otel.Logs(telemetry), bl.otel.Live(telemetry), sql.sqlite.Open("${site.data}/designyard.db", sql.sqlite.OpenOptions {}), http.SseHub.Memory(topics), bl.server.Sender, Settings.Of(site.clone()), bl.ratelimit.Memory, bl.Later.Memory, Rooms.Memory, Pantry.Memory, SqlSessions } {
         let _ = sql.migrate(migrations())?
-        provide { App(page) } { bl.server.serve_later_on(address, port, limits)? }
+        provide { App(page) } { bl.otel.run(telemetry) { bl.server.serve_later_on(address, port, limits)? } }
         Rooms.settle()
     }
 }

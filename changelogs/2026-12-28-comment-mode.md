@@ -12,3 +12,5 @@ Commenting is now a mode of its own. Press C, or open Comments, and click anythi
 - A comment on the empty canvas belongs to its page, and no longer shows on every page.
 - On a phone the comment opens at the top, where the keyboard does not cover it, and the page no longer zooms when you write.
 - Sending, resolving and deleting show that they are at work. When something fails, the reason is beside the button and your text stays.
+
+The [program to install](2026-12-28-one-program.md) has this from version 0.2.0. The line that installs it also updates it.
