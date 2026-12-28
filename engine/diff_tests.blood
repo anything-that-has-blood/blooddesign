@@ -1,0 +1,194 @@
+/// What two designs have different, as changes and in words.
+namespace engine
+
+/// Checks that the changes lead from each design to the other, and that each of them works.
+priv fn check_diff(from: Doc, to: Doc) -> u64 needs { std.test.Asserts } {
+    let most: u64 = 0
+    for (a, b) in [(from.clone(), to.clone()), (to.clone(), from.clone())] {
+        let ops = try a.diff(b)
+        match ops {
+            .Ok(all) => {
+                let c = a.clone()
+                for op in all { std.test.assert_eq("refused", if (try c.apply(op)) is .Err(e) { e.why.clone() } else { "" }, "") }
+                std.test.assert_eq("same", c.save(), b.save())
+                assert a.compare(b).is_empty() == (all.len() == 0)
+                most = std.num.max(most, all.len())
+            }
+            .Err(e) => std.test.assert_eq("diff", e.why, "")
+        }
+    }
+    most
+}
+
+/// Whether the changes took everything away and began again.
+priv fn began_again(ops: Vec<Op>) -> bool { ops.any({ op => op is .AddPage { page, .. } && page.id == "page-0" }) }
+
+test "two equal designs have no changes" {
+    assert check_diff(rich(), rich()) == 0
+    assert check_diff(Doc.empty(), Doc.empty()) == 0
+}
+
+test "each change of one thing is one change" {
+    let d = rich()
+    let view = (d.views_of("n3")[0]).id.clone()
+    let instance = (d.nodes.values().find({ n => n.kind == .Instance && n.size == "" }) ?? Node { id: "", parent: "" }).id.clone()
+    let ops: Vec<Op> = [
+        .Set { id: "n4", key: "text", value: "Pay" }
+        .Set { id: "n3", key: "style.width", value: "400px" }
+        .Set { id: "n3", key: "style.color", value: "red" }
+        .Set { id: "n3", key: "style.gap", value: "" }
+        .Set { id: "n1", key: "hover.opacity", value: "0.5" }
+        .Set { id: "n1", key: "name", value: "Knob" }
+        .Set { id: "n5", key: "hidden", value: "true" }
+        .Set { id: instance.clone(), key: "over.n2/text", value: "Buy" }
+        .Set { id: instance.clone(), key: "over.n2/style.color", value: "" }
+        .Set { id: "l1", key: "text", value: "<p>13:00</p>" }
+        .Set { id: "o1", key: "option", value: "" }
+        .Set { id: view, key: "style.width", value: "380px" }
+        .Move { id: "n7", parent: "n5", before: "n6" }
+        .Move { id: "n5", parent: "page1", before: "n1" }
+        .Move { id: "o1", parent: "p2", before: "l2" }
+        .Remove { id: "n5" }
+        .Remove { id: "l1" }
+        .Add { node: Node { id: "x", parent: "n3", name: "New" }, before: "n5" }
+        .AddPage { page: Page { id: "p3", name: "Third" }, before: "" }
+        .NamePage { id: "p2", name: "By day" }
+        .MovePage { id: "p2", before: "page1" }
+        .RemovePage { id: "p2" }
+        .SetToken { token: Token { name: "accent", value: "red", dark: "#8ab4ff" } }
+        .SetToken { token: Token { name: "ink", value: "black" } }
+        .MoveToken { name: "gap", before: "accent" }
+        .RemoveToken { name: "accent" }
+        .SetFace { face: Face { family: "Own", src: "/assets/a.woff2" } }
+    ]
+    for op in ops {
+        let to = d.clone()
+        let _ = to.apply(op)?
+        assert to.save() != d.save()
+        std.test.assert_eq("one", "${(d.diff(to)?).len()} ${std.json.encode(op)}", "1 ${std.json.encode(op)}")
+        let _ = check_diff(d, to)
+    }
+}
+
+test "the order of styles, and what no change can set, come over too" {
+    let d = Doc.empty()
+    let _ = d.apply(.Add { node: Node { id: "a", parent: "page1", style: rules([("overflow", "hidden"), ("overflow-x", "auto"), ("color", "red")]) } })?
+    let _ = d.apply(.Add { node: Node { id: "b", parent: "a", kind: .Text, text: "One" } })?
+    let other = Doc.empty()
+    let _ = other.apply(.Add { node: Node { id: "a", parent: "page1", origin: "s/1", style: rules([("overflow-x", "auto"), ("overflow", "hidden"), ("background-color", "red"), ("background-image", "none")]) } })?
+    let _ = other.apply(.Add { node: Node { id: "b", parent: "a", kind: .Image, src: "https://example.com/a.png" } })?
+    let _ = other.apply(.Add { node: Node { id: "c", parent: "a", kind: .Instance, of: "nowhere" } })?
+    let _ = check_diff(d, other)
+    // A frame that becomes another kind of layer takes its versions for other sizes along and brings them back.
+    let sized = rich()
+    let changed = sized.clone()
+    let text = changed.nodes.remove("n3") ?? Node { id: "", parent: "" }
+    text.origin = "s/2"
+    changed.nodes.insert("n3", move text)
+    let _ = check_diff(sized, Doc.load(changed.save())?)
+}
+
+priv fn rules(all: Vec<(str, str)>) -> Map<str, str> {
+    let out = Map.new<str, str>()
+    for (k, v) in all { out.insert(k.clone(), v.clone()) }
+    out
+}
+
+test "frames change places with what is in them" {
+    let d = Doc.empty()
+    for (id, parent) in [("a", "page1"), ("b", "a"), ("c", "b"), ("x", "page1")] { let _ = d.apply(.Add { node: Node { id: id.clone(), parent: parent.clone() } })? }
+    let to = Doc.empty()
+    for (id, parent) in [("c", "page1"), ("b", "c"), ("a", "b")] { let _ = to.apply(.Add { node: Node { id: id.clone(), parent: parent.clone() } })? }
+    assert check_diff(d, to) <= 6
+    // Two components change which one shows the other, so for a moment one of them would show itself.
+    let one = Doc.empty()
+    for id in ["k", "m"] { let _ = one.apply(.Add { node: Node { id: id.clone(), parent: "page1", component: true } })? }
+    let other = one.clone()
+    let _ = one.apply(.Add { node: Node { id: "i", kind: .Instance, parent: "k", of: "m" } })?
+    let _ = other.apply(.Add { node: Node { id: "i", kind: .Instance, parent: "m", of: "k" } })?
+    let _ = check_diff(one, other)
+}
+
+test "random changes lead from one design to the other and back" {
+    let again: u64 = 0
+    for seed in 0..120 {
+        let from = rich()
+        let chance = dice(seed + 500)
+        for i in 0..roll(mut chance, 20) { let _ = from.apply_all([random_op(from, mut chance, "q$i")]) }
+        let to = from.clone()
+        for i in 0..30 { let _ = to.apply_all([random_op(to, mut chance, "r$i")]) }
+        let _ = check_diff(from.settled()?, to.settled()?)
+        if began_again(from.diff(to.settled()?)?) { again += 1 }
+    }
+    assert again == 0
+}
+
+test "designs that have nothing in common still lead to each other" {
+    let d = Doc.empty()
+    let _ = d.apply(.Add { node: Node { id: "a", parent: "page1" } })?
+    let to = Doc.from_saved(Saved { pages: [Page { id: "a", name: "A" }], nodes: [Node { id: "page1", parent: "a" }] })
+    let _ = check_diff(d, to)
+    assert began_again(d.diff(to)?)
+    let _ = check_diff(Doc.empty(), rich())
+}
+
+test "a page and a value go back to their place" {
+    let d = rich()
+    for op in [Op.MovePage { id: "p2", before: "page1" }, Op.MoveToken { name: "gap", before: "accent" }, Op.RemoveToken { name: "accent" }, Op.MovePage { id: "page1", before: "page1" }] {
+        let c = d.clone()
+        let back = c.apply(op)?
+        for b in back { let _ = c.apply(b)? }
+        assert c.save() == d.save()
+    }
+    let s = Session.open(d.clone(), 0, "v")
+    s.change([.MovePage { id: "p2", before: "page1" }, .MoveToken { name: "gap", before: "accent" }], "")
+    assert s.doc.pages[0].id == "p2" && s.doc.tokens[0].name == "gap"
+}
+
+test "a frame does not go so deep that it could not be loaded again" {
+    let d = Doc.empty()
+    let parent = "page1"
+    for i in 0..MOST_DEPTH {
+        let _ = d.apply(.Add { node: Node { id: "d$i", parent: parent.clone() } })?
+        parent = "d$i"
+    }
+    let _ = d.apply(.Add { node: Node { id: "a", parent: "page1" } })?
+    let _ = d.apply(.Add { node: Node { id: "b", parent: "a" } })?
+    assert (try d.apply(.Move { id: "a", parent: "d62" })) is .Err(_) && (try d.apply(.Move { id: "b", parent: "d62" })) is .Ok(_)
+    assert Doc.load(d.save())?.nodes.len() == d.nodes.len()
+}
+
+test "a comparison says what is new, gone and different" {
+    let d = rich()
+    let to = d.clone()
+    for op in [
+        Op.Set { id: "n3", key: "style.width", value: "400px" }
+        Op.Set { id: "n4", key: "text", value: "Pay" }
+        Op.Move { id: "n7", parent: "n3", before: "" }
+        Op.Remove { id: "n6" }
+        Op.Add { node: Node { id: "x", parent: "n3", name: "Footer" }, before: "" }
+        Op.Add { node: Node { id: "y", parent: "x", name: "Inside" }, before: "" }
+        Op.Add { node: Node { id: "z", parent: "p2", name: "Payment" }, before: "" }
+        Op.Remove { id: "l1" }
+        Op.Set { id: "n1", key: "hover.opacity", value: "" }
+        Op.SetToken { token: Token { name: "accent", value: "#1a56db", dark: "white" } }
+        Op.NamePage { id: "p2", name: "By day" }
+    ] { let _ = to.apply(op)? }
+    std.test.assert_eq("words", d.compare(to).words(), r#"Page "By day"
+  name: At night is now By day
+Value "accent"
+  dark: #8ab4ff is now white
+Component "Button"
+  hover.opacity: no longer 0.8
+Screen "Checkout"
+  style.width: 390px is now 400px
+  Layer "Pay"
+    text: Pay &amp; go is now Pay
+  Layer "Total" is gone
+  Layer "€24.00"
+    in: Row is now Checkout
+  Layer "Footer" is new
+Screen "Payment" is new
+Screen "Clock" is gone
+"#)
+}

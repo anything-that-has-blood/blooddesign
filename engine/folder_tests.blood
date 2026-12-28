@@ -245,7 +245,7 @@ priv fn random_op(d: Doc, mut c: Dice, fresh: str) -> Op {
     if place == "" { place = pages[0].clone() }
     let before = if roll(mut c, 2) == 0 { "" } else { one_of(mut c, d.children(place)) }
     let color = one_of(mut c, ["red", "#123456", "var(--accent)", "rgba(0, 0, 0, 0.5)", ""])
-    match roll(mut c, 20) {
+    match roll(mut c, 23) {
         0 | 1 | 2 => .Set { id, key: "${one_of(mut c, ["style", "hover", "press"])}.${one_of(mut c, ["color", "background", "border-color", "background-color"])}", value: color }
         3 | 4 => .Set { id, key: "style.${one_of(mut c, ["overflow", "overflow-x", "overflow-y", "padding", "width"])}", value: one_of(mut c, ["hidden", "auto", "4px", "8px 2px", ""]) }
         5 => .Set { id, key: "text", value: one_of(mut c, ["One", "Two & <b>three</b>", "", "Line\nline"]) }
@@ -260,6 +260,9 @@ priv fn random_op(d: Doc, mut c: Dice, fresh: str) -> Op {
         16 => .AddPage { page: Page { id: fresh.clone(), name: one_of(mut c, ["More", "Page 1"]) }, before: one_of(mut c, pages) }
         17 => if roll(mut c, 3) == 0 { .RemovePage { id: one_of(mut c, pages) } } else { .NamePage { id: one_of(mut c, pages), name: "Named" } }
         18 => .SetToken { token: Token { name: one_of(mut c, ["accent", "ink", "gap", fresh.clone()]), value: if color == "" { "blue" } else { color }, dark: one_of(mut c, ["", "white"]), label: one_of(mut c, ["", "Label"]) } }
+        19 => .MoveToken { name: one_of(mut c, d.tokens.map({ t => t.name.clone() })), before: one_of(mut c, ["", "accent", "ink", "gap"]) }
+        20 => .MovePage { id: one_of(mut c, pages), before: one_of(mut c, pages) }
+        21 => .SetFace { face: Face { family: one_of(mut c, ["Own Sans", "Ferry", "Bay"]), src: one_of(mut c, ["/assets/a.woff2", "/assets/b.ttf"]), italic: roll(mut c, 2) == 0 } }
         _ => .RemoveToken { name: one_of(mut c, d.tokens.map({ t => t.name.clone() })) }
     }
 }

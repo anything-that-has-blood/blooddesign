@@ -1,0 +1,403 @@
+/// What is different between two designs: as the changes that make one into the other, and as something to read.
+/// Layers are compared by their ids, never by their place or their words.
+namespace engine
+
+/// The changes after which this design is the same as `to`, in the order in which to make them.
+pub fn Doc.diff(d: Doc, to: Doc) -> Vec<Op> fails { Refused } {
+    let goal = to.save()
+    if d.save() == goal { return [] }
+    let again = d.must_come_again(to)
+    let first = Differ { at: d.clone(), to: to.clone() }
+    if (try first.go(again)) is .Ok(_) && first.at.save() == goal { return first.ops.clone() }
+    // Something in between was not allowed, such as a component that would show itself for a moment.
+    for id in to.nodes.keys() {
+        let (old, new) = (d.nodes.get_view(id) ?? continue, first.at.nodes.get_view(id))
+        let is_right = if new is .Some(n) { std.json.encode(n.to_owned()) == std.json.encode(to.nodes.get_cloned(id)) } else { false }
+        let is_linked = if to.nodes.get_view(id) is .Some(n) { n.of != old.of || n.of != "" && n.parent != old.parent } else { false }
+        if !is_right || is_linked { let _ = again.insert(id.clone()) }
+    }
+    let second = Differ { at: d.clone(), to: to.clone() }
+    if (try second.go(again)) is .Ok(_) && second.at.save() == goal { return second.ops.clone() }
+    let last = Differ { at: d.clone(), to: to.clone() }
+    last.rebuild()?
+    if last.at.save() != goal { fail Refused { why: "the design has something that cannot be drawn" } }
+    last.ops.clone()
+}
+
+/// A design on its way to another one.
+priv struct Differ { at: Doc, to: Doc, ops: Vec<Op> = [] }
+
+priv fn Differ.make(mut f: Differ, op: Op) fails { Refused } {
+    let _ = f.at.apply(op)?
+    f.ops.push(op.clone())
+}
+
+priv fn Differ.go(mut f: Differ, again: Set<str>) fails { Refused } {
+    f.lists()?
+    f.take_away(again)?
+    for p in f.to.pages.clone() { f.place(p.id)? }
+    f.values_of_layers()?
+    f.clean_up()?
+    // The versions of a frame for other sizes go with it, also those that stay in the other design.
+    if f.to.nodes.keys_view().any({ id => !f.at.has(id) }) { for p in f.to.pages.clone() { f.place(p.id)? } }
+    f.order_pages()?
+}
+
+// ── Pages, values and typefaces ──
+
+priv fn Differ.lists(mut f: Differ) fails { Refused } {
+    for p in f.to.pages.clone() {
+        if f.at.pages.find({ o => o.id == p.id }) is .Some(old) {
+            if old.name != p.name { f.make(.NamePage { id: p.id.clone(), name: p.name.clone() })? }
+        } else { f.make(.AddPage { page: p.clone(), before: "" })? }
+    }
+    for t in f.at.tokens.clone() { if !f.to.tokens.any({ n => n.name == t.name }) { f.make(.RemoveToken { name: t.name.clone() })? } }
+    for t in f.to.tokens.clone() {
+        let old = f.at.tokens.find({ o => o.name == t.name })
+        if old is .Some(o) { if std.json.encode(o) == std.json.encode(t) { continue } }
+        f.make(.SetToken { token: t.clone() })?
+    }
+    for (name, before) in moves(f.at.tokens.map({ t => t.name.clone() }), f.to.tokens.map({ t => t.name.clone() })) { f.make(.MoveToken { name: name.clone(), before: before.clone() })? }
+    for face in f.at.faces.clone() { if !f.to.faces.any({ n => n.is_same(face) }) { f.make(.RemoveFace { face: face.clone() })? } }
+    // Nothing moves a typeface, so those behind the first one at a wrong place are taken away and come back in their order.
+    let same: u64 = 0
+    while same < f.at.faces.len() && same < f.to.faces.len() && f.at.faces[same].is_same(f.to.faces[same]) { same += 1 }
+    for face in f.at.faces[same..].to_vec() { f.make(.RemoveFace { face: face.clone() })? }
+    for face in f.to.faces.clone() { if !f.at.faces.contains(face) { f.make(.SetFace { face: face.clone() })? } }
+}
+
+priv fn Differ.order_pages(mut f: Differ) fails { Refused } {
+    for (id, before) in moves(f.at.pages.map({ p => p.id.clone() }), f.to.pages.map({ p => p.id.clone() })) { f.make(.MovePage { id: id.clone(), before: before.clone() })? }
+}
+
+/// The fewest moves that bring `from` in the order of `to`, each as what moves and in front of what. What only one of them
+/// has does not count.
+priv fn moves(from: Vec<str>, to: Vec<str>) -> Vec<(str, str)> {
+    let (_, out) = steady(from, to)
+    out
+}
+
+/// What can stay where it is, and all others of `to` with the place in front of which they go.
+priv fn steady(from: Vec<str>, to: Vec<str>) -> (Set<str>, Vec<(str, str)>) {
+    let place = Map.new<str, u64>()
+    for i in 0..to.len() { place.insert(to[i].clone(), i) }
+    let order: Vec<u64> = []
+    for id in from { if place.get_cloned(id) is .Some(i) { order.push(i) } }
+    let stays = Set.new<str>()
+    for i in longest_rise(order) { let _ = stays.insert(to[i].clone()) }
+    let out: Vec<(str, str)> = []
+    let before = ""
+    for i in 0..to.len() {
+        let id = to[to.len() - 1 - i].clone()
+        if stays.contains(id) { before = id } else { out.push((id, before.clone())) }
+    }
+    out.reverse()
+    (stays, out)
+}
+
+/// The longest row of numbers that already rise, so that everything else moves around them.
+priv fn longest_rise(all: Vec<u64>) -> Vec<u64> {
+    // The place of the smallest number that ends a row of each length, and what was in front of each number.
+    let ends: Vec<u64> = []
+    let front: Vec<u64> = []
+    for i in 0..all.len() {
+        let (low, high) = (0u64, ends.len())
+        while low < high {
+            let mid = (low + high) / 2
+            if all[ends[mid]] < all[i] { low = mid + 1 } else { high = mid }
+        }
+        front.push(if low > 0 { ends[low - 1] } else { all.len() })
+        if low == ends.len() { ends.push(i) } else { ends[low] = i }
+    }
+    let out: Vec<u64> = []
+    let at = if ends.len() > 0 { ends[ends.len() - 1] } else { all.len() }
+    while at < all.len() {
+        out.push(all[at])
+        at = front[at]
+    }
+    out.reverse()
+    out
+}
+
+// ── Layers ──
+
+/// The layers that no change of a value makes the same: they go, and come back with all that is in them.
+priv fn Doc.must_come_again(d: Doc, to: Doc) -> Set<str> {
+    let out = Set.new<str>()
+    for id in d.nodes.keys_view() {
+        let (old, new) = (d.nodes.get_view(id) ?? continue, to.nodes.get_view(id) ?? continue)
+        let shows = if new.of == old.of { true } else if to.nodes.get_view(new.of) is .Some(main) { main.component || new.is_view() } else { false }
+        let is_empty = new.over.keys_view().any({ k => (new.over.get_cloned(k) ?? "") == "" && (old.over.get_cloned(k) ?? "-") != "" })
+        if old.kind != new.kind || old.origin != new.origin || !shows || is_empty { let _ = out.insert(id.clone()) }
+    }
+    out
+}
+
+/// Removes the layers that come back later. What is in them, and their versions for other sizes, go with them.
+priv fn Differ.take_away(mut f: Differ, again: Set<str>) fails { Refused } {
+    for id in f.at.nodes.keys() { if again.contains(id) && f.at.has(id) { f.make(.Remove { id: id.clone() })? } }
+    // A design has only so many layers, so what goes with everything in it goes first when both do not fit.
+    let fresh = f.to.nodes.keys().filter({ id => !f.at.has(id) }).len()
+    if f.at.nodes.len() + fresh > MOST_NODES { for id in f.at.nodes.keys() { if f.at.has(id) && f.at.subtree(id).all({ n => !f.to.has(n.id) }) { f.make(.Remove { id: id.clone() })? } } }
+}
+
+/// Brings all that is in a page or a frame there and in order. Whatever holds it is at its place already.
+priv fn Differ.place(mut f: Differ, parent: str) fails { Refused } {
+    let kids = f.to.children(parent)
+    let here = f.at.children(parent)
+    if here != kids {
+        let (_, all) = steady(here, kids)
+        for (id, before) in all {
+            if f.at.has(id) { f.make(.Move { id: id.clone(), parent: parent.clone(), before: before.clone() })? } else if f.to.nodes.get_cloned(id) is .Some(node) { f.make(.Add { node, before: before.clone() })? }
+        }
+    }
+    for id in kids { f.place(id)? }
+}
+
+priv fn Differ.values_of_layers(mut f: Differ) fails { Refused } {
+    let all: Vec<str> = []
+    for id in f.to.nodes.keys_view() {
+        let (old, new) = (f.at.nodes.get_view(id) ?? continue, f.to.nodes.get_view(id) ?? continue)
+        if std.json.encode(old.to_owned()) != std.json.encode(new.to_owned()) { all.push(id.clone()) }
+    }
+    // Instances can only show what is a component at that moment.
+    for id in all { if f.wanted(id, "component") == "true" { f.set(id, "component")? } }
+    for id in all {
+        if f.wanted(id, "size") != "" { f.set(id, "size")? }
+        f.set(id, "of")?
+    }
+    for id in all {
+        for key in PLAIN_KEYS { f.set(id, key)? }
+        for head in ["style.", "hover.", "press.", "over."] { f.set_rules(id, head)? }
+    }
+}
+
+priv fn Differ.wanted(f: Differ, id: str, key: str) -> str { if f.to.nodes.get_view(id) is .Some(n) { n.get(key) ?? "" } else { "" } }
+
+priv fn Differ.set(mut f: Differ, id: str, key: str) fails { Refused } {
+    let value = f.wanted(id, key)
+    let old = if f.at.nodes.get_view(id) is .Some(n) { n.get(key) ?? "" } else { "" }
+    if old != value { f.make(.Set { id: id.clone(), key: key.clone(), value })? }
+}
+
+priv fn rules_of(n: Node, head: str) -> Map<str, str> {
+    match head {
+        "style." => n.style.clone()
+        "hover." => n.hover.clone()
+        "press." => n.press.clone()
+        _ => n.over.clone()
+    }
+}
+
+/// Styles have an order, and a new one always comes last. So those behind the first one at a wrong place go and come back.
+priv fn Differ.set_rules(mut f: Differ, id: str, head: str) fails { Refused } {
+    let want = rules_of(f.to.nodes.get_cloned(id) ?? return, head)
+    let goal = want.keys()
+    // Taking one style away can take another one along, so this looks again.
+    for _ in 0..goal.len() + 2 {
+        let now = rules_of(f.at.nodes.get_cloned(id) ?? return, head).keys()
+        let keep: u64 = 0
+        for k in now { if keep < goal.len() && goal[keep] == k { keep += 1 } }
+        let kept = goal[0..keep].to_vec()
+        let gone = now.filter({ k => !kept.contains(k) })
+        if gone.len() == 0 { break }
+        for k in gone { if rules_of(f.at.nodes.get_cloned(id) ?? return, head).contains(k) { f.make(.Set { id: id.clone(), key: "$head$k", value: "" })? } }
+    }
+    for k in goal { f.set(id, "$head$k")? }
+}
+
+/// Takes away what the other design does not have. All that stays has left it by now.
+priv fn Differ.clean_up(mut f: Differ) fails { Refused } {
+    for p in f.at.pages.clone() { if !f.to.is_page(p.id) { f.make(.RemovePage { id: p.id.clone() })? } }
+    for id in f.at.nodes.keys() { if !f.to.has(id) && f.at.has(id) && (f.to.has(f.at.parent_of(id)) || f.to.is_page(f.at.parent_of(id))) { f.make(.Remove { id: id.clone() })? } }
+}
+
+/// Takes everything away and draws the other design from the beginning.
+priv fn Differ.rebuild(mut f: Differ) fails { Refused } {
+    let spare = "page-0"
+    let i: u64 = 0
+    while f.at.is_page(spare) || f.at.has(spare) || f.to.is_page(spare) || f.to.has(spare) {
+        i += 1
+        spare = "page-0-$i"
+    }
+    let old = f.at.shown_pages().map({ p => p.id.clone() })
+    for i in 1..old.len() { f.make(.RemovePage { id: old[i].clone() })? }
+    f.make(.AddPage { page: Page { id: spare.clone(), name: "" }, before: "" })?
+    for p in f.at.pages.clone() { if p.id != spare { f.make(.RemovePage { id: p.id.clone() })? } }
+    for t in f.at.tokens.clone() { f.make(.RemoveToken { name: t.name.clone() })? }
+    let first = f.to.shown_pages().get_cloned(0) ?? fail Refused { why: "a design needs a page" }
+    f.make(.AddPage { page: first, before: "" })?
+    f.make(.RemovePage { id: spare })?
+    f.lists()?
+    for p in f.to.pages.clone() { f.place(p.id)? }
+    f.order_pages()?
+}
+
+// ── For people ──
+
+@derive(Copy, Eq, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum Fate { New, Gone, Different }
+
+/// One value that is different. The keys are those of `Set`, and `in` for the frame that holds a layer, `order` for its place
+/// there, and the names of what a value, a page or a typeface has.
+@derive(Eq, std.Json)
+pub struct Edit { pub key: str, pub was: str = "", pub now: str = "" }
+
+/// Something that is new, gone or different. In a screen or a component, `layers` has the layers for which that is so. What is
+/// in a new or a gone layer is not told again.
+@derive(Eq, std.Json)
+pub struct Difference {
+    pub id: str
+    pub title: str
+    pub how: Fate
+    @std.Json(omit_empty: true) pub edits: Vec<Edit> = []
+    @std.Json(omit_empty: true) pub layers: Vec<Difference> = []
+}
+
+/// All that is different between two designs. `screens` has everything that lies on a page and is no component.
+@derive(Eq, std.Json)
+pub struct Comparison {
+    @std.Json(omit_empty: true) pub screens: Vec<Difference> = []
+    @std.Json(omit_empty: true) pub components: Vec<Difference> = []
+    @std.Json(omit_empty: true) pub values: Vec<Difference> = []
+    @std.Json(omit_empty: true) pub pages: Vec<Difference> = []
+    @std.Json(omit_empty: true) pub typefaces: Vec<Difference> = []
+}
+
+pub fn Comparison.is_empty(c: Comparison) -> bool { c.screens.len() + c.components.len() + c.values.len() + c.pages.len() + c.typefaces.len() == 0 }
+
+/// What somebody changed who made `to` out of this design.
+pub fn Doc.compare(d: Doc, to: Doc) -> Comparison {
+    let out = Comparison { 
+        values: compare_lists(d.tokens.map({ t => t.listed() }), to.tokens.map({ t => t.listed() }))
+        pages: compare_lists(d.pages.map({ p => p.listed() }), to.pages.map({ p => p.listed() }))
+        typefaces: compare_lists(d.faces.map({ f => f.listed() }), to.faces.map({ f => f.listed() }))
+    }
+    let moved = d.moved_among(to)
+    let inside = d.compare_layers(to, moved)
+    let tops: Vec<str> = []
+    for p in to.pages { for id in to.children(p.id) { tops.push(id.clone()) } }
+    for p in d.pages { for id in d.children(p.id) { if !to.has(id) { tops.push(id.clone()) } } }
+    for id in tops {
+        let one = d.compare_layer(to, moved, id)
+        one.layers = inside.get_cloned(id) ?? []
+        if one.how == .Different && one.edits.len() + one.layers.len() == 0 { continue }
+        let is_component = if to.nodes.get_view(id) is .Some(n) { n.component } else if d.nodes.get_view(id) is .Some(n) { n.component } else { false }
+        if is_component { out.components.push(move one) } else { out.screens.push(move one) }
+    }
+    out
+}
+
+/// What is different in each thing that lies on a page, by its id.
+priv fn Doc.compare_layers(d: Doc, to: Doc, moved: Set<str>) -> Map<str, Vec<Difference>> {
+    let out = Map.new<str, Vec<Difference>>()
+    for p in to.pages {
+        for top in to.children(p.id) {
+            let all: Vec<Difference> = []
+            for n in to.subtree(top) {
+                if n.id != top && (d.has(n.id) || d.has(n.parent)) {
+                    let one = d.compare_layer(to, moved, n.id)
+                    if one.how == .New || one.edits.len() > 0 { all.push(move one) }
+                }
+                for kid in d.children(n.id) { if !to.has(kid) { all.push(d.compare_layer(to, moved, kid)) } }
+            }
+            if all.len() > 0 { out.insert(top.clone(), move all) }
+        }
+    }
+    out
+}
+
+/// The layers that have another place among the same siblings, as few as explain the new order.
+priv fn Doc.moved_among(d: Doc, to: Doc) -> Set<str> {
+    let out = Set.new<str>()
+    for parent in to.kids.keys_view() {
+        let (here, there) = (d.children(parent), to.children(parent))
+        if here == there { continue }
+        for (id, _) in moves(here, there.filter({ id => d.parent_of(id) == parent })) { let _ = out.insert(id.clone()) }
+    }
+    out
+}
+
+priv fn Doc.compare_layer(d: Doc, to: Doc, moved: Set<str>, id: str) -> Difference {
+    let new = to.nodes.get_view(id) ?? return Difference { id: id.clone(), title: d.title_of(id), how: .Gone }
+    let old = d.nodes.get_view(id) ?? return Difference { id: id.clone(), title: to.title_of(id), how: .New }
+    let edits: Vec<Edit> = []
+    if old.parent != new.parent { edits.push(Edit { key: "in", was: d.holder_title(old.parent), now: to.holder_title(new.parent) }) }
+    if moved.contains(id) { edits.push(Edit { key: "order", was: rank_in(d.children(old.parent), id), now: rank_in(to.children(new.parent), id) }) }
+    if old.kind != new.kind { edits.push(Edit { key: "kind", was: kind_word(old.kind), now: kind_word(new.kind) }) }
+    for key in PLAIN_KEYS {
+        let (was, now) = (old.get(key) ?? "", new.get(key) ?? "")
+        if was != now { edits.push(if key == "of" || key == "option" { Edit { key: key.clone(), was: d.holder_title(was), now: to.holder_title(now) } } else { Edit { key: key.clone(), was, now } }) }
+    }
+    if old.origin != new.origin { edits.push(Edit { key: "origin", was: old.origin.clone(), now: new.origin.clone() }) }
+    let (before, after) = (old.to_owned(), new.to_owned())
+    for head in ["style.", "hover.", "press.", "over."] {
+        let (was, now) = (rules_of(before, head), rules_of(after, head))
+        for k in now.keys_view() { if was.get_cloned(k) != now.get_cloned(k) { edits.push(Edit { key: "$head$k", was: was.get_cloned(k) ?? "", now: now.get_cloned(k) ?? "" }) } }
+        for k in was.keys_view() { if !now.contains(k) { edits.push(Edit { key: "$head$k", was: was.get_cloned(k) ?? "" }) } }
+        // The later of two styles counts, so another order can look different.
+        let (first, last) = (was.keys().filter({ k => now.contains(k) }), now.keys().filter({ k => was.contains(k) }))
+        if first != last { edits.push(Edit { key: "${head}order", was: std.text.join(first, " "), now: std.text.join(last, " ") }) }
+    }
+    Difference { id: id.clone(), title: to.title_of(id), how: .Different, edits }
+}
+
+/// What a frame or a page is called, or nothing for no frame at all.
+priv fn Doc.holder_title(d: Doc, id: str) -> str { if d.pages.find({ p => p.id == id }) is .Some(p) { p.name.clone() } else if id == "" { "" } else { d.title_of(id) } }
+
+priv fn rank_in(all: Vec<str>, id: str) -> str { if place_in(all, id) is .Some(i) { "${i + 1}" } else { "" } }
+
+priv fn kind_word(k: Kind) -> str { std.json.encode(k).replace("\"", "") }
+
+/// The differences between two lists of things that have a name and some values, in their order.
+priv struct Listed { id: str, title: str, values: Vec<(str, str)> }
+
+priv fn compare_lists(from: Vec<Listed>, to: Vec<Listed>) -> Vec<Difference> {
+    let (here, there) = (from.map({ n => n.id.clone() }), to.map({ n => n.id.clone() }))
+    let (stays, _) = steady(here, there)
+    let out: Vec<Difference> = []
+    for n in to {
+        let old = from.find({ o => o.id == n.id })
+        if old is .Some(o) {
+            let edits: Vec<Edit> = []
+            for i in 0..n.values.len() { if o.values[i].1 != n.values[i].1 { edits.push(Edit { key: n.values[i].0.clone(), was: o.values[i].1.clone(), now: n.values[i].1.clone() }) } }
+            if !stays.contains(n.id) { edits.push(Edit { key: "order", was: rank_in(here, n.id), now: rank_in(there, n.id) }) }
+            if edits.len() > 0 { out.push(Difference { id: n.id.clone(), title: n.title.clone(), how: .Different, edits }) }
+        } else { out.push(Difference { id: n.id.clone(), title: n.title.clone(), how: .New, edits: n.values.filter({ v => v.1 != "" }).map({ v => Edit { key: v.0.clone(), now: v.1.clone() } }) }) }
+    }
+    for o in from { if !there.contains(o.id) { out.push(Difference { id: o.id.clone(), title: o.title.clone(), how: .Gone }) } }
+    out
+}
+
+priv fn Token.listed(t: Token) -> Listed {
+    Listed { id: t.name.clone(), title: if t.label == "" { t.name.clone() } else { t.label.clone() }, values: [("value", t.value.clone()), ("dark", t.dark.clone()), ("kind", t.kind.clone()), ("label", t.label.clone()), ("min", "${t.min}"), ("max", "${t.max}"), ("step", "${t.step}")] }
+}
+
+priv fn Page.listed(p: Page) -> Listed { Listed { id: p.id.clone(), title: p.name.clone(), values: [("name", p.name.clone())] } }
+
+priv fn Face.listed(f: Face) -> Listed {
+    let title = "${f.family} ${f.weight}${if f.italic { " italic" } else { "" }}"
+    Listed { id: title.clone(), title, values: [("src", f.src.clone())] }
+}
+
+/// The comparison as lines for a terminal.
+pub fn Comparison.words(c: Comparison) -> str {
+    let out: str = ""
+    for (word, all) in [("Page", c.pages.clone()), ("Value", c.values.clone()), ("Typeface", c.typefaces.clone()), ("Component", c.components.clone()), ("Screen", c.screens.clone())] {
+        for one in all { one.write(word, "", mut out) }
+    }
+    out
+}
+
+priv fn Difference.write(x: Difference, word: str, step: str, mut out: str) {
+    let how = match x.how { .New => " is new", .Gone => " is gone", .Different => "" }
+    out.push("$step$word \"${cut(x.title, 60)}\"$how\n")
+    if x.how == .Different { for e in x.edits { out.push("$step  ${e.key}: ${edit_words(e)}\n") } }
+    for l in x.layers { l.write("Layer", "$step  ", mut out) }
+}
+
+priv fn edit_words(e: Edit) -> str {
+    let (was, now) = (cut(e.was.replace("\n", " "), 80), cut(e.now.replace("\n", " "), 80))
+    if e.was == "" { "now $now" } else if e.now == "" { "no longer $was" } else { "$was is now $now" }
+}
