@@ -400,6 +400,8 @@ test "an agent draws, edits and reads, and a person sees it" {
         let places: Vec<str> = []
         for c in doc.children("page1") { if doc.nodes.get_cloned(c) is .Some(n) { places.push("${n.style.get_cloned("left") ?? ""} ${n.style.get_cloned("top") ?? ""}") } }
         std.test.assert_eq("places", std.text.join(places, ", "), "0px 0px, 420px 0px, 930px 0px, 1440px 0px, 0 2000px")
+        let partly = words_of(agent(key, "draw", "{\"design\":\"$file\",\"html\":\"<style>.a:nth-child(2){color:red}</style><p class='a'>x</p>\"}"))
+        assert partly.starts_with("Done. New: ") && partly.ends_with("- the selector .a:nth-child(2)")
 
         // The code of a live frame goes in and out as it is.
         let code = "<b id=x>0</b><script>x.textContent = 1 < 2</script>"

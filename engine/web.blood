@@ -18,6 +18,7 @@ priv struct Desk { session: Option<Session>, figma: FigDesk, text: str = "", ans
 @derive(std.Json) priv struct SwapArgs { id: str, to: str }
 @derive(std.Json) priv struct PasteArgs { nodes: Vec<Node>, parent: str, before: str = "" }
 @derive(std.Json) priv struct ImportArgs { html: str, parent: str, before: str = "", instead: str = "" }
+@derive(std.Json) priv struct Brought { ids: Vec<str>, left_out: Vec<str> }
 @derive(std.Json) priv struct GodotArgs { id: str, dark: bool }
 @derive(std.Json) priv struct ExportArgs { ids: Vec<str>, title: str = "", theme: str = "", use: str = "" }
 
@@ -183,8 +184,9 @@ priv fn Session.answer(mut s: Session, name: str, text: str) -> str fails { std.
         }
         "import" => {
             let a = std.json.decode<ImportArgs>(text)?
-            let ops = s.doc.draw(a.html, a.parent, a.before, a.instead, mut s.ids)
-            s.add(ops)
+            let made = s.doc.draw(a.html, a.parent, a.before, a.instead, mut s.ids)
+            s.change(made.ops, "")
+            std.json.encode(Brought { ids: outermost(made.ops), left_out: made.left_out })
         }
         "html" => {
             let a = std.json.decode<ExportArgs>(text)?
@@ -221,16 +223,18 @@ pub fn outermost(ops: Vec<Op>) -> Vec<str> {
 }
 
 /// The changes that draw HTML into `parent`, or in the place of the node `instead`.
-pub fn Doc.draw(d: Doc, html: str, parent: str, before: str, instead: str, mut ids: Ids) -> Vec<Op> {
-    let out: Vec<Op> = []
+pub fn Doc.draw(d: Doc, html: str, parent: str, before: str, instead: str, mut ids: Ids) -> Drawing {
     let home = parent.clone()
     let next = before.clone()
     if instead != "" && d.has(instead) {
         home = d.parent_of(instead)
         next = d.next_of(instead)
     }
-    let nodes = d.import(html, home, instead, mut ids)
-    if nodes.len() == 0 { return out }
+    let made = d.import(html, home, instead, mut ids)
+    let left_out = std.mem.take(mut made.left_out)
+    let nodes = std.mem.take(mut made.nodes)
+    if nodes.len() == 0 { return Drawing { ops: [], left_out } }
+    let out = d.new_tokens(made.tokens, mut nodes)
     let later: Vec<Node> = []
     let fresh = nodes[0].id.clone()
     let kept = Set.new<str>()
@@ -248,7 +252,7 @@ pub fn Doc.draw(d: Doc, html: str, parent: str, before: str, instead: str, mut i
         let root = n.parent == home
         out.push(.Add { node: move n, before: if root { next.clone() } else { "" } })
     }
-    if later.len() == 0 { return out }
+    if later.len() == 0 { return Drawing { ops: out, left_out } }
     let trial = d.clone()
     let _ = trial.apply_all(out)
     for v in move later {
@@ -260,7 +264,7 @@ pub fn Doc.draw(d: Doc, html: str, parent: str, before: str, instead: str, mut i
         for k in fit.over.keys_view() { default(mut v.over, k, fit.over.get_cloned(k) ?? "") }
         out.push(.Add { node: move v, before: "" })
     }
-    out
+    Drawing { ops: out, left_out }
 }
 
 priv fn Session.about(s: Session) -> About {
@@ -299,5 +303,5 @@ test "the page calls through one door" {
     let _ = desk.call("change", r#"{"ops":[{"op":"set","id":"n2","key":"text","value":"two"}],"group":""}"#)?
     std.test.assert_eq("tx", desk.call("send", "")?, r#"{"tag":"a-1","ops":[{"op":"set","id":"n2","key":"text","value":"two"}]}"#)
     assert desk.call("picture", "")?.contains("\"html\":\"two\"")
-    assert desk.call("import", r#"{"html":"<b>x</b>","parent":"n1"}"#)? == r#"["a1"]"#
+    assert desk.call("import", r#"{"html":"<b>x</b>","parent":"n1"}"#)? == r#"{"ids":["a1"],"left_out":[]}"#
 }

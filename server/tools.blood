@@ -348,6 +348,7 @@ priv fn in_design(caller: Caller, p: Place, name: str, a: Args, args: str) -> Go
     let ops: Vec<engine.Op> = []
     let ids = engine.Ids { prefix: "${new_id(5)?}-" }
     let new: Vec<str> = []
+    let left_out: Vec<str> = []
     match name {
         "draw" => {
             let page = if doc.is_page(a.page) { a.page.clone() } else { first.clone() }
@@ -356,7 +357,8 @@ priv fn in_design(caller: Caller, p: Place, name: str, a: Args, args: str) -> Go
             if a.replace != "" && !doc.has(a.replace) { fail say_no("there is no node ${a.replace} to replace.") }
             need_first(doc, a.option_of)?
             let made = doc.draw(a.html, parent, a.before, a.replace, mut ids)
-            ops = engine.placed(doc, if a.option_of == "" { made } else { engine.as_options(made, a.option_of) })
+            left_out = made.left_out.clone()
+            ops = engine.placed(doc, if a.option_of == "" { made.ops } else { engine.as_options(made.ops, a.option_of) })
             new = engine.outermost(ops)
             if new.len() == 0 { fail say_no("the HTML has nothing to draw.") }
         }
@@ -454,6 +456,7 @@ priv fn in_design(caller: Caller, p: Place, name: str, a: Args, args: str) -> Go
         tell_file(file, "agent-at", at_work(caller.visit, caller.name, trial, good))
     }
     let out = if good.len() == 0 { "Nothing was changed." } else if new.len() > 0 { "Done. New: ${std.text.join(new, ", ")}" } else { "Done." }
+    if left_out.len() > 0 { out.push("\nLeft out, because a design cannot hold it:\n${std.text.join(left_out.map({ x => "- $x" }), "\n")}") }
     if refused.len() > 0 { out.push("\nNot done:\n${std.text.join(refused, "\n")}") }
     .Words(out)
 }
