@@ -87,6 +87,10 @@ what needs one, and links and files of the start page and the editor go through 
   `rooms.blood` counts at each change; -1 means that nobody has counted yet.
 - `web/src/opening.tsx` is the one loading screen, the drop of the logo. Use it for each wait that fills the page, with words for screen readers.
   `Wait` beside it also shows why it failed, with a button to try again: prefer it wherever something loads from the server.
+- `engine/guard.blood` names the values of a design that are not in its design system, each with the closest one. The server and the page ask the
+  same code. Drawings and live frames only give a hint. A property that can hold a colour, a typeface or a shadow has to be in `kind_for`.
+- `server/guard.blood` has the setting of a design for this: off, tell agents, or refuse their changes. A new tool that changes a design has to
+  ask `watch_of`. People are never stopped: `web/src/editor/House.tsx` shows them the same list, beside the values.
 - `slides.ts` reads what a frame looks like in a hidden frame, and `pptx.ts` writes it as a PowerPoint file. What it cannot carry over has to be
   in the notes that people see after it. `reading.ts` has what it shares with the painter.
 - `ComponentPicture.tsx` shows a component in the Library with the HTML of `Desk.shelf_html`, only when it is in view.

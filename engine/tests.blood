@@ -3,7 +3,7 @@ namespace engine
 priv fn drawn(html: str) -> Doc {
     let d = Doc.empty()
     let ids = Ids { prefix: "n" }
-    for n in d.import(html, "page1", "", mut ids) { let _ = try d.apply(.Add { node: n.clone(), before: "" }) }
+    for n in d.import(html, "page1", "", mut ids).nodes { let _ = try d.apply(.Add { node: n.clone(), before: "" }) }
     d
 }
 
@@ -78,7 +78,7 @@ test "agents read back what they wrote" {
     let html = d.html_of("n1")
     let again = Doc.empty()
     let ids = Ids { prefix: "z" }
-    for n in again.import(html, "page1", "", mut ids) { let _ = again.apply(.Add { node: n.clone(), before: "" })? }
+    for n in again.import(html, "page1", "", mut ids).nodes { let _ = again.apply(.Add { node: n.clone(), before: "" })? }
     std.test.assert_eq("html", again.html_of("n1"), html)
 }
 
@@ -103,7 +103,7 @@ test "a screen has a size" {
     let d = drawn("<div style=\"width:390px;height:844px\"><div style=\"min-height:100vh;width:50vw\"></div></div>")
     let inner = d.nodes.get("n2")?
     let ids = Ids { prefix: "q" }
-    let kids = d.import("<div style=\"min-height:100vh;width:50vw\"></div>", "n1", "", mut ids)
+    let kids = d.import("<div style=\"min-height:100vh;width:50vw\"></div>", "n1", "", mut ids).nodes
     assert inner.style.get("min-height")? == "900px"
     assert kids[0].style.get("min-height")? == "844px" && kids[0].style.get("width")? == "195px"
 }
@@ -153,7 +153,7 @@ test "the canvas hears what to draw" {
     let p = s.picture()
     let ids = [q.id.clone() for q in p.patches]
     assert ids.contains("n2") && ids.contains("n3") && p.tokens is .None
-    let ops = s.doc.draw("<p>a</p><p>b</p>", "n1", "n2", "", mut s.ids)
+    let ops = s.doc.draw("<p>a</p><p>b</p>", "n1", "n2", "", mut s.ids).ops
     s.change(ops, "")
     let order = [q.id.clone() for q in s.picture().patches]
     // The later sibling first: the earlier one goes in front of it.
@@ -208,7 +208,7 @@ priv fn colours_with(css: str) -> str {
 
 test "rules for some widths only do not hold at every width" {
     std.test.assert_eq("media", colours_with("@media (max-width:600px){.a{color:red}.b{color:blue}}.c{color:green}"), "- - green")
-    std.test.assert_eq("nested", colours_with("@media screen{@media (max-width:600px){.a{color:red}.b{color:blue}}.b{color:pink}}.c{color:green}"), "- - green")
+    std.test.assert_eq("nested", colours_with("@media screen{@media (max-width:600px){.a{color:red}.b{color:blue}}.b{color:pink}}.c{color:green}"), "- pink green")
     std.test.assert_eq("container", colours_with("@container (min-width:1px){.a{color:red}.b{color:blue}}.c{color:green}"), "- - green")
     std.test.assert_eq("frames", colours_with(".a{color:red}@keyframes x{0%{color:pink}50.5%{color:pink}to{color:pink}}.b{color:blue}"), "red blue -")
     std.test.assert_eq("open", colours_with(".a{color:red}@media print{.b{color:blue}.c{color:green}"), "red - -")
@@ -227,6 +227,66 @@ test "braces in comments, quotes and nested rules end no rule" {
     std.test.assert_eq("quote", colours_with(".a{content:'}';color:red}.b{color:blue;content:'\\'}'}.c{color:green}"), "red blue green")
     std.test.assert_eq("nested rule", colours_with(".a{color:red;&:hover{top:0;color:pink;left:0}}.b{color:blue}"), "red blue -")
     std.test.assert_eq("odd", colours_with("}.a{color:red}}.b{color:blue}/* never closed"), "red blue -")
+}
+
+priv fn brought_by(mut d: Doc, html: str) -> Vec<str> {
+    let ids = Ids { prefix: "b" }
+    let made = d.draw(html, "page1", "", "", mut ids)
+    let _ = d.apply_all(made.ops)
+    made.left_out
+}
+
+priv fn values_of(d: Doc) -> str { std.text.join(d.tokens.map({ t => "${t.name}=${t.value}${if t.dark == "" { "" } else { "|${t.dark}" }} ${t.kind}" }), "; ") }
+
+test "the shared values of a page come with it" {
+    let d = Doc.empty()
+    let left = brought_by(mut d, "<style>:root{--brand:#f00;--soft:color-mix(in srgb, var(--brand) 20%, white);--pad:12px;--unused:#abc;--head:Lora, serif;--thick:700;--far:0 1px 2px #0003}@media (prefers-color-scheme:dark){:root{--brand:#a00}}[data-theme=\"dark\"]{--pad:14px}.a{color:var(--brand);background:var(--soft);padding:var(--pad);font-family:var(--head);font-weight:var(--thick);box-shadow:var(--far)}</style><div class=\"a\">x</div>")
+    std.test.assert_eq("values", values_of(d), "brand=#f00|#a00 color; soft=color-mix(in srgb, var(--brand) 20%, white) color; pad=12px|14px size; far=0 1px 2px #0003 shadow; head=Lora, serif font; thick=700 number")
+    std.test.assert_eq("left", std.text.join(left, "; "), "")
+}
+
+test "an import changes no value that is there" {
+    let d = Doc.empty()
+    let _ = d.apply_all([.SetToken { token: Token { name: "brand", value: "#00f" } }, .SetToken { token: Token { name: "ink", value: "#111" } }])
+    let _ = brought_by(mut d, "<style>:root{--brand:#f00;--edge:var(--brand);--ink:#111}.a{color:var(--edge);background:var(--brand, red)}.a:hover{color:var(--brand)}.b{color:var(--ink)}</style><p class=\"a\">x <b style=\"color:var(--brand)\">y</b></p><p class=\"b\">z</p>")
+    std.test.assert_eq("values", values_of(d), "brand=#00f color; ink=#111 color; brand-2=#f00 color; edge=var(--brand-2) color")
+    let all = d.save()
+    assert !all.contains("var(--brand)") && !all.contains("var(--brand,") && all.contains("var(--brand-2, red)")
+    assert !brought_by(mut d, "<p style=\"color:var(--brand)\">x</p>").any({ x => x.contains("brand") })
+}
+
+test "rules find what lies in something else, and the stronger one wins" {
+    std.test.assert_eq("strong", colours_with("#z{color:pink}p.a{color:red}.a{color:blue}p{color:green}"), "red green green")
+    let d = drawn("<style>.card h2{color:red}.card > p{color:blue}#hero{color:green}[data-state=open]{color:pink}.md\\:x{color:gold}.card section p{color:gray}</style><div class=\"card\"><h2>t</h2><p>u</p><section><p>v</p><p>w</p></section></div><p id=\"hero\">h</p><p data-state=\"open\">s</p><p class=\"md:x\">m</p>")
+    let got: Vec<str> = []
+    for p in d.subtree("page1") { if p.kind == .Text { got.push("${p.text}=${p.style.get_cloned("color") ?? "-"}") } }
+    std.test.assert_eq("inside", std.text.join(got, " "), "t=red u=blue v=gray w=gray h=green s=pink m=gold")
+}
+
+test "words and drawings keep the looks that a sheet gives them" {
+    let d = drawn("<style>.red{color:red}.big{display:block}path.x{fill:gold}li{border-top:1px solid red}li:last-child{border-top:0}</style><p>a <b class=\"red\">b</b> <span class=\"big\" style=\"color:blue\">c</span></p><svg><path class=\"x\" fill=\"red\" d=\"M1 1\"/></svg><ul><li>1</li><li>2</li></ul>")
+    std.test.assert_eq("words", d.nodes.get("n1")?.text, "a <b style=\"color:red;\">b</b> <span style=\"display:block;color:blue;\">c</span>")
+    assert d.nodes.get("n2")?.text.contains("fill=\"gold\"") && !d.nodes.get("n2")?.text.contains("red")
+    let rows: Vec<str> = []
+    for n in d.subtree("page1") { if n.style.get_cloned("border-top") is .Some(v) { rows.push(v) } }
+    std.test.assert_eq("rows", std.text.join(rows, ", "), "1px solid red, 0")
+}
+
+test "a page that only wants to keep us busy ends" {
+    let deep = ""
+    for _ in 0..3000 { deep.push("<div class=\"a\">") }
+    let rules = ""
+    for i in 0..2000 { rules.push(".a .a > .a .b$i .a .a{color:red}") }
+    let d = Doc.empty()
+    let left = brought_by(mut d, "<style>$rules</style>$deep x")
+    assert left.any({ x => x.contains("too many") }) && d.nodes.len() < MOST_NODES
+}
+
+test "an import says what it left out" {
+    let d = Doc.empty()
+    let left = brought_by(mut d, "<style>@import url(x.css);@media (max-width:600px){.a{color:red}}@media print{.a{color:red}}*{box-sizing:border-box}.a:nth-child(2){color:red}.a:nth-child(2){top:0}.a{color:var(--gone);animation:x 1s;background:var(--here, red)}.nobody{float:left}</style><div class=\"a\"><img src=\"assets/a.png\"><video></video><p>x</p></div><script>x()</script>")
+    std.test.assert_eq("left", std.text.join(left, "\n"), "scripts\n@import url(x.css)\n@media (max-width:600px)\nthe selector .a:nth-child(2) (2 times)\nthe property animation\nthe picture assets/a.png, which has no address on the web\nthe element video\nvar(--gone), which nobody defined")
+    assert brought_by(mut d, "<p style=\"color:red\">x</p>").len() == 0
 }
 
 test "links in new HTML lead to the screens that come with it" {
@@ -535,7 +595,7 @@ test "sizes go and come back with their frame" {
     // The same when their page goes, or when the frame is drawn anew.
     let d = sized_landing()
     let ids = Ids { prefix: "z" }
-    let undo = d.apply_all(d.draw("<div data-id=\"n1\" data-name=\"New\" style=\"width:1440px;display:flex\"><h1 style=\"font-size:72px\">Other</h1></div>", "page1", "", "n1", mut ids))
+    let undo = d.apply_all(d.draw("<div data-id=\"n1\" data-name=\"New\" style=\"width:1440px;display:flex\"><h1 style=\"font-size:72px\">Other</h1></div>", "page1", "", "n1", mut ids).ops)
     assert d.views_of("n1").len() == 2 && d.views_of("n1")[1].over.keys().len() == 1
     let _ = d.apply_all(undo)
     std.test.assert_eq("undone", d.save(), before)
@@ -595,7 +655,7 @@ test "agents read a size and write it back" {
     let html = d.html_of(phone)
     assert html.contains("data-size=\"phone\"")
     let ids = Ids { prefix: "q" }
-    let again = d.import(html, "page1", phone, mut ids)[0].clone()
+    let again = d.import(html, "page1", phone, mut ids).nodes[0].clone()
     assert again.size == "phone" && again.of == "n1" && again.over.len() == d.nodes.get(phone)?.over.len()
 }
 

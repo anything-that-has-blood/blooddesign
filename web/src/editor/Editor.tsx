@@ -1195,7 +1195,7 @@ export function Bench(props: { s: Studio; join?: string; restart?: () => void; c
               <Inspector s={s} />
             </Match>
             <Match when={right() === 'values'}>
-              <Values s={s} />
+              <Values s={s} close={() => innerWidth < 760 && setPanels(false)} />
             </Match>
             <Match when={right() === 'comments'}>
               <Remarks s={s} open={thread()} show={showThread} />

@@ -62,6 +62,8 @@ export type Card = {
   updated: number
   trashed: number
   source: string
+  /** How agents have to keep to the design system. */
+  guard: 'off' | 'tell' | 'keep'
   /** How many it has, or -1 when nobody has counted them yet. */
   screens: number
 }

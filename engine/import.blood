@@ -10,9 +10,18 @@ pub fn Ids.fresh(mut ids: Ids) -> str {
     "${ids.prefix}${ids.next}"
 }
 
-priv struct Importer {
+pub struct Importer {
     els: Vec<El>
     sheet: Vec<Rule>
+    /// Where in `sheet` the rules for a tag, a `.class` or an `#id` are.
+    found: Map<str, Vec<u64>>
+    /// The declarations of each element, which are asked for many times.
+    looks: Vec<Map<str, str>>
+    /// How often elements may still be compared with selectors.
+    tries: u64
+    values: Values
+    /// What a design cannot hold, and how often it was there.
+    left: Map<str, u64>
     out: Vec<Node>
     ids: Ids
     /// Ids that nodes in the HTML may keep: those that are free, or are about to be.
@@ -23,18 +32,25 @@ priv struct Importer {
     high: f64
 }
 
-/// One rule of a `style` element. Its selector is a tag, a class, or both.
-/// `state` is empty, `hover` or `active`.
-priv struct Rule { tag: str, class: str, state: str, rules: Map<str, str> }
+/// One rule of a `style` element.
+pub struct Rule { selector: Selector, rules: Map<str, str> }
+
+const MOST_RULES: u64 = 100_000
+/// Large pages need some thousands. Whoever sends far more only wants to keep a server busy.
+const MOST_TRIES: u64 = 500_000
 
 /// Reads HTML into nodes for `parent`, each after its own parent. `leaving` is a node whose place they take, so its ids are free again.
-pub fn Doc.import(d: Doc, html: str, parent: str, leaving: str, mut ids: Ids) -> Vec<Node> {
+pub fn Doc.import(d: Doc, html: str, parent: str, leaving: str, mut ids: Ids) -> Imported {
     let taken = Set.new<str>()
     for id in d.nodes.keys_view() { if leaving == "" || !d.is_in(id, leaving) { let _ = taken.insert(id.clone()) } }
     for p in d.pages { let _ = taken.insert(p.id.clone()) }
     let (wide, high) = d.screen_of(parent)
-    let im = Importer { els: parse_html(html), sheet: [], out: [], ids: Ids { prefix: ids.prefix.clone(), next: ids.next }, taken, named: Map.new<str, str>(), wide, high }
+    let im = Importer { els: parse_html(html), sheet: [], found: Map.new<str, Vec<u64>>(), looks: [], tries: MOST_TRIES, values: Values { light: Map.new<str, str>(), dark: Map.new<str, str>() }, left: Map.new<str, u64>(), out: [], ids: Ids { prefix: ids.prefix.clone(), next: ids.next }, taken, named: Map.new<str, str>(), wide, high }
+    if std.text.lower(html).contains("<script") { im.note("scripts") }
     im.read_sheets()
+    for i in 0..im.els.len() { im.looks.push(im.declared(i, "")) }
+    if im.tries == 0 { im.note("rules of its styles, because there are too many") }
+    im.write_looks()
     let top = im.top()
     im.kids(top, parent, d.is_page(parent))
     ids.next = im.ids.next
@@ -43,7 +59,8 @@ pub fn Doc.import(d: Doc, html: str, parent: str, leaving: str, mut ids: Ids) ->
         if link.starts_with("#") && im.named.get_cloned(link[1..].clone()) is .Some(to) { im.out[i].link = "#$to" }
         if im.named.get_cloned(im.out[i].of) is .Some(of) { im.out[i].of = of }
     }
-    im.out
+    let tokens = im.tokens(d)
+    Imported { nodes: std.mem.take(mut im.out), tokens, left_out: im.notes() }
 }
 
 /// The size that `100vw` and `100vh` mean at a place: that of the outermost frame.
@@ -67,33 +84,58 @@ priv fn Importer.top(im: Importer) -> u64 {
 
 priv fn Importer.read_sheets(mut im: Importer) {
     let texts: Vec<str> = []
-    for e in im.els { if e.tag == "style" { texts.push(e.text.clone()) } }
+    let there = Set.new<str>()
+    let _ = there.insert("*")
+    for e in im.els {
+        if e.tag == "style" { texts.push(e.text.clone()) }
+        if e.tag == "html" || e.tag == "body" { im.values.read(e.attr("style"), false) }
+        for k in rule_keys(e) { let _ = there.insert(k.clone()) }
+    }
     for text in texts {
-        for block in unconditional_rules(text) {
+        for block in im.rules_in(text, false) {
             let rules = Map.new<str, str>()
             push_css(mut rules, block.declarations)
-            for one in block.selectors.split(",") {
-                let s = one.trim().clone()
-                let state = ""
-                for one in ["hover", "active"] {
-                    if s.ends_with(":$one") {
-                        state = one.clone()
-                        s = s[0..s.len() - one.len() - 1].clone()
-                    }
+            let own = declarations(block.declarations).any({ d => d.0.starts_with("--") })
+            let used = false
+            for one in args(block.selectors) {
+                let selector = selector_of(one) ?? {
+                    if !one.contains("::") || rules.len() > 0 && block.declarations.contains("content") { im.note("the selector ${cut(one, 80)}") }
+                    continue
                 }
-                let dot = s.find(".") ?? s.len()
-                let tag = s[0..dot].clone()
-                let class: str = if dot < s.len() { s[dot + 1..].clone() } else { "" }
-                if s == "" || (tag != "" && !is_id(tag)) || (class != "" && !is_id(class)) { continue }
-                im.sheet.push(Rule { tag, class, state, rules: rules.clone() })
+                if selector.home() is .Some(dark) {
+                    im.values.read(block.declarations, dark || block.dark)
+                    if dark { continue }
+                }
+                let last = selector.parts[selector.parts.len() - 1]
+                // What holds for everything only takes away what browsers add, and a design has none of that.
+                if block.dark || (selector.parts.len() == 1 && last.is_any()) || !there.contains(last.key()) || im.sheet.len() >= MOST_RULES { continue }
+                if own && selector.home() is .None { im.note("values that only $one has") }
+                used = true
+                let key = last.key()
+                let places = im.found.get_cloned(key) ?? []
+                places.push(im.sheet.len())
+                im.found.insert(key, places)
+                im.sheet.push(Rule { selector, rules: rules.clone() })
             }
+            if used { im.note_lost(block.declarations) }
         }
     }
 }
 
-priv struct CssBlock { selectors: str, declarations: str }
+/// The names under which an element may have rules.
+priv fn rule_keys(e: El) -> Vec<str> {
+    if e.tag == "" { return [] }
+    let out: Vec<str> = [e.tag.clone()]
+    if e.attr("id") != "" { out.push("#${e.attr("id")}") }
+    for c in e.attr("class").replace("\n", " ").split(" ") { if c != "" { out.push(".$c") } }
+    out
+}
 
-priv fn unconditional_rules(css: str) -> Vec<CssBlock> {
+/// `dark` is for rules that only hold when somebody prefers dark.
+priv struct CssBlock { selectors: str, declarations: str, dark: bool }
+
+/// The rules that hold on a screen of any width.
+priv fn Importer.rules_in(mut im: Importer, css: str, dark: bool) -> Vec<CssBlock> {
     let text = without_comments(css)
     let b: [u8] = text
     let out: Vec<CssBlock> = []
@@ -107,21 +149,38 @@ priv fn unconditional_rules(css: str) -> Vec<CssBlock> {
         }
         if c == '{' {
             let head = text[from..at].trim().clone()
-            if !holds_unconditional_rules(head) {
+            if !always_holds(head) {
                 let end = block_end(b, at)
-                if !head.starts_with("@") { out.push(CssBlock { selectors: head, declarations: without_nested_blocks(text[at + 1..end]) }) }
+                let body = text[at + 1..end].clone()
+                if !head.starts_with("@") {
+                    if body.contains("{") { im.note("rules inside of ${cut(head, 80)}") }
+                    out.push(CssBlock { selectors: head, declarations: without_nested_blocks(body), dark })
+                } else if is_for_dark(head) { for one in im.rules_in(body, true) { out.push(one.clone()) } } else if !is_for_others(head) { im.note(cut(head, 80)) }
                 at = end
             }
             from = std.num.min(at + 1, b.len())
-        } else if c == '}' || c == ';' { from = at + 1 }
+        } else if c == '}' || c == ';' {
+            if c == ';' && std.text.lower(text[from..at].trim()).starts_with("@import") { im.note(cut(text[from..at].trim(), 80)) }
+            from = at + 1
+        }
         at += 1
     }
     out
 }
 
-priv fn holds_unconditional_rules(head: str) -> bool {
+priv fn always_holds(head: str) -> bool {
     let low = std.text.lower(head)
+    let short = low.replace(" ", "")
+    if short == "@mediascreen" || short == "@mediaall" || short == "@media(hover:hover)" || short == "@media(any-hover:hover)" { return true }
     low.starts_with("@layer") || (low.starts_with("@supports") && !low.contains("not"))
+}
+
+priv fn is_for_dark(head: str) -> bool { std.text.lower(head).replace(" ", "") == "@media(prefers-color-scheme:dark)" }
+
+/// Rules that nobody misses in a design: for paper, for less motion, and for the browser itself.
+priv fn is_for_others(head: str) -> bool {
+    let low = std.text.lower(head)
+    low.starts_with("@property") || (low.starts_with("@media") && (low.contains("print") || low.contains("prefers-reduced-motion")))
 }
 
 priv fn without_comments(css: str) -> str {
@@ -195,17 +254,27 @@ priv fn quote_end(b: [u8], open: u64) -> u64 {
     b.len()
 }
 
-/// The declarations for an element: from tags, then classes, then its own.
-priv fn Importer.style_of(im: Importer, i: u64, state: str) -> Map<str, str> {
-    let e = im.els[i]
+/// The declarations for an element: from the weakest rule to the strongest, then its own.
+priv fn Importer.declared(mut im: Importer, i: u64, state: str) -> Map<str, str> {
+    let e = im.els[i].clone()
     let out = Map.new<str, str>()
-    let classes = " ${e.attr("class")} "
-    for by_class in [false, true] {
-        for r in im.sheet {
-            if r.state != state || (r.class != "") != by_class { continue }
-            if (r.tag != "" && r.tag != e.tag) || (r.class != "" && !classes.contains(" ${r.class} ")) { continue }
-            for k in r.rules.keys_view() { out.insert(k.clone(), r.rules.get_cloned(k) ?? "") }
+    if e.tag == "" { return out }
+    let order: Vec<u64> = []
+    if im.sheet.len() > 0 && im.tries > 0 {
+        let keys = rule_keys(e)
+        keys.push("*")
+        for key in keys {
+            for r in im.found.get_cloned(key) ?? [] {
+                if im.tries == 0 { break }
+                let s = im.sheet[r].selector
+                if s.state == state && s.fits(im.els, i, mut im.tries) { order.push(s.weight() * MOST_RULES + r) }
+            }
         }
+        order.sort()
+    }
+    for place in order {
+        let rules = im.sheet[place % MOST_RULES].rules
+        for k in rules.keys_view() { out.insert(k.clone(), rules.get_cloned(k) ?? "") }
     }
     push_css(mut out, e.attr(match state { "hover" => "data-hover", "active" => "data-press", _ => "style" }))
     for k in out.keys() {
@@ -213,6 +282,26 @@ priv fn Importer.style_of(im: Importer, i: u64, state: str) -> Map<str, str> {
         if v.contains("vh") || v.contains("vw") { out.insert(k.clone(), im.fix_screen(v)) }
     }
     out
+}
+
+priv fn Importer.style_of(im: Importer, i: u64) -> Map<str, str> { im.looks.get_cloned(i) ?? Map.new<str, str>() }
+
+/// Words in a text and the parts of a drawing keep only what they say themselves, so what a sheet says is written into them.
+priv fn Importer.write_looks(mut im: Importer) {
+    for i in 0..im.els.len() {
+        im.note_lost(im.els[i].attr("style"))
+        let look = im.looks[i].clone()
+        if look.len() == 0 { continue }
+        let tag = im.els[i].tag.clone()
+        if is_inline(tag) { set_attr(mut im.els[i], "style", css_text(look)) }
+        if tag == "svg" || !is_drawn(tag) { continue }
+        for k in ["fill", "stroke", "stroke-width", "opacity"] { if look.get_cloned(k) is .Some(v) { set_attr(mut im.els[i], k, v) } }
+    }
+}
+
+priv fn set_attr(mut e: El, name: str, value: str) {
+    e.attrs.retain { a => std.text.lower(a.0) != name }
+    e.attrs.push((name.clone(), value.clone()))
 }
 
 /// A design has no window, so `100vh` becomes the height of the frame that stands for the screen.
@@ -257,7 +346,7 @@ priv fn Importer.kids(mut im: Importer, i: u64, parent: str, on_page: bool) {
     let run: Vec<u64> = []
     let kids = im.els[i].kids.clone()
     // Where a layout gives the places, a button is as wide as it says.
-    let display = im.style_of(i, "").get_cloned("display") ?? ""
+    let display = im.style_of(i).get_cloned("display") ?? ""
     let laid = display.ends_with("flex") || display.ends_with("grid")
     let mixed = false
     for k in kids { mixed = mixed || (im.els[k].tag != "" && !im.is_words(k)) }
@@ -282,7 +371,7 @@ priv fn Importer.is_words(im: Importer, i: u64) -> bool {
     if e.tag == "" { return true }
     if e.tag == "svg" || e.tag == "img" || e.tag == "instance" || e.tag == "iframe" || e.tag == "input" || e.tag == "hr" { return false }
     // In a layout each element has a place of its own, however small it is.
-    let display = im.style_of(i, "").get_cloned("display") ?? ""
+    let display = im.style_of(i).get_cloned("display") ?? ""
     let laid = e.kids.len() > 1 && (display.ends_with("flex") || display.ends_with("grid"))
     for k in e.kids {
         if laid && im.els[k].tag != "" { return false }
@@ -296,7 +385,7 @@ priv fn Importer.is_words(im: Importer, i: u64) -> bool {
 priv fn Importer.is_box(im: Importer, i: u64) -> bool {
     let e = im.els[i]
     if e.tag == "button" { return true }
-    let s = im.style_of(i, "")
+    let s = im.style_of(i)
     let display = s.get_cloned("display") ?? ""
     display == "flex" || display == "inline-flex" || display == "grid" || display == "inline-block"
         || s.contains("padding-left") || s.contains("padding-top") || s.contains("border-width") || s.contains("height")
@@ -356,7 +445,7 @@ priv fn letter_defaults(tag: str, mut s: Map<str, str>) {
 
 priv fn Importer.element(mut im: Importer, i: u64, parent: str, on_page: bool, laid: bool) {
     let e = im.els[i].clone()
-    let style = im.style_of(i, "")
+    let style = im.style_of(i)
     letter_defaults(e.tag, mut style)
     let href = clean_link(e.attr("href"))
     let link = clean_link(e.attr("data-link"))
@@ -368,8 +457,8 @@ priv fn Importer.element(mut im: Importer, i: u64, parent: str, on_page: bool, l
         theme: clean_theme(e.attr("data-theme"))
         link: if link != "" { link } else { href }
         motion: clean_motion(e.attr("data-motion"))
-        hover: im.style_of(i, "hover")
-        press: im.style_of(i, "active")
+        hover: im.declared(i, "hover")
+        press: im.declared(i, "active")
         hidden: e.attr("data-hidden") == "true"
         component: e.attr("data-component") == "true"
         family: e.attr("data-family")
@@ -395,6 +484,7 @@ priv fn Importer.element(mut im: Importer, i: u64, parent: str, on_page: bool, l
         "img" => {
             n.kind = .Image
             n.src = clean_src(e.attr("src"))
+            if n.src == "" && e.attr("src") != "" { im.note(if e.attr("src").starts_with("data:") { "a picture inside of the HTML that is too large or of an unknown kind" } else { "the picture ${cut(e.attr("src"), 80)}, which has no address on the web" }) }
             if n.name == "" { n.name = e.attr("alt") }
             default(mut n.style, "object-fit", "cover")
             im.out.push(move n)
@@ -404,7 +494,7 @@ priv fn Importer.element(mut im: Importer, i: u64, parent: str, on_page: bool, l
             n.text = e.attr("srcdoc")
             default(mut n.style, "width", "390px")
             default(mut n.style, "height", "600px")
-            if n.text != "" { im.out.push(move n) }
+            if n.text != "" { im.out.push(move n) } else { im.note("a frame with another page") }
         }
         "instance" => {
             n.kind = .Instance
@@ -423,6 +513,7 @@ priv fn Importer.element(mut im: Importer, i: u64, parent: str, on_page: bool, l
         }
         "input" | "textarea" | "select" => im.field(e, move n)
         _ => {
+            if e.tag == "video" || e.tag == "audio" || e.tag == "canvas" || e.tag == "object" || e.tag == "embed" { im.note("the element ${e.tag}") }
             if im.is_words(i) && im.has_words(i) {
                 if im.is_box(i) { im.boxed_words(i, laid, move n) } else {
                     n.kind = .Text
@@ -471,7 +562,7 @@ priv fn Importer.lay_out(im: Importer, i: u64, mut n: Node) {
     for k in im.els[i].kids {
         if im.els[k].tag == "" { continue }
         any = true
-        free = free && (im.style_of(k, "").get_cloned("position") ?? "") == "absolute"
+        free = free && (im.style_of(k).get_cloned("position") ?? "") == "absolute"
     }
     // Children with places of their own need no layout.
     if any && free {

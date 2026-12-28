@@ -51,10 +51,10 @@ pub fn open_place(user: str, file: str) -> Place needs { sql.Db } fails { bl.Fai
 }
 
 @derive(std.Json, sql.Row)
-pub struct Card { pub id: str, pub workspace: str, pub name: str, pub system: str, pub rules: str, pub share: str, pub created: i64, pub updated: i64, pub trashed: i64, pub source: str, pub screens: i64 }
+pub struct Card { pub id: str, pub workspace: str, pub name: str, pub system: str, pub rules: str, pub share: str, pub created: i64, pub updated: i64, pub trashed: i64, pub source: str, pub screens: i64, pub guard: str }
 
 /// `source` is the design system that is made in this design.
-const CARD: str = "SELECT id, workspace, name, system, rules, share, created, updated, trashed, screens, coalesce((SELECT s.id FROM systems s WHERE s.file = files.id), '') AS source FROM files"
+const CARD: str = "SELECT id, workspace, name, system, rules, share, created, updated, trashed, screens, guard, coalesce((SELECT s.id FROM systems s WHERE s.file = files.id), '') AS source FROM files"
 
 pub fn card_of(p: Place) -> Card needs { sql.Db } fails { bl.Fail } { row<Card>("$CARD WHERE id = ?", [sql.text(p.file)])? }
 
@@ -68,25 +68,29 @@ pub fn new_file(m: Member, name: str, system: str, from: str) -> Place needs { s
     need_file(m)?
     let doc = engine.Doc.empty()
     let of = ""
+    let guard = ""
     if from != "" {
         let source = open_place(m.user(), from)?
         if source.member.workspace() != m.workspace() { fail .Forbidden }
         doc = Rooms.read(from)?.0
-        of = card_of(source)?.system
+        let card = card_of(source)?
+        of = card.system.clone()
+        if card.source == "" { guard = card.guard.clone() }
     }
     if system != "" {
         for t in system_of(m, system)?.tokens_of()? { let _ = doc.apply_all([.SetToken { token: t.clone() }]) }
         of = system.clone()
+        guard = ""
     }
     let _ = doc.apply_all(doc.missing_faces(faces_of(m.workspace())?))
-    add_file(m, name, doc, of, "")?
+    add_file(m, name, doc, of, "", guard)?
 }
 
-/// Keeps a design as a new one of the workspace.
-priv fn add_file(m: Member, name: str, doc: engine.Doc, system: str, rules: str) -> Place needs { sql.Db, std.sys.Random, std.sys.Clock } fails { bl.Fail } {
+/// Keeps a design as a new one of the workspace. Without a `guard` it gets the one that is usual for its design system.
+priv fn add_file(m: Member, name: str, doc: engine.Doc, system: str, rules: str, guard: str) -> Place needs { sql.Db, std.sys.Random, std.sys.Clock } fails { bl.Fail } {
     let id = new_id(12)?
     let now = sql.int(now_ms())
-    let _ = run("INSERT INTO files (id, workspace, name, doc, system, rules, screens, created, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", [sql.text(id), sql.text(m.workspace()), sql.text(tidy(name, "Untitled")), sql.text(doc.save()), sql.text(system), sql.text(rules), sql.int(doc.screens().len().to_i64()), now.clone(), now])?
+    let _ = run("INSERT INTO files (id, workspace, name, doc, system, rules, guard, screens, created, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", [sql.text(id), sql.text(m.workspace()), sql.text(tidy(name, "Untitled")), sql.text(doc.save()), sql.text(system), sql.text(rules), sql.text(if GUARDS.contains(guard) { guard } else { guard_for(system) }), sql.int(doc.screens().len().to_i64()), now.clone(), now])?
     open_place(m.user(), id)?
 }
 

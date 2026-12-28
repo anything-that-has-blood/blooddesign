@@ -33,6 +33,21 @@ export type DesignNode = {
   origin?: string
 }
 export type Page = { id: string; name: string }
+/** A value that is not in the design system. */
+export type Breach = {
+  node: string
+  key: string
+  value: string
+  why: string
+  /** The closest value of the system, such as `--accent`. */
+  near?: string
+  exact: boolean
+  /** In a drawing or a live frame, which have colours of their own. */
+  hint: boolean
+}
+export type Stray = { breach: Breach; page: string; screen: string; title: string }
+/** What is outside in a whole design. `same` counts those that the system has too, and `list` ends after some thousand. */
+export type Outside = { count: number; same: number; hints: number; list: Stray[] }
 export type Component = { id: string; name: string; family: string; variant: string; origin: string }
 export type Parts = { system: string; edition: number; tokens: Token[]; nodes: DesignNode[] }
 export type Token = {
@@ -184,7 +199,7 @@ type Methods = {
   /** Puts them on pages of their own, or beside other layers. */
   figma_place: [{ turn: number; parent?: string; before?: string; flows?: boolean; group: string }, FigmaPlaced]
   figma_memory: [null, string]
-  import: [{ html: string; parent: string; before: string; instead: string }, string[]]
+  import: [{ html: string; parent: string; before: string; instead: string }, { ids: string[]; left_out: string[] }]
   /** Keeps the components of a design system, for `shelf_html`: one of them as a page. */
   shelf: [Parts, boolean]
   shelf_html: [{ id: string; theme: string }, string]
@@ -193,6 +208,11 @@ type Methods = {
   link: [{ id: string }, string]
   react: [{ id: string }, { name: string; jsx: string; css: string }]
   godot: [{ id: string; dark: boolean }, GodotScene]
+  outside: [{ system: Token[] }, Outside]
+  /** The same for one layer, also for one in a copy of a component. */
+  outside_here: [{ system: Token[]; id: string }, Breach[]]
+  /** Puts the closest value there, or without a place all that are the same, and says whether that changed something. */
+  correct: [{ system: Token[]; node?: string; key?: string; value?: string }, boolean]
   save: [null, string]
 }
 export type Engine = <M extends keyof Methods>(method: M, args: Methods[M][0]) => Methods[M][1]

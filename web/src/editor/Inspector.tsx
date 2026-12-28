@@ -36,6 +36,7 @@ import {
   WrapText,
   Zap,
 } from 'lucide'
+import type { Element as Piece } from 'solid-js'
 import { createMemo, createSignal, For, Match, Show, Switch } from 'solid-js'
 import { keepPicture } from '../api'
 import { accent } from '../brand'
@@ -47,6 +48,7 @@ import { type Op, round, type Seen, type Style } from './engine'
 import { FontList, quoted } from './FontList'
 import { Choices, Num, type Option, Part, Pick, Text } from './fields'
 import { saveGodot } from './godot'
+import { Mark, Marked, strays } from './House'
 import { drawingsOf, LinesPart } from './Lines'
 import { BlendMode, Blur, Fills, Limits, MoreFilters, Shadows } from './Looks'
 import type { Key } from './letters'
@@ -57,6 +59,7 @@ import type { Studio } from './studio'
 import { closest, familyOf, properties, readVariant } from './variants'
 import { MIXED } from './words'
 
+type Marks = (key: string) => Piece
 const option = (id: string, text = id): Option => ({ id, text })
 const weights = ['100', '200', '300', '400', '500', '600', '700', '800', '900'].map((w, i) =>
   option(w, ['Thin', 'Extra light', 'Light', 'Regular', 'Medium', 'Semibold', 'Bold', 'Extra bold', 'Black'][i]),
@@ -257,6 +260,11 @@ function Sides(props: { s: Studio; all: Seen[]; first: Seen }) {
     return el ? getComputedStyle(el).getPropertyValue(key) : ''
   }
   const tokens = () => s.about.see().tokens
+  const outside = createMemo(() => {
+    s.beat.see()
+    return strays(s, props.all.length === 1 ? (s.picked.see()[0] ?? '') : '')
+  })
+  const mark: Marks = (key) => <Mark s={s} of={outside().get(key)} />
   const drawn = createMemo(() => drawingsOf(props.all).length > 0)
   const lineColour = () => (
     <Color
@@ -264,6 +272,7 @@ function Sides(props: { s: Studio; all: Seen[]; first: Seen }) {
       value={val('color')}
       empty={real('color')}
       tokens={tokens()}
+      mark={mark('style.color')}
       set={set('color')}
     />
   )
@@ -383,6 +392,7 @@ function Sides(props: { s: Studio; all: Seen[]; first: Seen }) {
               value={val('font-family').replaceAll('"', '')}
               empty={real('font-family').split(',')[0]?.replaceAll('"', '')}
               list="fonts"
+              mark={mark('style.font-family')}
               set={(to) => set('font-family')(quoted(s, to))}
             />
             <button
@@ -474,6 +484,7 @@ function Sides(props: { s: Studio; all: Seen[]; first: Seen }) {
               value={part()?.look.color ?? val('color')}
               empty={real('color')}
               tokens={tokens()}
+              mark={mark(part() ? 'text/color' : 'style.color')}
               set={setWords('color', 'color')}
             />
           </div>
@@ -527,8 +538,19 @@ function Sides(props: { s: Studio; all: Seen[]; first: Seen }) {
         <Part title={drawn() ? 'Behind it' : 'Fill'}>
           <Show when={kind() === 'svg' && !drawn()}>{lineColour()}</Show>
           <Fills {...props}>
-            <Color label="Fill" value={val('background-color')} tokens={tokens()} set={set('background-color')} />
+            <Color
+              label="Fill"
+              value={val('background-color')}
+              tokens={tokens()}
+              mark={mark('style.background-color')}
+              set={set('background-color')}
+            />
           </Fills>
+          <Marked
+            s={s}
+            what="Colours of the fill"
+            of={[outside().get('style.background'), outside().get('style.background-image')]}
+          />
         </Part>
       </Show>
 
@@ -562,7 +584,13 @@ function Sides(props: { s: Studio; all: Seen[]; first: Seen }) {
           />
         </div>
         <Show when={css('border-width')}>
-          <Color label="Colour of the line" value={val('border-color')} tokens={tokens()} set={set('border-color')} />
+          <Color
+            label="Colour of the line"
+            value={val('border-color')}
+            tokens={tokens()}
+            mark={mark('style.border-color')}
+            set={set('border-color')}
+          />
           <Pick
             title="Border style"
             value={css('border-style')}
@@ -599,12 +627,13 @@ function Sides(props: { s: Studio; all: Seen[]; first: Seen }) {
         <MoreFilters {...props} of="filter" />
         <MoreFilters {...props} of="backdrop-filter" />
         <Shadows {...props} />
+        <Marked s={s} what="Shadow" of={[outside().get('style.box-shadow')]} />
       </Part>
 
       <Show when={!inside()}>
-        <LinkPart s={s} seen={props.first} />
+        <LinkPart s={s} seen={props.first} mark={mark} />
       </Show>
-      <StylesPart s={s} seen={props.first} />
+      <StylesPart s={s} seen={props.first} mark={mark} />
       <Part title="Export code">
         <div class="row wrap">
           <button type="button" class="btn small" onClick={() => todo.copyCode(s, 'react')}>
@@ -1148,7 +1177,7 @@ const motions = [
 const speeds = [option('200', 'Fast'), option('350', 'Normal'), option('700', 'Slow'), option('1200', 'Very slow')]
 
 /** Where a click leads when somebody plays the design, and how the node looks below the pointer. */
-function LinkPart(props: { s: Studio; seen: Seen }) {
+function LinkPart(props: { s: Studio; seen: Seen; mark: Marks }) {
   const { s } = props
   const boards = () => s.layers.see().filter((l) => l.depth === 0 && l.size === '')
   const rules = () =>
@@ -1238,12 +1267,21 @@ function LinkPart(props: { s: Studio; seen: Seen }) {
               </span>
               <Show
                 when={/color$/.test(rule().key)}
-                fallback={<Text title={title()} mono value={rule().value} set={(to) => s.set(at(), to)} />}
+                fallback={
+                  <Text
+                    title={title()}
+                    mono
+                    value={rule().value}
+                    mark={props.mark(at())}
+                    set={(to) => s.set(at(), to)}
+                  />
+                }
               >
                 <Color
                   label={title()}
                   value={rule().value}
                   tokens={s.about.see().tokens}
+                  mark={props.mark(at())}
                   set={(to, group) => s.set(at(), to, group)}
                 />
               </Show>
@@ -1264,7 +1302,7 @@ function LinkPart(props: { s: Studio; seen: Seen }) {
 }
 
 /** Every style as it is, for whatever the parts above do not have. */
-function StylesPart(props: { s: Studio; seen: Seen }) {
+function StylesPart(props: { s: Studio; seen: Seen; mark: Marks }) {
   const { s } = props
   return (
     <Part title={`All styles (${Object.keys(props.seen.look).length})`} folded>
@@ -1273,7 +1311,13 @@ function StylesPart(props: { s: Studio; seen: Seen }) {
           {(key) => (
             <>
               <span class="key mono">{key}</span>
-              <Text title={key} mono value={props.seen.look[key] ?? ''} set={(to) => s.set(`style.${key}`, to)} />
+              <Text
+                title={key}
+                mono
+                value={props.seen.look[key] ?? ''}
+                mark={props.mark(`style.${key}`)}
+                set={(to) => s.set(`style.${key}`, to)}
+              />
             </>
           )}
         </For>
