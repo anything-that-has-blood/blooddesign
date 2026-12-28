@@ -200,6 +200,35 @@ test "a value with a new name keeps everything that uses it" {
     std.test.assert_eq("undone", d.save(), before)
 }
 
+priv fn colours_with(css: str) -> str {
+    let d = drawn("<style>$css</style><p class=\"a\">a</p><p class=\"b\">b</p><p class=\"c\">c</p>")
+    let ids: Vec<str> = ["n1", "n2", "n3"]
+    std.text.join(ids.map({ id => if d.nodes.get_cloned(id) is .Some(n) { n.style.get_cloned("color") ?? "-" } else { "gone" } }), " ")
+}
+
+test "rules for some widths only do not hold at every width" {
+    std.test.assert_eq("media", colours_with("@media (max-width:600px){.a{color:red}.b{color:blue}}.c{color:green}"), "- - green")
+    std.test.assert_eq("nested", colours_with("@media screen{@media (max-width:600px){.a{color:red}.b{color:blue}}.b{color:pink}}.c{color:green}"), "- - green")
+    std.test.assert_eq("container", colours_with("@container (min-width:1px){.a{color:red}.b{color:blue}}.c{color:green}"), "- - green")
+    std.test.assert_eq("frames", colours_with(".a{color:red}@keyframes x{0%{color:pink}50.5%{color:pink}to{color:pink}}.b{color:blue}"), "red blue -")
+    std.test.assert_eq("open", colours_with(".a{color:red}@media print{.b{color:blue}.c{color:green}"), "red - -")
+}
+
+test "rules in a layer or for what browsers can do count" {
+    std.test.assert_eq("layer", colours_with("@layer base,more;@layer base{.a{color:red}.b{color:blue}}.c{color:green}"), "red blue green")
+    std.test.assert_eq("supports", colours_with("@supports (display:grid){.a{color:red}.b{color:blue}}.c{color:green}"), "red blue green")
+    std.test.assert_eq("without", colours_with("@supports not (display:grid){.a{color:red}.b{color:blue}}.c{color:green}"), "- - green")
+    std.test.assert_eq("media in a layer", colours_with("@layer x{@media print{.a{color:red}.b{color:blue}}.b{color:pink}}.c{color:green}"), "- pink green")
+    std.test.assert_eq("import", colours_with("@import url(x.css);.a{color:red}"), "red - -")
+}
+
+test "braces in comments, quotes and nested rules end no rule" {
+    std.test.assert_eq("comment", colours_with("/* it's } { */.a{color:red;/* } */}.b{color:blue}"), "red blue -")
+    std.test.assert_eq("quote", colours_with(".a{content:'}';color:red}.b{color:blue;content:'\\'}'}.c{color:green}"), "red blue green")
+    std.test.assert_eq("nested rule", colours_with(".a{color:red;&:hover{top:0;color:pink;left:0}}.b{color:blue}"), "red blue -")
+    std.test.assert_eq("odd", colours_with("}.a{color:red}}.b{color:blue}/* never closed"), "red blue -")
+}
+
 test "links in new HTML lead to the screens that come with it" {
     let d = drawn("<div id='one' data-link='#two' style='width:9px;height:9px'></div><div id='two' style='width:9px;height:9px'></div>")
     std.test.assert_eq("link", d.nodes.get("n1")?.link, "#n2")

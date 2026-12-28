@@ -69,12 +69,10 @@ priv fn Importer.read_sheets(mut im: Importer) {
     let texts: Vec<str> = []
     for e in im.els { if e.tag == "style" { texts.push(e.text.clone()) } }
     for text in texts {
-        for part in text.split("}") {
-            let halves = std.text.split_once(part, "{") ?? continue
-            if halves.before.contains("@") { continue }
+        for block in unconditional_rules(text) {
             let rules = Map.new<str, str>()
-            push_css(mut rules, halves.after)
-            for one in halves.before.split(",") {
+            push_css(mut rules, block.declarations)
+            for one in block.selectors.split(",") {
                 let s = one.trim().clone()
                 let state = ""
                 for one in ["hover", "active"] {
@@ -91,6 +89,110 @@ priv fn Importer.read_sheets(mut im: Importer) {
             }
         }
     }
+}
+
+priv struct CssBlock { selectors: str, declarations: str }
+
+priv fn unconditional_rules(css: str) -> Vec<CssBlock> {
+    let text = without_comments(css)
+    let b: [u8] = text
+    let out: Vec<CssBlock> = []
+    let from: u64 = 0
+    let at: u64 = 0
+    while at < b.len() {
+        let c = b[at]
+        if c == '"' || c == '\'' {
+            at = quote_end(b, at)
+            continue
+        }
+        if c == '{' {
+            let head = text[from..at].trim().clone()
+            if !holds_unconditional_rules(head) {
+                let end = block_end(b, at)
+                if !head.starts_with("@") { out.push(CssBlock { selectors: head, declarations: without_nested_blocks(text[at + 1..end]) }) }
+                at = end
+            }
+            from = std.num.min(at + 1, b.len())
+        } else if c == '}' || c == ';' { from = at + 1 }
+        at += 1
+    }
+    out
+}
+
+priv fn holds_unconditional_rules(head: str) -> bool {
+    let low = std.text.lower(head)
+    low.starts_with("@layer") || (low.starts_with("@supports") && !low.contains("not"))
+}
+
+priv fn without_comments(css: str) -> str {
+    let b: [u8] = css
+    let out: str = ""
+    let from: u64 = 0
+    let at: u64 = 0
+    while at < b.len() {
+        if b[at] == '"' || b[at] == '\'' { at = quote_end(b, at) } else if b[at] == '/' && at + 1 < b.len() && b[at + 1] == '*' {
+            out.push(css[from..at])
+            out.push(" ")
+            let close = css.find_from("*/", at + 2) ?? return out
+            at = close + 2
+            from = at
+        } else { at += 1 }
+    }
+    out.push(css[from..])
+    out
+}
+
+priv fn without_nested_blocks(body: str) -> str {
+    let b: [u8] = body
+    let out: str = ""
+    let from: u64 = 0
+    let at: u64 = 0
+    while at < b.len() {
+        let c = b[at]
+        if c == '"' || c == '\'' {
+            at = quote_end(b, at)
+            continue
+        }
+        if c == '{' {
+            at = block_end(b, at)
+            from = std.num.min(at + 1, b.len())
+        } else if c == ';' {
+            out.push(body[from..at + 1])
+            from = at + 1
+        }
+        at += 1
+    }
+    out.push(body[from..])
+    out
+}
+
+/// Where the block that opens at `open` closes, or the end.
+priv fn block_end(b: [u8], open: u64) -> u64 {
+    let depth: u64 = 0
+    let at = open
+    while at < b.len() {
+        let c = b[at]
+        if c == '"' || c == '\'' {
+            at = quote_end(b, at)
+            continue
+        }
+        if c == '{' { depth += 1 }
+        if c == '}' {
+            depth -= 1
+            if depth == 0 { return at }
+        }
+        at += 1
+    }
+    b.len()
+}
+
+/// The place after the quoted text that begins at `open`. As in a browser, a line end closes one that nobody closed.
+priv fn quote_end(b: [u8], open: u64) -> u64 {
+    let at = open + 1
+    while at < b.len() {
+        if b[at] == '\\' { at += 2 } else if b[at] == b[open] || b[at] == '\n' { return at + 1 } else { at += 1 }
+    }
+    b.len()
 }
 
 /// The declarations for an element: from tags, then classes, then its own.
