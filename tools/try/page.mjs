@@ -383,6 +383,14 @@ try {
       const bytes = readFileSync(await saved.path()).toString('latin1')
       assert.ok(saved.suggestedFilename() === 'Tried.zip' && bytes.includes('1 Page 1/') && bytes.includes('2 Second/'), format)
     }
+    // One file with a slide for each frame. Nothing in it is compressed, so its words can be read.
+    await page.click('header >> text=Export')
+    await page.click('text=All pages, or some of them')
+    await page.getByLabel('Save as').selectOption({ label: 'PowerPoint' })
+    const [slides] = await Promise.all([page.waitForEvent('download'), page.click('dialog >> text="Export"')])
+    assert.equal(slides.suggestedFilename(), 'Tried.pptx')
+    const deck = readFileSync(await slides.path()).toString('latin1')
+    assert.ok(deck.includes('ppt/slides/slide2.xml') && deck.includes('<a:t>'), 'slides with words')
     // One thing as a picture, in the size that somebody wants.
     await page.click('.left .tabs >> text=Layers')
     await page.locator('.line .title', { hasText: 'Frame' }).click()
@@ -608,6 +616,8 @@ try {
     await source.keyboard.press('Shift+1')
     await source.click('.left .tabs >> text=Library')
     await source.locator('.component-list >> text=6 variants').first().waitFor()
+    const picture = source.locator('.component-picture iframe').first()
+    await until(() => picture.evaluate((frame) => [frame.style.opacity, frame.contentDocument.body.innerText.trim()].join(' ')), (now) => now === '1 Save changes', 'the picture of the button')
     await shoot(source, 'source')
 
     await page.keyboard.press('Escape')

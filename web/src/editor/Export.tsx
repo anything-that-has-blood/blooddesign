@@ -10,6 +10,7 @@ import { type Option, Pick } from './fields'
 import { assetsOf, carried } from './files'
 import { godotFiles } from './godot'
 import { Screens } from './Screens'
+import { saveSlides } from './slides'
 import type { Studio } from './studio'
 
 export type Far = 'png' | 'jpg' | 'webp' | 'pdf'
@@ -36,6 +37,7 @@ const near: Option[] = [
   { id: 'html', text: 'Web page (HTML)' },
   { id: 'react', text: 'React' },
   { id: 'godot', text: 'Scene for Godot' },
+  { id: 'pptx', text: 'PowerPoint' },
 ]
 const sizes: Option[] = [
   { id: '1', text: '1x' },
@@ -112,10 +114,15 @@ export function ExportSheet(props: { s: Studio; only?: string; whole?: boolean; 
       await saveDesigns(s.card.now.workspace, [s.card.now.id])
       return props.close()
     }
+    const picked = all.filter((l) => chosen().includes(l.id))
+    if (format() === 'pptx') {
+      const notes = await saveSlides(s, picked, fileName(s.card.now.name), setDone)
+      tell(['Saved.', ...notes].join(' '))
+      return props.close()
+    }
     const kind = far.find((f) => f.id === format())?.id
     const scale = kind === 'pdf' ? 1 : Number(size())
     let least = scale
-    const picked = all.filter((l) => chosen().includes(l.id))
     // A page in code fits all sizes. Pictures and scenes are of one size each.
     const screens =
       format() === 'html' || format() === 'react'
@@ -174,6 +181,12 @@ export function ExportSheet(props: { s: Studio; only?: string; whole?: boolean; 
           <Show when={format() === 'jpg'}>
             <p class="hint">JPG has no transparency. What is see-through gets white.</p>
           </Show>
+          <Show when={format() === 'pptx'}>
+            <p class="hint">
+              Each frame is a slide, with texts and shapes that you can edit. Drawings become pictures. The typefaces
+              have to be on the computer that opens the file.
+            </p>
+          </Show>
           <div class="row">
             <button
               type="button"
@@ -192,7 +205,7 @@ export function ExportSheet(props: { s: Studio; only?: string; whole?: boolean; 
                 ? ''
                 : done() >= 0
                   ? `Making ${done() + 1} of ${chosen().length}`
-                  : chosen().length > 1
+                  : chosen().length > 1 && format() !== 'pptx'
                     ? 'You get one ZIP file.'
                     : ''}
             </span>

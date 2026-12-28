@@ -18,7 +18,9 @@ export function Pages(props: { s: Studio }) {
   }
   createEffect(
     () => s.about.see().page,
-    () => bar?.querySelector('[aria-pressed="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }),
+    () => {
+      bar?.querySelector('[aria-pressed="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    },
   )
   return (
     <Show when={s.may || pages().length > 1}>

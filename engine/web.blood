@@ -4,7 +4,8 @@ namespace engine
 
 /// `figma` is what comes into the design from Figma files. `reader/` reads them.
 /// A design comes as it is, by `doc`, and `text` keeps it for the call that opens it: it is large, and JSON inside of JSON is slow.
-priv struct Desk { session: Option<Session>, figma: FigDesk, text: str = "", answer: str }
+/// `shelf` has the components of a design system, of which the page shows small pictures.
+priv struct Desk { session: Option<Session>, figma: FigDesk, shelf: Option<Parts> = .None, text: str = "", answer: str }
 
 @derive(std.Json) priv struct OpenArgs { seq: u64, me: str = "" }
 @derive(std.Json) priv struct ChangeArgs { ops: Vec<Op>, group: str = "" }
@@ -19,6 +20,7 @@ priv struct Desk { session: Option<Session>, figma: FigDesk, text: str = "", ans
 @derive(std.Json) priv struct PasteArgs { nodes: Vec<Node>, parent: str, before: str = "" }
 @derive(std.Json) priv struct ImportArgs { html: str, parent: str, before: str = "", instead: str = "" }
 @derive(std.Json) priv struct GodotArgs { id: str, dark: bool }
+@derive(std.Json) priv struct ShelfArgs { id: str, theme: str = "" }
 @derive(std.Json) priv struct ExportArgs { ids: Vec<str>, title: str = "", theme: str = "", use: str = "" }
 
 /// A node with what the inspector has to know about its surroundings.
@@ -87,6 +89,14 @@ priv fn Desk.call(mut d: Desk, name: str, text: str) -> str fails { std.json.Bad
             return "true"
         }
         "figma_next" => return std.json.encode(d.figma.next(std.json.decode<FigSent>(text)?))
+        "shelf" => {
+            d.shelf = .Some(std.json.decode<Parts>(text)?)
+            return "true"
+        }
+        "shelf_html" => {
+            let a = std.json.decode<ShelfArgs>(text)?
+            return std.json.encode(if d.shelf is .Some(parts) { parts.html_of(a.id, a.theme) } else { "" })
+        }
         "figma_memory" => return std.json.encode(std.json.encode(d.figma.memory))
         _ => {}
     }
@@ -189,7 +199,7 @@ priv fn Session.answer(mut s: Session, name: str, text: str) -> str fails { std.
         "html" => {
             let a = std.json.decode<ExportArgs>(text)?
             let html = s.doc.export_html(a.ids, a.title, a.theme, match a.use { "play" => .Play, "picture" => .Picture, _ => .Code })
-            std.json.encode(if a.use == "play" { s.doc.with_own_fonts(html) } else { html })
+            std.json.encode(if a.use == "play" || a.use == "picture" { s.doc.with_own_fonts(html) } else { html })
         }
         "link" => std.json.encode(clean_link(std.json.decode<IdArgs>(text)?.id))
         "react" => std.json.encode(s.doc.export_react(std.json.decode<IdArgs>(text)?.id))
@@ -300,4 +310,14 @@ test "the page calls through one door" {
     std.test.assert_eq("tx", desk.call("send", "")?, r#"{"tag":"a-1","ops":[{"op":"set","id":"n2","key":"text","value":"two"}]}"#)
     assert desk.call("picture", "")?.contains("\"html\":\"two\"")
     assert desk.call("import", r#"{"html":"<b>x</b>","parent":"n1"}"#)? == r#"["a1"]"#
+}
+
+test "a component of a design system shows itself before a design has it" {
+    let desk = Desk { session: .None, figma: FigDesk.new(), answer: "" }
+    assert desk.call("shelf_html", r#"{"id":"b"}"#)? == "\"\""
+    let _ = desk.call("shelf", r##"{"system":"s","edition":2,"tokens":[{"name":"ink","value":"#123456","kind":"color"}],"nodes":[{"id":"b","parent":"","component":true,"name":"Button"},{"id":"t","parent":"b","kind":"text","text":"Book","style":{"color":"var(--ink)"}},{"id":"c","parent":"","component":true,"name":"Card"},{"id":"i","parent":"c","kind":"instance","of":"b"}]}"##)?
+    for id in ["b", "c"] {
+        let html = desk.call("shelf_html", "{\"id\":\"$id\"}")?
+        assert html.contains("Book") && html.contains("#123456")
+    }
 }

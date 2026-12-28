@@ -104,6 +104,13 @@ pub fn Doc.adopt(d: Doc, parts: Parts, wanted: Vec<str>) -> Vec<Op> {
     out
 }
 
+/// A component of a design system as a page of its own, as a design would show it.
+pub fn Parts.html_of(parts: Parts, id: str, theme: str) -> str {
+    let d = Doc.empty()
+    let _ = d.apply_all(d.adopt(parts, [id.clone()]))
+    d.with_own_fonts(d.export_html([adopted(parts.system, id)], "", theme, .Play))
+}
+
 priv fn is_below(known: Map<str, Node>, n: Node, id: str) -> bool {
     let at = n.clone()
     for _ in 0..MOST_DEPTH {
