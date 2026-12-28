@@ -10,7 +10,7 @@ priv enum Route {
     Comments, Comment, Resolve, DeleteComment, Votes, Vote
     Chat, Ask, Stop, ClearChat
     Export, ExportDesigns, ImportDesigns, Pictures, KeepPicture, DeletePicture, Fonts, KeepFont
-    Systems, KeepSystem, DeleteSystem, UseSystem, NewSystem, Parts, Publish
+    Systems, KeepSystem, DeleteSystem, FollowedSystem, UseSystem, Guard, NewSystem, Parts, Publish
     Library, Skills, KeepSkill, DeleteSkill, UseRules
     Models, AddModel, DeleteModel, Keys, NewKey, DeleteKey
     Buy, Portal, Client, Approve, Shared, SharedDoc
@@ -32,7 +32,7 @@ priv const ROUTES: bl.Router<Route> = bl.Router.new<Route>()
     .get("/api/files/{f}/comments", .Comments).post("/api/files/{f}/comments", .Comment).post("/api/files/{f}/comments/{id}/resolve", .Resolve).delete("/api/files/{f}/comments/{id}", .DeleteComment)
     .get("/api/files/{f}/votes", .Votes).post("/api/files/{f}/votes", .Vote)
     .get("/api/files/{f}/chat", .Chat).post("/api/files/{f}/chat", .Ask).post("/api/files/{f}/chat/stop", .Stop).delete("/api/files/{f}/chat", .ClearChat)
-    .post("/api/files/{f}/export", .Export).post("/api/files/{f}/system", .UseSystem)
+    .post("/api/files/{f}/export", .Export).get("/api/files/{f}/system", .FollowedSystem).post("/api/files/{f}/system", .UseSystem).post("/api/files/{f}/guard", .Guard)
     .get("/api/workspaces/{w}/pictures", .Pictures).post("/api/workspaces/{w}/pictures", .KeepPicture).delete("/api/workspaces/{w}/pictures/{id}", .DeletePicture)
     .get("/api/workspaces/{w}/fonts", .Fonts).post("/api/workspaces/{w}/fonts", .KeepFont).delete("/api/workspaces/{w}/fonts/{id}", .DeletePicture)
     .get("/api/workspaces/{w}/systems", .Systems).post("/api/workspaces/{w}/systems", .KeepSystem).delete("/api/workspaces/{w}/systems/{id}", .DeleteSystem)
@@ -74,6 +74,7 @@ priv fn visitor_of(req: bl.Req) -> str {
 @derive(std.Json) priv struct ExportBody { node: str, format: str = "png", scale: f64 = 2.0 }
 @derive(std.Json) priv struct PictureBody { name: str, data: str }
 @derive(std.Json) priv struct FontBody { family: str, weight: str = "400", italic: bool = false, data: str }
+@derive(std.Json) priv struct GuardBody { guard: str }
 @derive(std.Json) priv struct SystemBody { id: str = "", name: str, tokens: Vec<engine.Token>, guide: str = "" }
 @derive(std.Json) priv struct NewSystemBody { name: str, look: str = "", from: str = "", guide: str = "" }
 @derive(std.Json) priv struct IdBody { id: str }
@@ -477,10 +478,15 @@ priv fn in_file(route: Route, req: bl.Req, p: Place) -> bl.Resp needs { Shop } f
             later(promise)
         }
         .Publish => bl.Resp.json(200, publish(p)?)
+        .FollowedSystem => bl.Resp.json(200, followed(p)?)
         .UseSystem => {
             let b = req.json<UseBody>()?
             use_system(p, b.id, b.values)?
             ok()
+        }
+        .Guard => {
+            set_guard(p, req.json<GuardBody>()?.guard)?
+            bl.Resp.json(200, card_of(p)?)
         }
         .UseRules => {
             use_rules(p, req.json<IdsBody>()?.ids)?

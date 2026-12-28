@@ -148,6 +148,20 @@ test "a whole design is looked at, and put right" {
     assert d.breaches(house()).len() == 0
 }
 
+test "a drawing can leave its shared values behind" {
+    let d = Doc.empty()
+    let ids = Ids { prefix: "n" }
+    let made = d.draw("<style>:root{--accent:#2563eb;--brand:#123456;--mix:color-mix(in srgb, var(--brand), var(--ink))}.a{color:var(--brand);background:var(--accent);border-color:var(--mix)}</style><div class=\"a\"><p>a <b style=\"color:var(--brand)\">b</b></p></div>", "page1", "", "", mut ids)
+    let ops = without_values(house(), made.ops)
+    let names: Vec<str> = []
+    for op in ops { if op is .SetToken { token } { names.push("${token.name} ${token.dark}") } }
+    std.test.assert_eq("values", std.text.join(names, ", "), "accent #60a5fa")
+    let _ = d.apply_all(ops)
+    let n = d.nodes.get("n1")?
+    assert n.style.get("color")? == "#123456" && n.style.get("background-color")? == "var(--accent)" && n.style.get("border-color")? == "color-mix(in srgb, #123456, var(--ink))"
+    std.test.assert_eq("words", d.nodes.get("n2")?.text, "a <b style=\"color:#123456;\">b</b>")
+}
+
 test "every name that CSS has for a colour is known" {
     for (name, hex) in [("rebeccapurple", "#663399"), ("transparent", "#00000000"), ("aliceblue", "#f0f8ff"), ("yellowgreen", "#9acd32")] { assert color_of(name) == color_of(hex) && color_of(name).is_some() }
     for name in ["", "blu", "aliceblue=f0f8ff", "in", "f0f8ff"] { assert color_of(name).is_none() }

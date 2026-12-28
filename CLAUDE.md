@@ -78,6 +78,8 @@ what needs one, and links and files of the start page and the editor go through 
   `Wait` beside it also shows why it failed, with a button to try again: prefer it wherever something loads from the server.
 - `engine/guard.blood` names the values of a design that are not in its design system, each with the closest one. The server and the page ask the
   same code. Drawings and live frames only give a hint. A property that can hold a colour, a typeface or a shadow has to be in `kind_for`.
+- `server/guard.blood` has the setting of a design for this: off, tell agents, or refuse their changes. A new tool that changes a design has to
+  ask `watch_of`.
 - `engine/names.blood` says from which zoom on the name above each screen has room, once for each change and not while zooming.
 - `server/tools.blood` has the tools for agents. The agent in the page uses the same ones, with a key for one design.
 - Commenting is the tool `note`, which stays on until somebody leaves it and only reads. A new key, button or gesture that changes the design

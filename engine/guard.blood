@@ -98,6 +98,12 @@ pub fn Doc.breaches_at(d: Doc, system: Vec<Token>, id: str) -> Vec<Breach> {
 /// What of `now` was not in `before`.
 pub fn Guard.fresh(g: Guard, now: Vec<Breach>, before: Vec<Breach>) -> Vec<Breach> { now.filter({ b => !before.any({ o => o.key == b.key && o.value == b.value }) }) }
 
+/// The value of the system that is closest to another one, as `--name`, or an empty text.
+pub fn Guard.closest(g: Guard, t: Token) -> str {
+    let property = match t.kind { "color" => "color", "font" => "font-family", "shadow" => "box-shadow", _ => return "" }
+    g.nearest(property, t.value, false).0
+}
+
 /// What is outside in one layer.
 pub fn Guard.of_layer(mut g: Guard, d: Doc, id: str) -> Vec<Breach> {
     let out: Vec<Breach> = []
@@ -142,6 +148,67 @@ priv fn Guard.with(g: Guard, property: str, value: str, wrong: Vec<Breach>) -> s
     out
 }
 
+/// The changes of a drawing without the shared values that it brings, for a design that takes no new ones. Its layers get
+/// what stood in them, and a value that the system has too comes from there.
+pub fn without_values(system: Vec<Token>, ops: Vec<Op>) -> Vec<Op> {
+    let brought = Map.new<str, str>()
+    let out: Vec<Op> = []
+    for op in ops { if op is .SetToken { token } {
+        if system.find({ t => t.name == token.name && t.value == token.value }) is .Some(t) { out.push(.SetToken { token: t.clone() }) } else { brought.insert(token.name.clone(), token.value.clone()) }
+    } }
+    for op in ops {
+        match op {
+            .SetToken { .. } => {}
+            .Add { node, before } => out.push(.Add { node: if brought.len() == 0 { node.clone() } else { written_out(node, brought) }, before: before.clone() })
+            _ => out.push(op.clone())
+        }
+    }
+    out
+}
+
+priv fn written_out(n: Node, values: Map<str, str>) -> Node {
+    let out = n.clone()
+    for k in out.style.keys() { out.style.insert(k.clone(), with_values(out.style.get_cloned(k) ?? "", values)) }
+    for k in out.hover.keys() { out.hover.insert(k.clone(), with_values(out.hover.get_cloned(k) ?? "", values)) }
+    for k in out.press.keys() { out.press.insert(k.clone(), with_values(out.press.get_cloned(k) ?? "", values)) }
+    for k in out.over.keys() {
+        let v = out.over.get_cloned(k) ?? ""
+        out.over.insert(k.clone(), if k.ends_with("/text") { words_with_values(v, values) } else { with_values(v, values) })
+    }
+    if n.kind == .Text || n.kind == .Svg { out.text = words_with_values(n.text, values) }
+    out
+}
+
+/// Puts these values in the place of their `var(--name)`, also where one is made of another.
+priv fn with_values(v: str, values: Map<str, str>) -> str {
+    let out = v.clone()
+    let at: u64 = 0
+    for _ in 0..100 {
+        let i = out.find_from("var(", at) ?? return out
+        let end = std.num.min(closing(out, i + 3) + 1, out.len())
+        if values.get_cloned(var_name(out[i..end])) is .Some(x) { out = "${out[0..i]}$x${out[end..]}" } else { at = i + 4 }
+    }
+    out
+}
+
+priv fn words_with_values(text: str, values: Map<str, str>) -> str {
+    if !text.contains("var(") { return text.clone() }
+    if text.starts_with("<svg") { return with_values(text, values) }
+    let els = parse_html(text)
+    for i in 0..els.len() {
+        let rules = Map.new<str, str>()
+        push_css(mut rules, els[i].attr("style"))
+        if rules.len() == 0 { continue }
+        for k in rules.keys() { rules.insert(k.clone(), with_values(rules.get_cloned(k) ?? "", values)) }
+        els[i].restyle(rules)
+    }
+    let out: str = ""
+    push_inline(els, 0, .Html, mut out)
+    out
+}
+
+priv fn El.restyle(mut e: El, rules: Map<str, str>) { e.attrs = [("style", css_text(rules)), ("href", e.attr("href"))] }
+
 /// The same for the words of a text, whose looks are in it.
 priv fn Guard.with_words(g: Guard, text: str, key: str, wrong: Vec<Breach>) -> str {
     let els = parse_html(text)
@@ -150,7 +217,7 @@ priv fn Guard.with_words(g: Guard, text: str, key: str, wrong: Vec<Breach>) -> s
         let rules = Map.new<str, str>()
         push_css(mut rules, els[i].attr("style"))
         for k in rules.keys() { rules.insert(k.clone(), g.with(k, rules.get_cloned(k) ?? "", wrong.filter({ b => b.key == "$key/$k" }))) }
-        els[i].attrs = [("style", css_text(rules)), ("href", els[i].attr("href"))]
+        els[i].restyle(rules)
     }
     let out: str = ""
     push_inline(els, 0, .Html, mut out)
@@ -168,14 +235,17 @@ priv fn Guard.push_below(mut g: Guard, d: Doc, id: str, dark: bool, mut out: Vec
 }
 
 priv fn Guard.push_layer(mut g: Guard, d: Doc, n: Node, dark: bool, mut out: Vec<Breach>) {
-    let hint = has_own_colors(n.kind)
+    if n.kind == .Live {
+        g.push_code(n.id, n.text, dark, mut out)
+        return
+    }
+    let hint = n.kind == .Svg
     g.push_rules(n.id, "style.", n.style, dark, hint, mut out)
     g.push_rules(n.id, "hover.", n.hover, dark, hint, mut out)
     g.push_rules(n.id, "press.", n.press, dark, hint, mut out)
     match n.kind {
         .Text => g.push_words(n.id, "text", n.text, dark, mut out)
         .Svg => g.push_drawing(n.id, "text", n.text, dark, mut out)
-        .Live => g.push_code(n.id, n.text, dark, mut out)
         _ => {}
     }
     for k in n.over.keys_view() {
@@ -183,8 +253,9 @@ priv fn Guard.push_layer(mut g: Guard, d: Doc, n: Node, dark: bool, mut out: Vec
         let steps = k.split("/")
         let what = steps[steps.len() - 1].clone()
         let child = if steps.len() > 1 { steps[steps.len() - 2].clone() } else { "" }
-        let drawn = if d.nodes.get_view(child) is .Some(c) { has_own_colors(c.kind) } else { false }
-        if what.starts_with("style.") { g.push_value(n.id, "over.$k", last_step(what), v, dark, drawn, mut out) }
+        let kind = if d.nodes.get_view(child) is .Some(c) { c.kind } else { Kind.Frame }
+        if kind == .Live { continue }
+        if what.starts_with("style.") { g.push_value(n.id, "over.$k", last_step(what), v, dark, kind == .Svg, mut out) }
         if what == "text" { if v.starts_with("<svg") { g.push_drawing(n.id, "over.$k", v, dark, mut out) } else { g.push_words(n.id, "over.$k", v, dark, mut out) } }
     }
 }
@@ -276,8 +347,6 @@ priv fn kind_for(property: str) -> str {
         _ => ""
     }
 }
-
-priv fn has_own_colors(k: Kind) -> bool { k == .Svg || k == .Live }
 
 /// `inner/dot/style.color` is about `color`.
 priv fn last_step(key: str) -> str {
