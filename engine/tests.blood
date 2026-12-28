@@ -181,6 +181,14 @@ test "code of a live frame never becomes a part of the page around it" {
     assert !d.export_html(["n1"], "", "", .Code).contains("allow-same-origin")
 }
 
+test "a paragraph with layers in it stays whole in a browser" {
+    let d = drawn("<div style=\"display:flex\"><p style=\"padding-left:8px\">My designs</p></div>")
+    let page = d.export_html(["n1"], "", "", .Code)
+    assert page.contains("My designs</")
+    assert !page.contains("<p class=\"frame\">")
+    assert !d.export_react("n1").jsx.contains("<p className=\"frame\">")
+}
+
 test "a value with a new name keeps everything that uses it" {
     let d = drawn("<div style=\"width:9px;color:var(--ink);background:linear-gradient(var(--ink-soft), var(--ink, #000))\"></div>")
     for name in ["ink", "ink-soft"] { let _ = d.apply(.SetToken { token: Token { name: name.clone(), value: "#123456" } })? }

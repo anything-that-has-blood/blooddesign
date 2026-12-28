@@ -213,6 +213,8 @@ priv fn Writer.node(mut w: Writer, d: Doc, n: Node, path: str, inst: Option<Node
                 w.in_link = was_in_link
                 return
             }
+            // A paragraph ends where a block begins: a browser would put the layers behind it instead of in it.
+            if tag == "p" { tag = "div" }
             out.push("$pad<$tag$head>\n")
             for kid in kids {
                 let k = if inside is .Some(i) { d.with_over(kid, i) } else { d.nodes.get_cloned(kid) ?? continue }

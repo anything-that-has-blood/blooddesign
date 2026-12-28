@@ -60,7 +60,7 @@ const plans = [
 ]
 
 const command = DEMO
-  ? "docker run -d -p 8080:8080 -v blooddesign:/app/data -e ORIGIN=http://localhost:8080 -e SIGNUP_ALLOW='*' ghcr.io/anything-that-has-blood/blooddesign:latest"
+  ? `curl -fsSL ${SOURCE}/releases/latest/download/install.sh | sh\nblooddesign local`
   : `claude mcp add --transport http ${HANDLE} ${location.origin}/mcp`
 
 export function Landing() {
@@ -102,7 +102,7 @@ export function Landing() {
           <Show when={!DEMO && me()?.open === false}>
             <p class="hint">New accounts are by invitation only for now.</p>
           </Show>
-          <a href="#agents">{DEMO ? 'Run it on your own server' : 'Connect your coding agent'}</a>
+          <a href="#agents">{DEMO ? 'Run it on your own computer' : 'Connect your coding agent'}</a>
         </div>
         <Demo />
       </section>
@@ -119,14 +119,17 @@ export function Landing() {
       </section>
       <section class="wire" id="agents">
         <div>
-          <h2>{DEMO ? 'Run it on your own server' : 'Your coding agent can already use it'}</h2>
+          <h2>{DEMO ? 'Run it on your own computer' : 'Your coding agent can already use it'}</h2>
           <p>
             {DEMO
-              ? 'What you draw in the demo stays in this browser. Your own server adds agents, a team and shared links.'
+              ? 'One line installs it, the other starts it. There is no account, and your designs stay on your computer.'
               : 'One line connects it. It asks you to log in, and works in the workspace that you choose.'}
           </p>
           <Show when={me()?.guests}>
             <a href="/try?connect">No account? Connect it to the demo</a>
+          </Show>
+          <Show when={DEMO}>
+            <a href={`${SOURCE}#on-a-server-for-a-team`}>Or on a server, for a team</a>
           </Show>
         </div>
         <div class="command">

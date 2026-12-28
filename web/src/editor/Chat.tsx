@@ -203,7 +203,7 @@ export function Chat(props: { s: Studio; toLibrary: () => void; connect?: () => 
               {props.connect
                 ? 'Claude Code, Codex and others can work on this canvas while you watch. With an account you bring any model.'
                 : !s.stays
-                  ? `${DEMO ? 'On your own server' : 'With an account'} you bring any model, and it draws on this canvas with you.`
+                  ? `${DEMO ? 'On your own computer' : 'With an account'} you bring any model, and it draws on this canvas with you.`
                   : manages(s)
                     ? 'Use a key of your own, or connect the coding agent that you have.'
                     : 'This workspace has no model yet. An admin of the workspace can add one.'}

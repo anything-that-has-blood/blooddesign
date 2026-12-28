@@ -6,6 +6,7 @@ import {
   Check,
   CreditCard,
   Ellipsis,
+  Import,
   LayoutGrid,
   LogOut,
   Palette,
@@ -337,7 +338,7 @@ function Files(props: { home: Home; trashed: boolean }) {
         <Show when={!props.trashed && may()}>
           <button
             type="button"
-            class="btn plain"
+            class="btn"
             disabled={importing()}
             onClick={(e) =>
               menuUnder(e, [
@@ -346,7 +347,7 @@ function Files(props: { home: Home; trashed: boolean }) {
               ])
             }
           >
-            <Doing busy={importing()} text="Import" now="Importing" />
+            <Doing busy={importing()} text="Import" now="Importing" icon={Import} />
           </button>
           <input ref={designs} type="file" hidden aria-label="Design file" onChange={chosen} />
           <input ref={figma} type="file" hidden accept=".fig,.zip" aria-label="Figma file" onChange={chosen} />

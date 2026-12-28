@@ -346,6 +346,7 @@
 
 .command code {
   flex: 1;
+  white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 
