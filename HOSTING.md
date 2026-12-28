@@ -41,7 +41,8 @@ what `sh tools/build.sh` makes, and works on macOS and Linux. `--port` takes ano
   website sends, with status 403. Any program that runs on the computer can read and change the designs.
 - **Data**: designs are in `~/.local/share/blooddesign`, or in the folder that `DATA` names.
 - **Pictures**: PNG, PDF and previews need Chrome or Chromium. `CHROME_BIN` names one that is not found by itself.
-- **Not there**: mail, Google, GitHub, payments and invitations. Their settings are ignored.
+- **Not there**: mail, Google, GitHub, payments and invitations. Their settings are ignored. There is no Share either, because
+  whoever reaches it can open every design.
 
 The server alone does the same with `server --local [PORT [HOST]]`.
 

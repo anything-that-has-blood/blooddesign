@@ -512,7 +512,7 @@ export function Bench(props: { s: Studio; join?: string; restart?: () => void; c
       ...(s.stays ? [{ text: 'Versions', do: () => setSheet('versions') }] : []),
       ...(s.stays && s.may ? [{ text: 'Import from Figma', line: true, do: () => figma?.click() }] : []),
       { text: 'Export', line: !s.stays || !s.may, do: () => exports({ currentTarget }) },
-      ...(s.stays ? [{ text: 'Share', do: () => setSheet('share') }] : []),
+      ...(s.stays && !me()?.local ? [{ text: 'Share', do: () => setSheet('share') }] : []),
       ...(s.stays ? [{ text: 'Build it', do: () => setSheet('build') }] : []),
       ...(props.connect ? [{ text: 'Connect your agent', do: props.connect }] : []),
       ...(props.restart ? [{ text: 'Start the demo again', do: props.restart }] : []),
@@ -817,9 +817,12 @@ export function Bench(props: { s: Studio; join?: string; restart?: () => void; c
                 <Icon of={Rocket} size={15} /> Publish
               </button>
             </Show>
-            <button type="button" class="btn" onClick={() => setSheet('share')}>
-              <Icon of={Share2} size={15} /> Share
-            </button>
+            {/* Whoever reaches a local one can open every design already. */}
+            <Show when={!me()?.local}>
+              <button type="button" class="btn" onClick={() => setSheet('share')}>
+                <Icon of={Share2} size={15} /> Share
+              </button>
+            </Show>
             <button
               type="button"
               class="btn main"
