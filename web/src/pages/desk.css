@@ -229,7 +229,7 @@
   margin-bottom: 14px;
 }
 
-.ways li {
+.connects li {
   display: grid;
   grid-template-columns: 210px minmax(0, 1fr) auto;
   align-items: center;
@@ -238,7 +238,7 @@
   border-bottom: 1px solid var(--line);
 }
 
-.ways code {
+.connects code {
   overflow-x: auto;
   padding: 7px 10px;
   border-radius: var(--r);
@@ -337,8 +337,13 @@ meter {
     flex-wrap: wrap;
   }
 
-  .ways li {
-    grid-template-columns: minmax(0, 1fr);
+  .connects li {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 8px 14px;
+  }
+
+  .connects code {
+    grid-area: 2 / 1 / auto / -1;
   }
 }
 

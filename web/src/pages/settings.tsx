@@ -347,7 +347,7 @@ export function Agents(props: { home: Home }) {
         title="MCP and keys"
         about={`Agents outside of ${NAME} can read, draw and edit your designs. ${me()?.local ? 'They need no login and no key here.' : 'Most of them ask you to log in and need no key.'}`}
       />
-      <ul class="ways">
+      <ul class="connects">
         <For each={ways()}>
           {(w) => (
             <li>
@@ -366,7 +366,7 @@ export function Agents(props: { home: Home }) {
           The command <code class="mono">blooddesign</code> lists, reads, draws and takes pictures of designs. It runs
           on Linux (x86-64) and asks for a key.
         </p>
-        <ul class="ways">
+        <ul class="connects">
           <li>
             <strong>Install</strong>
             <code class="mono">{install}</code>
