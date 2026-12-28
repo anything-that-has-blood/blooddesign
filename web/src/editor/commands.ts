@@ -765,7 +765,7 @@ export const copyCode = (s: Studio, kind: 'html' | 'react' | 'css') => {
 
 export const showAll = (s: Studio) => {
   s.follow('')
-  const all = s.canvas.boxesOf(s.canvas.tops().map((el) => el.dataset.id ?? ''))
+  const all = s.canvas.boxesSeen()
   if (all.length > 0) s.canvas.fit(around(all))
   s.draw()
 }

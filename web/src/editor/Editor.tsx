@@ -56,6 +56,7 @@ import { isUnderTop } from './canvas'
 import * as todo from './commands'
 import { Help, ShareSheet, Versions } from './dialogs'
 import { ExportSheet, type Far, pictureName, pictureOf, saidOf } from './Export'
+import { px } from './engine'
 import { FigmaSheet, FontsSheet } from './Figma'
 import { carried } from './files'
 import { isField, takeGestures } from './gestures'
@@ -165,7 +166,11 @@ export function Board(props: {
       s.pick([wanted])
       todo.showPicked(s, 1)
     }
-    const measure = () => {
+    const measure = (e: Event) => {
+      // Another copy of a picture with a size of its own moves nothing.
+      const img = e.target
+      if (img instanceof HTMLImageElement && img.src.includes('?side=') && px(img.style.width) && px(img.style.height))
+        return
       s.canvas.stale()
       s.beat.set(s.beat.now + 1)
       s.draw()

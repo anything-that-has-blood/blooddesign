@@ -157,7 +157,7 @@ function PageSide(props: { s: Studio }) {
 }
 
 const newBoard = (s: Studio, size: { name: string; w: number; h: number; clear?: boolean }) => {
-  const all = s.canvas.boxesOf(s.canvas.tops().map((el) => el.dataset.id ?? ''))
+  const all = s.canvas.boxesSeen()
   const x = Math.round(Math.max(-120, ...all.map((b) => b.x + b.w)) + 120)
   const y = Math.round(Math.min(0, ...all.map((b) => b.y)))
   const id = todo.add(s, {

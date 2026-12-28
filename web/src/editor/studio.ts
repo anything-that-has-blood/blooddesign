@@ -311,7 +311,7 @@ export class Studio {
     this.drawNow()
     if (!this.viewed) {
       this.viewed = true
-      const all = this.canvas.boxesOf(this.canvas.tops().map((el) => el.dataset.id ?? ''))
+      const all = this.canvas.boxesSeen()
       if (all.length > 0) this.canvas.fit(around(all.slice(0, 6)))
       else this.canvas.look({ x: 80, y: 80, z: 1 })
     }

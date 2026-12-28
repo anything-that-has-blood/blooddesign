@@ -404,6 +404,12 @@ export class Canvas {
     return ids.map((id) => this.box(id)).filter((b) => b !== undefined)
   }
 
+  /** The places of all that lies directly on the page and is not hidden. */
+  boxesSeen(): Box[] {
+    const seen = this.tops().filter((el) => el.getClientRects().length > 0)
+    return this.boxesOf(seen.map((el) => el.dataset.id ?? ''))
+  }
+
   // ── The view ──
 
   look(view: View) {
