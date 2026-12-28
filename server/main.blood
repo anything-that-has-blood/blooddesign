@@ -14,7 +14,7 @@ const POLICY: str = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; s
 
 /// For the code in live frames and in web pages that somebody imports, which nobody has checked. It gets an origin of its own, so it reaches no account and no
 /// other design, and it cannot open, send or load anything but pictures, fonts and scripts of the known libraries.
-const LIVE_POLICY: str = "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' https://cdn.jsdelivr.net https://unpkg.com https://esm.sh; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net https://unpkg.com; font-src 'self' data: https://fonts.gstatic.com https://cdn.jsdelivr.net; img-src 'self' https: data: blob:; media-src https: data: blob:; form-action 'none'; base-uri 'none'; frame-ancestors 'self'"
+const LIVE_POLICY: str = "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' blob: https://cdn.jsdelivr.net https://unpkg.com https://esm.sh; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net https://unpkg.com; font-src 'self' data: https://fonts.gstatic.com https://cdn.jsdelivr.net; img-src 'self' https: data: blob:; media-src https: data: blob:; worker-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'"
 
 /// Installs the command line tool: `curl -fsSL ORIGIN/install.sh | sh`.
 const INSTALL: str = r##"#!/bin/sh

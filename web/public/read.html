@@ -383,6 +383,13 @@
         const out = [...rules.filter((rule) => !rule.strong), ...strong]
           .filter(({ name, value }) => !/^animation/.test(name) && !(UNSAID.test(name) && /^(normal|none|auto|inherit|initial|unset|100%)$/.test(value)))
           .flatMap(({ name, value }) => (name === 'font' ? lettersOf(getComputedStyle(el), el) : [[name, plain(value, el)]]))
+        // A design has one property for each side of a border.
+        const sides = new Set(out.flatMap(([name]) => name.match(/^border-(top|right|bottom|left)-(?:color|style|width)$/)?.[1] ?? []))
+        if (kind === 'look' && sides.size > 0) {
+          const look = getComputedStyle(el)
+          for (const side of sides) out.push([`border-${side}`, ['width', 'style', 'color'].map((part) => plain(look.getPropertyValue(`border-${side}-${part}`), el)).join(' ')])
+          for (let i = out.length - 1; i >= 0; i--) if (/^border-(top|right|bottom|left)-(color|style|width)$/.test(out[i][0])) out.splice(i, 1)
+        }
         if (kind === 'look' && moved.has(el)) {
           const look = getComputedStyle(el)
           for (const key of new Set(moved.get(el))) {
@@ -504,6 +511,16 @@
       /** Words in a text have no border, but they can have a line below them. */
       const lined = (look) =>
         look.display === 'inline' && look.borderBottomWidth !== '0px' && look.borderTopWidth === '0px' ? [['text-decoration', 'underline']] : []
+      /** In a design a width has the edges and borders in it. On a page it has them only when somebody says so. */
+      const fullSize = (rules, look) => {
+        if (look.boxSizing === 'border-box') return rules
+        const extra = (a, b) => ['padding', 'border'].reduce((sum, kind) => sum + [a, b].reduce((n, side) => n + (parseFloat(look[`${kind}${side}${kind === 'border' ? 'Width' : ''}`]) || 0), 0), 0)
+        const add = { width: extra('Left', 'Right'), height: extra('Top', 'Bottom') }
+        return rules.map(([name, value]) => {
+          const more = add[name.replace(/^(min|max)-/, '')]
+          return more && /^[\d.]+px$/.test(value) ? [name, `${Math.round((parseFloat(value) + more) * 100) / 100}px`] : [name, value]
+        })
+      }
       const write = (el, more, name = '', id = '', before = []) => {
         const tag = el.localName
         if (NOTHING.has(tag) || ++count > MOST_ELEMENTS) return ''
@@ -515,7 +532,7 @@
         if (tag === 'svg') return svg(el, more)
         // An element that is only there to hold others gives its place to them.
         if (more.length === 0 && (look.display === 'contents' || (tag.includes('-') && look.display === 'inline'))) return kids(el)
-        const said = css(el, 'look')
+        const said = fullSize(css(el, 'look'), look)
         const unsaid = (name, value) => (said.some(([one]) => one === name) ? [] : [[name, value]])
         // Browsers draw a link in blue and with a line below it, unless its author says otherwise.
         const usual = tag === 'a' && el.hasAttribute('href') ? [...unsaid('color', plain(look.color, el)), ...unsaid('text-decoration', look.textDecorationLine)] : []
