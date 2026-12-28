@@ -6,6 +6,7 @@ import { Board } from '../editor/Editor'
 import { Pages } from '../editor/Pages'
 import { Play } from '../editor/Play'
 import { Studio } from '../editor/studio'
+import { Opening } from '../opening'
 import { Icon } from '../ui'
 
 /** A design that somebody shared by a link: to look at and to play, without an account. */
@@ -63,7 +64,7 @@ export function Shared(props: { link: string }) {
     <Show
       when={studio()}
       keyed
-      fallback={<div class="wait">{trouble() ? <p>{trouble()}</p> : <p>Opening the design</p>}</div>}
+      fallback={<div class="wait">{trouble() ? <p>{trouble()}</p> : <Opening what="Opening the design" />}</div>}
     >
       {(s) => (
         <div class="bench bare">

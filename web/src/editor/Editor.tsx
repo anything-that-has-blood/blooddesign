@@ -46,6 +46,7 @@ import { patch, post, type System, why } from '../api'
 import { DEMO, NAME } from '../brand'
 import { track } from '../insights'
 import { me } from '../me'
+import { Opening } from '../opening'
 import { at, go } from '../route'
 import { TypefaceSheet } from '../Typefaces'
 import { type Choice, colorOf, download, Face, Icon, looks, menuUnder, openMenu, tell, tellWhy } from '../ui'
@@ -114,7 +115,7 @@ export function Editor(props: { file: string }) {
               {trouble()} <a href="/">Go to the designs</a>
             </p>
           ) : (
-            <p>Opening the design</p>
+            <Opening what="Opening the design" />
           )}
         </div>
       }

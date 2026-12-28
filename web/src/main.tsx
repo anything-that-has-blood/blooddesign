@@ -1,5 +1,6 @@
 import { render } from '@solidjs/web'
 import { createEffect, createMemo, createSignal, Loading, lazy, Match, onSettled, Show, Switch } from 'solid-js'
+import { Opening } from './opening'
 import '@fontsource-variable/geist'
 import '@fontsource-variable/geist-mono'
 import { why } from './api'
@@ -45,8 +46,14 @@ function App() {
   )
   return (
     <>
-      <Show when={me()} fallback={<div class="wait">{trouble()}</div>}>
-        <Loading fallback={<div class="wait" />}>
+      <Show when={me()} fallback={<div class="wait">{trouble() || <Opening what="Loading" />}</div>}>
+        <Loading
+          fallback={
+            <div class="wait">
+              <Opening what="Loading" />
+            </div>
+          }
+        >
           <Switch
             fallback={
               <div class="wait">

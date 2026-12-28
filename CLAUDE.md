@@ -59,6 +59,7 @@ what needs one, and links and files of the start page and the editor go through 
   on touch screens they are hidden, because Safari keeps their pictures in memory. `decode.ts` decodes pictures beside the page.
   What it cannot draw is in `painter.missing`. `VITE_PAINTER=webgl` makes it the default of a build.
 - `trace.ts` keeps the last steps of the painter for each tab. After a crash the page draws without it and shows them.
+- `web/src/opening.tsx` is the one loading screen, the drop of the logo. Use it for each wait that fills the page, with words for screen readers.
 - `engine/names.blood` says from which zoom on the name above each screen has room, once for each change and not while zooming.
 - `server/tools.blood` has the tools for agents. The agent in the page uses the same ones, with a key for one design.
 - `web/src/editor/canvas.ts` draws and measures, `studio.ts` holds what is open, `gestures.ts` and `keys.ts` listen, and

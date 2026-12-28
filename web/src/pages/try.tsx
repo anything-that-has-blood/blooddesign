@@ -5,6 +5,7 @@ import { ConnectSheet, type Guest } from '../editor/Connect'
 import { Bench } from '../editor/Editor'
 import { Studio } from '../editor/studio'
 import { me } from '../me'
+import { Opening } from '../opening'
 import { at } from '../route'
 import { tellWhy } from '../ui'
 import { sample, values } from './sample'
@@ -128,7 +129,7 @@ export function Try() {
     }
   })
   return (
-    <Show when={studio()} keyed fallback={<div class="wait">{trouble() || 'Opening the editor'}</div>}>
+    <Show when={studio()} keyed fallback={<div class="wait">{trouble() || <Opening what="Opening the editor" />}</div>}>
       {(s) => (
         <>
           <Bench

@@ -1,0 +1,301 @@
+/* The drop of the logo fills with blood, its corners beat twice, and it drains: 36 steps of 40 ms. Only transforms move, and
+   those go on while the page is busy. */
+
+.opening {
+  --p: 6px;
+  --since: 0ms;
+  animation: opening-show 160ms cubic-bezier(0.23, 1, 0.32, 1) var(--wait) backwards;
+  position: relative;
+  width: calc(14 * var(--p));
+  height: calc(14 * var(--p));
+  color: #e0233c;
+}
+.opening svg {
+  display: block;
+  width: calc(8 * var(--p));
+  height: calc(10 * var(--p));
+  shape-rendering: crispEdges;
+  fill: currentColor;
+}
+.opening .faint,
+.opening .cup {
+  position: absolute;
+  left: calc(3 * var(--p));
+  top: calc(2 * var(--p));
+}
+.opening .faint {
+  opacity: 0.18;
+}
+.opening .cup {
+  width: calc(8 * var(--p));
+  height: calc(10 * var(--p));
+  overflow: hidden;
+}
+/* The blood: a sheet with steps along its top. The drop in it moves the other way, so only the sheet seems to move. */
+.opening .blood {
+  width: calc(12 * var(--p));
+  height: calc(12 * var(--p));
+  overflow: hidden;
+  animation: opening-fill 1440ms step-end var(--since) infinite;
+  clip-path: polygon(
+    0 var(--p),
+    16.66% var(--p),
+    16.66% 0,
+    33.33% 0,
+    33.33% var(--p),
+    50% var(--p),
+    50% 0,
+    66.66% 0,
+    66.66% var(--p),
+    83.33% var(--p),
+    83.33% 0,
+    100% 0,
+    100% 100%,
+    0 100%
+  );
+}
+.opening .blood svg {
+  animation: opening-stay 1440ms step-end var(--since) infinite;
+}
+.opening i {
+  position: absolute;
+  width: calc(3 * var(--p));
+  height: calc(3 * var(--p));
+  animation: 1440ms step-end var(--since) infinite;
+}
+.opening i::before,
+.opening i::after {
+  content: "";
+  position: absolute;
+  background: currentColor;
+}
+.opening i::before {
+  width: 100%;
+  height: var(--p);
+}
+.opening i::after {
+  width: var(--p);
+  height: 100%;
+}
+.opening .nw {
+  left: 0;
+  top: 0;
+  animation-name: opening-nw;
+}
+.opening .ne {
+  right: 0;
+  top: 0;
+  animation-name: opening-ne;
+}
+.opening .sw {
+  left: 0;
+  bottom: 0;
+  animation-name: opening-sw;
+}
+.opening .se {
+  right: 0;
+  bottom: 0;
+  animation-name: opening-se;
+}
+.opening .sw::before,
+.opening .se::before {
+  bottom: 0;
+}
+.opening .ne::after,
+.opening .se::after {
+  right: 0;
+}
+@keyframes opening-fill {
+  0% {
+    transform: translate(calc(-2 * var(--p)), calc(10 * var(--p)));
+  }
+  5.556% {
+    transform: translate(calc(-1 * var(--p)), calc(9 * var(--p)));
+  }
+  11.11% {
+    transform: translate(calc(0 * var(--p)), calc(8 * var(--p)));
+  }
+  16.67% {
+    transform: translate(calc(-1 * var(--p)), calc(7 * var(--p)));
+  }
+  22.22% {
+    transform: translate(calc(-2 * var(--p)), calc(6 * var(--p)));
+  }
+  27.78% {
+    transform: translate(calc(-1 * var(--p)), calc(5 * var(--p)));
+  }
+  33.33% {
+    transform: translate(calc(0 * var(--p)), calc(4 * var(--p)));
+  }
+  38.89% {
+    transform: translate(calc(-1 * var(--p)), calc(3 * var(--p)));
+  }
+  44.44% {
+    transform: translate(calc(-2 * var(--p)), calc(2 * var(--p)));
+  }
+  50% {
+    transform: translate(calc(-1 * var(--p)), calc(1 * var(--p)));
+  }
+  55.56% {
+    transform: translate(calc(-2 * var(--p)), calc(-1 * var(--p)));
+  }
+  86.11% {
+    transform: translate(calc(-1 * var(--p)), calc(2 * var(--p)));
+  }
+  88.89% {
+    transform: translate(calc(-2 * var(--p)), calc(4 * var(--p)));
+  }
+  91.67% {
+    transform: translate(calc(-2 * var(--p)), calc(6 * var(--p)));
+  }
+  94.44% {
+    transform: translate(calc(-1 * var(--p)), calc(8 * var(--p)));
+  }
+  97.22% {
+    transform: translate(calc(-1 * var(--p)), calc(10 * var(--p)));
+  }
+}
+@keyframes opening-stay {
+  0% {
+    transform: translate(calc(2 * var(--p)), calc(-10 * var(--p)));
+  }
+  5.556% {
+    transform: translate(calc(1 * var(--p)), calc(-9 * var(--p)));
+  }
+  11.11% {
+    transform: translate(calc(0 * var(--p)), calc(-8 * var(--p)));
+  }
+  16.67% {
+    transform: translate(calc(1 * var(--p)), calc(-7 * var(--p)));
+  }
+  22.22% {
+    transform: translate(calc(2 * var(--p)), calc(-6 * var(--p)));
+  }
+  27.78% {
+    transform: translate(calc(1 * var(--p)), calc(-5 * var(--p)));
+  }
+  33.33% {
+    transform: translate(calc(0 * var(--p)), calc(-4 * var(--p)));
+  }
+  38.89% {
+    transform: translate(calc(1 * var(--p)), calc(-3 * var(--p)));
+  }
+  44.44% {
+    transform: translate(calc(2 * var(--p)), calc(-2 * var(--p)));
+  }
+  50% {
+    transform: translate(calc(1 * var(--p)), calc(-1 * var(--p)));
+  }
+  55.56% {
+    transform: translate(calc(2 * var(--p)), calc(1 * var(--p)));
+  }
+  86.11% {
+    transform: translate(calc(1 * var(--p)), calc(-2 * var(--p)));
+  }
+  88.89% {
+    transform: translate(calc(2 * var(--p)), calc(-4 * var(--p)));
+  }
+  91.67% {
+    transform: translate(calc(2 * var(--p)), calc(-6 * var(--p)));
+  }
+  94.44% {
+    transform: translate(calc(1 * var(--p)), calc(-8 * var(--p)));
+  }
+  97.22% {
+    transform: translate(calc(1 * var(--p)), calc(-10 * var(--p)));
+  }
+}
+@keyframes opening-nw {
+  0% {
+    transform: translate(calc(0 * var(--p)), calc(0 * var(--p)));
+  }
+  63.89% {
+    transform: translate(calc(-1 * var(--p)), calc(-1 * var(--p)));
+  }
+  69.44% {
+    transform: translate(calc(0 * var(--p)), calc(0 * var(--p)));
+  }
+  75% {
+    transform: translate(calc(-1 * var(--p)), calc(-1 * var(--p)));
+  }
+  80.56% {
+    transform: translate(calc(0 * var(--p)), calc(0 * var(--p)));
+  }
+}
+@keyframes opening-ne {
+  0% {
+    transform: translate(calc(0 * var(--p)), calc(0 * var(--p)));
+  }
+  63.89% {
+    transform: translate(calc(1 * var(--p)), calc(-1 * var(--p)));
+  }
+  69.44% {
+    transform: translate(calc(0 * var(--p)), calc(0 * var(--p)));
+  }
+  75% {
+    transform: translate(calc(1 * var(--p)), calc(-1 * var(--p)));
+  }
+  80.56% {
+    transform: translate(calc(0 * var(--p)), calc(0 * var(--p)));
+  }
+}
+@keyframes opening-sw {
+  0% {
+    transform: translate(calc(0 * var(--p)), calc(0 * var(--p)));
+  }
+  63.89% {
+    transform: translate(calc(-1 * var(--p)), calc(1 * var(--p)));
+  }
+  69.44% {
+    transform: translate(calc(0 * var(--p)), calc(0 * var(--p)));
+  }
+  75% {
+    transform: translate(calc(-1 * var(--p)), calc(1 * var(--p)));
+  }
+  80.56% {
+    transform: translate(calc(0 * var(--p)), calc(0 * var(--p)));
+  }
+}
+@keyframes opening-se {
+  0% {
+    transform: translate(calc(0 * var(--p)), calc(0 * var(--p)));
+  }
+  63.89% {
+    transform: translate(calc(1 * var(--p)), calc(1 * var(--p)));
+  }
+  69.44% {
+    transform: translate(calc(0 * var(--p)), calc(0 * var(--p)));
+  }
+  75% {
+    transform: translate(calc(1 * var(--p)), calc(1 * var(--p)));
+  }
+  80.56% {
+    transform: translate(calc(0 * var(--p)), calc(0 * var(--p)));
+  }
+}
+@keyframes opening-breathe {
+  50% {
+    opacity: 0.35;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .opening .blood,
+  .opening .blood svg,
+  .opening i {
+    animation: none;
+  }
+  .opening .blood {
+    clip-path: none;
+  }
+  .opening .cup {
+    animation: opening-breathe 2s ease-in-out infinite;
+  }
+}
+@keyframes opening-show {
+  from {
+    opacity: 0;
+  }
+}
+.wait:has(.opening) {
+  min-height: 100dvh;
+}
