@@ -23,6 +23,7 @@ what needs one, and links and files of the start page and the editor go through 
 | See a design drawn with WebGL | Add `?painter=webgl` to its address, and `?painter=dom` to go back. The tab remembers it |
 | Give designs to somebody else as a file | `SERVER=http://localhost:5180 node tools/try/share.mjs` |
 | Comment on a design, on a desktop and a phone | `SERVER=http://localhost:5180 node tools/try/talk.mjs` |
+| Measure how much a server can take | `sh tools/build.sh`, then `node tools/try/load.mjs` (its first lines say how to measure only a part) |
 | Try the looks of words in a text | `SERVER=http://localhost:5180 node tools/try/words.mjs` |
 
 ## How it fits together
@@ -53,6 +54,8 @@ what needs one, and links and files of the start page and the editor go through 
   function takes one of them instead of an id. What belongs to somebody else is `.NotFound`.
 - `/try` begins with `web/public/sample/travel.json`, a design as the editor saves it, with its pictures beside it: `is_sample` in
   `css.blood` lets only those through. `/try?sample=ferry` is the small one that the tests use, from `sample.ts`.
+- `server/folder.blood` lets one server at a time use a data folder, and copies the database before `schema.blood` changes its tables. A program
+  refuses data of a newer one.
 - `server/guests.blood` has the designs of `/try` whose visitor connected an agent. A key of the kind `guest` is all that opens
   one, for the page and for the agent. Whatever such a key may reach is open to strangers: keep it bounded.
 - `server/local.blood` is the mode without a login: every request gets the session of one user, and an agent without a key is that
@@ -80,6 +83,9 @@ what needs one, and links and files of the start page and the editor go through 
   same code. Drawings and live frames only give a hint. A property that can hold a colour, a typeface or a shadow has to be in `kind_for`.
 - `server/guard.blood` has the setting of a design for this: off, tell agents, or refuse their changes. A new tool that changes a design has to
   ask `watch_of`. People are never stopped: `web/src/editor/House.tsx` shows them the same list, beside the values.
+- `slides.ts` reads what a frame looks like in a hidden frame, and `pptx.ts` writes it as a PowerPoint file. What it cannot carry over has to be
+  in the notes that people see after it. `reading.ts` has what it shares with the painter.
+- `ComponentPicture.tsx` shows a component in the Library with the HTML of `Desk.shelf_html`, only when it is in view.
 - `engine/names.blood` says from which zoom on the name above each screen has room, once for each change and not while zooming.
 - `server/tools.blood` has the tools for agents. The agent in the page uses the same ones, with a key for one design.
 - Commenting is the tool `note`, which stays on until somebody leaves it and only reads. A new key, button or gesture that changes the design

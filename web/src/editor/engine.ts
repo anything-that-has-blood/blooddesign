@@ -198,6 +198,9 @@ type Methods = {
   figma_place: [{ turn: number; parent?: string; before?: string; flows?: boolean; group: string }, FigmaPlaced]
   figma_memory: [null, string]
   import: [{ html: string; parent: string; before: string; instead: string }, { ids: string[]; left_out: string[] }]
+  /** Keeps the components of a design system, for `shelf_html`: one of them as a page. */
+  shelf: [Parts, boolean]
+  shelf_html: [{ id: string; theme: string }, string]
   html: [{ ids: string[]; title: string; theme: string; use: 'code' | 'picture' | 'play' }, string]
   /** The address of a link as a design keeps it, or an empty text. */
   link: [{ id: string }, string]

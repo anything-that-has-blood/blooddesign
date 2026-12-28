@@ -1,7 +1,8 @@
-import { Component as ComponentIcon, RefreshCw } from 'lucide'
+import { RefreshCw } from 'lucide'
 import { createEffect, createMemo, createSignal, For, Show } from 'solid-js'
 import { get, post, type System } from '../api'
-import { Act, Icon, menuUnder, Trouble, tell, tellWhy, useWork } from '../ui'
+import { Act, menuUnder, Trouble, tell, tellWhy, useWork } from '../ui'
+import { ComponentPicture } from './ComponentPicture'
 import * as todo from './commands'
 import type { Component, Parts } from './engine'
 import type { Studio } from './studio'
@@ -36,8 +37,13 @@ export function Components(props: { s: Studio }) {
   }
   createEffect(open, (system) => {
     setParts(undefined)
-    if (system) get<Parts>(`${base}/${system.id}/parts`).then(setParts, tellWhy)
+    if (system)
+      get<Parts>(`${base}/${system.id}/parts`).then((all) => {
+        s.engine('shelf', all)
+        setParts(all)
+      }, tellWhy)
   })
+  const theme = () => (s.dark.now ? 'dark' : '')
   const own = createMemo(() => grouped(s.about.see().components.filter((c) => c.origin === '')))
   const theirs = createMemo(() => {
     const all = parts()
@@ -71,13 +77,14 @@ export function Components(props: { s: Studio }) {
     s.drawNow()
     tell(`The components of ${system.name} are up to date. You can undo that.`)
   }
-  const list = (all: ReturnType<typeof grouped>, use: (id: string) => void) => (
+  const list = (all: ReturnType<typeof grouped>, html: (id: string) => string, use: (id: string) => void) => (
     <ul class="component-list">
       <For each={all} keyed={(g) => g.first.id}>
         {(g) => (
           <li>
             <button type="button" title="Put a copy on the canvas" disabled={!s.may} onClick={() => use(g().first.id)}>
-              <Icon of={ComponentIcon} size={14} /> <span>{g().name}</span>
+              <ComponentPicture s={s} html={() => html(g().first.id)} />
+              <span>{g().name}</span>
               <Show when={g().count > 1}>
                 <small>{g().count} variants</small>
               </Show>
@@ -119,7 +126,11 @@ export function Components(props: { s: Studio }) {
           when={own().length > 0}
           fallback={<p class="hint">Pick a frame and choose “Make a component”. Then its copies follow each change.</p>}
         >
-          {list(own(), (id) => todo.place(s, id))}
+          {list(
+            own(),
+            (id) => s.engine('html', { ids: [id], title: '', theme: theme(), use: 'play' }),
+            (id) => todo.place(s, id),
+          )}
         </Show>
       </section>
       <Show when={s.stays && (s.card.see().source === '' || others().length > 0)}>
@@ -157,7 +168,7 @@ export function Components(props: { s: Studio }) {
               </Show>
             }
           >
-            {list(theirs(), take)}
+            {list(theirs(), (id) => s.engine('shelf_html', { id, theme: theme() }), take)}
           </Show>
         </section>
       </Show>

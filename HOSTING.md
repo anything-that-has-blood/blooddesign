@@ -10,7 +10,7 @@ docker run -d --name blooddesign --restart unless-stopped \
   ghcr.io/anything-that-has-blood/blooddesign:latest
 ```
 
-Put a proxy with TLS in front of port 8080. Each push to `main` also has an image with the hash of the commit as its tag: use
+Put a [proxy with TLS](#a-proxy-with-tls) in front of port 8080. Each push to `main` also has an image with the hash of the commit as its tag: use
 one of these to stay on a version.
 
 ## Settings
@@ -30,7 +30,55 @@ one of these to stay on a version.
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | Sends traces, metrics and logs to an OpenTelemetry collector, see [Telemetry](#telemetry). Empty: nothing is sent |
 | `SECRET` | Seals the kept model keys. Made and kept in the data folder when it is not set |
 
+Some settings belong together, such as `RESEND_KEY` and `MAIL_FROM`. When one of them is missing, the log says at the start which
+one, and what does not work without it.
+
 An entry with an `@domain` in `SIGNUP_ALLOW` works only with a login without a password.
+
+## A proxy with TLS
+
+The server speaks HTTP only, and browsers keep a login only with HTTPS, except on `localhost`. Let the proxy reach port 8080, and
+nobody else: in the command above, `-p 127.0.0.1:8080:8080` opens it for this computer only.
+
+The limits for each visitor go by `cf-connecting-ip`, or without it by the last address in `x-forwarded-for`. So the proxy has to
+set `x-forwarded-for`, and to remove a `cf-connecting-ip` that does not come from Cloudflare. Otherwise a visitor can choose an address.
+Changes come as a stream, which the proxy must not hold back, and a Figma file can have 41 MB on its way.
+
+**Caddy** gets the certificate by itself:
+
+```
+design.example.com {
+  reverse_proxy 127.0.0.1:8080 {
+    header_up -CF-Connecting-IP
+  }
+}
+```
+
+**nginx**, with a certificate that you have:
+
+```nginx
+server {
+  listen 443 ssl;
+  server_name design.example.com;
+  ssl_certificate /etc/ssl/design.example.com.pem;
+  ssl_certificate_key /etc/ssl/design.example.com.key;
+  client_max_body_size 45m;
+  location / {
+    proxy_pass http://127.0.0.1:8080;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_set_header CF-Connecting-IP "";
+    proxy_buffering off;
+    proxy_read_timeout 1h;
+  }
+}
+```
+
+**Cloudflare Tunnel** needs no open port, and sets `cf-connecting-ip` itself: make a tunnel with the service `http://127.0.0.1:8080`.
+
+**Tailscale** is for people in your tailnet: `tailscale serve --bg --https=443 http://127.0.0.1:8080`, with
+`ORIGIN=https://my-computer.my-tailnet.ts.net`.
 
 ## Telemetry
 
@@ -107,7 +155,7 @@ server, with a key that opens only this design. Strangers write to your server t
 - It keeps no uploaded pictures, versions, comments or design systems, and it has no model of yours.
 - Pictures of it load nothing from other sites but Google Fonts, and those of your users go first.
 
-Put a proxy in front that sets `cf-connecting-ip` or `x-forwarded-for` itself. Without one, all visitors count as one.
+Put a [proxy](#a-proxy-with-tls) in front that sets `cf-connecting-ip` or `x-forwarded-for` itself. Without one, all visitors count as one.
 
 ## Your own name, logo and colours
 
@@ -152,7 +200,50 @@ that change something. Of people with an account it gets the id and the email ad
 All data is in the volume `/app/data`: the database, the uploaded pictures and `secret`. Keep the volume as a whole. Without
 `secret`, the model keys in the database cannot be read.
 
+- **One server at a time**: a second one on the same folder waits for 5 seconds, then says who has it and ends. Its open designs
+  would otherwise get lost, because each server keeps them in memory.
+- **Before an update**: when a new version changes the tables, the server first copies the database to `backups/` in the same folder,
+  as `designyard-VERSION.db` with the version of the tables. It keeps the last three. Uploaded files are not in there.
+- **To go back**: a program refuses data that a newer one has changed. Stop the server, put the copy in the place of `designyard.db`,
+  delete `designyard.db-wal` and `designyard.db-shm`, and start the old version. What was done since the update is lost.
+
 The container begins as root only to give the volume to the user `app`. Then it goes on as `app`. `GET /health` answers `ok`.
+
+## How large a computer
+
+One process of the server holds all open designs, and does one thing after the other. So a fast processor helps more than many slow ones.
+
+| Team | At the same time | Work of the server | Enough |
+|---|---|---|---|
+| 5 people | 1 open design, 2 draw | 1% of one thread, 20 MB | 2 threads, 1 GB |
+| 50 people | 10 open designs, 10 draw | 5% of one thread, 30 MB | 2 threads, 2 GB |
+| 500 people | 100 open designs, 100 draw | 25% of one thread, 60 MB | 4 threads, 4 GB |
+
+The last column is an estimate from these numbers, with room for slower processors, larger designs, pictures and agents. Nobody has tried
+it on such a computer. The others were measured with `node tools/try/load.mjs` on 28 December 2026, on a Ryzen 7 5700X, with designs of 200
+layers. Who draws makes 5 changes a second without a rest, and everybody in the design gets them. Real teams rest most of the time.
+
+This is how long a change takes to reach the others, in the best of several runs. Other programs kept that computer busy, so it can be faster:
+
+| At the same time | Half of the changes within | 95% within |
+|---|---|---|
+| 50 people draw in one design | 19 ms | 52 ms |
+| 100 people draw in one design | 57 ms | 153 ms |
+| 25 designs, 2 people draw in each | 6 ms | 32 ms |
+| 50 designs, 2 people draw in each | 34 ms | 171 ms |
+| 500 people with 100 open designs, 50 draw | 64 ms | 248 ms |
+| 500 people with 100 open designs, 100 draw | 62 ms | 358 ms |
+
+- **Agents**: with 2, 8 and 16 `CHAT_WORKERS` at work, the server used 4%, 12% and 18% of one thread. A run has 6 drawings and one look.
+  On top of the time in which the model speaks, it took 0.6 to 1.3 seconds with 2 agents and 1.7 to 3.2 seconds with 16. A stand-in took
+  the place of the model. Each worker takes 6 MB, and Chromium for their pictures up to 130 MB. For people beside 16 agents, 95% of the
+  changes arrived within 12 to 148 ms.
+- **Memory**: an open design with 1,000 layers takes 3 MB, one with 10,000 layers 26 MB, and one with 20,000 layers 50 MB.
+- **Large changes**: while somebody adds 20,000 layers at once, everybody else waits once: about 0.3 seconds, and 3 seconds when
+  other programs kept the processor busy.
+- **Start**: the server checks the whole database before it answers. With 1 GB that took 0.3 seconds, and up to 9 while other
+  programs kept the computer busy. With 10 GB it took from 11 to 26 seconds.
+  Uploaded pictures are not in the database.
 
 ## Sell plans
 

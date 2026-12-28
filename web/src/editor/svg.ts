@@ -22,10 +22,14 @@ const settle = (from: Element, to: Element, name: string) => {
   } else to.setAttribute(name, /^[\d.]+px$/.test(value) ? String(px(value)) : value)
 }
 
-/** The drawing on the canvas as a file of its own: the shapes that `clean_svg` let in, with the colours that they show. */
+/** The drawing on the canvas as a file of its own. */
 export const svgOf = (s: Studio, id: string): string | undefined => {
   const from = s.canvas.el(id)?.querySelector('svg')
-  if (!from) return undefined
+  return from ? standing(from) : undefined
+}
+
+/** A drawing that needs nothing around it: the shapes that `clean_svg` let in, with the colours that they show. */
+export const standing = (from: SVGSVGElement): string => {
   const copy = document.importNode(from, true)
   const was = [from, ...from.querySelectorAll('*')]
   const now = [copy, ...copy.querySelectorAll('*')]
