@@ -518,7 +518,7 @@
 }
 
 .note.label {
-  max-width: max(48px, calc(var(--w) * var(--z, 1) * 1px - 108px));
+  max-width: max(72px, calc(var(--w) * var(--z, 1) * 1px - 108px));
   width: fit-content;
   height: 18px;
   margin-top: -22px;
@@ -531,6 +531,15 @@
   line-height: 18px;
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+
+/* There is no room for it at this zoom. The one of the screen under the pointer or in the selection shows anyway. */
+.note.label[data-away]:not(.on, .near) {
+  display: none;
+}
+
+.note.label:is(.on, .near) {
+  z-index: 1;
 }
 
 .note.label.on,
@@ -598,7 +607,7 @@
 }
 
 .note.label.part {
-  max-width: max(48px, calc(var(--w) * var(--z, 1) * 1px));
+  max-width: max(72px, calc(var(--w) * var(--z, 1) * 1px));
   color: var(--part);
 }
 

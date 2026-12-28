@@ -1,0 +1,74 @@
+/// From which zoom on the names above the screens fit. Names are as large at each zoom, so when a page is seen from far away they
+/// would lie on each other and on the screens above. It is found out once for a page, so zooming compares two numbers.
+namespace engine
+
+/// How high the line of a name is with the gap below it, and how much of it may reach over what is above.
+const HIGH: f64 = 22.0
+const OVER: f64 = 4.0
+/// A screen that lies partly on another one shows its name from this width on.
+const PLAIN: f64 = 150.0
+/// For names that fit at no zoom.
+const NEVER: f64 = 1000.0
+
+/// A screen in the measure of the design, and its name in pixels: how wide all of it is, and what is left of it above a narrow
+/// screen. Without `name` it is only in the way of others.
+@derive(std.Json, Copy)
+pub struct Named { pub x: f64, pub y: f64, pub w: f64, pub h: f64, pub wide: f64 = 0.0, pub least: f64 = 0.0, pub name: bool = true }
+
+/// From which zoom on the name of `a` ends before something that begins at `x`.
+priv fn Named.ends_before(a: Named, x: f64) -> f64 {
+    let gap = x - a.x
+    if gap <= 0.0 { NEVER } else if gap >= a.w { std.num.min(a.least, a.wide) / gap } else { a.wide / gap }
+}
+
+/// From which zoom on the name of `a` does not lie on the screen `b`.
+priv fn Named.clears(a: Named, b: Named) -> f64 {
+    if b.y >= a.y || b.x + b.w <= a.x { return 0.0 }
+    let beside = a.ends_before(b.x)
+    let gap = a.y - (b.y + b.h)
+    let above = if gap > 0.0 { (HIGH - OVER) / gap } else { PLAIN / std.num.max(a.w, 1.0) }
+    std.num.min(beside, above)
+}
+
+/// From which zoom on two names do not touch.
+priv fn Named.parts_from(a: Named, b: Named) -> f64 {
+    let beside = if a.x <= b.x { a.ends_before(b.x) } else { b.ends_before(a.x) }
+    let gap = (a.y - b.y).abs()
+    std.num.min(beside, if gap > 0.0 { HIGH / gap } else { NEVER })
+}
+
+/// The zoom for each of them, in their order. Where two names are in each other's way, the larger screen keeps its own.
+pub fn names_from(all: [Named]) -> Vec<f64> {
+    let from: Vec<f64> = all.to_vec().map({ _ => 0.0 })
+    let order: Vec<u64> = []
+    for i in 0..all.len() { if all[i].name { order.push(i) } }
+    order.sort_by({ (p: u64, q: u64) -> Ordering =>
+        let (a, b) = (all[p].w * all[p].h, all[q].w * all[q].h)
+        if a > b { Ordering.Less } else if a < b { Ordering.Greater } else if p < q { Ordering.Less } else { Ordering.Greater }
+    })
+    for k in 0..order.len() {
+        let i = order[k]
+        let z: f64 = 0.0
+        for j in 0..all.len() { if j != i { z = std.num.max(z, all[i].clears(all[j])) } }
+        for j in order[0..k] {
+            let apart = all[i].parts_from(all[j])
+            // One that shows only when they are apart is in nobody's way.
+            if apart > from[j] { z = std.num.max(z, apart) }
+        }
+        from[i] = std.num.min(z, NEVER)
+    }
+    from
+}
+
+priv fn one(x: f64, y: f64, w: f64, h: f64) -> Named { Named { x, y, w, h, wide: 100.0, least: 72.0 } }
+
+test "names fit from a zoom on" {
+    // Alone, and side by side: beyond its own screen only the short form counts.
+    assert names_from([one(0.0, 0.0, 400.0, 800.0)]) == [0.0]
+    assert names_from([one(0.0, 0.0, 400.0, 800.0), one(500.0, 0.0, 400.0, 800.0)]) == [0.0, 0.144]
+    // Below another: the gap has to hold the name.
+    assert names_from([one(0.0, 0.0, 400.0, 800.0), one(0.0, 900.0, 400.0, 800.0)]) == [0.0, 0.18]
+    // The larger one keeps its name, and one without a name is only in the way.
+    assert names_from([one(0.0, 0.0, 100.0, 100.0), one(100.0, 0.0, 400.0, 800.0)]) == [0.72, 0.0]
+    assert names_from([Named { name: false, ..one(0.0, 0.0, 400.0, 800.0) }, one(0.0, 900.0, 400.0, 800.0)]) == [0.0, 0.18]
+}

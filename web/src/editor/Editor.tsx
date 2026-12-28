@@ -123,6 +123,19 @@ export function Editor(props: { file: string }) {
   )
 }
 
+/** How wide a name is above a screen, in pixels. */
+const wideOf = (text: string) => {
+  let wide = widths.get(text)
+  if (wide === undefined && pen) {
+    pen.font = `12px ${getComputedStyle(document.body).fontFamily}`
+    wide = Math.ceil(pen.measureText(text).width)
+    widths.set(text, wide)
+  }
+  return wide ?? 0
+}
+const widths = new Map<string, number>()
+const pen = document.createElement('canvas').getContext('2d')
+
 /** The canvas, and what lies on it at places of the design: names, pins, and where the others are. */
 export function Board(props: {
   s: Studio
@@ -177,7 +190,7 @@ export function Board(props: {
     const shown = tops.filter((l) => !l.hidden)
     const boxes = s.canvas.boxesOf(shown.map((l) => l.id))
     const picked = s.picked.see()
-    return shown.flatMap((l) => {
+    const named = shown.flatMap((l) => {
       const box = s.canvas.box(l.id)
       // Files from Figma have many things that lie on a screen. Their names would hide what is below.
       const isOnTop = box !== undefined && boxes.some((other) => isUnderTop(other, box))
@@ -200,7 +213,24 @@ export function Board(props: {
           ]
         : []
     })
+    const names = new Map(named.map((b) => [b.id, b]))
+    const from = s.engine(
+      'names',
+      shown.flatMap((l) => {
+        const box = s.canvas.box(l.id)
+        if (!box) return []
+        const b = names.get(l.id)
+        const more = (b?.letter ? 21 : 0) + (b?.badge ? wideOf(b.badge) + 18 : 0)
+        const wide = b ? 10 + more + (b.size ? 0 : wideOf(b.title)) : 0
+        const { x, y, w, h } = box
+        return [{ x, y, w, h, wide, least: b?.size ? wide : Math.min(wide, 72), name: b !== undefined }]
+      }),
+    )
+    let i = 0
+    const at = new Map(shown.flatMap((l) => (s.canvas.box(l.id) ? [[l.id, from[i++] ?? 0] as const] : [])))
+    return named.map((b) => ({ ...b, from: at.get(b.id) ?? 0 }))
   })
+  createEffect(boards, () => s.canvas.takeNames())
   // The buttons above a screen are there only while the pointer is on it. They stay a moment, so that one gets to them.
   const [near, setNear] = createSignal('')
   let leaving = 0
@@ -242,8 +272,17 @@ export function Board(props: {
         <For each={boards()} keyed={(b) => b.id}>
           {(b) => (
             <div
-              class={['note label', { on: s.picked.see().includes(b().id), part: b().part, sized: b().size !== '' }]}
+              class={[
+                'note label',
+                {
+                  on: s.picked.see().includes(b().id),
+                  part: b().part,
+                  sized: b().size !== '',
+                  near: near() === b().id,
+                },
+              ]}
               data-of={b().id}
+              data-from={b().from}
               style={{ '--x': b().x, '--y': b().y, '--w': b().w }}
             >
               <Show when={b().letter}>

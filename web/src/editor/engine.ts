@@ -169,6 +169,8 @@ type Methods = {
   detach: [{ id: string }, string[]]
   /** Where layers from Figma are about to go. The engine remembers pictures and answers for the whole visit. */
   copies: [Shown[], Choice[]]
+  /** From which zoom on the names of screens fit. */
+  names: [{ x: number; y: number; w: number; h: number; wide: number; least: number; name: boolean }[], number[]]
   figma_start: [{ workspace: string; fonts: string[]; memory: string }, boolean]
   /** Takes the layers from the engine that has the file, and gives the fonts to ask about. */
   figma_hold: [Uint8Array, { turn: number; fonts: string[]; lines: number; trouble: string }]

@@ -468,6 +468,27 @@ export class Canvas {
 
   // ── Drawing ──
 
+  /** The names above the screens, each with the zoom from which on there is room for it. */
+  private names: { el: HTMLElement; from: number; away: boolean }[] = []
+
+  takeNames() {
+    this.names = [...this.notes.querySelectorAll<HTMLElement>('.label')].map((el) => ({
+      el,
+      from: Number(el.dataset.from),
+      away: el.hasAttribute('data-away'),
+    }))
+    this.fitNames()
+  }
+
+  private fitNames() {
+    for (const name of this.names) {
+      const away = this.drawn.z < name.from
+      if (away === name.away) continue
+      name.away = away
+      name.el.toggleAttribute('data-away', away)
+    }
+  }
+
   draw(marks: Marks) {
     const { x, y, z } = this.view
     const was = this.drawn
@@ -478,6 +499,7 @@ export class Canvas {
       this.over.style.transform = `translate(${x}px, ${y}px)`
       if (z !== was.z) this.notes.style.setProperty('--z', String(z))
       this.drawn = this.view
+      if (z !== was.z) this.fitNames()
       clearTimeout(this.calm)
       this.calm = window.setTimeout(() => {
         for (const el of this.movers) el.style.willChange = ''
