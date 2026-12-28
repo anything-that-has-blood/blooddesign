@@ -77,6 +77,7 @@ import { badgeOf, missing, sizeChoices } from './Sizes'
 import { Studio, type Tool } from './studio'
 import { isDrawing, saveSvg } from './svg'
 import { Values } from './Values'
+import { WebSheet } from './Web'
 import { WordBar } from './WordBar'
 import './editor.css'
 
@@ -96,8 +97,8 @@ export function Editor(props: { file: string }) {
             open = s
             if (gone) s.end()
             else setStudio(s)
-            const figma = takeWaiting(file)
-            if (figma && !gone && s.may) s.figma.set(figma)
+            const waiting = takeWaiting(file)
+            if (waiting && !gone && s.may) todo.importFile(s, waiting)
           },
           (error) => {
             if (!gone) setTrouble(why(error))
@@ -613,7 +614,7 @@ export function Bench(props: { s: Studio; join?: string; restart?: () => void; c
     { text: s.dark.now ? 'Show the design in light' : 'Show the design in dark', do: () => s.setDark(!s.dark.now) },
     ...looks().map((l, i) => ({ ...l, text: `${NAME}: ${l.text.toLowerCase()}`, line: i === 0 })),
   ]
-  let figma: HTMLInputElement | undefined
+  let designs: HTMLInputElement | undefined
   const more = (e: { currentTarget: Element }) => {
     const { currentTarget } = e
     const more: Choice[] = [
@@ -625,8 +626,8 @@ export function Bench(props: { s: Studio; join?: string; restart?: () => void; c
       { text: 'Show everything', line: more.length > 0, do: () => todo.showAll(s) },
       ...lights(),
       ...(s.stays ? [{ text: 'Versions', do: () => setSheet('versions') }] : []),
-      ...(s.stays && s.may ? [{ text: 'Import from Figma', line: true, do: () => figma?.click() }] : []),
-      { text: 'Export', line: !s.stays || !s.may, do: () => exports({ currentTarget }) },
+      ...(s.may ? [{ text: 'Import from Figma or HTML', line: true, do: () => designs?.click() }] : []),
+      { text: 'Export', line: !s.may, do: () => exports({ currentTarget }) },
       ...(s.stays && !me()?.local ? [{ text: 'Share', do: () => setSheet('share') }] : []),
       ...(s.stays ? [{ text: 'Build it', do: () => setSheet('build') }] : []),
       ...(props.connect ? [{ text: 'Connect your agent', do: props.connect }] : []),
@@ -878,14 +879,14 @@ export function Bench(props: { s: Studio; join?: string; restart?: () => void; c
             }}
           />
           <input
-            ref={figma}
+            ref={designs}
             type="file"
             hidden
-            accept=".fig,.zip"
-            aria-label="Figma file"
+            accept=".fig,.zip,.html,.htm"
+            aria-label="Figma file or web page"
             onChange={(e) => {
               const [file] = e.currentTarget.files ?? []
-              if (file) todo.importFigma(s, file)
+              if (file) todo.importFile(s, file)
               e.currentTarget.value = ''
             }}
           />
@@ -1267,6 +1268,9 @@ export function Bench(props: { s: Studio; join?: string; restart?: () => void; c
       <FontsSheet s={s} />
       <Show when={s.figma.see()} keyed>
         {(file) => <FigmaSheet s={s} file={file} close={() => s.figma.set(undefined)} />}
+      </Show>
+      <Show when={s.web.see()} keyed>
+        {(file) => <WebSheet s={s} file={file} close={() => s.web.set(undefined)} />}
       </Show>
       <Show when={sheet() === 'build'}>
         <BuildSheet s={s} close={() => setSheet('')} />

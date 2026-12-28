@@ -6,7 +6,8 @@ import type { Screen } from '../editor/engine'
 import { Wait } from '../opening'
 import { go, leaving } from '../route'
 import { Act, type Choice, Doing, Icon, menuUnder, openMenu, Sheet, Trouble, tell, tellWhy, useWork, Way } from '../ui'
-import { figmaName, letWait, looksRight } from '../waiting'
+import { figmaName, letWait } from '../waiting'
+import { sourceOf, webName } from '../webfile'
 
 const many = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`
 
@@ -63,18 +64,21 @@ export function useDesigns(space: () => string, may: () => boolean) {
   const [making, setMaking] = createSignal(false)
   const [importing, setImporting] = createSignal(false)
   const [refused, setRefused] = createSignal('')
-  /** Makes a design for a Figma file. It asks which pages to take when it is open. */
-  const bringFigma = async (file: File) => {
-    if (!(await looksRight(file)))
+  /** Makes a design for a Figma file or for web pages. It asks which of them to take when it is open. */
+  const bringPages = async (file: File) => {
+    const source = await sourceOf(file)
+    if (!source)
       throw new Error(
-        /\.(fig|zip)$/i.test(file.name)
+        /\.fig$/i.test(file.name)
           ? 'This is not a Figma file. In Figma, choose “Save local copy” in the File menu to get one.'
-          : 'This is neither a blooddesign file nor a Figma file.',
+          : 'There is no design in this file. It can be a blooddesign file, a Figma file, or HTML, also in a ZIP.',
       )
-    return post<Card>(`${base()}/files`, { name: figmaName(file), system: '' }).then((card) => {
-      letWait(card.id, file)
-      return go(`/d/${card.id}`)
-    })
+    return post<Card>(`${base()}/files`, { name: source === 'web' ? webName(file) : figmaName(file), system: '' }).then(
+      (card) => {
+        letWait(card.id, file)
+        return go(`/d/${card.id}`)
+      },
+    )
   }
   /** Takes a file of either kind: what is in it tells which. */
   const bring = async (file: File) => {
@@ -85,7 +89,7 @@ export function useDesigns(space: () => string, may: () => boolean) {
       if (await isDesignFile(file)) {
         await openDesigns(space(), file)
         await load()
-      } else await bringFigma(file)
+      } else await bringPages(file)
     } catch (error) {
       setRefused(why(error))
     }
@@ -222,9 +226,10 @@ export function Doors(props: { of: Designs }) {
     <>
       <input id="design-file" type="file" hidden aria-label="Design file" onChange={chosen} />
       <input id="figma-file" type="file" hidden accept=".fig,.zip" aria-label="Figma file" onChange={chosen} />
+      <input id="web-file" type="file" hidden accept=".html,.htm,.zip" aria-label="HTML file" onChange={chosen} />
       <Show when={over()}>
         <div class="drop-here">
-          <p>Drop a blooddesign or Figma file to import it</p>
+          <p>Drop a blooddesign, Figma or HTML file to import it</p>
         </div>
       </Show>
     </>
@@ -235,6 +240,7 @@ export function Doors(props: { of: Designs }) {
 export const imports = (): Choice[] => [
   { text: 'A blooddesign file', do: () => document.getElementById('design-file')?.click() },
   { text: 'A Figma file (.fig)', do: () => document.getElementById('figma-file')?.click() },
+  { text: 'HTML, also from Claude Design (.html, .zip)', do: () => document.getElementById('web-file')?.click() },
 ]
 
 export function ImportButton(props: { of: Designs }) {

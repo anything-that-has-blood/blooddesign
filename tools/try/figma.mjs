@@ -218,8 +218,7 @@ try {
 
   await step('another file says what it is not', async () => {
     await page.getByLabel('Figma file').setInputFiles({ name: 'notes.zip', mimeType: 'application/zip', buffer: Buffer.from('nothing') })
-    await sheet.getByText('This is not a Figma file').waitFor()
-    await page.keyboard.press('Escape')
+    await page.locator('.toast', { hasText: 'neither a web page nor a Figma design' }).waitFor()
     await page.goto(`${home}/w/${space}/files`)
     const designs = await page.locator('.designs li').count()
     await page.getByLabel('Figma file').setInputFiles({ name: 'notes.fig', mimeType: 'application/zip', buffer: Buffer.from('nothing') })

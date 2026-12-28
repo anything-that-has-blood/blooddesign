@@ -9,7 +9,7 @@ import { answerFonts, FigmaFile, type Held, placeLayers } from './figfile'
 import type { Studio } from './studio'
 
 /** Asks what to do about fonts that nobody here has. */
-function AskFonts(props: { fonts: string[]; done: (google: boolean) => void }) {
+export function AskFonts(props: { fonts: string[]; done: (google: boolean) => void }) {
   const one = () => props.fonts.length === 1
   return (
     <div class="stack">

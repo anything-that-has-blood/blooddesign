@@ -467,6 +467,8 @@ priv fn Importer.element(mut im: Importer, i: u64, parent: str, on_page: bool, l
         style
     }
     if e.attr("id") != "" { im.named.insert(e.attr("id"), n.id.clone()) }
+    // Between margins that take the free room, a block is as wide as it can be. A column would make it narrow.
+    if !on_page && !laid && !is_inline(e.tag) && e.tag != "button" && e.tag != "svg" && !(n.style.get_cloned("display") ?? "").starts_with("inline") && n.style.get_cloned("margin-left") == .Some("auto") && n.style.get_cloned("margin-right") == .Some("auto") && (n.style.get_cloned("position") ?? "") != "absolute" { default(mut n.style, "width", "100%") }
     if on_page { place_on_page(mut n, e.tag != "svg" && e.tag != "img" && e.tag != "iframe") }
     match e.tag {
         "svg" => {

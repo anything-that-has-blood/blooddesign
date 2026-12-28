@@ -68,6 +68,7 @@ jobs:
           SERVER=http://localhost:8080 node tools/try/sizes.mjs
           SERVER=http://localhost:8080 node tools/try/fonts.mjs
           SERVER=http://localhost:8080 node tools/try/figma.mjs
+          SERVER=http://localhost:8080 node tools/try/web.mjs
           SERVER=http://localhost:8080 node tools/try/motion.mjs
           SERVER=http://localhost:8080 node tools/try/share.mjs
           SERVER=http://localhost:8080 node tools/try/talk.mjs

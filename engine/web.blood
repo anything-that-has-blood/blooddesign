@@ -18,7 +18,7 @@ priv struct Desk { session: Option<Session>, figma: FigDesk, shelf: Option<Parts
 @derive(std.Json) priv struct FacesArgs { faces: Vec<Face> }
 @derive(std.Json) priv struct SwapArgs { id: str, to: str }
 @derive(std.Json) priv struct PasteArgs { nodes: Vec<Node>, parent: str, before: str = "" }
-@derive(std.Json) priv struct ImportArgs { html: str, parent: str, before: str = "", instead: str = "" }
+@derive(std.Json) priv struct ImportArgs { html: str, parent: str, before: str = "", instead: str = "", group: str = "" }
 @derive(std.Json) priv struct Brought { ids: Vec<str>, left_out: Vec<str> }
 @derive(std.Json) priv struct GodotArgs { id: str, dark: bool }
 @derive(std.Json) priv struct OutsideArgs { system: Vec<Token>, id: str = "" }
@@ -197,7 +197,7 @@ priv fn Session.answer(mut s: Session, name: str, text: str) -> str fails { std.
         "import" => {
             let a = std.json.decode<ImportArgs>(text)?
             let made = s.doc.draw(a.html, a.parent, a.before, a.instead, mut s.ids)
-            s.change(made.ops, "")
+            s.change(made.ops, a.group)
             std.json.encode(Brought { ids: outermost(made.ops), left_out: made.left_out })
         }
         "html" => {
