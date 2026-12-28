@@ -206,6 +206,9 @@ priv fn Node.set(mut n: Node, key: str, value: str) -> Vec<(str, str)> fails { R
     [(key.clone(), old)]
 }
 
+/// The keys that `Set` takes, without those of styles and of what an instance changes.
+const PLAIN_KEYS: Vec<str> = ["name", "tag", "text", "src", "link", "motion", "theme", "hidden", "locked", "component", "option", "family", "variant", "of", "size", "backdrop"]
+
 /// One value of a node by its key, as `Set` names it.
 pub fn Node.get(n: Node, key: str) -> Option<str> {
     if key.starts_with("style.") { return .Some(n.style.get_cloned(key[6..].clone()) ?? "") }
