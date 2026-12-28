@@ -342,12 +342,13 @@ test "the frames of all pages can be chosen, in their order" {
         .AddPage { page: Page { id: "page2", name: "Second" } }
         .Add { node: Node { id: "a", parent: "page2", name: "Late" } }
         .Set { id: "a", key: "style.width", value: "390px" }
+        .Set { id: "a", key: "style.height", value: "844px" }
         .Add { node: Node { id: "b", parent: "page1", name: "First" } }
         .Add { node: Node { id: "c", parent: "b", name: "Inside" } }
         .Add { node: Node { id: "d", parent: "page1", name: "Away", hidden: true } }
         .Add { node: Node { id: "e", parent: "page1", name: "Part", component: true } }
     ], "")
-    std.test.assert_eq("screens", std.json.encode(s.screens()), r#"[{"id":"b","title":"First","page":"page1","w":0.0},{"id":"a","title":"Late","page":"page2","w":390.0}]"#)
+    std.test.assert_eq("screens", std.json.encode(s.screens()), r#"[{"id":"b","title":"First","page":"page1","w":0.0,"h":0.0},{"id":"a","title":"Late","page":"page2","w":390.0,"h":844.0}]"#)
 }
 
 test "what comes back stands in the order that it had" {

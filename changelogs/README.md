@@ -2,6 +2,7 @@
 
 Each release has a file of its own, the latest first. blooddesign has no version numbers yet, so they go by date.
 
+- 28 December 2026: [Designs as a file](2026-12-28-designs-as-a-file.md)
 - 28 December 2026: [The drop while you wait](2026-12-28-loading-drop.md)
 - 28 December 2026: [A canvas drawn with WebGL, to try](2026-12-28-webgl-trial.md)
 - 28 December 2026: [Tidier names above screens](2026-12-28-tidier-names.md)

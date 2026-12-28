@@ -96,7 +96,7 @@ export type Layer = {
   size: Size
   of: string
 }
-export type Screen = { id: string; title: string; page: string; w: number; sizes?: Version[] }
+export type Screen = { id: string; title: string; page: string; w: number; h: number; sizes?: Version[] }
 export type Version = { id: string; size: Size; w: number }
 export type About = {
   pages: Page[]

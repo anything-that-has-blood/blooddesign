@@ -9,7 +9,7 @@ priv enum Route {
     Versions, SaveVersion, VersionDoc, GoBack
     Comments, Comment, Resolve, DeleteComment, Votes, Vote
     Chat, Ask, Stop, ClearChat
-    Export, Pictures, KeepPicture, DeletePicture, Fonts, KeepFont
+    Export, ExportDesigns, ImportDesigns, Pictures, KeepPicture, DeletePicture, Fonts, KeepFont
     Systems, KeepSystem, DeleteSystem, UseSystem, NewSystem, Parts, Publish
     Library, Skills, KeepSkill, DeleteSkill, UseRules
     Models, AddModel, DeleteModel, Keys, NewKey, DeleteKey
@@ -25,6 +25,7 @@ priv const ROUTES: bl.Router<Route> = bl.Router.new<Route>()
     .post("/api/workspaces/{w}/members", .ChangeRole).post("/api/workspaces/{w}/invites", .Invite).delete("/api/workspaces/{w}/invites/{id}", .DropInvite)
     .get("/api/offers/{secret}", .Offer).post("/api/offers/{secret}", .Accept)
     .get("/api/workspaces/{w}/files", .Files).post("/api/workspaces/{w}/files", .NewFile)
+    .get("/api/workspaces/{w}/bundle", .ExportDesigns).post("/api/workspaces/{w}/bundle", .ImportDesigns)
     .get("/api/files/{f}", .File).patch("/api/files/{f}", .RenameFile).post("/api/files/{f}/trash", .Trash).post("/api/files/{f}/restore", .Restore).delete("/api/files/{f}", .DeleteFile)
     .post("/api/files/{f}/share", .Share).get("/api/files/{f}/events", .Events).post("/api/files/{f}/changes", .Change).post("/api/files/{f}/here", .Here).get("/api/files/{f}/thumb", .Thumb)
     .get("/api/files/{f}/versions", .Versions).post("/api/files/{f}/versions", .SaveVersion).get("/api/files/{f}/versions/{id}", .VersionDoc).post("/api/files/{f}/versions/{id}", .GoBack)
@@ -93,8 +94,9 @@ priv fn visitor_of(req: bl.Req) -> str {
 priv fn api(req: bl.Req) -> bl.Resp needs { Shop, bl.Sessions } fails { bl.Fail } {
     let (route, req) = ROUTES.resolve(req)?
     if !req.is_safe() {
-        // Another website can make a browser send a form, but not JSON.
-        if !(req.header("content-type") ?? "").starts_with("application/json") { fail .UnsupportedMediaType }
+        // Another website can make a browser send a form, but neither JSON nor a file of this kind.
+        let kind = req.header("content-type") ?? ""
+        if !(if route is .ImportDesigns { kind == BUNDLE_KIND } else { kind.starts_with("application/json") }) { fail .UnsupportedMediaType }
         if req.session.is_some() { bl.require_csrf(req)? }
     }
     match route {
@@ -296,6 +298,14 @@ priv fn in_workspace(route: Route, req: bl.Req, m: Member) -> bl.Resp needs { Sh
         .NewFile => {
             let b = req.json<NameBody>()?
             bl.Resp.json(201, card_of(new_file(m, b.name, b.system, b.from)?)?)
+        }
+        .ExportDesigns => {
+            need_calm("bundle", m.user(), 10, 20)?
+            export_designs(m, (req.query("ids") ?? "").split(",").map({ x => x.clone() }))?
+        }
+        .ImportDesigns => {
+            need_calm("bundle", m.user(), 10, 20)?
+            bl.Resp.json(201, import_designs(m, req.bytes())?)
         }
         .Pictures => bl.Resp.json(200, pictures_in(m)?)
         .KeepPicture => {

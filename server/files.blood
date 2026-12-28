@@ -79,9 +79,14 @@ pub fn new_file(m: Member, name: str, system: str, from: str) -> Place needs { s
         of = system.clone()
     }
     let _ = doc.apply_all(doc.missing_faces(faces_of(m.workspace())?))
+    add_file(m, name, doc, of, "")?
+}
+
+/// Keeps a design as a new one of the workspace.
+priv fn add_file(m: Member, name: str, doc: engine.Doc, system: str, rules: str) -> Place needs { sql.Db, std.sys.Random, std.sys.Clock } fails { bl.Fail } {
     let id = new_id(12)?
     let now = sql.int(now_ms())
-    let _ = run("INSERT INTO files (id, workspace, name, doc, system, created, updated) VALUES (?, ?, ?, ?, ?, ?, ?)", [sql.text(id), sql.text(m.workspace()), sql.text(tidy(name, "Untitled")), sql.text(doc.save()), sql.text(of), now.clone(), now])?
+    let _ = run("INSERT INTO files (id, workspace, name, doc, system, rules, created, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", [sql.text(id), sql.text(m.workspace()), sql.text(tidy(name, "Untitled")), sql.text(doc.save()), sql.text(system), sql.text(rules), now.clone(), now])?
     open_place(m.user(), id)?
 }
 

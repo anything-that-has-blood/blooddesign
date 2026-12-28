@@ -1,8 +1,9 @@
 import { Download } from 'lucide'
 import { createSignal, Show } from 'solid-js'
 import { post } from '../api'
+import { saveDesigns } from '../bundle'
 import { track } from '../insights'
-import { download, Icon, Sheet, tell, tellWhy } from '../ui'
+import { Doing, download, Sheet, tell, tellWhy } from '../ui'
 import { type Entry, zip } from '../zip'
 import type { Screen } from './engine'
 import { type Option, Pick } from './fields'
@@ -88,20 +89,29 @@ const placed = (files: Entry[], folder: string, taken: Set<string>): Entry[] => 
   }
 }
 
+const whole: Option = { id: 'design', text: 'Design file, to edit elsewhere' }
+
 /** Saves frames of any pages at once, or with `only` a picture of one thing. */
-export function ExportSheet(props: { s: Studio; only?: string; close: () => void }) {
+export function ExportSheet(props: { s: Studio; only?: string; whole?: boolean; close: () => void }) {
   const { s } = props
   const { only: one } = props
   const all = one
-    ? [{ id: one, page: s.about.now.page, title: s.engine('seen', { id: one })?.title ?? '', w: 0 }]
+    ? [{ id: one, page: s.about.now.page, title: s.engine('seen', { id: one })?.title ?? '', w: 0, h: 0 }]
     : s.engine('screens', null)
   const { pages } = s.about.now
-  const options = one ? pictures : s.stays ? [...far, ...near] : near
+  const options = one ? pictures : s.stays ? [...far, ...near, whole] : near
   const [chosen, setChosen] = createSignal(all.map((l) => l.id))
-  const [format, setFormat] = createSignal(options[0]?.id ?? '')
+  const [format, setFormat] = createSignal(props.whole ? whole.id : (options[0]?.id ?? ''))
   const [size, setSize] = createSignal(one ? '2' : '1')
   const [done, setDone] = createSignal(-1)
+  const isWhole = () => format() === whole.id
   const save = async () => {
+    if (isWhole()) {
+      setDone(0)
+      await s.settled()
+      await saveDesigns(s.card.now.workspace, [s.card.now.id])
+      return props.close()
+    }
     const kind = far.find((f) => f.id === format())?.id
     const scale = kind === 'pdf' ? 1 : Number(size())
     let least = scale
@@ -112,7 +122,7 @@ export function ExportSheet(props: { s: Studio; only?: string; close: () => void
         ? picked
         : picked.flatMap((l) => [
             l,
-            ...(l.sizes ?? []).map((z) => ({ id: z.id, title: `${l.title}, ${z.size}`, page: l.page, w: z.w })),
+            ...(l.sizes ?? []).map((z) => ({ id: z.id, title: `${l.title}, ${z.size}`, page: l.page, w: z.w, h: 0 })),
           ])
     const many = new Set(screens.map((l) => l.page)).size > 1
     const files: Entry[] = []
@@ -140,9 +150,9 @@ export function ExportSheet(props: { s: Studio; only?: string; close: () => void
   }
   return (
     <Sheet title={one ? `Save “${all[0]?.title}” as a picture` : 'Export pages and frames'} close={props.close}>
-      <Show when={all.length > 0} fallback={<p>There is no frame in this design yet.</p>}>
+      <Show when={all.length > 0 || isWhole()} fallback={<p>There is no frame in this design yet.</p>}>
         <div class="stack">
-          <Show when={!one}>
+          <Show when={!one && !isWhole()}>
             <Screens pages={pages} all={all} chosen={chosen()} set={setChosen} />
           </Show>
           <div class="label">
@@ -155,6 +165,12 @@ export function ExportSheet(props: { s: Studio; only?: string; close: () => void
               <Pick title="Size" value={size()} options={sizes} set={setSize} />
             </div>
           </Show>
+          <Show when={isWhole()}>
+            <p class="hint">
+              Everything in this design, with its pictures, typefaces and design system. Somebody else can import the
+              file in their own blooddesign and edit it. Comments and versions are not in it.
+            </p>
+          </Show>
           <Show when={format() === 'jpg'}>
             <p class="hint">JPG has no transparency. What is see-through gets white.</p>
           </Show>
@@ -162,21 +178,23 @@ export function ExportSheet(props: { s: Studio; only?: string; close: () => void
             <button
               type="button"
               class="btn main"
-              disabled={chosen().length === 0 || done() >= 0}
+              disabled={(chosen().length === 0 && !isWhole()) || done() >= 0}
               onClick={() =>
                 save()
                   .catch(tellWhy)
                   .finally(() => setDone(-1))
               }
             >
-              <Icon of={Download} /> Export
+              <Doing busy={done() >= 0} text="Export" now="Exporting" icon={Download} />
             </button>
             <span class="hint" role="status">
-              {done() >= 0
-                ? `Making ${done() + 1} of ${chosen().length}`
-                : chosen().length > 1
-                  ? 'You get one ZIP file.'
-                  : ''}
+              {isWhole()
+                ? ''
+                : done() >= 0
+                  ? `Making ${done() + 1} of ${chosen().length}`
+                  : chosen().length > 1
+                    ? 'You get one ZIP file.'
+                    : ''}
             </span>
           </div>
         </div>

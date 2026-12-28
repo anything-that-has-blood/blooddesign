@@ -3,6 +3,7 @@ import {
   Bot,
   Cable,
   ChartNoAxesColumn,
+  Check,
   CreditCard,
   Ellipsis,
   LayoutGrid,
@@ -13,12 +14,13 @@ import {
   Trash2,
   Users,
 } from 'lucide'
-import { createEffect, createMemo, createSignal, For, Match, Show, Switch } from 'solid-js'
-import { ago, type Card, get, type Home, patch, post, remove, type Skill, type Workspace } from '../api'
+import { createEffect, createMemo, createSignal, For, Match, onSettled, Show, Switch } from 'solid-js'
+import { ago, type Card, get, type Home, patch, post, remove, type Skill, type Workspace, why } from '../api'
+import { isDesignFile, openDesigns, saveDesigns } from '../bundle'
 import { askAgain, offered } from '../insights'
 import { me, refresh } from '../me'
 import { go } from '../route'
-import { Face, Icon, look, looks, menuUnder, openMenu, Sheet, tell, tellWhy } from '../ui'
+import { Doing, Face, Icon, look, looks, menuUnder, openMenu, Sheet, tell, tellWhy } from '../ui'
 import { figmaName, letWait, looksRight } from '../waiting'
 import { Agents, Models, Money, Team } from './settings'
 import { Systems } from './systems'
@@ -165,14 +167,118 @@ function Files(props: { home: Home; trashed: boolean }) {
     }, tellWhy)
 
   let figma: HTMLInputElement | undefined
+  let designs: HTMLInputElement | undefined
+  const [importing, setImporting] = createSignal(false)
+  const [refused, setRefused] = createSignal('')
   /** Makes a design for a Figma file. It asks which pages to take when it is open. */
-  const bring = async (file: File) => {
+  const bringFigma = async (file: File) => {
     if (!(await looksRight(file)))
-      return tell('This is not a Figma file. In Figma, choose “Save local copy” in the File menu to get one.')
+      throw new Error(
+        /\.(fig|zip)$/i.test(file.name)
+          ? 'This is not a Figma file. In Figma, choose “Save local copy” in the File menu to get one.'
+          : 'This is neither a blooddesign file nor a Figma file.',
+      )
     return post<Card>(`${base()}/files`, { name: figmaName(file), system: '' }).then((card) => {
       letWait(card.id, file)
       go(`/d/${card.id}`)
-    }, tellWhy)
+    })
+  }
+  /** Takes a file of either kind: what is in it tells which. */
+  const bring = async (file: File) => {
+    if (importing()) return
+    setRefused('')
+    setImporting(true)
+    try {
+      if (await isDesignFile(file)) {
+        await openDesigns(props.home.id, file)
+        await load()
+      } else await bringFigma(file)
+    } catch (error) {
+      setRefused(why(error))
+    }
+    setImporting(false)
+  }
+  const chosen = (e: { currentTarget: HTMLInputElement }) => {
+    const [file] = e.currentTarget.files ?? []
+    e.currentTarget.value = ''
+    if (file) bring(file)
+  }
+
+  /** Whether files hang over the page. Each element that they enter tells, and each that they leave. */
+  const [over, setOver] = createSignal(false)
+  onSettled(() => {
+    let depth = 0
+    const has = (e: DragEvent) => !props.trashed && may() && e.dataTransfer?.types.includes('Files')
+    const heard = {
+      dragenter: (e: DragEvent) => {
+        if (has(e)) setOver(++depth > 0)
+      },
+      dragleave: (e: DragEvent) => {
+        if (has(e)) setOver(--depth > 0)
+      },
+      dragover: (e: DragEvent) => {
+        if (has(e)) e.preventDefault()
+      },
+      drop: (e: DragEvent) => {
+        if (!has(e)) return
+        e.preventDefault()
+        depth = 0
+        setOver(false)
+        const [file] = e.dataTransfer?.files ?? []
+        if (file) bring(file)
+      },
+    }
+    const all = Object.entries(heard) as [string, EventListener][]
+    for (const [name, hear] of all) document.addEventListener(name, hear)
+    return () => {
+      for (const [name, hear] of all) document.removeEventListener(name, hear)
+    }
+  })
+
+  /** The designs that somebody chooses to export together. */
+  const [picks, setPicks] = createSignal<string[]>()
+  const [saving, setSaving] = createSignal<string[]>([])
+  /** Why an export did not work, for one design below its name and for several next to the button. */
+  const [failed, setFailed] = createSignal<{ ids: string[]; text: string }>()
+  const save = async (ids: string[]) => {
+    if (saving().length > 0) return
+    setFailed(undefined)
+    setSaving(ids)
+    try {
+      await saveDesigns(props.home.id, ids)
+      setPicks(undefined)
+    } catch (error) {
+      setFailed({ ids, text: why(error) })
+    }
+    setSaving([])
+  }
+  const pick = (id: string) =>
+    setPicks((all) => (all?.includes(id) ? all.filter((p) => p !== id) : [...(all ?? []), id]))
+  const stopPicking = () => {
+    setPicks(undefined)
+    setFailed(undefined)
+  }
+  const line = (c: Card) => {
+    const [only] = saving()
+    if (!picks() && only === c.id)
+      return (
+        <span class="hint going" role="status">
+          <i class="spin" /> Exporting
+        </span>
+      )
+    const wrong = failed()
+    if (!picks() && wrong?.ids[0] === c.id)
+      return (
+        <span class="wrong" role="alert">
+          {wrong.text}
+        </span>
+      )
+    return (
+      <span class="hint">
+        {c.trashed ? `Thrown away ${ago(c.trashed)}` : `Changed ${ago(c.updated)}`}
+        {c.share ? ' · shared' : ''}
+      </span>
+    )
   }
 
   const items = (c: Card) =>
@@ -194,6 +300,14 @@ function Files(props: { home: Home; trashed: boolean }) {
             do: () => {
               const name = prompt('The name of the design', c.name)
               if (name) after(patch(`/files/${c.id}`, { name }))
+            },
+          },
+          { text: 'Export', do: () => save([c.id]) },
+          {
+            text: 'Select',
+            do: () => {
+              setFailed(undefined)
+              setPicks([c.id])
             },
           },
           { text: 'Make a copy', do: () => after(post(`${base()}/files`, { name: `${c.name} copy`, from: c.id })) },
@@ -221,28 +335,63 @@ function Files(props: { home: Home; trashed: boolean }) {
           </label>
         </Show>
         <Show when={!props.trashed && may()}>
-          <button type="button" class="btn plain" onClick={() => figma?.click()}>
-            Import from Figma
+          <button
+            type="button"
+            class="btn plain"
+            disabled={importing()}
+            onClick={(e) =>
+              menuUnder(e, [
+                { text: 'A blooddesign file', do: () => designs?.click() },
+                { text: 'A Figma file (.fig)', do: () => figma?.click() },
+              ])
+            }
+          >
+            <Doing busy={importing()} text="Import" now="Importing" />
           </button>
-          <input
-            ref={figma}
-            type="file"
-            hidden
-            accept=".fig,.zip"
-            aria-label="Figma file"
-            onChange={(e) => {
-              const [file] = e.currentTarget.files ?? []
-              e.currentTarget.value = ''
-              if (file) bring(file)
-            }}
-          />
+          <input ref={designs} type="file" hidden aria-label="Design file" onChange={chosen} />
+          <input ref={figma} type="file" hidden accept=".fig,.zip" aria-label="Figma file" onChange={chosen} />
         </Show>
         <Show when={!props.trashed && may() && !none()}>
-          <button type="button" class="btn main" onClick={() => setMaking(true)}>
+          <button type="button" class="btn main" disabled={importing()} onClick={() => setMaking(true)}>
             <Icon of={Plus} /> New design
           </button>
         </Show>
       </header>
+      <Show when={refused()}>
+        <p class="trouble under" role="alert">
+          {refused()}
+        </p>
+      </Show>
+      <Show when={picks()}>
+        {(all) => (
+          <div class="picking">
+            <strong>{all().length} selected</strong>
+            <button
+              type="button"
+              class="btn main"
+              disabled={all().length === 0 || saving().length > 0}
+              onClick={() => save(all())}
+            >
+              <Doing busy={saving().length > 0} text="Export as one file" now="Exporting" />
+            </button>
+            <button type="button" class="btn" disabled={saving().length > 0} onClick={stopPicking}>
+              Cancel
+            </button>
+            <Show when={failed()}>
+              {(wrong) => (
+                <span class="wrong" role="alert">
+                  {wrong().text}
+                </span>
+              )}
+            </Show>
+          </div>
+        )}
+      </Show>
+      <Show when={over()}>
+        <div class="drop-here">
+          <p>Drop a blooddesign or Figma file to import it</p>
+        </div>
+      </Show>
       <Show when={none()}>
         <div class="first">
           <h2>Start your first design</h2>
@@ -266,21 +415,40 @@ function Files(props: { home: Home; trashed: boolean }) {
             <li
               onContextMenu={(e) => {
                 e.preventDefault()
+                if (picks()) return
                 openMenu(e.clientX, e.clientY, items(c))
               }}
             >
-              <a href={props.trashed ? undefined : `/d/${c.id}`} class="cover" aria-label={c.name}>
-                <Cover id={c.id} />
-              </a>
+              <Show
+                when={picks()}
+                fallback={
+                  <a href={props.trashed ? undefined : `/d/${c.id}`} class="cover" aria-label={c.name}>
+                    <Cover id={c.id} />
+                  </a>
+                }
+              >
+                {(all) => (
+                  <button
+                    type="button"
+                    class="cover"
+                    aria-label={c.name}
+                    aria-pressed={all().includes(c.id) ? 'true' : 'false'}
+                    disabled={saving().length > 0}
+                    onClick={() => pick(c.id)}
+                  >
+                    <Cover id={c.id} />
+                    <span class="tick">
+                      <Icon of={Check} size={14} />
+                    </span>
+                  </button>
+                )}
+              </Show>
               <div class="row">
                 <div class="name">
                   <strong>{c.name}</strong>
-                  <span class="hint">
-                    {c.trashed ? `Thrown away ${ago(c.trashed)}` : `Changed ${ago(c.updated)}`}
-                    {c.share ? ' · shared' : ''}
-                  </span>
+                  {line(c)}
                 </div>
-                <Show when={may()}>
+                <Show when={may() && !picks()}>
                   <button
                     type="button"
                     class="btn plain icon small push"

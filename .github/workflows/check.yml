@@ -69,6 +69,7 @@ jobs:
           SERVER=http://localhost:8080 node tools/try/fonts.mjs
           SERVER=http://localhost:8080 node tools/try/figma.mjs
           SERVER=http://localhost:8080 node tools/try/motion.mjs
+          SERVER=http://localhost:8080 node tools/try/share.mjs
 
       - name: Build the demo and try it
         run: |

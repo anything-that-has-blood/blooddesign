@@ -30,6 +30,7 @@ As of 25 December 2026. The order is a proposal; real use decides.
 - Cropping images on the canvas
 - Motion between frames in Play: fade, slide, and layers that move from one place to the other
 - Own typefaces: upload them once, and use them on the canvas, in pictures and in exported code
+- Whole designs as a file, for another blooddesign, by hand and for agents
 - Export as PNG, JPG, WebP, PDF, HTML, React and Godot, and drawings as SVG
 - Guide from a design to a build
 - Options of a page: draw, compare, vote, choose

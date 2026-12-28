@@ -63,7 +63,7 @@ try {
       return (await (await fetch('/api/workspaces')).json())[0].id
     })
     await page.goto(`${home}/w/${space}/files`)
-    await page.getByRole('button', { name: 'Import from Figma' }).waitFor()
+    await page.getByRole('button', { name: 'Import' }).waitFor()
     await page.getByLabel('Figma file').setInputFiles(sample)
     await sheet.getByText('Tickets').waitFor()
     assert.equal(await sheet.getByRole('checkbox').count(), 2)
@@ -223,7 +223,7 @@ try {
     await page.goto(`${home}/w/${space}/files`)
     const designs = await page.locator('.card').count()
     await page.getByLabel('Figma file').setInputFiles({ name: 'notes.fig', mimeType: 'application/zip', buffer: Buffer.from('nothing') })
-    await page.locator('.toast', { hasText: 'This is not a Figma file' }).waitFor()
+    await page.getByRole('alert').getByText('This is not a Figma file').waitFor()
     assert.equal(await page.locator('.card').count(), designs)
   })
 

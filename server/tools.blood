@@ -51,6 +51,8 @@ priv fn tools() -> Vec<Tool> {
         Tool { name: "comment", reads: false, args: "$DESIGN,${r#""body":{"type":"string"},"thread":{"type":"string","description":"Answer in this thread"},"node":{"type":"string","description":"Start a thread on this node"},"resolve":{"type":"boolean","description":"Mark the thread as done"}|design"#}", about: "Starts a comment thread, answers in one, or marks one as done." }
         Tool { name: "add_image", reads: false, args: r#""data":{"type":"string","description":"PNG, JPEG, WebP or GIF as base64"},"name":{"type":"string"}|data"#, about: "Keeps a picture and gives the address to use in <img src>." }
         Tool { name: "import_figma", reads: false, args: "$DESIGN,${r#""pages":{"type":"array","items":{"type":"string"},"description":"The names of the pages. Without it: all"},"google_fonts":{"type":"boolean","description":"Browsers may ask Google for fonts that the workspace does not have. Only when the person agrees"}|design"#}", about: "Brings a Figma file (.fig, from File > Save local copy) into a design, with layers, components, values and pictures. Gives a command for your shell that sends the file. Its answer has the ids of what came in." }
+        Tool { name: "export_designs", reads: true, args: r#""ids":{"type":"array","items":{"type":"string"},"description":"The ids of the designs"}|ids"#, about: "Puts whole designs into one file, to open in another blooddesign: with their pictures, typefaces and design systems, and without comments, versions and names of people. Gives a command for your shell that saves the file." }
+        Tool { name: "import_designs", reads: false, args: "", about: "Brings designs from a .blooddesign file into the workspace, as new ones. Gives a command for your shell that sends the file. Its answer has the ids of the designs." }
         Tool { name: "list_design_systems", reads: true, args: "", about: "Lists the design systems of the workspace and the looks of the library." }
         Tool { name: "get_design_system", reads: true, args: r#""id":{"type":"string"}|id"#, about: "Gives the values, the components and the rules of a design system." }
         Tool { name: "save_design_system", reads: false, args: r#""id":{"type":"string","description":"Change this one. Without it: a new one"},"name":{"type":"string"},"guide":{"type":"string","description":"Rules in Markdown: tone, spacing, when to use what"},"from":{"type":"string","description":"The design that is its source: other designs take its values and its components"}|name,guide,from"#, about: "Makes a design the source of a design system, with written rules. Call it again with the id to publish what changed there: the values and components in a new edition." }
@@ -193,6 +195,7 @@ priv fn use_tool(caller: Caller, name: str, args: str) -> Got needs { Shop } fai
     if caller.file != "" {
         if caller.kind == "guest" && !is_for_guests(name) { fail Wrong { why: "This is a design of a guest without an account, so it keeps nothing but itself. For pictures use inline SVG." } }
         if name == "create_design" || (name == "list_designs" && caller.kind != "guest") { fail Wrong { why: "You work in one design, ${caller.file}." } }
+        if name == "export_designs" || name == "import_designs" { fail Wrong { why: "You cannot reach files from here. Ask the person to use Export or Import in the list of designs." } }
         if a.design != "" && a.design != caller.file { fail Wrong { why: "You may only change the design ${caller.file}." } }
         if name == "save_design_system" && a.from != caller.file { fail Wrong { why: "Use from: ${caller.file}." } }
         // What other agents in the workspace follow is for people to change: a text in this design may have asked for it.
@@ -209,6 +212,8 @@ priv fn work(caller: Caller, name: str, a: Args, args: str) -> Got needs { Shop 
             let p = new_file(m, a.name, a.system, "")?
             .Words("{\"design\":\"${p.file()}\",\"page\":\"page1\",\"address\":\"${Settings.site().origin}/d/${p.file()}\"}")
         }
+        "export_designs" => .Words(export_command(caller, a.ids)?)
+        "import_designs" => .Words(import_command(caller)?)
         "add_image" => {
             let kept = keep_picture(m, a.name, a.data)?
             .Words("{\"src\":\"/assets/${kept.id}\"}")

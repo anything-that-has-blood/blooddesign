@@ -25,6 +25,7 @@ Or [run your own](#run-it), with one container.
 - **From Figma**: import a `.fig` file, or copy in Figma and paste here. Agents can import, too.
 - **Together**: live changes, comments, versions, shared links, and options to vote on.
 - **Out again**: HTML, React, PNG, PDF, or a scene for Godot 4 with real `Control` nodes.
+- **To somebody else's**: save designs as one file with all that they show, and import it in another blooddesign.
 - **On your server**: one container, and all data in one folder. [Your own name, logo and colours](HOSTING.md#your-own-name-logo-and-colours) if you like.
 
 What is new is in the [changelogs](changelogs/README.md), with pictures.

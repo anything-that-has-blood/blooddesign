@@ -431,7 +431,9 @@ export function Bench(props: { s: Studio; join?: string; restart?: () => void; c
   const [right, setRight] = createSignal<Right>('design')
   const [panels, setPanels] = createSignal(innerWidth >= 760)
   const [playing, setPlaying] = createSignal<{ first: string }>()
-  const [sheet, setSheet] = createSignal<'share' | 'versions' | 'help' | 'build' | 'export' | 'picture' | ''>('')
+  const [sheet, setSheet] = createSignal<'share' | 'versions' | 'help' | 'build' | 'export' | 'file' | 'picture' | ''>(
+    '',
+  )
   /** What the sheet for one picture is about. */
   const [alone, setAlone] = createSignal('')
   const [fresh, setFresh] = createSignal<Fresh>()
@@ -554,6 +556,7 @@ export function Bench(props: { s: Studio; join?: string; restart?: () => void; c
       { text: 'All pages, or some of them', do: () => setSheet('export') },
       ...(s.stays
         ? [
+            { text: 'Design file, to edit elsewhere', do: () => setSheet('file') },
             { text: 'PNG', line: true, do: () => send('png', 1) },
             { text: 'PNG, twice the size', do: () => send('png', 2) },
             {
@@ -1171,6 +1174,9 @@ export function Bench(props: { s: Studio; join?: string; restart?: () => void; c
       </Show>
       <Show when={sheet() === 'export'}>
         <ExportSheet s={s} close={() => setSheet('')} />
+      </Show>
+      <Show when={sheet() === 'file'}>
+        <ExportSheet s={s} whole close={() => setSheet('')} />
       </Show>
       <Show when={sheet() === 'picture'}>
         <ExportSheet s={s} only={alone()} close={() => setSheet('')} />

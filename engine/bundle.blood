@@ -1,0 +1,185 @@
+/// A file with whole designs, for another blooddesign: gzip with JSON in it. It holds the designs as they are kept, the
+/// pictures and font files that they show, and the design systems that they use. Nothing in it says who made them or where.
+namespace engine
+
+const BUNDLE: str = "blooddesign"
+const BUNDLE_VERSION: u64 = 1
+/// How many bytes such a file has at most once it is unpacked. Nothing else is answered while it is read.
+pub const MOST_BUNDLE: u64 = 120_000_000
+pub const MOST_BUNDLED: u64 = 50
+const NOT_BUNDLE: str = "This is not a blooddesign file. Export a design to get one."
+
+@derive(std.Json)
+pub struct Bundle {
+    pub format: str = "blooddesign"
+    pub version: u64 = 1
+    pub designs: Vec<BundledDesign> = []
+    pub systems: Vec<BundledSystem> = []
+    pub files: Vec<BundledFile> = []
+}
+
+/// `system` is the id of the design system that it follows, and `source` says that this one is made in it.
+@derive(std.Json)
+pub struct BundledDesign { pub name: str, pub doc: str, pub system: str = "", pub source: bool = false, pub rules: str = "" }
+
+@derive(std.Json)
+pub struct BundledSystem { pub id: str, pub name: str, pub tokens: Vec<Token> = [], pub guide: str = "", pub edition: i64 = 0, pub parts: Vec<Node> = [] }
+
+/// A picture, or with a `family` a file of a typeface. `id` is its name in `/assets/`, and `data` is base64.
+@derive(std.Json)
+pub struct BundledFile { pub id: str, pub name: str = "", pub data: str, pub family: str = "", pub weight: str = "", pub italic: bool = false }
+
+/// What each version has, to tell a newer one from a broken one.
+@derive(std.Json) priv struct BundleHead { format: str = "", version: u64 = 0 }
+
+/// Whether these bytes may be such a file: it begins as gzip does.
+pub fn is_bundle(b: [u8]) -> bool { b.len() > 18 && b[0] == 0x1f && b[1] == 0x8b }
+
+pub fn Bundle.pack(b: Bundle) -> Vec<u8> fails { Broken } {
+    let text = std.json.encode(b)
+    if text.len() > MOST_BUNDLE { fail Broken { why: "These designs are too large for one file. Export fewer at once." } }
+    std.compress.gzip.compress_level(std.bytes.of_str(text), 5)
+}
+
+pub fn Bundle.open(raw: [u8]) -> Bundle fails { Broken } {
+    if !is_bundle(raw) { fail Broken { why: NOT_BUNDLE } }
+    let plain = std.compress.gzip.decompress(raw, MOST_BUNDLE) catch { _ => fail Broken { why: "This file is damaged, or larger than a design can be." } }
+    let text = std.text.from_utf8(plain) catch { _ => fail Broken { why: NOT_BUNDLE } }
+    let head = std.json.decode<BundleHead>(text) catch { _ => fail Broken { why: NOT_BUNDLE } }
+    if head.format != BUNDLE { fail Broken { why: NOT_BUNDLE } }
+    if head.version > BUNDLE_VERSION { fail Broken { why: "This file comes from a newer blooddesign. Update this one, then import the file again." } }
+    let b = std.json.decode<Bundle>(text) catch { _ => fail Broken { why: "This file is damaged, so nothing can be read from it." } }
+    if b.designs.len() == 0 { fail Broken { why: "There is no design in this file." } }
+    if b.designs.len() > MOST_BUNDLED { fail Broken { why: "This file has more than $MOST_BUNDLED designs." } }
+    b
+}
+
+/// The design, with everything checked as if somebody drew it, and how many layers could not be kept.
+pub fn BundledDesign.open(b: BundledDesign) -> (Doc, u64) fails { Broken } {
+    let name = cut(b.name, 80)
+    let saved = std.json.decode<Saved>(b.doc) catch { _ => fail Broken { why: "The design \"$name\" in this file is damaged." } }
+    let all = saved.nodes.len()
+    if all > MOST_NODES { fail Broken { why: "The design \"$name\" has more than $MOST_NODES layers." } }
+    let doc = Doc.from_saved(move saved)
+    if doc.shown_pages().len() == 0 { fail Broken { why: "The design \"$name\" in this file has no pages." } }
+    let kept = doc.nodes.len()
+    (move doc, all - kept)
+}
+
+/// The components of a design system, checked as if somebody drew them.
+pub fn clean_parts(parts: Vec<Node>) -> Vec<Node> {
+    let d = Doc.empty()
+    let home = d.pages[0].id.clone()
+    for n in parts { let _ = d.apply_all([.Add { node: Node { parent: if n.parent == "" { home.clone() } else { n.parent.clone() }, ..n.clone() } }]) }
+    let out: Vec<Node> = []
+    d.collect(home, mut out)
+    for i in 0..out.len() { if out[i].parent == home { out[i].parent = "" } }
+    out
+}
+
+// ── The files that a design names ──
+
+const ASSETS: str = "/assets/"
+
+/// The end of a file name such as `abc.png` that starts at `at`, or nothing.
+priv fn asset_end(b: [u8], at: u64) -> Option<u64> {
+    let dot = at
+    while dot < b.len() && dot - at <= 40 && is_word(b[dot]) { dot += 1 }
+    if dot == at || dot - at > 40 || dot >= b.len() || b[dot] != '.' { return .None }
+    let end = dot + 1
+    while end < b.len() && end - dot <= 6 && is_word(b[end]) { end += 1 }
+    if end == dot + 1 || end - dot > 6 { .None } else { .Some(end) }
+}
+
+/// The names of all files at `/assets/` in a text, each once: in styles, sources and the code of live frames.
+pub fn assets_in(text: str) -> Vec<str> {
+    let b = std.bytes.of_str(text)
+    let seen = Set.new<str>()
+    let out: Vec<str> = []
+    let at = std.bytes.find(b, 0, b.len(), b"/assets/")
+    while at < b.len() {
+        let from = at + ASSETS.len()
+        if asset_end(b, from) is .Some(end) {
+            let name = text[from..end].clone()
+            if seen.insert(name.clone()) { out.push(name) }
+        }
+        at = std.bytes.find(b, from, b.len(), b"/assets/")
+    }
+    out
+}
+
+/// The text with other names for its files. What has no other name stays.
+pub fn with_assets(text: str, names: Map<str, str>) -> str {
+    if names.len() == 0 { return text.clone() }
+    let b = std.bytes.of_str(text)
+    let out: str = ""
+    let done: u64 = 0
+    let at = std.bytes.find(b, 0, b.len(), b"/assets/")
+    while at < b.len() {
+        let from = at + ASSETS.len()
+        if asset_end(b, from) is .Some(end) { if names.get_cloned(text[from..end].clone()) is .Some(other) {
+            out.push(text[done..from])
+            out.push(other)
+            done = end
+        } }
+        at = std.bytes.find(b, from, b.len(), b"/assets/")
+    }
+    out.push(text[done..])
+    out
+}
+
+/// The design systems from which components of the design came.
+pub fn Doc.systems_used(d: Doc) -> Vec<str> {
+    let out: Vec<str> = []
+    for c in d.components() {
+        let id = c.origin.split("/")[0].clone()
+        if c.origin.contains("/") && !out.contains(id) { out.push(id) }
+    }
+    out
+}
+
+test "files are found wherever a design names them, and get other names" {
+    let text = r#"{"src":"/assets/one.png","style":"url(/assets/two-2.webp) x","text":"<img src=\"/assets/one.png?side=5\">","odd":"/assets/ /assets/.png /assets/x /assets/"}"#
+    assert assets_in(text) == ["one.png", "two-2.webp"]
+    let names = Map.new<str, str>()
+    names.insert("one.png", "longer-name.png")
+    let out = with_assets(text, names)
+    assert out == text.replace("/assets/one.png", "/assets/longer-name.png")
+    assert assets_in("").len() == 0 && with_assets("", names) == ""
+}
+
+test "a file with designs opens as it was packed" {
+    let doc = Doc.empty()
+    let _ = doc.apply(.Add { node: Node { id: "a", parent: "page1", link: "#b", motion: "from-right 350" } })?
+    let _ = doc.apply(.Add { node: Node { id: "b", parent: "page1", name: "Zoë" } })?
+    let _ = doc.apply(.Add { node: Node { id: "c", parent: "b", kind: .Live, text: "<script>let a = \"</b>\"</script>" } })?
+    let b = Bundle { designs: [BundledDesign { name: "One", doc: doc.save() }], files: [BundledFile { id: "a.png", data: "QUJD" }] }
+    let back = Bundle.open(b.pack()?)?
+    let (again, lost) = back.designs[0].open()?
+    assert again.save() == doc.save() && lost == 0 && back.files[0].data == "QUJD"
+}
+
+priv fn why_not(raw: [u8]) -> str { match (try Bundle.open(raw)) { .Ok(_) => "", .Err(e) => e.why.clone() } }
+priv fn packed_text(text: str) -> Vec<u8> { std.compress.gzip.compress_level(std.bytes.of_str(text), 1) }
+
+test "what is no such file says why" {
+    assert why_not(b"") == NOT_BUNDLE && why_not(b"PK\x03\x04 something that is long enough") == NOT_BUNDLE
+    assert why_not(packed_text("hello, this is not JSON at all")) == NOT_BUNDLE
+    assert why_not(packed_text(r#"{"designs":[]}"#)) == NOT_BUNDLE
+    assert why_not(packed_text(r#"{"format":"blooddesign","version":2,"designs":"another form"}"#)).contains("newer")
+    assert why_not(packed_text(r#"{"format":"blooddesign","version":1,"designs":7}"#)).contains("damaged")
+    assert why_not(packed_text(r#"{"format":"blooddesign","version":1,"designs":[]}"#)).contains("no design")
+    let whole = Bundle { designs: [BundledDesign { name: "One", doc: Doc.empty().save() }] }.pack()?
+    assert why_not(whole[0..whole.len() - 12]).contains("damaged")
+}
+
+test "a design from a stranger is cleaned as if somebody drew it" {
+    let odd = r#"{"v":1,"pages":[{"id":"p","name":"P"}],"nodes":[{"id":"a","parent":"p","kind":"text","text":"<b onclick=x()>Hi</b><script>x()</script>","link":"javascript:x()","style":{"color":"red;}</style><script>"}},{"id":"b","parent":"nowhere"},{"id":"a","parent":"p"}]}"#
+    let (doc, lost) = BundledDesign { name: "Odd", doc: odd }.open()?
+    let text = doc.save()
+    assert lost == 2 && text.contains("Hi")
+    for bad in ["onclick", "script"] { assert !text.contains(bad) }
+    for broken in ["", "[]", r#"{"pages":[]}"#] { assert (try BundledDesign { name: "x", doc: broken.clone() }.open()) is .Err(_) }
+    let parts = clean_parts([Node { id: "h", parent: "", component: true }, Node { id: "k", parent: "h", kind: .Text, text: "<script>x</script>ok" }, Node { id: "z", parent: "gone" }])
+    assert parts.len() == 2 && parts[0].parent == "" && parts[1].parent == "h" && !parts[1].text.contains("script")
+}

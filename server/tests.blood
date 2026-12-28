@@ -927,3 +927,174 @@ test "one's own computer has another name too, when somebody gives it one" {
         assert bl.Web.respond(bl.Req.new("GET", "/api/me").with_header("host", named).with_header("tailscale-funnel-request", "?1")).status == 403
     }
 }
+
+// ── Designs that leave as a file and come in somewhere else ──
+
+const DOT: str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+
+priv fn Visitor.bundle(v: Visitor, home: str, raw: Vec<u8>) -> bl.Resp needs { bl.Web } {
+    bl.Web.respond(bl.Req { data: raw.clone(), ..bl.Req.new("POST", "/api/workspaces/$home/bundle") }.with_header("content-type", BUNDLE_KIND).with_header("cookie", v.cookie).with_header("x-csrf-token", v.csrf))
+}
+
+priv fn Visitor.ops(v: Visitor, file: str, ops: Vec<engine.Op>) -> u16 needs { bl.Web } {
+    v.send("POST", "/api/files/$file/changes", std.json.encode(ChangeBody { tag: "t", ops: ops.clone() })).status
+}
+
+/// A font file as far as its first bytes tell.
+priv fn some_font() -> str {
+    let raw: Vec<u8> = std.Vec.filled(200, 7u8)
+    for i in 0..4 { raw[i] = b"wOF2"[i] }
+    std.enc.base64_str(raw, .Standard)
+}
+
+test "designs go to another blooddesign as a file, with all that they show" {
+    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Fixed, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(Site { stripe_key: "", ..TEST_SITE.clone() }), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, Pantry.Memory, SqlSessions, App("page") } {
+        let _ = sql.migrate(migrations())?
+        std.sys.Fs.make_dir_all("${TEST_SITE.data}/assets")?
+        let ada = joined("ada")
+        let bob = joined("bob")
+        let home = home_of(ada)
+        let there = home_of(bob)
+        let dot = part(ada.send("POST", "/api/workspaces/$home/pictures", "{\"name\":\"Dot\",\"data\":\"$DOT\"}").body, "id")
+        let font = part(ada.send("POST", "/api/workspaces/$home/fonts", "{\"family\":\"Acme Sans\",\"weight\":\"400 700\",\"data\":\"${some_font()}\"}").body, "id")
+        assert dot != "" && font != ""
+
+        // A design system with a component, and a design that shows it, has a phone version, links and code of its own.
+        let system = std.json.decode<System>(ada.send("POST", "/api/workspaces/$home/new-system", r#"{"name":"Acme","guide":"Be brief."}"#).body)?
+        let m = enter((maybe<User>("SELECT id, email, name FROM users WHERE email = 'ada@yard.test'", [])? ?? return assert false).id, home)?
+        let head = engine.heads_of(parts_of(m, system.id)?.nodes)[0].id.clone()
+        let made = ada.send("POST", "/api/workspaces/$home/files", "{\"name\":\"Shop / front\",\"system\":\"${system.id}\"}")
+        let file = part(made.body, "id")
+        let look = Map.new<str, str>()
+        look.insert("background-image", "url(/assets/$dot)")
+        look.insert("font-family", "Acme Sans")
+        look.insert("width", "900px")
+        assert ada.ops(file, [
+            .Add { node: engine.Node { id: "front", parent: "page1", name: "Front", style: look } }
+            .Add { node: engine.Node { id: "next", parent: "page1", name: "Next" } }
+            .Add { node: engine.Node { id: "go", parent: "front", kind: .Text, text: "Go", link: "#next", motion: "from-right 350" } }
+            .Add { node: engine.Node { id: "pic", parent: "front", kind: .Image, src: "/assets/$dot" } }
+            .Add { node: engine.Node { id: "live", parent: "front", kind: .Live, text: "<img src=\"/assets/$dot\"><script>go()</script>" } }
+        ]) == 200
+        assert ada.ops(file, engine.Doc.load(Rooms.read(file)?.0.save())?.add_size("front", "phone", mut engine.Ids { prefix: "s-" })) == 200
+        let _ = Rooms.change(file, "t", "x", Rooms.read(file)?.0.adopt(parts_of(m, system.id)?, [head.clone()]))?
+        let main = engine.adopted(system.id, head)
+        assert ada.ops(file, [.Add { node: engine.Node { id: "inst", parent: "next", kind: .Instance, of: main } }]) == 200
+        let _ = ada.send("POST", "/api/files/$file/comments", r#"{"body":"Secret remark"}"#)
+        let _ = ada.send("POST", "/api/files/$file/share", r#"{"on":true}"#)
+
+        let sent = ada.send("GET", "/api/workspaces/$home/bundle?ids=$file,${system.file}", "")
+        assert sent.status == 200 && sent.header("x-missing") == .Some("0")
+        assert (sent.header("content-disposition") ?? "").contains("\"Shop front and 1 more.blooddesign\"")
+        let plain = std.text.from_utf8_lossy(std.compress.gzip.decompress(sent.data, 10_000_000)?)
+        for secret in ["Secret remark", "ada@yard", home.clone(), file.clone(), m.user()] { std.test.assert_eq(secret, if plain.contains(secret) { "leaks" } else { "" }, "") }
+
+        let got = bob.bundle(there, sent.data)
+        assert got.status == 201 && raw_of(got.body, "lost") == "0"
+        let cards = std.json.decode<Vec<Card>>(raw_of(got.body, "designs"))?
+        assert cards.len() == 2 && cards[0].name == "Shop / front" && cards[0].share == "" && cards[0].id != file
+        let (old, _) = Rooms.read(file)?
+        let (new, _) = Rooms.read(cards[0].id)?
+        assert new.nodes.len() == old.nodes.len() && new.tokens.len() == old.tokens.len()
+        assert new.nodes.values().any({ n => n.link == "#next" && n.motion == "from-right 350" }) && new.nodes.values().any({ n => n.size == "phone" && n.of == "front" })
+        // The files are the ones of the other workspace, and they are really there.
+        let names = engine.assets_in(new.save())
+        assert names.len() == 2 && !names.contains(dot) && !names.contains(font)
+        for name in names {
+            assert bob.send("GET", "/assets/$name", "").status == 200
+            assert count("SELECT count(*) FROM assets WHERE id = ? AND workspace = ?", [sql.text(name), sql.text(there)])? == 1
+        }
+        assert new.faces.len() == 1 && new.faces[0].family == "Acme Sans" && new.faces[0].weight == "400 700"
+        // The design system came along, and the design hangs on it as before.
+        let mine = std.json.decode<Vec<System>>(bob.get("/api/workspaces/$there/systems"))?
+        assert mine.len() == 1 && mine[0].id != system.id && mine[0].guide == "Be brief." && mine[0].size == system.size
+        assert cards[0].system == mine[0].id && mine[0].file == cards[1].id
+        assert !new.save().contains(system.id) && (new.nodes.get_cloned("inst") ?? return assert false).of == engine.adopted(mine[0].id, head) && new.has(engine.adopted(mine[0].id, head))
+
+        // The same file again makes new designs, and nothing that is there changes or is kept twice.
+        let again = std.json.decode<Vec<Card>>(raw_of(ada.bundle(home, sent.data).body, "designs"))?
+        assert again[0].name == "Shop / front (2)" && again[0].id != file && again[0].system == system.id
+        assert Rooms.read(again[0].id)?.0.save() == old.save()
+        assert count("SELECT count(*) FROM assets WHERE workspace = ?", [sql.text(home)])? == 2 && count("SELECT count(*) FROM systems WHERE workspace = ?", [sql.text(home)])? == 1
+    }
+}
+
+test "only who may see a design exports it, and a bad file leaves nothing behind" {
+    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Fixed, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(TEST_SITE.clone()), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, Pantry.Memory, SqlSessions, App("page") } {
+        let _ = sql.migrate(migrations())?
+        std.sys.Fs.make_dir_all("${TEST_SITE.data}/assets")?
+        let ada = joined("ada")
+        let bob = joined("bob")
+        let home = home_of(ada)
+        let there = home_of(bob)
+        let file = part(ada.send("POST", "/api/workspaces/$home/files", r#"{"name":"Mine"}"#).body, "id")
+        assert bob.send("GET", "/api/workspaces/$there/bundle?ids=$file", "").status == 404
+        assert bob.send("GET", "/api/workspaces/$home/bundle?ids=$file", "").status == 404
+        assert ada.send("GET", "/api/workspaces/$home/bundle?ids=", "").status == 422
+        // A picture of somebody else that a design names stays where it is.
+        let dot = part(ada.send("POST", "/api/workspaces/$home/pictures", "{\"name\":\"Dot\",\"data\":\"$DOT\"}").body, "id")
+        let theirs = part(bob.send("POST", "/api/workspaces/$there/files", r#"{"name":"Theirs"}"#).body, "id")
+        assert bob.ops(theirs, [.Add { node: engine.Node { id: "p", parent: "page1", kind: .Image, src: "/assets/$dot" } }]) == 200
+        let out = bob.send("GET", "/api/workspaces/$there/bundle?ids=$theirs", "")
+        assert out.header("x-missing") == .Some("1") && !std.text.from_utf8_lossy(std.compress.gzip.decompress(out.data, 1_000_000)?).contains(DOT)
+
+        let good = engine.BundledDesign { name: "Good", doc: engine.Doc.empty().save() }
+        let picture = engine.BundledFile { id: "a.png", data: DOT }
+        for (b, why) in [
+            (engine.Bundle { designs: [good.clone(), engine.BundledDesign { name: "Bad", doc: "{}" }], files: [picture.clone()] }, "\\\"Bad\\\"")
+            (engine.Bundle { designs: [good.clone()], files: [picture.clone(), engine.BundledFile { id: "b.png", data: "?" }] }, "damaged")
+            (engine.Bundle { designs: [good.clone()], systems: [engine.BundledSystem { id: "../x", name: "x" }], files: [picture.clone()] }, "damaged")
+            (engine.Bundle { designs: [good.clone(), good.clone(), good.clone()], files: [picture.clone()] }, "no more designs")
+        ] {
+            let r = bob.bundle(there, b.pack()?)
+            assert r.status == 422 && r.body.contains(why)
+        }
+        assert bob.bundle(there, engine.Bundle { designs: [good.clone()], files: [engine.BundledFile { id: "x.png", data: "QUJDQUJDQUJDQUJDQUJD" }, picture.clone()] }.pack()?).status == 415
+        assert bob.bundle(there, std.slice.to_vec(b"not a file of ours, but long")).status == 422
+        assert count("SELECT count(*) FROM files WHERE workspace = ?", [sql.text(there)])? == 1 && count("SELECT count(*) FROM assets WHERE workspace = ?", [sql.text(there)])? == 0 && count("SELECT count(*) FROM systems", [])? == 0
+        // JSON is for the other routes, and this kind for this one only.
+        assert bob.send("POST", "/api/workspaces/$there/bundle", "{}").status == 415
+        assert bl.Web.respond(bl.Req.new("POST", "/api/workspaces/$there/files").with_header("content-type", BUNDLE_KIND).with_header("cookie", bob.cookie).with_header("x-csrf-token", bob.csrf)).status == 415
+        assert Visitor { cookie: bob.cookie.clone(), csrf: "" }.bundle(there, engine.Bundle { designs: [good.clone()] }.pack()?).status == 403
+        assert ada.bundle(there, engine.Bundle { designs: [good.clone()] }.pack()?).status == 404
+        assert bob.bundle(there, engine.Bundle { designs: [good.clone()] }.pack()?).status == 201
+    }
+}
+
+priv fn by_key(method: str, key: str, raw: Vec<u8>) -> bl.Resp needs { bl.Web } {
+    bl.Web.respond(bl.Req { data: raw.clone(), ..bl.Req.new(method, "/bundle") }.with_header("authorization", "Bearer $key"))
+}
+
+test "an agent saves designs as a file and brings them in again" {
+    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Test, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(TEST_SITE.clone()), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, Pantry.Memory, SqlSessions, App("page") } {
+        let _ = sql.migrate(migrations())?
+        let ada = joined("ada")
+        let bob = joined("bob")
+        let home = home_of(ada)
+        let key = part(ada.send("POST", "/api/workspaces/$home/keys", r#"{"name":"cli"}"#).body, "link")
+        let file = part(words_of(agent(key, "create_design", r#"{"name":"My \"$(app)\""}"#)), "design")
+        let said = words_of(agent(key, "export_designs", "{\"ids\":[\"$file\"]}"))
+        assert said.contains("-o \"My app.blooddesign\" \"https://yard.test/bundle\"")
+        let out = said.split("Bearer ")[1].split("\"")[0].clone()
+        let into = words_of(agent(key, "import_designs", "{}")).split("Bearer ")[1].split("\"")[0].clone()
+        // Each key is good for its own command only.
+        for bad in [key.clone(), into.clone(), ""] { assert by_key("GET", bad, []).status == 401 }
+        assert by_key("POST", out, []).status == 401 && agent(out, "list_designs", "{}").status == 401 && agent(into, "list_designs", "{}").status == 401
+        let sent = by_key("GET", out, [])
+        assert sent.status == 200 && by_key("GET", out, []).status == 401
+        let no = by_key("POST", into, std.slice.to_vec(b"something else, long enough"))
+        assert no.status == 422 && no.body == "Nothing was done. This is not a blooddesign file. Export a design to get one.\n"
+        let done = by_key("POST", into, sent.data)
+        assert done.status == 200 && done.body.starts_with("Imported.\n") && done.body.contains("(2)  https://yard.test/d/")
+        assert by_key("POST", into, sent.data).status == 401
+
+        let theirs = part(bob.send("POST", "/api/workspaces/${home_of(bob)}/files", r#"{"name":"x"}"#).body, "id")
+        assert words_of(agent(key, "export_designs", "{\"ids\":[\"$theirs\"]}")).contains("no such thing")
+        let m = enter((maybe<User>("SELECT id, email, name FROM users WHERE email = 'ada@yard.test'", [])? ?? return assert false).id, home)?
+        let inside = new_key(m, "job", "x", file, "", HOUR)?
+        for tool in ["export_designs", "import_designs"] { assert words_of(agent(inside, tool, "{\"ids\":[\"$file\"]}")).contains("Ask the person") }
+        let late = words_of(agent(key, "import_designs", "{}")).split("Bearer ")[1].split("\"")[0].clone()
+        std.sys.Clock.Test.advance(std.time.seconds(960))
+        assert by_key("POST", late, sent.data).status == 401
+    }
+}

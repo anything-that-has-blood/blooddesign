@@ -1,0 +1,243 @@
+/// Whole designs as a file, to open in another blooddesign. `engine/bundle.blood` has the form of the file.
+namespace server
+
+const BUNDLE_KIND: str = "application/gzip"
+/// How many bytes of pictures and fonts go into one file. With the designs it then still fits into a request.
+const MOST_BUNDLED_FILES: i64 = 36_000_000
+const BUNDLE_TIME: i64 = 15 * 60_000
+
+/// Why it did not work, in words for people. The page leaves out the name of this field.
+priv fn no_bundle(why: str) -> bl.Fail { bl.invalid("plan", without_end(why, ".")) }
+
+@derive(sql.Row) priv struct Shipped { id: str, name: str, size: i64, family: str, weight: str, italic: i64 }
+
+// ── Out ──
+
+/// The designs with these ids as one file. The header `x-missing` says how many pictures or fonts are gone already.
+pub fn export_designs(m: Member, ids: Vec<str>) -> bl.Resp needs { sql.Db, Rooms, std.sys.Fs, Settings } fails { bl.Fail } {
+    let wanted: Vec<str> = []
+    for id in ids { if id != "" && !wanted.contains(id) { wanted.push(id.clone()) } }
+    if wanted.len() == 0 { fail no_bundle("Choose at least one design") }
+    if wanted.len() > engine.MOST_BUNDLED { fail no_bundle("One file holds at most ${engine.MOST_BUNDLED} designs") }
+    let b = engine.Bundle {}
+    let systems: Vec<str> = []
+    let named: Vec<str> = []
+    let first = ""
+    for id in wanted {
+        let p = open_place(m.user(), id)?
+        // A key is for one workspace, whatever else its user may see.
+        if p.member().workspace() != m.workspace() { fail .NotFound }
+        let card = card_of(p)?
+        if first == "" { first = card.name.clone() }
+        let (doc, _) = Rooms.read(id)?
+        for s in doc.systems_used() { if !systems.contains(s) { systems.push(s.clone()) } }
+        if card.system != "" && !systems.contains(card.system) { systems.push(card.system.clone()) }
+        let text = doc.save()
+        named.push(text.clone())
+        b.designs.push(engine.BundledDesign { name: card.name.clone(), doc: text, system: card.system.clone(), source: card.source != "" && card.source == card.system, rules: shelf_rules(card.rules) })
+    }
+    for id in systems {
+        // Every blooddesign has the looks of the library. One that was deleted lives on in what the designs took from it.
+        if is_look(id) { continue }
+        let s = own_system(m, id) catch { _ => continue }
+        let parts = parts_of(m, id)?.nodes
+        named.push(std.json.encode(parts))
+        b.systems.push(engine.BundledSystem { id: id.clone(), name: s.name.clone(), tokens: s.tokens_of()?, guide: s.guide.clone(), edition: s.edition, parts })
+    }
+    let done = Set.new<str>()
+    let missing: u64 = 0
+    let size: i64 = 0
+    for text in named { for name in engine.assets_in(text) {
+        if !done.insert(name.clone()) { continue }
+        // Only what this workspace has: a design can name anything.
+        let a = maybe<Shipped>("SELECT a.id, a.name, a.size, coalesce(f.family, '') AS family, coalesce(f.weight, '') AS weight, coalesce(f.italic, 0) AS italic FROM assets a LEFT JOIN fonts f ON f.asset = a.id WHERE a.workspace = ? AND a.id = ?", [sql.text(m.workspace()), sql.text(name)])?
+        let .Some(a) = a else {
+            missing += 1
+            continue
+        }
+        size += a.size
+        if size > MOST_BUNDLED_FILES { fail no_bundle("${if wanted.len() > 1 { "The pictures and fonts of these designs are" } else { "The pictures and fonts of this design are" }} larger than ${MOST_BUNDLED_FILES / 1_000_000} MB, the most that one file holds${if wanted.len() > 1 { ". Export fewer at once" } else { "" }}") }
+        let raw = std.sys.Fs.read("${Settings.site().data}/assets/${a.id}") catch { _ => {
+            missing += 1
+            continue
+        } }
+        b.files.push(engine.BundledFile { id: a.id.clone(), name: a.name.clone(), data: std.enc.base64_str(raw, .Standard), family: a.family.clone(), weight: a.weight.clone(), italic: a.italic == 1 })
+    } }
+    let raw = b.pack() catch { e => fail no_bundle(e.why) }
+    if raw.len() > MOST_BODY { fail no_bundle("This file would be larger than ${MOST_BODY / 1_000_000} MB. Export fewer designs at once") }
+    let title = if wanted.len() == 1 { first } else { "$first and ${wanted.len() - 1} more" }
+    bl.Resp.bytes(200, raw, BUNDLE_KIND).with_header("content-disposition", "attachment; filename=\"${file_title(title)}.blooddesign\"").with_header("cache-control", "no-store").with_header("x-missing", "$missing")
+}
+
+/// Letters, digits, spaces and dashes, so that it is a file name everywhere and needs no care in a command.
+priv fn file_title(name: str) -> str {
+    let out: str = ""
+    let b: [u8] = name
+    for c in b {
+        if out.len() >= 60 { break }
+        if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') { std.text.push_byte(mut out, c) } else if out != "" && !out.ends_with(" ") && !out.ends_with("-") { std.text.push_byte(mut out, if c == '-' { '-' } else { ' ' }) }
+    }
+    let one = without_end(out.trim(), "-").trim().clone()
+    if one == "" { "Design" } else { one }
+}
+
+priv fn is_look(id: str) -> bool { looks().any({ l => l.id == id }) }
+
+/// The rules that every blooddesign has. Those that a workspace wrote stay there.
+priv fn shelf_rules(ids: str) -> str {
+    let known = rules().map({ r => r.id.clone() })
+    let good: Vec<str> = []
+    for id in ids.split(" ") { if known.contains(id) && !good.contains(id) { good.push(id.clone()) } }
+    std.text.join(good, " ")
+}
+
+// ── In ──
+
+/// What came in. `lost` counts layers that were damaged or not allowed.
+@derive(std.Json)
+pub struct Imported { pub designs: Vec<Card> = [], pub lost: u64 = 0 }
+
+/// What an import made up to now, to take it back when the rest fails.
+priv struct Made { files: Vec<str> = [], systems: Vec<str> = [], assets: Vec<str> = [] }
+
+/// Brings the designs of a file into the workspace, all of them or none. They are always new ones, whatever is there.
+pub fn import_designs(m: Member, raw: [u8]) -> Imported needs { sql.Db, Settings, std.sys.Fs, std.sys.Random, std.sys.Clock } fails { bl.Fail } {
+    m.need(.Editor)?
+    let b = engine.Bundle.open(raw) catch { e => fail no_bundle(e.why) }
+    let plan = plan_for(m.workspace())?
+    if usage_of(m.workspace())?.files + b.designs.len().to_i64() > plan.files { fail over("designs", plan) }
+    let made = Made {}
+    match (try bring_in(m, b, mut made)) {
+        .Ok(out) => out
+        .Err(e) => {
+            for id in made.files { let _ = try run("DELETE FROM files WHERE id = ?", [sql.text(id)]) }
+            for id in made.systems { let _ = try run("DELETE FROM systems WHERE id = ?", [sql.text(id)]) }
+            for id in made.assets { let _ = try delete_picture(m, id) }
+            fail e
+        }
+    }
+}
+
+priv fn bring_in(m: Member, b: engine.Bundle, mut made: Made) -> Imported needs { sql.Db, Settings, std.sys.Fs, std.sys.Random, std.sys.Clock } fails { bl.Fail } {
+    let names = Map.new<str, str>()
+    for f in b.files { if !names.contains(f.id) { names.insert(f.id.clone(), bring_file(m, f, mut made)?) } }
+    let systems = Map.new<str, str>()
+    for s in b.systems { if !systems.contains(s.id) { systems.insert(s.id.clone(), bring_system(m, s, names, mut made)?) } }
+    let taken = cards_in(m, false)?.map({ c => c.name.clone() })
+    let own = faces_of(m.workspace())?
+    let out = Imported {}
+    for d in b.designs {
+        let text = engine.with_assets(d.doc, names)
+        // Components keep the id of their system in theirs.
+        for old in systems.keys_view() { if systems.get_cloned(old) is .Some(new) { if new != old { text = text.replace("\"$old-", "\"$new-").replace("/$old-", "/$new-").replace("\"$old/", "\"$new/") } } }
+        let (doc, lost) = engine.BundledDesign { doc: text, ..d.clone() }.open() catch { e => fail no_bundle(e.why) }
+        let _ = doc.apply_all(doc.missing_faces(own))
+        out.lost += lost
+        let system = if is_look(d.system) { d.system.clone() } else { systems.get_cloned(d.system) ?? "" }
+        let name = free_name(tidy(d.name, "Untitled"), taken)
+        taken.push(name.clone())
+        let p = add_file(m, name, doc, system, shelf_rules(d.rules))?
+        made.files.push(p.file())
+        // It is the source of its design system here too, unless that one was here before.
+        if d.source && made.systems.contains(system) { make_source(p, system)? }
+        out.designs.push(card_of(p)?)
+    }
+    out
+}
+
+/// Keeps a picture or a font, and gives its name here. What the workspace has already is not kept twice.
+priv fn bring_file(m: Member, f: engine.BundledFile, mut made: Made) -> str needs { sql.Db, Settings, std.sys.Fs, std.sys.Random, std.sys.Clock } fails { bl.Fail } {
+    let family = engine.clean_family(f.family)
+    if family != "" {
+        let cut = engine.clean_weights(f.weight)
+        for o in fonts_in(m)? { if o.family == family && o.weight == cut && (o.italic == 1) == f.italic { return o.id.clone() } }
+    }
+    let raw = from_base64(f.data, .Standard) ?? fail no_bundle("A picture in this file is damaged")
+    if maybe<Shipped>("SELECT id, name, size, '' AS family, '' AS weight, 0 AS italic FROM assets WHERE workspace = ? AND id = ?", [sql.text(m.workspace()), sql.text(f.id)])? is .Some(here) {
+        if here.size == raw.len().to_i64() && (try std.sys.Fs.read("${Settings.site().data}/assets/${here.id}")) is .Ok(same) { if same == raw { return here.id.clone() } }
+    }
+    let id = if family == "" { keep_picture(m, f.name, f.data)?.id } else { keep_font(m, f.family, f.weight, f.italic, f.data)?.id }
+    made.assets.push(id.clone())
+    id
+}
+
+/// Keeps a design system, and gives its id here. One that came with an earlier file stays as it is.
+priv fn bring_system(m: Member, s: engine.BundledSystem, names: Map<str, str>, mut made: Made) -> str needs { sql.Db, std.sys.Random, std.sys.Clock } fails { bl.Fail } {
+    if !engine.is_id(s.id) || is_look(s.id) { fail no_bundle("A design system in this file is damaged") }
+    if (try own_system(m, s.id)) is .Ok(here) { return here.id }
+    let parts = engine.clean_parts(std.json.decode<Vec<engine.Node>>(engine.with_assets(std.json.encode(s.parts), names)) catch { _ => fail .Internal })
+    let kept = keep_system(m, "", s.name, s.tokens, s.guide)?
+    made.systems.push(kept.id.clone())
+    let _ = run("UPDATE systems SET parts = ?, size = ?, edition = ? WHERE id = ?", [sql.text(std.json.encode(parts)), sql.int(engine.heads_of(parts).len().to_i64()), sql.int(std.num.clamp(s.edition, 0, 1_000_000)), sql.text(kept.id)])?
+    kept.id
+}
+
+priv fn free_name(name: str, taken: Vec<str>) -> str {
+    let out = name.clone()
+    let n: u64 = 2
+    while taken.contains(out) {
+        out = "$name ($n)"
+        n += 1
+    }
+    out
+}
+
+// ── Agents ──
+
+/// The command with which an agent saves a file with these designs.
+priv fn export_command(caller: Caller, ids: Vec<str>) -> str needs { sql.Db, Settings, std.sys.Random, std.sys.Clock } fails { bl.Fail } {
+    let m = caller.member
+    if ids.len() == 0 { fail say_no("give the ids of the designs. Call list_designs for them.") }
+    if ids.len() > engine.MOST_BUNDLED { fail say_no("one file holds at most ${engine.MOST_BUNDLED} designs.") }
+    let first = ""
+    for id in ids {
+        let p = open_place(m.user(), id)?
+        if p.member().workspace() != m.workspace() { fail .NotFound }
+        if first == "" { first = card_of(p)?.name }
+    }
+    let key = bundle_key(caller, "export", std.text.join(ids, ","))?
+    "Run this. It saves the file in the folder where you are, and works once, within 15 minutes. If curl reports an error, the file has the reason in words.\n\ncurl -sS --fail-with-body -H \"Authorization: Bearer $key\" -o \"${file_title(first)}.blooddesign\" \"${Settings.site().origin}/bundle\"\n\nWhoever gets the file chooses Import in the list of designs, or drops it there."
+}
+
+/// The command with which an agent sends a file with designs.
+priv fn import_command(caller: Caller) -> str needs { sql.Db, Settings, std.sys.Random, std.sys.Clock } fails { bl.Fail } {
+    caller.member.need(.Editor)?
+    let key = bundle_key(caller, "import", "")?
+    "Run this with the path of the .blooddesign file. It takes up to ${MOST_BODY / 1_000_000} MB, works once, within 15 minutes, and answers with the ids of the new designs.\n\ncurl -sS -H \"Authorization: Bearer $key\" -H \"Content-Type: $BUNDLE_KIND\" --data-binary @\"FILE.blooddesign\" \"${Settings.site().origin}/bundle\"\n\nWithout a shell, ask the person to choose Import in the list of designs."
+}
+
+/// A key that is good for one file. What it is for is in `client`.
+priv fn bundle_key(caller: Caller, kind: str, about: str) -> str needs { sql.Db, std.sys.Random, std.sys.Clock } fails { bl.Fail } {
+    let _ = run("DELETE FROM keys WHERE kind IN ('export', 'import') AND expires < ?", [sql.int(now_ms())])?
+    new_key(caller.member, kind, caller.name, "", about, BUNDLE_TIME)?
+}
+
+@derive(sql.Row) priv struct BundleKey { id: str, workspace: str, user: str, client: str }
+
+/// Answers both commands. What did not work is said in words, and the same command can be run again.
+priv fn bundle_for_agent(req: bl.Req) -> bl.Resp needs { Shop } fails { bl.Fail } {
+    need_calm("bundle-in", visitor_of(req), 20, 20)?
+    match (try bundle_by_key(req)) {
+        .Ok(resp) => resp.clone()
+        .Err(.Unauthorized) => bl.Resp.text(401, "This command was used already, or it is older than 15 minutes. Ask for a new one.\n")
+        .Err(.TooManyRequests) => bl.Resp.text(429, "That was too much at once. Wait a minute, then run the same command again.\n")
+        .Err(.Validation(all)) => bl.Resp.text(422, "Nothing was done. ${std.text.join(all.map({ f => "${if f.field == "plan" { "" } else { "${f.field} " }}${f.message}." }), " ")}\n")
+        .Err(e) => bl.Resp.text(422, "Nothing was done. ${wrong(e).why}\n")
+    }
+}
+
+priv fn bundle_by_key(req: bl.Req) -> bl.Resp needs { Shop } fails { bl.Fail } {
+    let head = req.header("authorization") ?? ""
+    let secret = if head.starts_with("Bearer ") { head[7..].clone() } else { "" }
+    let kind = if req.method == "GET" { "export" } else { "import" }
+    let k = maybe<BundleKey>("SELECT id, workspace, user, client FROM keys WHERE secret = ? AND kind = ? AND expires >= ?", [sql.text(hash_of(secret)), sql.text(kind), sql.int(now_ms())])? ?? fail .Unauthorized
+    let m = enter(k.user, k.workspace) catch { _ => fail .Unauthorized }
+    need_calm("bundle", k.user, 10, 20)?
+    let resp = if kind == "export" { export_designs(m, k.client.split(",").map({ x => x.clone() }))? } else {
+        let got = import_designs(m, req.bytes())?
+        let lines = got.designs.map({ c => "${c.id}  ${c.name}  ${Settings.site().origin}/d/${c.id}" })
+        bl.Resp.text(200, "Imported.\n${std.text.join(lines, "\n")}\n${if got.lost == 0 { "" } else { "${got.lost} layers in the file were damaged and are left out.\n" }}")
+    }
+    let _ = run("DELETE FROM keys WHERE id = ?", [sql.text(k.id)])?
+    resp
+}

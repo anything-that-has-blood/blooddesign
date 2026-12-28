@@ -19,6 +19,7 @@ what needs one, and links and files of the start page and the editor go through 
 | Play frames that give way to each other with motion | `SERVER=http://localhost:5180 node tools/try/motion.mjs` |
 | Bring in a Figma file, by hand and by an agent | `SERVER=http://localhost:5180 node tools/try/figma.mjs` |
 | See a design drawn with WebGL | Add `?painter=webgl` to its address, and `?painter=dom` to go back. The tab remembers it |
+| Give designs to somebody else as a file | `SERVER=http://localhost:5180 node tools/try/share.mjs` |
 | Try the looks of words in a text | `SERVER=http://localhost:5180 node tools/try/words.mjs` |
 
 ## How it fits together
@@ -35,6 +36,9 @@ what needs one, and links and files of the start page and the editor go through 
   `figma.blood` turns instances into layers, and `figlook.blood` and `fignet.blood` give them styles and drawings.
   `figlink.blood` then compares each copy with its component: one that has the same layers becomes an instance with its
   differences, and any other one stays layers, so nothing looks different. The page runs it in a worker, `figbring.blood` leads it through fonts and pictures, and `server/figma.blood` does it for agents. Files come from strangers: a damaged one must fail with words.
+- `.blooddesign` files: `engine/bundle.blood` has the form, `server/bundles.blood` makes and takes them. Whatever a design begins to need
+  from its workspace has to go into the file too. When an older blooddesign could no longer read it, raise `BUNDLE_VERSION`. Files come
+  from strangers: everything in them goes through the same checks as a drawing.
 - `reader/` reads Figma files and is WebAssembly of its own, `figma.wasm`: everybody loads the engine, so keep it small.
 - The page opens a design before it hears of changes. `here` answers the number of the last change, and `catchUp` in `studio.ts` loads
   the design again if one was missed. The engine is built with `--opt z`, and `tools/pack.mjs` puts a `.br` beside each file of the page.

@@ -150,6 +150,90 @@
   min-width: 0;
 }
 
+button.cover {
+  width: 100%;
+  padding: 0;
+  cursor: pointer;
+}
+
+button.cover[aria-pressed="true"] {
+  border-color: var(--mat);
+  outline: 1px solid var(--mat);
+}
+
+.tick {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  background: var(--panel);
+  color: transparent;
+}
+
+[aria-pressed="true"] > .tick {
+  border-color: var(--mat);
+  background: var(--mat);
+  color: var(--mat-ink);
+}
+
+.going {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.going .spin {
+  width: 12px;
+  height: 12px;
+}
+
+.wrong {
+  color: var(--danger);
+}
+
+.trouble.under {
+  width: fit-content;
+  margin: -12px 0 20px auto;
+}
+
+.picking {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 16px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+  background: var(--ground);
+}
+
+.picking strong {
+  margin-right: 8px;
+  font-weight: 550;
+}
+
+.drop-here {
+  position: fixed;
+  inset: 12px;
+  z-index: 20;
+  display: grid;
+  place-items: center;
+  border: 2px dashed var(--mat);
+  border-radius: 12px;
+  background: color-mix(in oklab, var(--panel) 88%, transparent);
+  font-size: 16px;
+  font-weight: 550;
+  pointer-events: none;
+}
+
 .name strong {
   overflow: hidden;
   font-weight: 550;

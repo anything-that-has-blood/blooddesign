@@ -167,7 +167,7 @@ export async function ask<T>(method: string, path: string, body?: unknown): Prom
   if (DEMO && method !== 'GET') throw new Refused(501, words[501] ?? '')
   const res = await fetch(at(`/api${path}${DEMO ? '.json' : ''}`), {
     method,
-    headers: { 'content-type': 'application/json', 'x-csrf-token': csrf },
+    headers: { 'content-type': (body instanceof Blob && body.type) || 'application/json', 'x-csrf-token': csrf },
     ...(body === undefined ? {} : { body: body instanceof Blob ? body : JSON.stringify(body) }),
   }).catch(() => undefined)
   if (!res) throw new Refused(0, words[0] ?? '')
@@ -175,6 +175,15 @@ export async function ask<T>(method: string, path: string, body?: unknown): Prom
   if (!res.ok) throw new Refused(res.status, said(res.status, text))
   trackRequest(method, path)
   return JSON.parse(text || 'null')
+}
+
+/** Gets a file, with the name that the server gives it, and how much of it was gone already. */
+export async function getFile(path: string): Promise<{ name: string; data: Blob; missing: number }> {
+  const res = await fetch(at(`/api${path}`)).catch(() => undefined)
+  if (!res) throw new Refused(0, words[0] ?? '')
+  if (!res.ok) throw new Refused(res.status, said(res.status, await res.text()))
+  const name = res.headers.get('content-disposition')?.match(/filename="([^"]+)"/)?.[1] ?? 'Design'
+  return { name, data: await res.blob(), missing: Number(res.headers.get('x-missing') ?? 0) }
 }
 
 /** Sends something that must arrive although the page goes away. */

@@ -71,6 +71,22 @@ export function Sheet(props: { title: string; wide?: boolean; close: () => void;
   )
 }
 
+/** What a button says, and what it says with a spinner while it works. Both take the same room, so the button stays as it is. */
+export function Doing(props: { busy: boolean; text: string; now: string; icon?: IconNode }) {
+  return (
+    <span class="doing">
+      <span class={props.busy ? 'off' : ''}>
+        <Show when={props.icon}>{(icon) => <Icon of={icon()} />}</Show>
+        {props.text}
+      </span>
+      <span class={props.busy ? '' : 'off'} aria-live="polite">
+        <i class="spin" />
+        {props.now}
+      </span>
+    </span>
+  )
+}
+
 export type Choice = {
   text: string
   icon?: IconNode

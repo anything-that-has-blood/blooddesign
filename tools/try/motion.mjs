@@ -282,7 +282,7 @@ try {
     const quiet = await start({ reducedMotion: 'reduce' })
     await play(quiet)
     await press('Harbour', quiet)
-    const names = await until(() => inside(() => document.getAnimations().map((a) => a.effect.pseudoElement), undefined, quiet), (all) => all.length > 0, 'a fade')
+    const names = await until(() => inside(() => document.getAnimations().map((a) => a.effect?.pseudoElement).filter((one) => one?.startsWith('::view-transition')), undefined, quiet), (all) => all.length > 0, 'a fade')
     assert.ok(!names.some((one) => one.includes('l-')), `only the frame: ${names}`)
     await calm('A quiet crossing', quiet)
     await quiet.context().close()

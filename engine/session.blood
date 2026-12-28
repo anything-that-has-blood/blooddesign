@@ -326,7 +326,7 @@ pub struct Layer {
 
 /// A frame that lies on a page, as somebody chooses it to build or to save.
 @derive(std.Json)
-pub struct Screen { pub id: str, pub title: str, pub page: str, pub w: f64, @std.Json(omit_empty: true) pub sizes: Vec<Version> = [] }
+pub struct Screen { pub id: str, pub title: str, pub page: str, pub w: f64, pub h: f64, @std.Json(omit_empty: true) pub sizes: Vec<Version> = [] }
 
 /// A version of a frame for another size.
 @derive(std.Json)
@@ -342,9 +342,8 @@ pub fn Session.screens(s: Session) -> Vec<Screen> {
     for p in s.doc.shown_pages() { for id in s.doc.children(p.id) {
         let n = s.doc.nodes.get_cloned(id) ?? continue
         if n.hidden || n.component || n.is_view() { continue }
-        let width = s.doc.look_of(n).get_cloned("width") ?? ""
-        let w = if width.ends_with("px") { std.num.parse_f64(width[0..width.len() - 2]) ?? 0.0 } else { 0.0 }
-        out.push(Screen { id: id.clone(), title: s.doc.title_of(id), page: p.id.clone(), w, sizes: s.doc.versions_of(id) })
+        let look = s.doc.look_of(n)
+        out.push(Screen { id: id.clone(), title: s.doc.title_of(id), page: p.id.clone(), w: px(look.get_cloned("width") ?? "", 0.0), h: px(look.get_cloned("height") ?? "", 0.0), sizes: s.doc.versions_of(id) })
     } }
     out
 }

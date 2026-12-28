@@ -69,6 +69,7 @@ priv fn answer(req: bl.Req, page: str) -> bl.Resp needs { Shop, bl.Sessions } fa
     if path.starts_with("/api/") { return api(req)? }
     if path == "/mcp" { return answer_agent(req)? }
     if path == "/figma" && req.method == "POST" { return take_figma(req, page)? }
+    if path == "/bundle" && (req.method == "GET" || req.method == "POST") { return bundle_for_agent(req)? }
     if path == "/oauth/register" || path == "/oauth/token" {
         if req.method == "OPTIONS" { return open_to_all(bl.Resp.empty(204)) }
         if req.method != "POST" { fail .MethodNotAllowed("POST") }

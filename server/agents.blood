@@ -93,7 +93,7 @@ pub fn delete_key(m: Member, id: str) needs { sql.Db } fails { bl.Fail } {
 /// Who shows this key. Somebody who left the workspace is let in no more.
 pub fn caller_of(secret: str) -> Caller needs { sql.Db, std.sys.Clock } fails { bl.Fail } {
     if !secret.starts_with("dy_") { fail .Unauthorized }
-    let k = maybe<KeyRow>("SELECT id, workspace, user, kind, name, file, used, expires FROM keys WHERE secret = ? AND kind NOT IN ('refresh', 'figma')", [sql.text(hash_of(secret))])? ?? fail .Unauthorized
+    let k = maybe<KeyRow>("SELECT id, workspace, user, kind, name, file, used, expires FROM keys WHERE secret = ? AND kind NOT IN ('refresh', 'figma', 'export', 'import')", [sql.text(hash_of(secret))])? ?? fail .Unauthorized
     let now = now_ms()
     if k.expires > 0 && k.expires < now { fail .Unauthorized }
     if now - k.used > 60_000 { let _ = run("UPDATE keys SET used = ? WHERE id = ?", [sql.int(now), sql.text(k.id)])? }
