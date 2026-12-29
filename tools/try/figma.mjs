@@ -220,6 +220,7 @@ try {
     await page.getByLabel('Figma file').setInputFiles({ name: 'notes.zip', mimeType: 'application/zip', buffer: Buffer.from('nothing') })
     await page.locator('.toast', { hasText: 'neither a web page nor a Figma design' }).waitFor()
     await page.goto(`${home}/w/${space}/files`)
+    await page.locator('.designs li').first().waitFor()
     const designs = await page.locator('.designs li').count()
     await page.getByLabel('Figma file').setInputFiles({ name: 'notes.fig', mimeType: 'application/zip', buffer: Buffer.from('nothing') })
     await page.getByRole('alert').getByText('This is not a Figma file').waitFor()
