@@ -29,7 +29,7 @@ priv fn is_there(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(pat
 priv fn port_of(text: str) -> u16 fails { Trouble } {
     let port = if text == "" { 8080 } else { std.num.parse_u64(text) ?? 0 }
     // The next port is for Chrome.
-    if port == 0 || port > 65_534 { fail Trouble { why: "A port is a number from 1 to 65534: blooddesign local --port PORT" } }
+    if port == 0 || port > 65_534 { fail Trouble { why: "A port is a number from 1 to 65534, such as --port 8090." } }
     port.to_u16()
 }
 
@@ -50,6 +50,20 @@ priv fn parts_beside(program: str) -> Parts needs { std.sys.Fs } fails { Trouble
     Parts { server: "$folder/server", worker: "$folder/worker", page }
 }
 
+/// The parts of this program, and the folder where they were unpacked when it is one file.
+pub struct Opened { priv parts: Parts, priv unpacked: Option<str> }
+
+priv fn open_parts() -> Opened needs { Machine } fails { Trouble } {
+    let program = std.sys.Process.self_path() catch { _ => fail Trouble { why: "This program cannot find its own folder." } }
+    let inside = attached(program) catch { _ => fail Trouble { why: "$program cannot be read." } }
+    let .Some(a) = inside else { return Opened { parts: parts_beside(program)?, unpacked: .None } }
+    let folder = unpack(program, a, cache_folder(), "${std.sys.Process.pid()}")?
+    Opened { parts: Parts { server: "$folder/server", worker: "$folder/worker", page: "$folder/page" }, unpacked: .Some(folder) }
+}
+
+/// Keeps other versions from clearing the folder away, as long as it is open.
+pub fn Opened.keep(o: Opened) -> Option<std.os.Fd> needs { std.sys.Fs } { if o.unpacked is .Some(folder) { (try hold(folder)).ok() } else { .None } }
+
 /// The folder with the designs. It is the same one from wherever the command runs.
 priv fn data_folder() -> str needs { std.sys.Env } {
     if std.sys.Env.var_non_empty("DATA") is .Some(d) { return d }
@@ -58,8 +72,8 @@ priv fn data_folder() -> str needs { std.sys.Env } {
 }
 
 /// A Chrome or Chromium of this computer, or nothing.
-priv fn chrome_of() -> Option<str> needs { std.sys.Env, std.sys.Fs } {
-    if std.sys.Env.var_non_empty("CHROME_BIN") is .Some(c) { return .Some(c) }
+priv fn chrome_of(named: str) -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+    if named != "" { return .Some(named.clone()) }
     for folder in (std.sys.Env.var("PATH") ?? "").split(":") {
         for name in ["chromium", "chromium-browser", "google-chrome-stable", "google-chrome"] { if folder != "" && is_there("$folder/$name") { return .Some("$folder/$name") } }
     }
@@ -70,19 +84,17 @@ priv fn chrome_of() -> Option<str> needs { std.sys.Env, std.sys.Fs } {
     .None
 }
 
-/// The environment of this program, with other values for some names.
-priv fn with_settings(settings: [(str, str)]) -> Vec<str> needs { std.sys.Env } {
-    let out: Vec<str> = []
-    for (name, value) in std.sys.Env.vars() { if !settings.any({ s => s.0 == name }) { out.push("$name=$value") } }
-    for (name, value) in settings { out.push("$name=$value") }
-    out
+const NO_CHROME: str = "There is no Chrome or Chromium, so designs have no pictures and no PNG or PDF. CHROME_BIN names one."
+
+/// The pages that it opens have no scripts, and may ask for nothing but pictures and fonts: see worker/camera.blood. It finds
+/// no address but this computer, and has a profile of its own.
+priv fn chrome_args(port: u16, profile: str, sandbox: bool) -> Vec<str> {
+    let args: Vec<str> = ["--headless=new", "--disable-gpu", "--no-first-run", "--disable-extensions", "--disable-features=IsolateSandboxedIframes", "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1", "--remote-debugging-port=$port", "--user-data-dir=$profile"]
+    // In a container, which gives it neither a sandbox nor much shared memory.
+    if !sandbox { for a in ["--no-sandbox", "--disable-dev-shm-usage"] { args.push(a.clone()) } }
+    args.push("about:blank")
+    args
 }
-
-/// What only the server may know. The same as in deploy/start.sh, and the key of this program for other servers.
-const SERVER_ONLY: Vec<str> = ["SECRET", "HOUSE_MODEL", "STRIPE_KEY", "STRIPE_WEBHOOK_SECRET", "RESEND_KEY", "GOOGLE_SECRET", "GITHUB_SECRET", "BLOODDESIGN_KEY"]
-
-/// The environment for a helper, which gets no more than it needs.
-priv fn without(env: Vec<str>, names: Vec<str>) -> Vec<str> { env.filter { e => !names.any({ n => e.starts_with("$n=") }) } }
 
 priv fn helper(program: str, args: Vec<str>, env: Vec<str>, quiet: bool) -> Helper {
     let command = std.sys.command("/bin/sh")
@@ -100,38 +112,33 @@ priv fn run_local(port_text: str, host: Option<str>) needs { Machine } fails { T
     let name = host ?? ""
     if host.is_some() { check_host(name)? }
     if is_taken(port) { fail Trouble { why: "Port $port is in use. Choose another one: blooddesign local --port ${if port < 60_000 { port + 10 } else { port - 10 }}" } }
-    let program = std.sys.Process.self_path() catch { _ => fail Trouble { why: "This program cannot find its own folder." } }
-    let inside = attached(program) catch { _ => fail Trouble { why: "$program cannot be read." } }
-    let unpacked: Option<str> = .None
-    if inside is .Some(a) {
-        let cache = cache_folder()
-        unpacked = .Some(unpack(program, a, cache, "${std.sys.Process.pid()}")?)
-    }
-    let using: Option<std.os.Fd> = if unpacked is .Some(folder) { (try hold(folder)).ok() } else { .None }
+    let opened = open_parts()?
+    let using = opened.keep()
     defer { if move using is .Some(fd) { std.sys.Fs.close_quiet(move fd) } }
-    let parts = if unpacked is .Some(folder) { Parts { server: "$folder/server", worker: "$folder/worker", page: "$folder/page" } } else { parts_beside(program)? }
     let data = data_folder()
     std.sys.Fs.make_dir_all(data) catch { _ => fail Trouble { why: "$data cannot be made." } }
-    let key = std.text.to_hex(std.sys.Random.bytes(32) catch { _ => fail Trouble { why: "This computer gives no random numbers." } })
     let eye = port + 1
     let origin = "http://localhost:$port"
-    let env = with_settings([("ORIGIN", origin.clone()), ("DATA", data.clone()), ("PAGE", parts.page), ("WORKER_KEY", key), ("SERVER", "http://127.0.0.1:$port"), ("CHROME", "127.0.0.1:$eye"), ("LOCAL_MODELS", "1")])
+    let fixed: Vec<(str, str)> = [("ORIGIN", origin.clone()), ("DATA", data.clone()), ("CHROME", "127.0.0.1:$eye"), ("LOCAL_MODELS", "1")]
+    let settings = merge_settings([fixed, from_environment()])
+    let own: Vec<(str, str)> = [("WORKER_KEY", fresh_key()?), ("SERVER", "http://127.0.0.1:$port"), ("PAGE", opened.parts.page)]
     let helpers: Vec<Helper> = Vec.new_linear()
-    // The first one is the server: when it ends, all end.
-    helpers.push_linear(helper(parts.server, ["--local", "$port", name.clone()], env, false))
-    let less = without(env, SERVER_ONLY)
-    helpers.push_linear(helper(parts.worker, ["quick"], less, false))
-    for _ in 0..2 { helpers.push_linear(helper(parts.worker, ["chat"], less, false)) }
-    if chrome_of() is .Some(chrome) {
-        // The same as in tools/dev.sh: it finds no address but this computer, and has a profile of its own.
-        let args: Vec<str> = ["--headless=new", "--disable-gpu", "--no-first-run", "--disable-extensions", "--disable-features=IsolateSandboxedIframes", "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1", "--remote-debugging-port=$eye", "--user-data-dir=$data/chrome", "about:blank"]
-        helpers.push_linear(helper(chrome, args, without(less, ["WORKER_KEY"]), true))
-    } else { std.sys.Stdio.eprintln("There is no Chrome or Chromium, so designs have no pictures and no PNG or PDF. CHROME_BIN names one.") }
+    helpers.push_linear(helper(opened.parts.server, ["--local", "$port", name.clone()], environment_for("s", settings, own), false))
+    helpers.push_linear(helper(opened.parts.worker, ["quick"], environment_for("q", settings, own), false))
+    for _ in 0..2 { helpers.push_linear(helper(opened.parts.worker, ["chat"], environment_for("c", settings, own), false)) }
+    if chrome_of(settings.get("CHROME_BIN")) is .Some(chrome) {
+        helpers.push_linear(helper(chrome, chrome_args(eye, "$data/chrome", settings.get("CHROME_SANDBOX") != "0"), environment_for("", settings, []), true))
+    } else { std.sys.Stdio.eprintln(NO_CHROME) }
     if name != "" {
         let parts = name.split(":")
         say("Forward it with: tailscale serve --bg --https=${if parts.len() > 1 { parts[1].clone() } else { "$port" }} http://127.0.0.1:$port\nWhoever reaches that address can read and change all designs.")
     }
     say("Your designs are in $data.\nConnect an agent: claude mcp add --transport http blooddesign $origin/mcp\nCtrl-C stops it.")
+    supervise(move helpers)?
+}
+
+/// Keeps the programs running until somebody stops them. The first one is the server: when it ends, all end.
+priv fn supervise(move helpers: Vec<Helper>) needs { Machine } fails { Trouble } {
     let result = try look_after(mut helpers)
     for h in move helpers {
         let Helper { child, .. } = move h
@@ -214,12 +221,6 @@ test "the port is 8080, or a number that leaves room for Chrome" {
     assert port_of("")? == 8080
     assert port_of("9000")? == 9000
     for bad in ["0", "65535", "70000", "x", "-1"] { assert (try port_of(bad)) is .Err(_) }
-}
-
-test "only the server gets the secrets" {
-    let env: Vec<str> = ["PATH=/bin", "SECRET=s", "SECRETARY=ada", "RESEND_KEY=r", "WORKER_KEY=w", "BLOODDESIGN_KEY=b"]
-    assert without(env, SERVER_ONLY) == ["PATH=/bin", "SECRETARY=ada", "WORKER_KEY=w"]
-    assert without(env, ["WORKER_KEY"]).len() == 5
 }
 
 test "a host is a name, not an address to listen on" {

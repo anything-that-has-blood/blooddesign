@@ -73,6 +73,8 @@ what needs one, and links and files of the start page and the editor go through 
   one, for the page and for the agent. Whatever such a key may reach is open to strangers: keep it bounded.
 - `server/local.blood` is the mode without a login: every request gets the session of one user, and an agent without a key is that
   user too. `is_from_here` is all that protects it, so no route may go around it. `cli/local.blood` starts and stops the programs.
+- `cli/serve.blood` is `blooddesign serve`, the service with logins, which the container runs too. `SETTINGS` in `cli/settings.blood` has each
+  setting, how it is checked, and which program gets it: a new one goes there, or no program ever sees it.
 - A release is one file for each system: `tools/release.sh` attaches the server, the worker and the page to the end of the program, and
   `cli/parts.blood` unpacks them. To release, raise `VERSION` in `cli/main.blood`, push the tag `v` with that version, wait for
   `release.yml`, which builds the Linux programs into a draft, and run `sh tools/publish.sh` on a Mac, which adds its own and publishes.
