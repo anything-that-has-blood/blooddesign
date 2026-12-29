@@ -224,6 +224,12 @@ priv fn Session.answer(mut s: Session, name: str, text: str) -> str fails { std.
             s.change(ops, "")
             std.json.encode(ops.len() > 0)
         }
+        "repeats" => std.json.encode(s.doc.repeats())
+        "gather" => {
+            let ops = s.doc.gather(std.json.decode<Repeats>(text)?)
+            s.change(ops, "")
+            std.json.encode(ops.len() > 0)
+        }
         "save" => std.json.encode(s.doc.save())
         _ => "null"
     }

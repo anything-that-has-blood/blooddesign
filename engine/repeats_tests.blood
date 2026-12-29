@@ -1,0 +1,107 @@
+namespace engine
+
+/// Everything that a design shows, a line for each layer. Instances are taken apart and values written out first.
+priv fn shows(d: Doc) -> str {
+    let all = d.clone()
+    let ids = Ids { prefix: "z" }
+    for _ in 0..4 { for n in all.nodes.values() { if n.kind == .Instance { let _ = all.apply_all(all.detach(n.id, mut ids)) } } }
+    let out: str = ""
+    for p in all.shown_pages() { for id in all.children(p.id) { for n in all.subtree(id) {
+        let rules: Vec<str> = []
+        for k in n.style.keys_view() {
+            let v = n.style.get_cloned(k) ?? ""
+            for t in all.tokens { v = v.replace("var(--${t.name})", t.value) }
+            if v != without(k) { rules.push("$k:${if color_of(v).is_some() { same_value("", v).trim().clone() } else { v }}") }
+        }
+        rules.sort()
+        out.push("${kind_name(n.kind)} ${n.text} ${n.src} ${n.hidden} ${std.text.join(rules, ";")}\n")
+    } } }
+    out
+}
+
+const SHOP: str = r##"<main data-name="Shop" style="width:900px;background:#fff;color:#222">
+  <section style="display:flex;gap:16px">
+    <article style="width:200px;padding:16px;background:#f4f4f4;border:1px solid #ddd"><img src="https://a.b/1.png" style="width:100%"><h2 style="color:#222">Pear</h2><p style="color:#666">Sweet</p><button style="padding:8px 16px;background:#0a7d5c;color:#fff">Buy</button></article>
+    <article style="width:220px;padding:16px;background:#F4F4F4;border:1px solid #ddd"><img src="https://a.b/2.png" style="width:100%"><h2 style="color:#222">Plum</h2><p style="color:#666">Sour</p><button style="padding:8px 16px;background:#0a7d5c;color:#fff">Buy</button></article>
+    <article style="padding:16px;background:rgb(244,244,244);border:1px solid #ddd"><img src="https://a.b/3.png" style="width:100%"><h2 style="color:#a00;margin-top:4px">Fig</h2><p style="color:#666">Soft <b>and</b> sweet</p><button style="padding:8px 16px;background:#0a7d5c;color:#fff">Order</button></article>
+    <article style="width:200px;padding:20px;background:#f4f4f4;border:1px solid #ddd"><img src="https://a.b/4.png" style="width:100%"><h2 style="color:#222">Nut</h2><p style="color:#666">Hard</p><button style="padding:8px 16px;background:#0a7d5c;color:#fff">Buy</button></article>
+  </section>
+</main>"##
+
+test "what repeats gets the names that all looks share" {
+    let d = drawn(SHOP)
+    let found = d.repeats()
+    std.test.assert_eq("values", std.text.join(found.values.map({ v => "${v.name} ${v.job} ${v.value} ${v.count}" }), "\n"), "accent ground #0a7d5c 4\non-accent text #fff 4\nink text #222 4\nmuted text #666 4\nsurface ground #f4f4f4 4\nline line #ddd 4")
+    std.test.assert_eq("parts", std.text.join(found.parts.map({ p => "${p.name} ${p.ids.len()}" }), "\n"), "Card 3")
+}
+
+test "naming what repeats changes nothing that people see, and undo brings everything back" {
+    let d = drawn(SHOP)
+    let (before, saved) = (shows(d), d.save())
+    let ops = d.gather(d.repeats())
+    let back = d.apply_all(ops)
+    std.test.assert_eq("looks", shows(d), before)
+    let copies = d.nodes.values().filter({ n => n.kind == .Instance })
+    assert copies.len() == 2 && copies.all({ n => d.nodes.values().any({ m => m.id == n.of && m.component && m.name == "Card" }) })
+    assert d.tokens.len() == 6 && !d.save().contains("#0a7d5c\",\"color") && d.gather(d.repeats()).len() == 0
+    let _ = d.apply_all(back)
+    std.test.assert_eq("undo", d.save(), saved)
+}
+
+test "a change of the component reaches its copies, and their words stay" {
+    let d = drawn(SHOP)
+    let _ = d.apply_all(d.gather(Repeats { parts: d.repeats().parts }))
+    let main = d.nodes.values().find({ n => n.component }) ?? Node { id: "", parent: "" }
+    let _ = d.apply(.Set { id: main.id.clone(), key: "style.padding-top", value: "32px" })?
+    let now = shows(d)
+    assert now.split("padding-top:32px").len() == 4
+    for word in ["Pear", "Plum", "Fig", "Soft <b>and</b> sweet", "Order", "https://a.b/3.png", "color:${same_value("", "#a00").trim()}"] { std.test.assert_eq(word, now.contains(word), true) }
+}
+
+test "layers that something else names, whole screens and components stay as they are" {
+    let row = r#"<div style="padding:8px;background:#eee"><p>One</p></div>"#
+    let whole = drawn("$row$row$row$row")
+    assert whole.repeats().parts.len() == 0
+    let d = drawn("<main>$row$row$row</main>")
+    assert d.repeats().parts.len() == 1
+    let ids = d.repeats().parts[0].ids.clone()
+    let _ = d.apply(.Set { id: d.children(ids[1])[0].clone(), key: "component", value: "true" })?
+    assert d.repeats().parts.len() == 0
+    assert d.gather(Repeats { parts: [RepeatedPart { name: "Row", ids: ids.clone() }] }).len() == 4
+    assert d.gather(Repeats { parts: [RepeatedPart { name: "Row", ids: ["no", "nothing"] }] }).len() == 0
+}
+
+test "a card is found before the rows of cards" {
+    let card = r#"<div style="padding:8px;background:#eee"><p>One</p><p>Two</p></div>"#
+    let row = "<section>$card$card$card$card</section>"
+    let found = drawn("<main>$row$row$row</main>").repeats().parts
+    assert found.len() == 1 && found[0].ids.len() == 12
+}
+
+test "a new name never takes the place of a value that is there" {
+    let d = drawn(SHOP)
+    let _ = d.apply(.SetToken { token: Token { name: "accent", value: "#ff0000" } })?
+    let before = shows(d)
+    let _ = d.apply_all(d.gather(Repeats { values: [RepeatedValue { name: "accent", job: "ground", value: "#0A7D5C" }] }))
+    assert d.tokens.len() == 2 && d.tokens[0].value == "#ff0000" && d.tokens[1].name == "accent-2"
+    std.test.assert_eq("looks", shows(d), before)
+}
+
+test "a colour without a job has one name wherever it is, and equal words name a component" {
+    let row = "<div style=\"padding:4px;background:#eee;border-top:1px solid #b91c1c\"><p style=\"color:#111\">Total</p><p style=\"color:#666\">3</p><p style=\"color:#b91c1c\">Late</p></div>"
+    let line = "<hr style=\"height:1px;background:#444;border-top:1px solid #ddd\">"
+    let d = drawn("<main>$row$row$row$line$line$line$line</main>")
+    let before = shows(d)
+    let found = d.repeats()
+    std.test.assert_eq("red", std.text.join(found.values.filter({ v => v.job == "color" }).map({ v => "${v.name} ${v.count}" }), ", "), "red-600 6, gray-100 3")
+    std.test.assert_eq("part", found.parts[0].name, "Card Total")
+    let _ = d.apply_all(d.gather(found))
+    std.test.assert_eq("looks", shows(d), before)
+    assert !d.save().contains("\"color\":\"#b91c1c") && !d.save().contains("solid #b91c1c")
+}
+
+test "colours have the names that people give them" {
+    for (value, name) in [("#fff", "white"), ("#000", "black"), ("#808080", "gray-500"), ("#c42e1e", "red-600"), ("#5b8cff", "blue-300"), ("#a8cf7e", "green-300"), ("rgba(0,0,0,0.5)", "black-a50"), ("#ff8800", "orange-500")] {
+        std.test.assert_eq(value, palette_name(color_of(value) ?? Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }), name)
+    }
+}

@@ -56,6 +56,8 @@ what needs one, and links and files of the start page and the editor go through 
 - Web pages: `webfile.ts` says what is in an HTML file or a ZIP, and which screens. `webread.ts` runs each page in `read.html`, a closed frame
   like that of live frames, which writes down what it shows with the styles of its author. The engine then imports that as HTML from anybody:
   the page is a stranger and can answer in the name of ours.
+- `engine/repeats.blood` finds values without a name and layers with the same structure, and makes values and components of them.
+  Layers may differ only in what is in `FREE`; anything else that is different keeps a copy as layers, so nothing ever looks different.
 - `.blooddesign` files: `engine/bundle.blood` has the form, `server/bundles.blood` makes and takes them. Whatever a design begins to need
   from its workspace has to go into the file too. When an older blooddesign could no longer read it, raise `BUNDLE_VERSION`. Files come
   from strangers: everything in them goes through the same checks as a drawing.

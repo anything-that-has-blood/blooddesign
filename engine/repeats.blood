@@ -1,0 +1,393 @@
+/// What a design repeats: fixed values that have no name, and layers that look the same. It gives them names and makes
+/// components of them, and a design looks as before.
+namespace engine
+
+/// How often something has to be there.
+const OFTEN: u64 = 3
+const MOST_VALUES: u64 = 24
+const MOST_SHAPES: u64 = 12
+
+/// `job` is what a value does: `ground`, `text`, `line`, `font`, `shadow`, or `color` for a colour wherever it is.
+@derive(std.Json)
+pub struct RepeatedValue { pub name: str, pub job: str, pub value: str, pub count: u64 = 0 }
+
+/// Layers with the same structure and looks. The first one becomes the component.
+@derive(std.Json)
+pub struct RepeatedPart { pub name: str, pub ids: Vec<str> }
+
+@derive(std.Json)
+pub struct Repeats { pub values: Vec<RepeatedValue> = [], pub parts: Vec<RepeatedPart> = [] }
+
+pub fn Doc.repeats(d: Doc) -> Repeats { Repeats { values: d.repeated_values(), parts: d.repeated_parts() } }
+
+/// The changes that give these values and layers their names. What does not fit any more stays as it is.
+pub fn Doc.gather(d: Doc, chosen: Repeats) -> Vec<Op> {
+    let out: Vec<Op> = []
+    let taken = Set.new<str>()
+    for t in d.tokens { let _ = taken.insert(t.name.clone()) }
+    let tokens: Vec<Token> = []
+    let names = Map.new<str, str>()
+    for v in chosen.values {
+        let name = fresh_name(v.name, mut taken)
+        tokens.push(Token { name: name.clone(), value: v.value.clone(), kind: kind_of_job(v.job) })
+        names.insert(same_value(v.job, v.value), name)
+    }
+    for t in tokens { out.push(.SetToken { token: t.clone() }) }
+    let wrong: Vec<Breach> = []
+    for b in d.fixed_values() {
+        let job = job_of(b.key)
+        let name = names.get_cloned(same_value(job, b.value)) ?? names.get_cloned(same_value(kind_of_job(job), b.value)) ?? continue
+        wrong.push(Breach { near: "--$name", exact: true, ..b.clone() })
+    }
+    for op in d.corrected(tokens, wrong) { out.push(op.clone()) }
+    let now = d.clone()
+    let _ = now.apply_all(out)
+    let around = now.held()
+    for part in chosen.parts {
+        if part.ids.len() < 2 { continue }
+        let main = now.nodes.get_cloned(part.ids[0]) ?? continue
+        if main.kind != .Frame || now.is_page(main.parent) || main.component { continue }
+        let copies: Vec<(str, Node)> = []
+        for id in part.ids[1..] { if now.copy_as(main.id, id, around) is .Some(n) { copies.push((now.next_of(id), n.clone())) } }
+        if copies.len() == 0 { continue }
+        out.push(.Set { id: main.id.clone(), key: "name", value: part.name.clone() })
+        out.push(.Set { id: main.id.clone(), key: "component", value: "true" })
+        for c in copies {
+            out.push(.Remove { id: c.1.id.clone() })
+            out.push(.Add { node: c.1.clone(), before: c.0.clone() })
+        }
+    }
+    out
+}
+
+// ── Values ──
+
+priv struct Fixed { job: str, value: str, count: u64, screens: u64, buttons: u64 }
+
+/// Every colour, typeface and shadow that is written out in a layer.
+priv fn Doc.fixed_values(d: Doc) -> Vec<Breach> {
+    let none: Vec<Token> = [Token { name: "-", value: "rgb(1 2 3 / 0.0123)" }, Token { name: "-font", value: "-", kind: "font" }, Token { name: "-shadow", value: "-", kind: "shadow" }]
+    d.breaches(none).filter({ b => !b.hint && !b.value.starts_with("var(") && !is_clear(b.value) })
+}
+
+priv fn is_clear(value: str) -> bool { if color_of(value) is .Some(c) { c.a == 0.0 } else { false } }
+
+priv fn Doc.repeated_values(d: Doc) -> Vec<RepeatedValue> {
+    let all = d.fixed_values()
+    let uses = d.count_values(all)
+    let taken = Set.new<str>()
+    let known = Set.new<str>()
+    for t in d.tokens {
+        let _ = taken.insert(t.name.clone())
+        let _ = known.insert(same_value(kind_of_job(t.kind), t.value))
+    }
+    let left = uses.filter({ u => u.count >= OFTEN && !known.contains(same_value(kind_of_job(u.job), u.value)) })
+    left.sort_by({ a, b => b.count.cmp(a.count) })
+    let out: Vec<RepeatedValue> = []
+    name_best(mut left, "bg", mut taken, mut out, { u => if u.job == "ground" { u.screens } else { 0 } })
+    let ground = if out.len() > 0 { out[0].value.clone() } else { "#ffffff" }
+    name_best(mut left, "accent", mut taken, mut out, { u => if u.job == "ground" && is_colourful(u.value) { u.count + 3 * u.buttons } else { 0 } })
+    if out.find({ v => v.name == "accent" }) is .Some(accent) {
+        let on = Map.new<str, u64>()
+        for b in all { if job_of(b.key) == "text" && d.ground_at(b.node) == same_value("ground", accent.value) {
+            let same = same_value("text", b.value)
+            let n = on.get_cloned(same) ?? 0
+            on.insert(same, n + 1)
+        } }
+        name_best(mut left, "on-accent", mut taken, mut out, { u => if u.job == "text" { on.get_cloned(same_value("text", u.value)) ?? 0 } else { 0 } })
+    }
+    let most: u64 = 0
+    for u in left { if u.job == "text" { most = std.num.max(most, u.count) } }
+    name_best(mut left, "ink", mut taken, mut out, { u => if u.job == "text" && u.count * 4 >= most { (contrast(u.value, ground) * 1000.0).to_u64() } else { 0 } })
+    for (name, job) in [("muted", "text"), ("surface", "ground"), ("line", "line")] { name_best(mut left, name, mut taken, mut out, { u => if u.job == job { u.count } else { 0 } }) }
+    // A colour without a job of its own has one name wherever it is.
+    let rest: Vec<Fixed> = []
+    let at = Map.new<str, u64>()
+    for u in left {
+        let kind = kind_of_job(u.job)
+        let same = same_value(kind, u.value)
+        if at.get_cloned(same) is .Some(i) { rest[i].count += u.count } else {
+            at.insert(same, rest.len())
+            rest.push(Fixed { job: kind, ..u.clone() })
+        }
+    }
+    rest.sort_by({ a, b => b.count.cmp(a.count) })
+    for u in rest {
+        let name = match u.job { "shadow" => "shadow", "font" => font_name(u.value, out), _ => if color_of(u.value) is .Some(c) { palette_name(c) } else { "color" } }
+        out.push(RepeatedValue { name: fresh_name(name, mut taken), job: u.job.clone(), value: u.value.clone(), count: u.count })
+    }
+    [out[i].clone() for i in 0..std.num.min(out.len(), MOST_VALUES)]
+}
+
+priv fn Doc.count_values(d: Doc, all: Vec<Breach>) -> Vec<Fixed> {
+    let out: Vec<Fixed> = []
+    let at = Map.new<str, u64>()
+    for b in all {
+        let job = job_of(b.key)
+        let same = same_value(job, b.value)
+        let i = at.get_cloned(same) ?? out.len()
+        if i == out.len() {
+            at.insert(same, i)
+            out.push(Fixed { job, value: b.value.clone(), count: 0, screens: 0, buttons: 0 })
+        }
+        out[i].count += 1
+        if d.is_page(d.parent_of(b.node)) { out[i].screens += 1 }
+        if d.is_button(b.node) { out[i].buttons += 1 }
+    }
+    out
+}
+
+/// Gives the name to the value with the highest score.
+priv fn name_best(mut left: Vec<Fixed>, name: str, mut taken: Set<str>, mut out: Vec<RepeatedValue>, score: (Fixed) -> u64) {
+    let best: u64 = 0
+    let at = left.len()
+    for i in 0..left.len() { if score(left[i]) > best {
+        best = score(left[i])
+        at = i
+    } }
+    if at == left.len() { return }
+    let u = left[at].clone()
+    left.retain { v => v.job != u.job || v.value != u.value }
+    out.push(RepeatedValue { name: fresh_name(name, mut taken), job: u.job.clone(), value: u.value.clone(), count: u.count })
+}
+
+/// The ground that a layer stands on, when it or the frame around it has one.
+priv fn Doc.ground_at(d: Doc, id: str) -> str {
+    for at in [id.clone(), d.parent_of(id)] { if d.nodes.get_view(at) is .Some(n) { if n.style.get_cloned("background-color") is .Some(v) { return same_value("ground", v) } } }
+    ""
+}
+
+/// How far a colour is from gray, from 0 to 1.
+priv fn chroma(c: Rgba) -> f64 { std.f64.max(c.r, std.f64.max(c.g, c.b)) - std.f64.min(c.r, std.f64.min(c.g, c.b)) }
+
+priv fn is_colourful(value: str) -> bool { if color_of(value) is .Some(c) { c.a > 0.9 && chroma(c) > 0.3 } else { false } }
+
+priv fn contrast(a: str, b: str) -> f64 {
+    let (x, y) = (color_of(a) ?? return 0.001, color_of(b) ?? return 0.001)
+    std.f64.max(0.001, std.f64.abs(seen_as(x).0 - seen_as(y).0) * x.a)
+}
+
+/// What people call a colour, with how dark it is: `red-600`, `gray-200`, `black-a50`.
+priv fn palette_name(c: Rgba) -> str {
+    let (high, low) = (std.f64.max(c.r, std.f64.max(c.g, c.b)), std.f64.min(c.r, std.f64.min(c.g, c.b)))
+    let dark = std.num.clamp(std.f64.round((1.0 - (high + low) / 2.0) * 10.0), 1.0, 9.0).to_u64() * 100
+    let name = if low > 0.985 { "white" } else if high < 0.03 { "black" } else if chroma(c) < 0.09 { "gray-$dark" } else {
+        let d = high - low
+        let turn = if high == c.r { (c.g - c.b) / d } else if high == c.g { (c.b - c.r) / d + 2.0 } else { (c.r - c.g) / d + 4.0 }
+        let hue = if turn < 0.0 { turn * 60.0 + 360.0 } else { turn * 60.0 }
+        let word = if hue < 15.0 || hue >= 345.0 { "red" } else if hue < 40.0 { "orange" } else if hue < 65.0 { "yellow" } else if hue < 160.0 { "green" } else if hue < 195.0 { "teal" } else if hue < 255.0 { "blue" } else if hue < 290.0 { "purple" } else { "pink" }
+        "$word-$dark"
+    }
+    if c.a > 0.99 { name } else { "$name-a${std.f64.round(c.a * 100.0).to_u64()}" }
+}
+
+/// The first typeface is for text, the next one for headings, and the others go by their own names.
+priv fn font_name(value: str, before: Vec<RepeatedValue>) -> str {
+    let first = tidy(args(value)[0])
+    if first.contains("mono") && !before.any({ v => v.name == "font-mono" }) { return "font-mono" }
+    for name in ["font-body", "font-head"] { if !before.any({ v => v.name == name }) { return name.clone() } }
+    let out = "font-"
+    let b: [u8] = first
+    for c in b { if is_word(c) && c != '_' { std.text.push_byte(mut out, c) } else if !out.ends_with("-") { out.push("-") } }
+    out[0..std.num.min(out.len(), 36)].clone()
+}
+
+priv fn fresh_name(name: str, mut taken: Set<str>) -> str {
+    let out = name.clone()
+    let n: u64 = 2
+    while !taken.insert(out.clone()) {
+        out = "$name-$n"
+        n += 1
+    }
+    out
+}
+
+/// `over.a/text/color` and `hover.color` are about `color`.
+priv fn job_of(key: str) -> str {
+    let after_dot = last_step(key)
+    let steps = after_dot.split("/")
+    match steps[steps.len() - 1] {
+        "color" | "-webkit-text-fill-color" => "text"
+        "background" | "background-color" | "background-image" | "fill" => "ground"
+        "font-family" => "font"
+        "box-shadow" | "text-shadow" => "shadow"
+        _ => "line"
+    }
+}
+
+priv fn kind_of_job(job: str) -> str { if job == "font" || job == "shadow" { job.clone() } else { "color" } }
+
+/// The same text for values that look the same.
+priv fn same_value(job: str, value: str) -> str {
+    if kind_of_job(job) == "color" { if color_of(value) is .Some(c) { return "$job ${std.f64.round(c.r * 255.0)} ${std.f64.round(c.g * 255.0)} ${std.f64.round(c.b * 255.0)} ${std.f64.round(c.a * 1000.0)}" } }
+    "$job ${tidy(value)}"
+}
+
+/// Something small with a ground and a few words, as a button is.
+priv fn Doc.is_button(d: Doc, id: str) -> bool {
+    let n = d.nodes.get_view(id) ?? return false
+    if n.kind != .Frame || !(n.style.contains("background-color") || n.style.contains("background")) { return false }
+    let kids = d.children(id)
+    if kids.len() == 0 || kids.len() > 3 { return false }
+    let texts: u64 = 0
+    for k in kids {
+        let kid = d.nodes.get_view(k) ?? return false
+        if kid.kind == .Text { if plain(kid.text).len() > 40 { return false } else { texts += 1 } } else if kid.kind != .Svg && kid.kind != .Image { return false }
+    }
+    texts == 1 && (n.tag == "button" || n.tag == "a" || n.link != "" || (n.style.contains("padding-left") && n.style.contains("padding-top")))
+}
+
+// ── Components ──
+
+/// What copies of a component may have of their own: where they are, how large, and the colour of the ground and the words.
+const FREE: str = " position left top right bottom width height min-width min-height max-width max-height flex-grow flex-shrink flex-basis align-self justify-self order margin-top margin-right margin-bottom margin-left z-index opacity color background-color "
+
+priv fn may_differ(n: Node, name: str) -> bool { FREE.contains(" $name ") && !(name == "background-color" && n.style.contains("background")) }
+
+/// All of a layer that its copies must have too, without the layers in it.
+priv fn fixed_part(n: Node) -> str {
+    let out = "${kind_name(n.kind)}|${n.tag}|${n.theme}|${n.link}|${n.motion}|${n.of}|${n.backdrop}|${n.locked}|${css_text(n.hover)}|${css_text(n.press)}|"
+    for k in n.style.keys_view() { if !may_differ(n, k) { out.push("$k:${n.style.get_cloned(k) ?? ""};") } }
+    for k in n.over.keys_view() { out.push("|$k=${n.over.get_cloned(k) ?? ""}") }
+    if n.kind == .Live { out.push(n.text) }
+    out
+}
+
+/// The layers that something else names: a version for another size, a link, or an answer to a question.
+priv fn Doc.held(d: Doc) -> Set<str> {
+    let out = Set.new<str>()
+    for n in d.nodes.values_view() {
+        let _ = out.insert(n.of.clone())
+        let _ = out.insert(n.option.clone())
+        if n.link.starts_with("#") { let _ = out.insert(n.link[1..].clone()) }
+        for k in n.over.keys_view() { for step in k.split("/") { let _ = out.insert(step.clone()) } }
+    }
+    out
+}
+
+/// A layer that may be a component: how many are in it, and a number that those with the same structure share.
+priv struct Shape { id: str, number: u64, size: u64 }
+
+priv struct Shapes { numbers: Map<str, u64>, all: Vec<Shape>, held: Set<str> }
+
+/// Looks at a layer and all in it. Gives its number, how many layers it is, and whether copies of it may lose their own ids.
+priv fn Shapes.look(mut s: Shapes, d: Doc, id: str, top: bool) -> (u64, u64, bool) {
+    let n = d.nodes.get_cloned(id) ?? return (0, 0, false)
+    let key = fixed_part(n)
+    let size: u64 = 1
+    let free = !n.component && n.option == "" && n.size == ""
+    for kid in d.children(id) {
+        let (number, more, ok) = s.look(d, kid, false)
+        key.push("/$number")
+        size += more
+        free = free && ok && !s.held.contains(kid)
+    }
+    let number = s.numbers.get_cloned(key) ?? s.numbers.len() + 1
+    s.numbers.insert(key, number)
+    if free && !top && n.kind == .Frame && size > 1 && (size > 3 || is_seen(n)) { s.all.push(Shape { id: id.clone(), number, size }) }
+    (number, size, free)
+}
+
+/// Whether a frame shows something itself and does not only hold others.
+priv fn is_seen(n: Node) -> bool { n.style.keys().any({ k => k.starts_with("background") || k.starts_with("border") || k.starts_with("padding") || k == "box-shadow" }) }
+
+priv fn Doc.repeated_parts(d: Doc) -> Vec<RepeatedPart> {
+    let s = Shapes { numbers: Map.new<str, u64>(), all: [], held: d.held() }
+    for p in d.shown_pages() { for id in d.children(p.id) { if d.nodes.get_view(id) is .Some(n) { if !n.component { let _ = s.look(d, id, true) } } } }
+    let groups: Vec<Vec<Shape>> = []
+    let at = Map.new<u64, u64>()
+    for one in s.all {
+        let i = at.get_cloned(one.number) ?? groups.len()
+        if i == groups.len() {
+            at.insert(one.number, i)
+            groups.push([])
+        }
+        groups[i].push(one.clone())
+    }
+    groups = groups.filter({ g => g.len() >= OFTEN })
+    // The one that saves the most layers comes first, so that a row of cards does not hide the card.
+    groups.sort_by({ a, b => ((b.len() - 1) * b[0].size).cmp((a.len() - 1) * a[0].size) })
+    let taken = Set.new<str>()
+    let names = Set.new<str>()
+    let out: Vec<RepeatedPart> = []
+    for g in groups {
+        let ids = g.filter({ one => !taken.contains(one.id) }).map({ one => one.id.clone() })
+        if ids.len() < OFTEN || out.len() == MOST_SHAPES { continue }
+        for id in ids {
+            for n in d.subtree(id) { let _ = taken.insert(n.id.clone()) }
+            let above = d.parent_of(id)
+            while d.has(above) {
+                let _ = taken.insert(above.clone())
+                above = d.parent_of(above)
+            }
+        }
+        let name = d.name_for(ids)
+        let whole = name.clone()
+        let n: u64 = 2
+        while !names.insert(whole.clone()) {
+            whole = "$name $n"
+            n += 1
+        }
+        out.push(RepeatedPart { name: whole, ids })
+    }
+    out
+}
+
+/// What it is, with its words when all have the same: `Button Buy`.
+priv fn Doc.name_for(d: Doc, ids: Vec<str>) -> str {
+    let kind = d.kind_of_part(ids[0])
+    let says = ids.map({ id => d.first_words(id) })
+    if says[0] != "" && says[0].len() <= 24 && says.all({ s => s == says[0] }) { "$kind ${says[0]}" } else { kind }
+}
+
+priv fn Doc.first_words(d: Doc, id: str) -> str { if d.subtree(id).find({ n => n.kind == .Text }) is .Some(n) { plain(n.text) } else { "" } }
+
+priv fn Doc.kind_of_part(d: Doc, id: str) -> str {
+    let n = d.nodes.get_view(id) ?? return "Part"
+    if n.name != "" { return n.name.clone() }
+    if d.is_button(id) || n.tag == "button" { return "Button" }
+    match n.tag { "li" | "tr" => return "Row", "a" => return "Link", "article" => return "Card", _ => {} }
+    let flat = n.style.get_cloned("display") == .Some("flex") && !(n.style.get_cloned("flex-direction") ?? "row").starts_with("column")
+    let framed = n.style.keys().any({ k => k.starts_with("background") || k == "border-width" || k == "border" || k == "box-shadow" || k == "border-top-left-radius" || k == "border-radius" })
+    if flat { "Row" } else if framed { "Card" } else { "Group" }
+}
+
+/// The layer `id` as an instance of `main`, or nothing when it would look different.
+priv fn Doc.copy_as(d: Doc, main: str, id: str, held: Set<str>) -> Option<Node> {
+    let out = d.nodes.get_cloned(id) ?? return .None
+    if out.kind != .Frame || out.component || d.is_page(out.parent) || d.is_in(id, main) || d.is_in(main, id) { return .None }
+    let style = Map.new<str, str>()
+    let over = Map.new<str, str>()
+    if !d.collect_differences(main, id, true, held, mut style, mut over) { return .None }
+    out.kind = .Instance
+    out.of = main.clone()
+    out.style = style
+    out.over = over
+    .Some(out)
+}
+
+/// Notes what `b` and all in it have that `a` does not. Says whether an instance can hold that.
+priv fn Doc.collect_differences(d: Doc, a: str, b: str, root: bool, held: Set<str>, mut style: Map<str, str>, mut over: Map<str, str>) -> bool {
+    let (x, y) = (d.nodes.get_cloned(a) ?? return false, d.nodes.get_cloned(b) ?? return false)
+    if fixed_part(x) != fixed_part(y) || (!root && held.contains(b)) || y.component { return false }
+    for k in y.style.keys_view() {
+        let v = y.style.get_cloned(k) ?? ""
+        let placed = root && is_place(k)
+        if !placed && x.style.get_cloned(k) == .Some(v.clone()) { continue }
+        if root { style.insert(k.clone(), v) } else { over.insert("$a/style.$k", v) }
+    }
+    for k in x.style.keys_view() {
+        if y.style.contains(k) || (root && is_place(k)) { continue }
+        if root { style.insert(k.clone(), without(k)) } else { over.insert("$a/style.$k", without(k)) }
+    }
+    if !root && x.hidden != y.hidden { over.insert("$a/hidden", if y.hidden { "true" } else { "false" }) }
+    if (x.kind == .Text || x.kind == .Svg) && x.text != y.text { over.insert("$a/text", y.text.clone()) }
+    if x.kind == .Image && x.src != y.src { over.insert("$a/src", y.src.clone()) }
+    let (inner, others) = (d.children(a), d.children(b))
+    if inner.len() != others.len() { return false }
+    for i in 0..inner.len() { if !d.collect_differences(inner[i], others[i], false, held, mut style, mut over) { return false } }
+    true
+}
+
+/// An instance never takes from its component where it is.
+priv fn is_place(name: str) -> bool { PLACED.any({ k => k == name }) }
