@@ -270,13 +270,14 @@ test "options come before the environment, and that before the file" {
         for (name, folder) in [("HOME", ""), ("XDG_CONFIG_HOME", "/.config"), ("XDG_DATA_HOME", "/.local/share")] { std.sys.Env.Test.set(name, "/home/ada$folder") }
         std.sys.Env.Test.set("NAME", "from the environment")
         std.sys.Env.Test.set("PORT", "9001")
-        std.sys.Fs.make_dir_all("/home/ada/.config/blooddesign")?
-        std.sys.Fs.write("/home/ada/.config/blooddesign/serve.env", std.slice.to_vec(std.bytes.of_str("NAME=file\nPORT=9002\nCONTACT=a@b.test\nRESEND_KEY=hidden\n")))?
+        let file = settings_file(Map.new<str, str>())
+        std.sys.Fs.make_dir_all(file[0..file.rfind("/") ?? 0].clone())?
+        std.sys.Fs.write(file, std.slice.to_vec(std.bytes.of_str("NAME=file\nPORT=9002\nCONTACT=a@b.test\nRESEND_KEY=hidden\n")))?
         let flags = Map.new<str, str>()
         flags.insert("port", "9000")
         let r = ready_of(flags)?
         assert r.port == 9000 && r.settings.get("NAME") == "from the environment" && r.settings.get("CONTACT") == "a@b.test"
-        assert r.data == "/home/ada/.local/share/blooddesign-serve" && r.origin == "http://localhost:9000" && r.address == "127.0.0.1"
+        assert r.data == serve_data() && r.origin == "http://localhost:9000" && r.address == "127.0.0.1"
         let shown = overview(r, "")
         assert !shown.contains("hidden") && shown.contains("127.0.0.1:9000")
         flags.insert("env", "/none.env")

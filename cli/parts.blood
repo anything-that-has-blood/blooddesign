@@ -116,7 +116,9 @@ priv fn write_parts(packed: [u8], program: str, folder: str) needs { std.sys.Fs 
 
 const DAMAGED: str = "This program is damaged. Install it again."
 
+/// `sudo` may hand over the folders of a user, who could then change what root runs.
 priv fn cache_folder() -> str needs { std.sys.Env } {
+    if is_root() && std.sys.Env.var_non_empty("SUDO_USER") is .Some(_) { return if std.os.macos() { "/var/root/.cache/blooddesign" } else { "/root/.cache/blooddesign" } }
     let cache = std.sys.Env.var_non_empty("XDG_CACHE_HOME") ?? "${std.sys.Env.var("HOME") ?? "."}/.cache"
     "$cache/blooddesign"
 }
