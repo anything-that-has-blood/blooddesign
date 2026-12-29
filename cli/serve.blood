@@ -157,8 +157,9 @@ priv fn limits_text(s: Settings) -> str {
 }
 
 /// Runs a program once, and tells whether it did what it should.
-priv fn works(program: str, args: Vec<str>, env: Vec<str>) -> bool needs { std.sys.Process } {
-    let command = command_of(WITH_STACK, program, args, env)
+priv fn works(move h: Helper) -> bool needs { std.sys.Process } {
+    let Helper { command, child, .. } = move h
+    if move child is .Some(c) { std.sys.IoChild.abort(move c) }
     let options = std.sys.SpawnOptions { stdin: .Null, stdout: .Inherit, stderr: .Inherit, own_group: false, reset_sigpipe: true }
     let exit: Option<std.sys.Exit> = try { std.sys.IoChild.wait(std.sys.spawn_io(command, options)?)? }
     exit == .Some(.Code { code: 0 })
@@ -170,7 +171,7 @@ const NO_SANDBOX: str = "Chrome is there but does not start, so designs have no 
 priv fn see(r: Ready, chrome: str) -> bool needs { Machine } fails { Trouble } {
     let opened = open_parts()?
     let own: Vec<(str, str)> = [("CHROME_BIN", chrome.clone()), ("CHROME_PROFILE", "${cache_folder()}/chrome-check")]
-    works(opened.parts.worker, ["see"], environment_for("q", r.settings, own))
+    works(helper(opened.parts.worker, ["see"], environment_for("q", r.settings, own)))
 }
 
 /// `serve --check --mail ADDRESS`: sends one mail, in the way that the service would.
@@ -179,7 +180,7 @@ priv fn check_mail(r: Ready, to: str) needs { Machine } fails { Trouble } {
     let opened = open_parts()?
     let values = r.settings.values.clone()
     values.insert("ORIGIN", r.origin.clone())
-    if !works(opened.parts.worker, ["mail", to.clone()], environment_for("q", Settings { values }, [])) { fail Trouble { why: "The mail was not sent." } }
+    if !works(helper(opened.parts.worker, ["mail", to.clone()], environment_for("q", Settings { values }, []))) { fail Trouble { why: "The mail was not sent." } }
     say("The mail server took a mail for $to. Look whether it arrived, also among the spam.")
 }
 

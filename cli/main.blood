@@ -49,7 +49,7 @@ DESIGN is the address of a design, with or without ?node=, or its id.
 BLOODDESIGN_ADDRESS and BLOODDESIGN_KEY replace the login, for scripts."##
 
 /// The version of a release. Its tag is this with a v before it.
-const VERSION: str = "0.2.0"
+const VERSION: str = "0.3.0"
 
 const TAKES_VALUE: Vec<str> = ["--port", "--host", "--address", "--env", "--data", "--mail", "--from"]
 
@@ -87,15 +87,19 @@ priv fn run(args: Vec<str>) needs { Shell } fails { Trouble } {
         let a = args[i].clone()
         i += 1
         if a == "-o" || TAKES_VALUE.contains(a) {
-            flags.insert(if a == "-o" { "out" } else { a[2..].clone() }, args.get_cloned(i) ?? "")
+            let value = args.get_cloned(i) ?? ""
+            if value == "" || value.starts_with("--") { fail Trouble { why: "$a needs a value after it. See: blooddesign help" } }
+            flags.insert(if a == "-o" { "out" } else { a[2..].clone() }, value)
             i += 1
         } else if (try a.find("=")) is .Ok(cut) && TAKES_VALUE.contains(a[0..cut]) {
+            if cut + 1 == a.len() { fail Trouble { why: "${a[0..cut]} needs a value after it. See: blooddesign help" } }
             flags.insert(a[2..cut].clone(), a[cut + 1..].clone())
         } else if a.starts_with("--") { flags.insert(a[2..].clone(), "on") } else { words.push(a) }
     }
     let command = if flags.contains("version") { "version" } else { words.get_cloned(0) ?? "help" }
     let first = words.get_cloned(1) ?? ""
     let second = words.get_cloned(2) ?? ""
+    if !flags.contains("help") { check_flags(command, flags)? }
     match command {
         "login" => return login(first)?
         "logout" => {
@@ -169,7 +173,8 @@ priv fn run(args: Vec<str>) needs { Shell } fails { Trouble } {
             say(file)
         }
         "tools" => {
-            for t in std.json.decode<Vec<Tool>>(raw(raw(ask("tools/list", "{}")?, "result"), "tools")) catch { _ => fail Trouble { why: "The list of tools could not be read." } } { say("${t.name}\n    ${t.description}") }
+            let answer = ask("tools/list", "{}")?
+            for t in std.json.decode<Vec<Tool>>(raw(raw(answer, "result"), "tools")) catch { _ => fail Trouble { why: "The list of tools could not be read." } } { say("${t.name}\n    ${t.description}") }
         }
         "call" => {
             if first == "" { fail Trouble { why: "Say which tool: blooddesign call TOOL [JSON]. blooddesign tools lists them." } }
@@ -182,6 +187,28 @@ priv fn run(args: Vec<str>) needs { Shell } fails { Trouble } {
         }
         _ => fail Trouble { why: "There is no command $command. Run blooddesign help." }
     }
+}
+
+/// The options that a command takes. `local` and `serve` have their own list: see `check_options`.
+priv fn options_of(command: str) -> Vec<str> {
+    match command {
+        "read" => ["html"]
+        "look" | "skill" => ["out"]
+        "code" => ["react", "godot", "out"]
+        "backup" => ["local", "env", "data", "port", "with-secret"]
+        "restore" => ["local", "env", "data", "port"]
+        "version" => ["version"]
+        _ => []
+    }
+}
+
+/// An option that does nothing is an error, because whoever gives it expects something.
+priv fn check_flags(command: str, flags: Map<str, str>) fails { Trouble } {
+    if command == "local" || command == "serve" { return }
+    let known = options_of(command)
+    let wrong: Vec<str> = []
+    flags.for_each() { name, _ => if !known.contains(name) { wrong.push(if name == "out" { "-o" } else { "--$name" }) } }
+    if wrong.len() > 0 { fail Trouble { why: "blooddesign $command has no option ${wrong[0]}. See: blooddesign help" } }
 }
 
 @derive(std.Json) priv struct File { path: str, text: str = "", src: str = "" }
@@ -357,6 +384,7 @@ priv fn post(who: Login, method: str, params: str) -> str needs { http.Client } 
         (r.status, r.text()?)
     } catch { _ => fail Trouble { why: "${who.address} did not answer." } }
     if status == 401 { fail Trouble { why: "The key does not work any more. Run: blooddesign login ${who.address}" } }
+    if status == 429 { fail Trouble { why: "That was too much at once. Wait a minute, then run the same command again." } }
     if status != 200 { fail Trouble { why: "${who.address} answered with status $status." } }
     text
 }
@@ -381,6 +409,14 @@ test "a design is meant by its address or its id" {
     assert full.design == "abc" && full.node == "n1"
     assert spot("abc", "n2")?.json() == "\"design\":\"abc\",\"node\":\"n2\""
     assert spot("https://yard.test/d/abc", "")?.json() == "\"design\":\"abc\""
+}
+
+test "a command refuses an option that it does not know" {
+    for (command, name, good) in [("read", "html", true), ("read", "htlm", false), ("code", "react", true), ("list", "json", false), ("look", "out", true), ("draw", "out", false), ("backup", "local", true), ("restore", "with-secret", false), ("local", "host", true)] {
+        let flags = Map.new<str, str>()
+        flags.insert(name.clone(), "x")
+        std.test.assert_eq("$command $name", (try check_flags(command, flags)) is .Ok(_), good)
+    }
 }
 
 test "only a server on this computer may need no key" {

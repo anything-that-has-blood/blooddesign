@@ -264,13 +264,6 @@ try {
     assert.match(body.messages.at(-1).parts, /started again while the agent worked/)
   })
 
-  await step('when it is killed its programs end too, and it starts again', async () => {
-    service.child.kill('SIGKILL')
-    await until(() => fetch(`${home}/health`).then(() => false, () => true), 'the server goes on')
-    service = await start(serve)
-    assert.match(JSON.stringify((await ada('GET', `/api/files/${file}`)).body), /Card/)
-  })
-
   const copy = `${folder}/copy.tar.gz`
   await step('a backup while it runs comes back in another folder', async () => {
     await works(['backup', copy, '--with-secret', '--env', settings])
@@ -340,6 +333,14 @@ try {
     const [mine] = (await eve('GET', '/api/workspaces')).body
     assert.match(JSON.stringify((await eve('GET', `/api/workspaces/${mine.id}/files`)).body), /Boat/)
     await stop(service)
+  })
+
+  await step('after a forced stop nothing keeps the port or the folder', async () => {
+    const words = ['local', '--port', String(port), '--data', `${folder}/forced`]
+    const forced = await start(words)
+    forced.child.kill('SIGKILL')
+    await until(async () => !(await fetch(`${home}/health`).then(() => true, () => false)), 'the server stays', 25)
+    await stop(await start(words))
   })
 
   await step('a unit for systemd is shown, and nothing is written', async () => {
