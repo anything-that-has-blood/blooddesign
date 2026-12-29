@@ -54,7 +54,8 @@ priv fn Line.open(url: str, until: u64, server: str) -> Line needs { Web } fails
 priv fn Line.piped(until: u64, server: str) -> Line needs { Web } fails { Trouble } {
     let l = Line { until, server: server.clone() }
     let made = try {
-        let target = text(l.cmd("Target.createTarget", "{\"url\":\"about:blank\"}")?, "targetId")
+        let opened = l.cmd("Target.createTarget", "{\"url\":\"about:blank\"}") catch { e => fail if std.sys.Clock.now() >= until { e } else { Trouble { why: NO_START } } }
+        let target = text(opened, "targetId")
         text(l.cmd("Target.attachToTarget", "{\"targetId\":${std.json.encode(target)},\"flatten\":true}")?, "sessionId")
     }
     l.close()
@@ -115,6 +116,7 @@ priv fn Line.next(mut l: Line) -> Option<str> needs { Web } fails { Trouble } {
 }
 
 const SLOW_PICTURE: str = "The picture took too long."
+const NO_START: str = "Chrome does not start on the server, so there are no pictures. Whoever runs it finds the usual reasons under \"Pictures\" in HOSTING.md."
 
 /// Sends a command and waits for its result, a JSON text.
 priv fn Line.cmd(mut l: Line, method: str, params: str) -> str needs { Web } fails { Trouble } {

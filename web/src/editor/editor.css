@@ -55,6 +55,17 @@
   font-size: 12px;
 }
 
+.state.folder {
+  min-width: 0;
+  max-width: 260px;
+}
+
+.state.folder span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .tools {
   display: flex;
   align-items: center;
@@ -792,6 +803,28 @@
   color: inherit;
   pointer-events: auto;
   cursor: pointer;
+}
+
+.deciding {
+  position: absolute;
+  z-index: 5;
+  top: 10px;
+  left: 50%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: max-content;
+  max-width: calc(100% - 20px);
+  padding: 8px 8px 8px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--raised);
+  box-shadow: var(--shade);
+  transform: translateX(-50%);
+}
+
+.deciding .wrong {
+  display: block;
 }
 
 .faces button[aria-pressed="true"] {
@@ -2902,6 +2935,11 @@
 
 /* On a phone there is no room beside the row, so the way out is a part of it. */
 @media (width < 760px) {
+  .deciding .btn {
+    height: 40px;
+    padding: 0 14px;
+  }
+
   .play {
     grid-template-rows: 52px minmax(0, 1fr);
   }
@@ -3040,6 +3078,11 @@
   display: grid;
   grid-template-columns: 80px minmax(0, 1fr);
   align-items: center;
+}
+
+.row.variant > textarea {
+  min-height: 32px;
+  field-sizing: content;
 }
 
 .row.variant > span {
@@ -3485,4 +3528,10 @@
   padding: 0 14px;
   border: 1px solid #ccc;
   border-radius: 6px;
+}
+
+.repo-place .name,
+.version-list .name {
+  display: grid;
+  min-width: 0;
 }

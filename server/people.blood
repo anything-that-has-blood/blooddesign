@@ -320,6 +320,7 @@ pub fn change_role(m: Member, user: str, role: str) needs { sql.Db, bl.Live } fa
 priv fn take_out(workspace: str, user: str) needs { sql.Db, bl.Live } fails { bl.Fail } {
     let _ = run("DELETE FROM members WHERE workspace = ? AND user = ?", [sql.text(workspace), sql.text(user)])?
     let _ = run("DELETE FROM keys WHERE workspace = ? AND user = ?", [sql.text(workspace), sql.text(user)])?
+    end_links_of(workspace, user)?
     move_lines(workspace)?
 }
 

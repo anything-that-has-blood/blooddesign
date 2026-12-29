@@ -123,6 +123,7 @@ that `--env FILE` names. The first that has a setting counts. A change counts fr
 | `RESEND_KEY` | Sends mail with [Resend](https://resend.com) instead |
 | `GOOGLE_ID`, `GOOGLE_SECRET` | Lets people log in with Google. `ORIGIN` must start with `https://`, or be on `http://localhost` |
 | `GITHUB_ID`, `GITHUB_SECRET` | Lets people log in with GitHub, with the same rule for `ORIGIN` |
+| `GITHUB_APP_ID`, `GITHUB_APP_SLUG`, `GITHUB_APP_CLIENT`, `GITHUB_APP_SECRET`, `GITHUB_APP_HOOK`, `GITHUB_APP_KEY` | Lets designs live in repositories at GitHub, see [Designs in repositories](#designs-in-repositories) |
 | `UMAMI_SITE` | The id of a website in [Umami](https://umami.is), which then counts how people use the app, see below |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | Sends traces, metrics and logs to an OpenTelemetry collector, see [Telemetry](#telemetry). Empty: nothing is sent |
 | `ADDRESS`, `PORT` | Where it listens. `127.0.0.1` and `8080` when they are not set, and `0.0.0.0` in the container |
@@ -136,6 +137,22 @@ that `--env FILE` names. The first that has a setting counts. A change counts fr
 | `SECRET` | Seals the kept model keys. Made and kept in the data folder when it is not set |
 
 An entry with an `@domain` in `SIGNUP_ALLOW` works only with a login without a password.
+
+## Designs in repositories
+
+People can connect a design with a folder in a repository at GitHub, work on a branch in the browser and propose it as a pull request. For this
+your server needs a GitHub App of its own. A script makes it, on your computer with Node:
+
+```sh
+ORIGIN=https://design.example.com node tools/github-app.mjs --org your-organization
+```
+
+It opens a page that leads to GitHub, and writes the six settings into `github-app.env`. That file has the private key of the App: keep it out
+of Git. Put its lines into the settings file of `blooddesign serve`, or give it to the container with `--env-file github-app.env`. Without `--org` the App belongs to your own account.
+
+The App can read and write files and pull requests, only in repositories that somebody chose for it. The worker makes a token for one
+repository when it needs one, and ends it right after. Tokens are never kept, and the ones of people only answer which repositories are theirs.
+[How it works for people](docs/github.md)
 
 ## A proxy with TLS
 
@@ -217,7 +234,7 @@ Without Chrome, everything else works. These are missing:
 - **Fedora**: `sudo dnf install chromium google-noto-fonts-all`
 - **Ubuntu**: its `chromium` is a snap, which a service cannot start. Install [Google Chrome](https://www.google.com/chrome/) as a `.deb`. Ubuntu lets only
   programs that it knows make a sandbox, and that one is among them.
-- **Elsewhere**: `CHROME_BIN` names the program. `CHROME=host:port` uses a Chrome on another computer, whose port only this service may reach.
+- **Elsewhere**: `CHROME_BIN` names the program. Without it, the service takes Google Chrome, or else Chromium. `CHROME=host:port` uses a Chrome on another computer, whose port only this service may reach.
 - **In a container** Chrome cannot make a sandbox, so the image turns it off with `CHROME_SANDBOX=0`. The container is the wall there. Do not set it elsewhere.
 
 ## Telemetry
@@ -250,10 +267,29 @@ yourself, or build it with `sh tools/build.sh`, which makes `bin/blooddesign`. `
   website sends, with status 403. Any program that runs on the computer can read and change the designs.
 - **Names**: others see each of your devices by its kind, such as Mac or iPhone, and each agent by the name that it gives when it connects.
 - **Program**: the first start of a version unpacks the server and the page into `~/.cache/blooddesign`, about 40 MB, and removes those of versions that no longer run.
-- **Data**: designs are in a SQLite database in `~/.local/share/blooddesign`, or in the folder that `DATA` names.
+- **Data**: designs are in a SQLite database in `~/.local/share/blooddesign`, or in the folder that `--data` or `DATA` names.
 - **Pictures**: PNG, PDF and previews need Chrome or Chromium. `CHROME_BIN` names one that is not found by itself.
-- **Not there**: mail, Google, GitHub, payments and invitations. Their settings are ignored. There is no Share either, because
-  whoever reaches it can open every design.
+- **Not there**: accounts, invitations, mail, Google, GitHub and payments. There is no Share either, because
+  whoever reaches it can open every design. For other people, run [`blooddesign serve`](#without-a-container).
+
+`local` and `serve` are one program with the same options and commands:
+
+| | `blooddesign local` | `blooddesign serve` |
+|---|---|---|
+| For | You alone, without a login | Several people, who log in: a team, or a service for others |
+| Other devices | `--host NAME`, with Tailscale | `ORIGIN`, behind a proxy |
+| Data | `~/.local/share/blooddesign` | `~/.local/share/blooddesign-serve` |
+| Settings | `~/.config/blooddesign/local.env`, when it is there | `~/.config/blooddesign/serve.env` |
+| `--port`, `--data`, `--env`, `--check` | yes | yes |
+| `status`, `install` | yes | yes |
+| `backup FILE`, `restore FILE` | with `--local` | yes |
+| `init`, `invite`, `operator` and the other commands for accounts | no | yes |
+
+- **Settings** come from the options, then from the environment, then from the file, as [for `serve`](#settings). `local` uses `PORT`, `DATA`,
+  `CHAT_WORKERS`, `HOUSE_MODEL`, `GUESTS`, `NAME`, `BRAND`, `CONTACT`, `LOG_REQUESTS`, `SECRET`, those of Chrome and of [telemetry](#telemetry). It does nothing with all others.
+- **Start it with the computer**: `blooddesign local install` shows a file for launchd, or for systemd as a service of your user, with the options that you give
+  it. `--write` puts it where it belongs, and says how to start it.
+- **How it is doing**: `blooddesign local status` shows its version, designs and storage.
 
 The server alone does the same with `server --local [PORT [HOST]]`.
 
@@ -370,7 +406,7 @@ them into an empty data folder and never over data that is there. Both take `--e
 - **From the container**: `docker exec blooddesign ./blooddesign backup /app/data/backups/today.tar.gz`, then `docker cp`. Delete it in the volume after that.
 - **While it copies the database**, everybody waits for as long as that takes. A copy of the database is in `backups/` for that time.
 - **Copy it to another computer**, and restore one now and then: `blooddesign restore FILE --data /tmp/try`, then `blooddesign serve --data /tmp/try --port 8090`.
-- `blooddesign backup FILE --local` does the same for `blooddesign local`, which must not run then.
+- `blooddesign backup FILE --local` does the same for `blooddesign local`, also while it runs, and `blooddesign restore FILE --local` puts it back.
 
 ### Data of a person
 

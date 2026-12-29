@@ -1,0 +1,55 @@
+/// A folder with a design on this disk. Names of files come from designs and from strangers, so nothing here follows a link
+/// or leaves the folder.
+namespace cli
+
+/// What blooddesign keeps in the folder for itself. Git leaves it out.
+const OWN: str = ".blooddesign"
+
+pub struct Disk { root: str }
+
+pub fn Disk.kind(d: Disk, path: str) -> Option<std.sys.FileKind> needs { std.sys.Fs } {
+    if (try std.sys.Fs.lstat("${d.root}/$path")) is .Ok(s) { .Some(s.kind) } else { .None }
+}
+
+/// Refuses a path with a link on its way, which could lead anywhere.
+pub fn Disk.check(d: Disk, path: str) needs { std.sys.Fs } fails { Trouble } {
+    let at = ""
+    let steps = path.split("/")
+    for i in 0..steps.len() {
+        if steps[i] == "" || steps[i] == "." || steps[i] == ".." || steps[i].contains("\\") { fail Trouble { why: "\"$path\" is no name for a file of a design." } }
+        at = if at == "" { steps[i].clone() } else { "$at/${steps[i]}" }
+        let kind = d.kind(at) ?? continue
+        if kind is .Symlink { fail Trouble { why: "${d.root}/$at is a link. A design has only files and folders of its own." } }
+        if i + 1 < steps.len() && !(kind is .Dir) { fail Trouble { why: "${d.root}/$at is in the way: a folder has to be there." } }
+    }
+}
+
+/// Writes a file beside its place and puts it there when it is whole and on the disk for good. What comes later counts on it.
+pub fn Disk.write(d: Disk, path: str, bytes: [u8]) needs { std.sys.Fs } fails { Trouble } {
+    d.check(path)?
+    let file = "${d.root}/$path"
+    try {
+        std.sys.Fs.make_dir_all(file[0..file.rfind("/") ?? 0].clone())?
+        std.sys.Fs.write_durable(file, bytes, .Stable)?
+    } catch { _ => fail Trouble { why: "$file could not be written." } }
+}
+
+/// Takes a file away for good. It is fine when there is none.
+pub fn Disk.remove(d: Disk, path: str) needs { std.sys.Fs } fails { Trouble } {
+    d.check(path)?
+    if d.kind(path) is .None { return }
+    let file = "${d.root}/$path"
+    try {
+        std.sys.Fs.remove(file)?
+        std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(file[0..file.rfind("/") ?? 0]))?
+    } catch { _ => fail Trouble { why: "$file could not be removed." } }
+}
+
+/// Writes one of the files that blooddesign keeps for itself.
+pub fn Disk.keep(d: Disk, path: str, text: str) needs { std.sys.Fs } fails { Trouble } {
+    d.own()?
+    d.write("$OWN/$path", text)?
+}
+
+/// Makes the folder for these files, which Git leaves out.
+pub fn Disk.own(d: Disk) needs { std.sys.Fs } fails { Trouble } { if d.kind("$OWN/.gitignore") is .None { d.write("$OWN/.gitignore", "*\n")? } }

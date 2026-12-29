@@ -1,0 +1,12 @@
+{
+  "name": "blooddesign-try-code",
+  "private": true,
+  "type": "module",
+  "devDependencies": {
+    "@types/react": "19.3.4",
+    "antd": "6.7.5",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "typescript": "7.1.2"
+  }
+}

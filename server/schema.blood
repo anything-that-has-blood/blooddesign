@@ -95,5 +95,18 @@ ALTER TABLE jobs ADD COLUMN since INTEGER NOT NULL DEFAULT 0;
         sql.Migration { version: 17, name: "guest votes", up: "CREATE TABLE guest_votes (file TEXT NOT NULL REFERENCES files(id) ON DELETE CASCADE, node TEXT NOT NULL, voter TEXT NOT NULL, PRIMARY KEY (file, node, voter))" }
         // How agents have to keep to the design system: off, tell or keep.
         sql.Migration { version: 18, name: "guard", up: "ALTER TABLE files ADD COLUMN guard TEXT NOT NULL DEFAULT 'off'" }
+        // What the folders of a design wait for: `base` and `folder` are designs, and `conflicts` has whose side counts.
+        sql.Migration { version: 19, name: "asked", up: r#"
+CREATE TABLE asked (id TEXT PRIMARY KEY, file TEXT NOT NULL REFERENCES files(id) ON DELETE CASCADE, name TEXT NOT NULL, branch TEXT NOT NULL, base TEXT NOT NULL, folder TEXT NOT NULL, conflicts TEXT NOT NULL, at INTEGER NOT NULL);
+CREATE INDEX asked_file ON asked(file, at);
+"# }
+        // Designs in repositories at GitHub, the repositories that somebody may choose from, and the messages of GitHub that were heard.
+        sql.Migration { version: 20, name: "github", up: r#"
+CREATE TABLE gits (file TEXT PRIMARY KEY REFERENCES files(id) ON DELETE CASCADE, workspace TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE, user TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, installation INTEGER NOT NULL, repo INTEGER NOT NULL, name TEXT NOT NULL, folder TEXT NOT NULL, branch TEXT NOT NULL, head TEXT NOT NULL DEFAULT '', main TEXT NOT NULL DEFAULT '', seen TEXT NOT NULL DEFAULT '', trunk TEXT NOT NULL DEFAULT '', known TEXT NOT NULL DEFAULT '{}', pull INTEGER NOT NULL DEFAULT 0, state TEXT NOT NULL DEFAULT '', trouble TEXT NOT NULL DEFAULT '', job TEXT NOT NULL DEFAULT '', again INTEGER NOT NULL DEFAULT 0, bare INTEGER NOT NULL DEFAULT 0, start TEXT NOT NULL DEFAULT '', asked TEXT NOT NULL DEFAULT '', at INTEGER NOT NULL);
+CREATE INDEX gits_repo ON gits(installation, repo);
+CREATE INDEX gits_main ON gits(main);
+CREATE TABLE git_offers (id TEXT PRIMARY KEY, user TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, file TEXT NOT NULL REFERENCES files(id) ON DELETE CASCADE, repos TEXT NOT NULL, until INTEGER NOT NULL);
+CREATE TABLE git_heard (id TEXT PRIMARY KEY, at INTEGER NOT NULL);
+"# }
     ]
 }

@@ -1,0 +1,214 @@
+/// `check` and `compare` on designs in memory. `tools/try/review.mjs` goes the whole way, with Git and a browser.
+namespace cli
+
+priv fn styled(id: str, kind: engine.Kind, parent: str, name: str, styles: Vec<(str, str)>) -> engine.Op {
+    let node = engine.Node { id: id.clone(), kind, parent: parent.clone(), name: name.clone() }
+    for (k, v) in styles { node.style.insert(k.clone(), v.clone()) }
+    .Add { node, before: "" }
+}
+
+priv fn value(name: str, light: str, dark: str) -> engine.Token { engine.Token { name: name.clone(), value: light.clone(), dark: dark.clone() } }
+
+/// A shop: a button in one screen, a value that another value names, one screen that uses neither, and a live frame.
+priv fn shop() -> engine.Doc {
+    let d = engine.Doc.empty()
+    let words = engine.Node { id: "label", kind: .Text, parent: "button", text: "Go" }
+    words.style.insert("color", "var(--surface)")
+    let shown = engine.Node { id: "go", kind: .Instance, parent: "pay", of: "button" }
+    shown.over.insert("label/text", "Pay")
+    let _ = d.apply_all([
+        .SetToken { token: value("accent", "#1a56db", "#8ab4ff") }
+        .SetToken { token: value("main", "var(--accent)", "") }
+        .SetToken { token: value("surface", "#ffffff", "") }
+        styled("button", .Frame, "page1", "Button", [("background-color", "var(--main)")])
+        .Add { node: words, before: "" }
+        .Set { id: "button", key: "component", value: "true" }
+        styled("pay", .Frame, "page1", "Pay", [("background-color", "var(--surface)"), ("width", "390px")])
+        .Add { node: shown, before: "" }
+        styled("map", .Frame, "page1", "Map", [("width", "390px")])
+        .Add { node: engine.Node { id: "clock", kind: .Live, parent: "map", name: "Clock", text: "<style>p{color:var(--accent)}</style><p>12:00</p><script>stolen()</script>" }, before: "" }
+        styled("boat", .Frame, "page1", "Boat", [("width", "390px")])
+        .Add { node: engine.Node { id: "photo", kind: .Image, parent: "boat", src: "/assets/boat.png" }, before: "" }
+    ])
+    d
+}
+
+priv fn house(d: engine.Doc) -> engine.Label { engine.Label { name: "Ferry", system: .Some(engine.SystemName { id: "house", name: "House" }), values: d.tokens.clone() } }
+
+priv fn found_in(d: engine.Doc, label: engine.Label) -> Found {
+    Found { folder: engine.Folder { files: d.folder(label, Map.new<str, str>(), ["boat.png"]), assets: ["boat.png"] } }
+}
+
+/// The folder with other words in one of its files.
+priv fn damaged(f: Found, path: str, old: str, new: str) -> Found {
+    let out = f.clone()
+    for i in 0..out.folder.files.len() { if out.folder.files[i].path == path { out.folder.files[i].text = out.folder.files[i].text.replace(old, new) } }
+    out
+}
+
+priv fn told_by(f: Found) -> str { std.text.join(checked(f).lines(50), "\n") }
+priv fn changed(ops: Vec<engine.Op>) -> engine.Doc {
+    let d = shop()
+    let _ = d.apply_all(ops)
+    d
+}
+priv fn between(a: Found, b: Found) -> Review { reviewed("design", .Some(checked(a)), .Some(checked(b))) }
+priv fn differing(ops: Vec<engine.Op>) -> Review { between(found_in(shop(), house(shop())), found_in(changed(ops), house(shop()))) }
+
+test "a check finds each kind of problem, with its file, layer and line" {
+    let good = found_in(shop(), house(shop()))
+    std.test.assert_eq("good", told_by(good), "")
+    for (file, old, new, want) in [
+        ("screens/pay.json", "{", "", "screens/pay.json, line 1: This cannot be read")
+        ("screens/boat.json", "\"photo\"", "\"label\"", "screens/boat.json, line 9: The id label is there twice, also in components/button.json.")
+        ("screens/pay.json", "\"of\": \"button\"", "\"of\": \"nothing\"", "screens/pay.json, line 10: The instance go shows the component nothing, which is missing.")
+        ("screens/boat.json", "boat.png", "car.png", "screens/boat.json, line 11: The picture assets/car.png is missing.")
+        ("screens/pay.json", "\"kind\": \"instance\"", "\"kind\": \"instance\",\n      \"link\": \"#nowhere\"", "screens/pay.json, line 10: \"Button\" leads to the screen nowhere, which is gone.")
+        ("screens/pay.json", "var(--surface)", "#1a56dc", "screens/pay.json, line 2: \"Pay\", background-color #1a56dc: This colour is not in the design system. Use var(--accent).")
+        ("screens/pay.json", "\"label/text\": \"Pay\"", "\"label/style.color\": \"red\"", "screens/pay.json, line 10: \"Button\", \"Go\" color red: This colour is not in the design system. Use var(--")
+        ("system.json", "\"house\"", "\"other\"", "system.json: These are not the values of the design system")
+    ] {
+        let said = told_by(damaged(good, file, old, new))
+        if !said.contains(want) { std.test.assert_eq("told", said, want) }
+    }
+    // What was gone already when the folder was written keeps nobody from reading it, and is wrong all the same.
+    let gone = changed([.Remove { id: "button" }])
+    assert gone.has("go") && gone.folder(house(gone), Map.new<str, str>(), []).any({ f => f.text.contains("\"gone\"") })
+    let said = told_by(Found { folder: engine.Folder { files: gone.folder(house(gone), Map.new<str, str>(), []) } })
+    assert said.contains("shows the component button, which is missing") && said.contains("The picture assets/boat.png is missing.")
+}
+
+test "a folder without the values of its system says that they were not compared" {
+    let old = found_in(changed([.Set { id: "pay", key: "style.color", value: "#123456" }]), engine.Label { values: [], ..house(shop()) })
+    let c = checked(old)
+    assert c.problems.len() == 0 && c.note.contains("has no values of the design system \"House\"")
+    assert checked(found_in(shop(), engine.Label { name: "Ferry" })).note == ""
+}
+
+test "a check of a folder on the disk fails when something is wrong" {
+    provide { std.sys.MemFs, Silent } {
+        for f in found_in(shop(), house(shop())).folder.files {
+            std.sys.Fs.make_dir_all("/work/design/${if f.path.contains("/") { f.path[0..f.path.find("/") ?? 0].clone() } else { "" }}")?
+            std.sys.Fs.write("/work/design/${f.path}", bytes_of(f.text))?
+        }
+        assert why(try run_check("/work/design")).contains("1 problem in /work/design.")
+        std.sys.Fs.make_dir_all("/work/design/assets")?
+        std.sys.Fs.write("/work/design/assets/boat.png", [])?
+        run_check("/work/design")?
+        std.sys.Fs.write(PAY, [255, 254])?
+        assert Disk { root: "/work/design" }.found()?.flaws[0].words() == "screens/pay.json: This file cannot be read as text."
+        assert why(try run_check("/work/design")).contains("problem") && why(try run_check("/work")).contains("There is no design in /work")
+    }
+}
+
+test "a changed value lists the screens that look different because of it" {
+    let r = differing([.SetToken { token: value("accent", "#0b6bcb", "#8ab4ff") }])
+    // By another value, by a component, and in the code of a live frame.
+    assert r.shows("accent") == ["Button (component)", "Pay", "Map"]
+    let words = r.markdown()
+    assert words.contains("- `--accent: #1a56db → #0b6bcb`\n  - Looks different because of it: Button \\(component\\), Pay, Map\n")
+    std.test.assert_eq("counts", r.counts(), "1 changed value, 1 component looks different, 2 screens look different")
+    let dark = differing([.SetToken { token: value("accent", "#1a56db", "#ffffff") }])
+    assert dark.shows("accent").len() == 3 && dark.markdown().contains("dark: #8ab4ff → #ffffff")
+    // The name for people changes nothing that anybody sees.
+    let label = differing([.SetToken { token: engine.Token { label: "Main", ..value("accent", "#1a56db", "#8ab4ff") } }])
+    assert label.seen.len() == 0 && label.counts() == "1 changed value"
+}
+
+test "a changed component shows in its screens, and an instance that says otherwise stays the same" {
+    let r = differing([.Set { id: "button", key: "style.border-radius", value: "8px" }])
+    assert r.seen.map({ s => s.id.clone() }) == ["button", "pay"] && r.seen[1].change.is_none() && r.seen[1].because() == "Button"
+    // The screen has its own words on the button.
+    let words = differing([.Set { id: "label", key: "text", value: "Start" }])
+    assert words.seen.map({ s => s.id.clone() }) == ["button"]
+    // Another name or another place on the page is told, and nothing is drawn for it.
+    let named = differing([.Set { id: "map", key: "name", value: "Chart" }, .Set { id: "boat", key: "style.left", value: "900px" }])
+    assert named.seen.map({ s => s.looks }) == [false, false] && named.markdown().contains("It has another place on its page")
+}
+
+test "new, removed and broken screens are told apart" {
+    let r = differing([.Remove { id: "map" }, styled("ticket", .Frame, "page1", "Ticket", [("color", "var(--accent)")])])
+    assert r.counts() == "1 new screen, 1 removed screen" && r.markdown().contains("- **Ticket** is new\n") && r.markdown().contains("- **Map** is gone\n")
+    let good = found_in(shop(), house(shop()))
+    let broken = between(good, damaged(good, "screens/boat.json", "{", ""))
+    assert broken.counts() == "1 problem" && !broken.markdown().contains("is gone")
+    let values = between(good, damaged(good, "values.json", "[", ""))
+    assert values.changes.values.len() == 0
+    let sheet = between(good, damaged(good, "design.json", "{", ""))
+    assert sheet.seen.len() == 0 && sheet.markdown().contains("nothing could be compared")
+    let first = reviewed("design", .None, .Some(checked(good)))
+    assert first.markdown().contains("The design is new\\: ") || first.markdown().contains("The design is new: ")
+    assert first.seen.all({ s => s.how == .New }) && first.changes.pages.len() == 0
+    assert reviewed("design", .Some(checked(good)), .None).markdown().contains("The design is gone.")
+}
+
+test "a looser copy of the design system is told" {
+    let d = shop()
+    let good = found_in(d, house(d))
+    let loose = found_in(d, engine.Label { values: [value("accent", "#1a56db", "#8ab4ff"), value("anything", "#ff0000", "")], ..house(d) })
+    assert between(good, loose).markdown().contains("### Values of the design system") && between(good, loose).markdown().contains("`--anything: #ff0000` is new")
+    assert between(good, found_in(d, engine.Label { values: [], ..house(d) })).markdown().contains("The folder has no values of a design system any more")
+}
+
+test "names of strangers stay names in Markdown" {
+    std.test.assert_eq("signs", md("**a** <b> [x](http://y) `c` | @d #1\n# e"), "\\*\\*a\\*\\* \\<b\\> \\[x\\]\\(http\\:\\/\\/y\\) \\`c\\` \\| \\@d \\#1 \\# e")
+    std.test.assert_eq("code", md_code("a `` b\n```"), "```` a `` b ``` ````")
+    assert md_code("") == "nothing" && md_code("x") == "`x`"
+    std.test.assert_eq("one line", one_line("a${std.text.from_scalar(0x202e)}b${std.text.from_scalar(27)}[31mc\r\nd"), "ab [31mc  d")
+    let r = differing([.Set { id: "map", key: "name", value: "<img src=x onerror=x()>\n\n# Taken" }])
+    assert r.markdown().contains("\\<img src\\=x") && r.markdown().contains("`<img src=x onerror=x()>  # Taken`") && !r.markdown().contains("\n# Taken")
+}
+
+test "the page of a review runs nothing of a design" {
+    provide { std.sys.Host } {
+        let bad = "</script><img src=x onerror=stolen()>"
+        let r = differing([.Set { id: "map", key: "name", value: bad.clone() }, .Set { id: "clock", key: "name", value: bad }, .Set { id: "clock", key: "text", value: "<script>stolen(2)</script>" }, .SetToken { token: value("accent", "red", "") }])
+        let known = Map.new<str, Vec<u8>>()
+        let page = r.page(Place { root: ".", path: "" }, .None, .None, mut known)?
+        assert !page.contains("<img") && !page.contains("<script>stolen(2)") && page.contains("default-src 'none'; script-src 'sha256-")
+        // The data for the frames, and the only script that may run.
+        assert page.split("<script").len() == 3 && page.split("</script").len() == 3
+        assert !page.contains("fonts.googleapis.com") && page.contains("<h3>&lt;/script&gt;")
+        assert swatch("#fff\" onclick=\"x") == "" && swatch("red;position:fixed") == "" && swatch("url(x)") == "" && swatch("rgb(1 2 3 / 50%)") != ""
+    }
+}
+
+test "a name that looks like an option is no commit" {
+    provide { std.sys.Host } { for name in ["-x", "--upload-pack=x", "", " "] { assert (try commit_of(".", name)) is .Err(e) && e.why.contains("is no name of a commit") } }
+}
+
+test "a large design is compared in a moment" {
+    provide { std.sys.Host } {
+        let d = engine.Doc.load(std.sys.Fs.read_text("web/public/sample/travel.json")?)?.settled()?
+        let name = d.tokens[0].name.clone()
+        let other = d.clone()
+        let _ = other.apply(.SetToken { token: engine.Token { value: "#123456", ..d.tokens[0].clone() } })?
+        let r = between(Found { folder: engine.Folder { files: d.folder(engine.Label { name: "Travel" }, Map.new<str, str>(), []) } }, Found { folder: engine.Folder { files: other.folder(engine.Label { name: "Travel" }, Map.new<str, str>(), []) } })
+        assert r.changes.values.len() == 1 && r.changes.values[0].id == name && r.shows(name).len() > 0
+    }
+}
+
+const CODE: str = "{\"from\":\"src/components/Button.tsx\",\"name\":\"Button\"}"
+
+/// The files that `compare` asks about, when a button that stands for one of them changes in this way.
+priv fn files_after(ops: Vec<engine.Op>) -> Vec<str> {
+    let linked: Vec<engine.Op> = [.Set { id: "button", key: "stands_for", value: CODE.clone() }]
+    let after = changed(linked)
+    let _ = after.apply_all(ops)
+    between(found_in(changed(linked), house(shop())), found_in(after, house(shop()))).with_files().map({ b => "${b.title} ${b.path}" })
+}
+
+test "a changed component names the file of its code" {
+    assert files_after([.Set { id: "button", key: "style.color", value: "red" }]) == ["Button src/components/Button.tsx"]
+    assert files_after([.Set { id: "label", key: "text", value: "Start" }]) == ["Button src/components/Button.tsx"]
+    // Another name, another colour of the design system and a changed screen are no work for the code of the button.
+    assert files_after([.Set { id: "button", key: "name", value: "Knob" }]).len() == 0
+    assert files_after([.SetToken { token: value("accent", "#000000", "") }]).len() == 0
+    assert files_after([.Set { id: "pay", key: "style.color", value: "red" }]).len() == 0
+    // A package is not a file of the repository.
+    assert files_after([.Set { id: "button", key: "style.color", value: "red" }, .Set { id: "button", key: "stands_for", value: "{\"from\":\"antd\",\"name\":\"Button\"}" }]).len() == 0
+
+    let r = differing([])
+    r.behind = [Behind { title: "Button", path: "src/components/Button.tsx" }, Behind { title: "Field", path: "src/Field.tsx", is_gone: true }]
+    assert r.markdown().contains("\n### Code\n\n- Button changed in the design, and `src/components/Button.tsx` did not.\n- Field stands for `src/Field.tsx`, which is not in the repository.\n")
+}

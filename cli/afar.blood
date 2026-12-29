@@ -1,0 +1,105 @@
+/// `sync` for a folder that is on no disk here, such as one in a repository at GitHub. Whoever has its files gives them, and gets back how they
+/// are when the folder and the design are in step. The files lie in memory meanwhile.
+namespace cli
+
+/// `base` has the files as they were when both sides were in step the last time, and is empty when there was no design then. `pictures` has those of
+/// `texts`, without what is in them when `known` names them. `known` has the names of pictures in the folder, by those on the server.
+pub struct Afar {
+    pub place: str
+    pub branch: str
+    pub address: str
+    pub design: str
+    pub base: engine.Folder
+    pub texts: Vec<engine.FolderFile>
+    pub pictures: Map<str, Vec<u8>>
+    pub known: Map<str, str>
+    /// The name for a new folder. Empty: the one of the design, which for a copy is that of the copy.
+    pub name: str = ""
+    /// How the design was before anybody brought the folder, for an empty `base`. It can be empty, too.
+    pub start: str = ""
+    /// The question about what both changed, when people were asked before.
+    pub asked: str = ""
+}
+
+/// The files that the folder has to have, and the pictures that it lacked. `waits` says why people have to choose first: then the files are as
+/// they came, and `asked` is the question on the server.
+pub struct AfarDone { pub folder: engine.Folder, pub added: Map<str, Vec<u8>>, pub known: Map<str, str>, pub asked: str = "", pub waits: str = "" }
+
+priv layer Unheard: std.sys.Stdio {
+    fn read_in(mut into: std.bytes.Bytes) -> u64 { 0 }
+    fn write_out(bytes: [u8]) {}
+    fn write_err_bytes(bytes: [u8]) {}
+    fn eprintln(s: str) {}
+    fn is_tty(fd: i32) -> bool { false }
+}
+
+/// Gives a new folder another name than the design has.
+priv fn Linked.rename(mut l: Linked, name: str) needs { std.sys.Fs } fails { Trouble } {
+    let doc = engine.Doc.load(l.state.base) catch { _ => fail Trouble { why: "The design cannot be read." } }
+    l.state.label.name = name.clone()
+    l.state.plan = doc.folder(l.state.label, Map.new<str, str>(), l.state.assets.values()).map({ f => Planned { path: f.path.clone(), after: .Some(f.text.clone()) } })
+    l.save()?
+}
+
+pub fn Afar.settle(a: Afar) -> AfarDone needs { Far, std.sys.Clock } fails { Trouble } {
+    provide { std.sys.MemFs, Unheard } {
+        let top = "/${a.place.split("/")[0]}"
+        let disk = Disk { root: "/${a.place}" }
+        for f in a.texts { disk.write(f.path, bytes_of(f.text))? }
+        for name in a.pictures.keys() { disk.write("assets/$name", a.pictures.get_cloned(name) ?? [])? }
+        std.sys.Fs.make_dir_all("$top/.git") catch { _ => fail Trouble { why: "There is no room for the files." } }
+        std.sys.Fs.write("$top/.git/HEAD", bytes_of("ref: refs/heads/${a.branch}\n")) catch { _ => fail Trouble { why: "There is no room for the files." } }
+        disk.own()?
+        let near: Option<Near> = if a.texts.len() > 0 { .Some(disk.design()?) } else { .None }
+        let none = engine.Label { name: "" }
+        let l = Linked { disk: disk.clone(), repo: repo_of(disk.root), state: State { address: a.address.clone(), design: a.design.clone(), base: "", label: none.clone(), there: none.clone(), assets: a.known.clone(), asked: a.asked.clone() } }
+        if near is .None && a.base.files.len() == 0 {
+            l.pair(near, true, How {})?
+            if a.name != "" { l.rename(a.name)? }
+        } else {
+            if near is .None { fail Trouble { why: "${a.place} has no design any more on the branch ${a.branch}." } }
+            let was = if a.base.files.len() == 0 { engine.Opened { doc: if a.start == "" { engine.Doc.empty() } else { engine.Doc.load(a.start) catch { _ => fail Trouble { why: "The design that both sides had cannot be read." } } }, label: engine.Label { name: a.name.clone() }, names: Map.new<str, str>() } } else { a.base.open() }
+            if was.flaws.len() > 0 { fail Trouble { why: "The design that both sides had cannot be read." } }
+            l.state.base = was.doc.save()
+            l.state.label = was.label.clone()
+            // A copy of a design has a name of its own, which is not for the folder.
+            l.state.there = engine.Label { name: l.ask(false)?.name.clone(), system: was.label.system.clone() }
+            l.save()?
+        }
+        if near is .None { disk.write(".gitattributes", bytes_of(ATTRIBUTES))? }
+        match (try l.settle(How { yes: true })) {
+            .Ok(_) => {}
+            .Err(e) => {
+                if !e.asks { fail e }
+                return AfarDone { folder: engine.Folder { files: a.texts.clone(), assets: a.pictures.keys() }, added: Map.new<str, Vec<u8>>(), known: l.state.assets.clone(), asked: l.state.asked.clone(), waits: "The branch ${a.branch} and the design changed the same. Choose which side counts." }
+            }
+        }
+        let (paths, assets) = disk.paths()?
+        let out = AfarDone { folder: engine.Folder { assets: assets.clone() }, added: Map.new<str, Vec<u8>>(), known: l.state.assets.clone() }
+        if near is .None { paths.push(".gitattributes") }
+        for path in paths { out.folder.files.push(engine.FolderFile { path: path.clone(), text: disk.text(path)? ?? "" }) }
+        for name in assets {
+            if a.pictures.contains(name) { continue }
+            out.added.insert(name.clone(), std.sys.Fs.read("${disk.root}/assets/$name") catch { _ => fail Trouble { why: "assets/$name cannot be read." } })
+        }
+        out
+    }
+}
+
+/// A screen that is new, gone or looks different, as pages that a browser can draw. One of them can be empty. `title` is Markdown.
+pub struct LookedAt { pub title: str, pub before: str, pub after: str }
+
+/// What changed in words for a pull request, and the screens to look at.
+pub struct Told { pub counts: str, pub words: str, pub screens: Vec<LookedAt> }
+
+pub fn told_of(place: str, before: engine.Folder, after: engine.Folder, known: Map<str, str>) -> Told {
+    let was: Option<Checked> = if before.files.len() == 0 { .None } else { .Some(checked(Found { folder: before.clone() })) }
+    let r = reviewed(place, was, .Some(checked(Found { folder: after.clone() })))
+    let there = Map.new<str, str>()
+    for id in known.keys() { if known.get_cloned(id) is .Some(name) { there.insert(name, id.clone()) } }
+    let out = Told { counts: r.counts(), words: r.markdown(), screens: [] }
+    for s in r.seen { if s.looks && !s.is_component { out.screens.push(LookedAt { title: md(s.title), before: page_of(r.was.opened.doc, s.id, there), after: page_of(r.now.opened.doc, s.id, there) }) } }
+    out
+}
+
+priv fn page_of(d: engine.Doc, id: str, names: Map<str, str>) -> str { if d.has(id) { engine.with_assets(d.export_html([id.clone()], "", "", .Picture), names) } else { "" } }

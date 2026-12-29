@@ -36,6 +36,8 @@ pub struct Node {
     /// The components of one family have the same `family`, and `variant` tells them apart: `size=large, tone=quiet`.
     @std.Json(omit_empty: true) pub family: str = ""
     @std.Json(omit_empty: true) pub variant: str = ""
+    /// The code that a component stands for. The variants of a family share it.
+    @std.Json(omit_empty: true) pub stands_for: Option<StandsFor> = .None
     /// The design system that a component came from, as `SYSTEM/EDITION`.
     @std.Json(omit_empty: true) pub origin: str = ""
     /// The frame that this one is another answer to, for people who choose between them.
@@ -53,7 +55,7 @@ pub struct Node {
 pub struct Page { pub id: str, pub name: str }
 
 /// A named value that styles use as `var(--name)`. With `max` above `min` it also is a slider.
-@derive(std.Json)
+@derive(Eq, std.Json)
 pub struct Token {
     pub name: str
     pub value: str
@@ -110,10 +112,12 @@ pub fn Doc.from_saved(move s: Saved) -> Doc {
 
 pub fn Doc.load(text: str) -> Doc fails { std.json.Bad } { Doc.from_saved(std.json.decode<Saved>(text)?) }
 
-pub fn Doc.save(d: Doc) -> str {
+pub fn Doc.save(d: Doc) -> str { std.json.encode(d.saved()) }
+
+pub fn Doc.saved(d: Doc) -> Saved {
     let s = Saved { pages: d.pages.clone(), tokens: d.tokens.clone(), faces: d.faces.clone() }
     for p in d.pages { d.collect(p.id, mut s.nodes) }
-    std.json.encode(s)
+    s
 }
 
 /// Adds everything below `id`, parents first.

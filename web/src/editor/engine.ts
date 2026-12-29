@@ -30,6 +30,7 @@ export type DesignNode = {
   option?: string
   family?: string
   variant?: string
+  stands_for?: CodeLink
   origin?: string
 }
 export type Page = { id: string; name: string }
@@ -53,7 +54,16 @@ export type Repeats = {
   values: { name: string; job: string; value: string; count: number }[]
   parts: { name: string; ids: string[] }[]
 }
-export type Component = { id: string; name: string; family: string; variant: string; origin: string }
+/** The code that a component stands for. `props` has the properties in code for each variant, and for all with an empty name. */
+export type CodeLink = { from: string; name: string; props?: Record<string, Record<string, string>>; text?: string }
+export type Component = {
+  id: string
+  name: string
+  family: string
+  variant: string
+  origin: string
+  stands_for?: CodeLink
+}
 export type Parts = { system: string; edition: number; tokens: Token[]; nodes: DesignNode[] }
 export type Token = {
   name: string
@@ -74,8 +84,10 @@ export type Op =
   | { op: 'add_page'; page: Page; before?: string }
   | { op: 'name_page'; id: string; name: string }
   | { op: 'remove_page'; id: string }
+  | { op: 'move_page'; id: string; before?: string }
   | { op: 'set_token'; token: Token }
   | { op: 'remove_token'; name: string }
+  | { op: 'move_token'; name: string; before?: string }
   | { op: 'rename_token'; name: string; to: string }
   | { op: 'set_face'; face: Face }
   | { op: 'remove_face'; face: Face }
@@ -212,6 +224,8 @@ type Methods = {
   html: [{ ids: string[]; title: string; theme: string; use: 'code' | 'picture' | 'play' }, string]
   /** The address of a link as a design keeps it, or an empty text. */
   link: [{ id: string }, string]
+  /** Why a text cannot be the link to code of a component, or an empty text. */
+  code_trouble: [{ id: string }, string]
   react: [{ id: string }, { name: string; jsx: string; css: string }]
   godot: [{ id: string; dark: boolean }, GodotScene]
   outside: [{ system: Token[] }, Outside]

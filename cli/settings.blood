@@ -1,4 +1,4 @@
-/// The settings of `blooddesign serve`. They come from the options of the command, then from the environment, then from a file.
+/// The settings of `blooddesign serve` and `blooddesign local`. They come from the options of the command, then from the environment, then from a file.
 /// The file is only read, never run: `NAME=value` in each line, with quotes around a value that needs them, and # for comments.
 namespace cli
 
@@ -24,6 +24,12 @@ const SETTINGS: Vec<Setting> = [
     Setting { name: "GITHUB_SECRET", kind: .Words, who: "sq", secret: true, about: "Belongs to GITHUB_ID" }
     Setting { name: "CHAT_WORKERS", kind: .Number, who: "", secret: false, about: "How many agents work at once" }
     Setting { name: "LOCAL_MODELS", kind: .Switch, who: "sqc", secret: false, about: "1 lets workspaces use models on private addresses, such as Ollama" }
+    Setting { name: "GITHUB_APP_ID", kind: .Number, who: "q", secret: false, about: "Lets designs live in repositories at GitHub, with the five others of the App. tools/github-app.mjs makes them" }
+    Setting { name: "GITHUB_APP_SLUG", kind: .Words, who: "s", secret: false, about: "Belongs to GITHUB_APP_ID" }
+    Setting { name: "GITHUB_APP_CLIENT", kind: .Words, who: "sq", secret: false, about: "Belongs to GITHUB_APP_ID" }
+    Setting { name: "GITHUB_APP_SECRET", kind: .Words, who: "q", secret: true, about: "Belongs to GITHUB_APP_ID" }
+    Setting { name: "GITHUB_APP_HOOK", kind: .Words, who: "s", secret: true, about: "Belongs to GITHUB_APP_ID. What GitHub signs its messages with" }
+    Setting { name: "GITHUB_APP_KEY", kind: .Words, who: "q", secret: true, about: "Belongs to GITHUB_APP_ID. The private key of the App, in one line of base64" }
     Setting { name: "HOUSE_MODEL", kind: .Model, who: "s", secret: true, about: "A model for everyone: kind|name|address|key|model|vision" }
     Setting { name: "GUESTS", kind: .Number, who: "s", secret: false, about: "How many visitors without an account may have a design here for their agent" }
     Setting { name: "LIMIT_DESIGNS", kind: .Number, who: "s", secret: false, about: "How many designs a workspace may have. The limits count where no plans are sold" }
@@ -45,13 +51,19 @@ const SETTINGS: Vec<Setting> = [
     Setting { name: "STRIPE_PRICE_TEAM", kind: .Words, who: "s", secret: false, about: "Belongs to STRIPE_KEY" }
 ]
 
+/// What `blooddesign local` does nothing with: it listens on this computer only, nobody logs in or pays, and there is no mail.
+const NOT_LOCAL: Vec<str> = ["ORIGIN", "SIGNUP_ALLOW", "ADDRESS", "PROXY", "MAIL_FROM", "SMTP", "SMTP_CA", "RESEND_KEY", "GOOGLE_ID", "GOOGLE_SECRET", "GITHUB_ID", "GITHUB_SECRET", "GITHUB_APP_ID", "GITHUB_APP_SLUG", "GITHUB_APP_CLIENT", "GITHUB_APP_SECRET", "GITHUB_APP_HOOK", "GITHUB_APP_KEY", "LOCAL_MODELS", "LIMIT_DESIGNS", "LIMIT_PEOPLE", "LIMIT_RUNS", "LIMIT_STORAGE_MB", "UMAMI_SITE", "STRIPE_KEY", "STRIPE_WEBHOOK_SECRET", "STRIPE_PRICE_PRO", "STRIPE_PRICE_TEAM"]
+
+priv fn is_for_local(name: str) -> bool { !NOT_LOCAL.contains(name) && !(name.ends_with("_FILE") && NOT_LOCAL.contains(name[0..name.len() - "_FILE".len()])) }
+
 /// What this program sets itself, and who gets it.
-const OWN: Vec<(str, str)> = [("CHROME_BIN", "q"), ("CHROME_PROFILE", "q"), ("WORKER_KEY", "sqc"), ("SERVER", "qc"), ("PAGE", "s"), ("VERSION", "s"), ("BLOODDESIGN_KEY", ""), ("BLOODDESIGN_ADDRESS", "")]
+const MADE_HERE: Vec<(str, str)> = [("CHROME_BIN", "q"), ("CHROME_PROFILE", "q"), ("WORKER_KEY", "sqc"), ("SERVER", "qc"), ("PAGE", "s"), ("VERSION", "s"), ("BLOODDESIGN_KEY", ""), ("BLOODDESIGN_ADDRESS", "")]
 
 /// Settings that do nothing without each other, and what does not work then.
 const TOGETHER: Vec<(Vec<str>, str)> = [
     (["GOOGLE_ID", "GOOGLE_SECRET"], "nobody can log in with Google")
     (["GITHUB_ID", "GITHUB_SECRET"], "nobody can log in with GitHub")
+    (["GITHUB_APP_ID", "GITHUB_APP_SLUG", "GITHUB_APP_CLIENT", "GITHUB_APP_SECRET", "GITHUB_APP_HOOK", "GITHUB_APP_KEY"], "designs cannot live in repositories at GitHub")
     (["STRIPE_KEY", "STRIPE_WEBHOOK_SECRET", "STRIPE_PRICE_PRO", "STRIPE_PRICE_TEAM"], "plans cannot be sold as they should")
 ]
 
@@ -86,7 +98,7 @@ priv fn read_settings(text: str, file: str) -> Vec<(str, str)> fails { Trouble }
         if !is_known(name) {
             let near = nearest(name)
             let said = if near == "" { "" } else { " Do you mean $near?" }
-            fail Trouble { why: if OWN.any({ o => o.0 == name }) { "$at: $name is made by blooddesign itself. Take the line out." } else { "$at: there is no setting \"${short(name)}\".$said" } }
+            fail Trouble { why: if MADE_HERE.any({ o => o.0 == name }) { "$at: $name is made by blooddesign itself. Take the line out." } else { "$at: there is no setting \"${short(name)}\".$said" } }
         }
         if out.any({ o => o.0 == name }) { fail Trouble { why: "$at: $name is there twice." } }
         out.push((name.clone(), value_of(line[cut + 1..].trim(), at)?))
@@ -179,7 +191,7 @@ priv fn with_files(s: Settings) -> Settings needs { std.sys.Fs } fails { Trouble
 priv fn misspelled() -> Vec<Finding> needs { std.sys.Env } {
     let out: Vec<Finding> = []
     for (name, _) in std.sys.Env.vars() {
-        if name.len() < 8 || is_known(name) || OWN.any({ o => o.0 == name }) { continue }
+        if name.len() < 8 || is_known(name) || MADE_HERE.any({ o => o.0 == name }) { continue }
         let near = nearest(name)
         if near != "" && distance(name, near) <= 2 && near.len() >= 8 { out.push(Finding { stops: false, why: "$name in the environment does nothing. Do you mean $near?" }) }
     }
@@ -197,7 +209,7 @@ priv fn from_environment() -> Vec<(str, str)> needs { std.sys.Env } {
 priv fn environment_for(who: str, s: Settings, own: Vec<(str, str)>) -> Vec<str> needs { std.sys.Env } {
     let out: Vec<str> = []
     for (name, value) in std.sys.Env.vars() {
-        if is_known(name) || OWN.any({ o => o.0 == name }) { continue }
+        if is_known(name) || MADE_HERE.any({ o => o.0 == name }) { continue }
         out.push("$name=$value")
     }
     s.values.for_each() { name, value =>
@@ -205,7 +217,7 @@ priv fn environment_for(who: str, s: Settings, own: Vec<(str, str)>) -> Vec<str>
         if gets.contains(who) { out.push("$name=$value") }
     }
     for (name, value) in own {
-        for (known, gets) in OWN { if known == name && gets.contains(who) { out.push("$name=$value") } }
+        for (known, gets) in MADE_HERE { if known == name && gets.contains(who) { out.push("$name=$value") } }
     }
     out
 }

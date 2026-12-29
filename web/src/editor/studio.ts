@@ -1,7 +1,9 @@
 import {
+  type Asked,
   base64,
   type Card,
   type Font,
+  type Github,
   get,
   type Job,
   type Message,
@@ -72,6 +74,12 @@ export class Studio {
   readonly about = cell<About>(nothing)
   readonly saving = cell<Saving>('saved')
   readonly visitors = cell<Visitor[]>([])
+  /** The folder that `blooddesign sync` keeps in step with the design, while it says so. */
+  readonly folder = cell<{ name: string; branch: string; seen: number } | undefined>(undefined)
+  /** What folders and the design both changed, for people to decide. */
+  readonly undecided = cell<Asked[]>([])
+  /** Where the design lives at GitHub. */
+  readonly github = cell<Github | undefined>(undefined)
   /** The agent from outside that last read the design during this visit. */
   readonly reader = cell('')
   /** The visit whose view this one goes along with. */
@@ -509,6 +517,7 @@ export class Studio {
       this.sayHere(true)
       const now = Date.now()
       this.visitors.set(this.visitors.now.filter((v) => now - v.seen < 50_000))
+      if (this.folder.now && now - this.folder.now.seen >= 50_000) this.folder.set(undefined)
       if (!this.leader) this.follow('')
     }, 20_000)
     this.sayHere(true)
@@ -518,6 +527,8 @@ export class Studio {
     this.readChat()
     this.readRemarks()
     this.readVotes()
+    this.readAsked()
+    this.readGithub()
   }
 
   private hearFrom(stream: EventSource, opening = false) {
@@ -534,6 +545,7 @@ export class Studio {
       const seen = Date.now()
       this.visitors.set(this.visitors.now.map((v) => (v.visit === visit ? { ...v, seen } : v)))
     })
+    on<{ name: string; branch: string }>('folder', (f) => this.folder.set({ ...f, seen: Date.now() }))
     on<Card>('card', (card) => {
       const { system, source } = this.card.now
       this.card.set(card)
@@ -541,6 +553,8 @@ export class Studio {
     })
     on('comments', () => this.readRemarks())
     on('votes', () => this.readVotes())
+    on('asked', () => this.readAsked())
+    on('github', () => this.readGithub())
     on<{ id: string }>('system', ({ id }) => {
       this.edition.set(this.edition.now + 1)
       if (this.card.now.system === id) this.readHouse()
@@ -779,6 +793,16 @@ export class Studio {
     if (this.file) get<Remark[]>(`/files/${this.file}/comments`).then((all) => this.remarks.set(all), tellWhy)
   }
 
+  readGithub() {
+    if (!this.file || !me()?.repos) return
+    get<Github>(`/files/${this.file}/github`).then((now) => {
+      const before = this.github.now?.link
+      this.github.set(now)
+      if (before?.main && before.state !== 'merged' && now.link?.state === 'merged')
+        tell('This branch is merged. The design that follows the repository takes it in.')
+    }, tellWhy)
+  }
+
   /** Shows a comment at once. The server tells of it, too. */
   keepRemark(r: Remark) {
     this.remarks.set([...this.remarks.now.filter((one) => one.id !== r.id), r])
@@ -797,6 +821,10 @@ export class Studio {
   readVotes() {
     if (this.link) this.voteByLink('', false)
     else if (this.file) get<Vote[]>(`/files/${this.file}/votes`).then((all) => this.votes.set(all), tellWhy)
+  }
+
+  readAsked() {
+    if (this.file && this.may) get<Asked[]>(`/files/${this.file}/asked`).then((all) => this.undecided.set(all), tellWhy)
   }
 
   vote(node: string, on: boolean) {

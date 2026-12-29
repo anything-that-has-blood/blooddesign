@@ -7,6 +7,7 @@ cd "$(dirname "$0")/.."
 blood build engine --release --opt z --target wasm32-unknown-unknown --emit cdylib -o web/public/engine.wasm
 blood build painter --release --opt 2 --target wasm32-unknown-unknown --emit cdylib -o web/public/painter.wasm
 blood build reader --release --target wasm32-unknown-unknown --emit cdylib -o web/public/figma.wasm
+blood build differ --release --opt z --target wasm32-unknown-unknown --emit cdylib -o web/public/differ.wasm
 mkdir -p bin .data
 blood build server -o bin/server
 blood build worker -o bin/worker

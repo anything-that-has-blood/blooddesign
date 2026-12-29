@@ -1,9 +1,71 @@
-/// `blooddesign serve install`: a service of the system, which starts with the computer and again after a failure. It shows the
+/// `blooddesign serve install` and `blooddesign local install`: a service of the system, which starts with the computer and again after a failure. It shows the
 /// file for systemd or launchd, and writes it only with --write.
 namespace cli
 
 const UNIT: str = "/etc/systemd/system/blooddesign.service"
 const AGENT: str = "io.github.anything-that-has-blood.blooddesign"
+
+/// The options with which the system starts `local` as it is now. Nothing that stands in the environment comes along.
+priv fn words_of(r: Ready, flags: Map<str, str>) -> Vec<str> {
+    let out: Vec<str> = ["local", "--port", "${r.port}", "--data", r.data.clone()]
+    if r.host != "" { 
+        out.push("--host")
+        out.push(r.host.clone())
+    }
+    if flags.contains("env") { 
+        out.push("--env")
+        out.push(r.file.clone())
+    }
+    out
+}
+
+/// A word for systemd, in which $ and % mean something else.
+priv fn in_unit(text: str) -> str { "\"${text.replace("\\", "\\\\").replace("\"", "\\\"").replace("$$", "$$$$").replace("%", "%%")}\"" }
+
+/// The service of one person, which has their rights and no more. It is no service of the whole computer.
+priv fn systemd_user_unit(program: str, words: Vec<str>) -> str {
+    let all: Vec<str> = [in_unit(program)]
+    for w in words { all.push(in_unit(w)) }
+    """
+    [Unit]
+    Description=blooddesign for one person
+    Documentation=https://github.com/anything-that-has-blood/blooddesign/blob/main/HOSTING.md
+
+    [Service]
+    ExecStart=${std.text.join(all, " ")}
+    Restart=on-failure
+    RestartSec=5
+    TimeoutStopSec=20
+    KillMode=mixed
+    NoNewPrivileges=yes
+
+    [Install]
+    WantedBy=default.target
+
+    """
+}
+
+/// `local install`, for the user who runs it.
+priv fn install_local(program: str, flags: Map<str, str>) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Trouble } {
+    if is_root() { fail Trouble { why: "blooddesign local belongs to one person. Run this without sudo." } }
+    let r = ready_of(flags)?
+    for f in r.findings { std.sys.Stdio.eprintln(f.why) }
+    if r.findings.any({ f => f.stops }) { fail Trouble { why: "Correct the settings first." } }
+    for path in [r.data.clone(), r.file.clone()] { if !path.starts_with("/") { fail Trouble { why: "The service starts in no folder of yours. Give a whole path instead of $path" } } }
+    let home = std.sys.Env.var("HOME") ?? "."
+    let words = words_of(r, flags)
+    let (to, text, how) = if std.os.macos() {
+        let log = "$home/Library/Logs/blooddesign-local.log"
+        let to = "$home/Library/LaunchAgents/$AGENT-local.plist"
+        (to.clone(), launchd_agent("$AGENT-local", program, words, log), "launchctl bootstrap gui/$$(id -u) $to\nIts log is $log. It runs while you are logged in on this Mac.")
+    } else {
+        let to = "${std.sys.Env.var_non_empty("XDG_CONFIG_HOME") ?? "$home/.config"}/systemd/user/blooddesign-local.service"
+        (to, systemd_user_unit(program, words), "systemctl --user daemon-reload && systemctl --user enable --now blooddesign-local\nIts log: journalctl --user -u blooddesign-local. To run it also while you are logged out: loginctl enable-linger")
+    }
+    if !flags.contains("write") { return say("$text\nThis belongs into $to. To write it, run the same command with --write") }
+    write_service(to, text, "Look at its rights.")?
+    say("$to is there. Start it with: $how")
+}
 
 /// Where the service of a Linux computer has its settings and its data. Root never runs `serve`, so what it asks is about this one.
 const SYSTEM_FILE: str = "/etc/blooddesign/serve.env"
@@ -67,16 +129,16 @@ priv fn systemd_unit(program: str, file: str) -> str {
 
 priv fn in_xml(text: str) -> str { text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;") }
 
-priv fn launchd_agent(program: str, file: str, log: str) -> str {
-    let words: Vec<str> = []
-    for w in [program.clone(), "serve", "--env", file.clone()] { words.push("<string>${in_xml(w)}</string>") }
+priv fn launchd_agent(name: str, program: str, words: Vec<str>, log: str) -> str {
+    let all: Vec<str> = ["<string>${in_xml(program)}</string>"]
+    for w in words { all.push("<string>${in_xml(w)}</string>") }
     """
     <?xml version="1.0" encoding="UTF-8"?>
     <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
     <plist version="1.0">
     <dict>
-      <key>Label</key><string>$AGENT</string>
-      <key>ProgramArguments</key><array>${std.text.join(words, "")}</array>
+      <key>Label</key><string>$name</string>
+      <key>ProgramArguments</key><array>${std.text.join(all, "")}</array>
       <key>RunAtLoad</key><true/>
       <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
       <key>StandardOutPath</key><string>${in_xml(log)}</string>
@@ -89,12 +151,13 @@ priv fn launchd_agent(program: str, file: str, log: str) -> str {
 
 priv fn install(flags: Map<str, str>) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Trouble } {
     let program = std.sys.Process.self_path() catch { _ => fail Trouble { why: "This program cannot find its own folder." } }
+    if flags.contains("local") { return install_local(program, flags)? }
     let home = std.sys.Env.var("HOME") ?? "."
     let writes = flags.contains("write")
     if std.os.macos() {
         let file = settings_file(flags)
         let to = "$home/Library/LaunchAgents/$AGENT.plist"
-        let text = launchd_agent(program, file, "$home/Library/Logs/blooddesign.log")
+        let text = launchd_agent(AGENT, program, ["serve", "--env", file.clone()], "$home/Library/Logs/blooddesign.log")
         if !writes { return say("$text\nThis belongs into $to. To write it: blooddesign serve install --write") }
         need_settings(file, "blooddesign serve init")?
         write_service(to, text, "Look at its rights.")?
@@ -127,6 +190,20 @@ test "the unit reads its settings as a credential, and the file for a Mac escape
     let unit = systemd_unit("/usr/local/bin/blooddesign", "/etc/blooddesign/serve.env")
     assert unit.contains("ExecStart=\"/usr/local/bin/blooddesign\" serve --env $${CREDENTIALS_DIRECTORY}/serve.env\nLoadCredential=serve.env:/etc/blooddesign/serve.env\n")
     assert unit.starts_with("[Unit]\n") && unit.ends_with("WantedBy=multi-user.target\n")
-    let agent = launchd_agent("/Users/a&b/blooddesign", "/Users/a&b/serve.env", "/l")
+    let agent = launchd_agent("x", "/Users/a&b/blooddesign", ["serve", "--env", "/Users/a&b/serve.env"], "/l")
     assert agent.contains("<string>/Users/a&amp;b/blooddesign</string><string>serve</string><string>--env</string>")
+}
+
+test "local starts by itself with the options that it has now" {
+    provide { std.sys.Env.Test, std.sys.MemFs, std.sys.Stdio.Capture } {
+        std.sys.Env.Test.set("HOME", "/home/ada")
+        let flags = Map.new<str, str>()
+        for (name, value) in [("local", "on"), ("port", "5190"), ("host", "my-mac.net.ts.net")] { flags.insert(name.clone(), value.clone()) }
+        let words = words_of(ready_of(flags)?, flags)
+        assert words == ["local", "--port", "5190", "--data", "/home/ada/.local/share/blooddesign", "--host", "my-mac.net.ts.net"]
+        let unit = systemd_user_unit("/home/ada/50%/blooddesign", words)
+        assert unit.contains("ExecStart=\"/home/ada/50%%/blooddesign\" \"local\" \"--port\" \"5190\"")
+        flags.insert("data", "designs")
+        assert (try install_local("/b", flags)) is .Err(_)
+    }
 }

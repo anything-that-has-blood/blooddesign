@@ -7,9 +7,9 @@ pub struct Parts { pub system: str, pub edition: i64 = 0, pub tokens: Vec<Token>
 
 /// A component, as lists show it.
 @derive(std.Json)
-pub struct Part { pub id: str, pub name: str, pub family: str = "", pub variant: str = "", pub origin: str = "" }
+pub struct Part { pub id: str, pub name: str, pub family: str = "", pub variant: str = "", pub origin: str = "", @std.Json(omit_empty: true) pub stands_for: Option<StandsFor> = .None }
 
-priv fn Node.part(n: Node, name: str) -> Part { Part { id: n.id.clone(), name: name.clone(), family: n.family.clone(), variant: n.variant.clone(), origin: n.origin.clone() } }
+priv fn Node.part(n: Node, name: str) -> Part { Part { id: n.id.clone(), name: name.clone(), family: n.family.clone(), variant: n.variant.clone(), origin: n.origin.clone(), stands_for: n.stands_for.clone() } }
 
 /// All components of a design, in the order of its pages.
 pub fn Doc.components(d: Doc) -> Vec<Part> {

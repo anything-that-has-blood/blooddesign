@@ -8,13 +8,14 @@ priv enum Route {
     Workspaces, NewWorkspace, Workspace, RenameWorkspace, DeleteWorkspace, ChangeRole, Invite, DropInvite, Offer, Accept
     Files, NewFile, File, RenameFile, Trash, Restore, DeleteFile, Share, Events, Change, Here, Thumb, Screens
     Versions, SaveVersion, VersionDoc, GoBack
-    Comments, Comment, Resolve, DeleteComment, Votes, Vote
+    Comments, Comment, Resolve, DeleteComment, Votes, Vote, Asked, AskedSides, Decide
     Chat, Ask, Stop, ClearChat
     Export, ExportDesigns, ImportDesigns, Pictures, KeepPicture, DeletePicture, Fonts, KeepFont
     Systems, KeepSystem, DeleteSystem, FollowedSystem, UseSystem, Guard, NewSystem, Parts, Publish
     Library, Skills, KeepSkill, DeleteSkill, UseRules
     Models, AddModel, DeleteModel, Keys, NewKey, DeleteKey
     Buy, Portal, Client, Approve, Shared, SharedDoc, SharedVote
+    Github, LeaveForRepos, TakeRepos, ConnectRepo, EndRepo, NewBranch, Propose, LookAtGithub
     NewGuest, Guest, EndGuest, GuestEvents, GuestChange, GuestHere
 }
 
@@ -33,8 +34,11 @@ priv const ROUTES: bl.Router<Route> = bl.Router.new<Route>()
     .get("/api/files/{f}/versions", .Versions).post("/api/files/{f}/versions", .SaveVersion).get("/api/files/{f}/versions/{id}", .VersionDoc).post("/api/files/{f}/versions/{id}", .GoBack)
     .get("/api/files/{f}/comments", .Comments).post("/api/files/{f}/comments", .Comment).post("/api/files/{f}/comments/{id}/resolve", .Resolve).delete("/api/files/{f}/comments/{id}", .DeleteComment)
     .get("/api/files/{f}/votes", .Votes).post("/api/files/{f}/votes", .Vote)
+    .get("/api/files/{f}/asked", .Asked).get("/api/files/{f}/asked/{id}", .AskedSides).post("/api/files/{f}/asked/{id}", .Decide)
     .get("/api/files/{f}/chat", .Chat).post("/api/files/{f}/chat", .Ask).post("/api/files/{f}/chat/stop", .Stop).delete("/api/files/{f}/chat", .ClearChat)
     .post("/api/files/{f}/export", .Export).get("/api/files/{f}/system", .FollowedSystem).post("/api/files/{f}/system", .UseSystem).post("/api/files/{f}/guard", .Guard)
+    .get("/api/files/{f}/github", .Github).post("/api/files/{f}/github", .ConnectRepo).delete("/api/files/{f}/github", .EndRepo).post("/api/files/{f}/github/leave", .LeaveForRepos).post("/api/github/repos", .TakeRepos)
+    .post("/api/files/{f}/github/branch", .NewBranch).post("/api/files/{f}/github/propose", .Propose).post("/api/files/{f}/github/look", .LookAtGithub)
     .get("/api/workspaces/{w}/pictures", .Pictures).post("/api/workspaces/{w}/pictures", .KeepPicture).delete("/api/workspaces/{w}/pictures/{id}", .DeletePicture)
     .get("/api/workspaces/{w}/fonts", .Fonts).post("/api/workspaces/{w}/fonts", .KeepFont).delete("/api/workspaces/{w}/fonts/{id}", .DeletePicture)
     .get("/api/workspaces/{w}/systems", .Systems).post("/api/workspaces/{w}/systems", .KeepSystem).delete("/api/workspaces/{w}/systems/{id}", .DeleteSystem)
@@ -66,6 +70,7 @@ priv fn visitor_of(req: bl.Req) -> str needs { Settings } {
 @derive(std.Json) priv struct LeaveBody { kind: str }
 @derive(std.Json) priv struct LeaveAnswer { url: str, key: str }
 @derive(std.Json) priv struct SocialBody { kind: str, key: str, state: str, code: str }
+@derive(std.Json) priv struct BackBody { state: str, code: str }
 @derive(std.Json) priv struct SecretBody { secret: str }
 @derive(std.Json) priv struct PasswordBody { old: str, password: str }
 @derive(std.Json) priv struct NameBody { name: str, system: str = "", from: str = "" }
@@ -90,7 +95,7 @@ priv fn visitor_of(req: bl.Req) -> str needs { Settings } {
 @derive(std.Json) priv struct UseBody { id: str, values: bool = true }
 @derive(std.Json) priv struct IdsBody { ids: Vec<str> }
 
-@derive(std.Json) priv struct MeAnswer { user: Option<User>, csrf: str, workspaces: Vec<Workspace>, mail: bool, google: str, github: str, sells: bool, papers: Vec<str>, contact: str, umami: str, open: bool, guests: bool, local: bool, operator: bool = false }
+@derive(std.Json) priv struct MeAnswer { user: Option<User>, csrf: str, workspaces: Vec<Workspace>, mail: bool, google: str, github: str, sells: bool, papers: Vec<str>, contact: str, umami: str, open: bool, guests: bool, local: bool, repos: bool, operator: bool = false }
 @derive(std.Json) priv struct WorkspaceAnswer { id: str, role: str, plan: Plan, usage: Usage, people: Vec<Person>, invites: Vec<Invite>, plans: Vec<Plan>, paid: bool }
 @derive(std.Json) priv struct FileAnswer { card: Card, role: str, seq: u64, run: Option<Job>, models: Vec<Model>, me: User }
 @derive(std.Json) priv struct GuestBody { doc: str }
@@ -216,6 +221,11 @@ priv fn api(req: bl.Req) -> bl.Resp needs { Shop, bl.Sessions } fails { bl.Fail 
         .Workspaces => bl.Resp.json(200, workspaces_of(me)?)
         .NewWorkspace => bl.Resp.json(201, IdAnswer { id: new_workspace(me, req.json<NameBody>()?.name)?.workspace() })
         .Accept => bl.Resp.json(200, IdAnswer { id: accept(user_of(me)?, req.param("secret") ?? "")?.workspace() })
+        .TakeRepos => {
+            need_calm("github", me, 40, 30)?
+            let b = req.json<BackBody>()?
+            later(take_repos(me, b.state, b.code)?)
+        }
         .Server | .Operate => {
             if !is_operator(me)? { fail .NotFound }
             if route is .Server { return bl.Resp.json(200, status()?).with_header("cache-control", "no-store") }
@@ -236,7 +246,7 @@ priv fn ok() -> bl.Resp { json_text(200, "{}") }
 
 priv fn me(session: Option<bl.Session>) -> bl.Resp needs { sql.Db, Settings, std.sys.Fs } fails { bl.Fail } {
     let site = Settings.site()
-    let answer = MeAnswer { user: .None, csrf: "", workspaces: [], mail: site.mail, google: site.google.clone(), github: site.github.clone(), sells: site.stripe_key != "", papers: papers(), contact: site.contact.clone(), umami: site.umami.clone(), open: is_open(site.signup_allow), guests: site.guests > 0, local: site.local }
+    let answer = MeAnswer { user: .None, csrf: "", workspaces: [], mail: site.mail, google: site.google.clone(), github: site.github.clone(), sells: site.stripe_key != "", papers: papers(), contact: site.contact.clone(), umami: site.umami.clone(), open: is_open(site.signup_allow), guests: site.guests > 0, local: site.local, repos: site.has_github_app() }
     if session is .Some(s) {
         answer.user = .Some(user_of(s.data)?)
         answer.csrf = bl.csrf_token(s)
@@ -486,6 +496,14 @@ priv fn in_file(route: Route, req: bl.Req, p: Place) -> bl.Resp needs { Shop } f
             vote(p, b.node, b.on)?
             ok()
         }
+        .Asked => bl.Resp.json(200, asked_of(p)?)
+        .AskedSides => bl.Resp.json(200, asked_sides(p, id)?)
+        .Decide => {
+            need_calm("decide", p.member().user(), 120, 300)?
+            let now = decide(p, id, req.json<DecideBody>()?)?
+            go_on_after(p, now)?
+            bl.Resp.json(200, now)
+        }
         .Chat => bl.Resp.json(200, ChatAnswer { messages: messages_of(p)?, run: run_in(p)? })
         .Ask => {
             need_calm("ask", p.member().user(), 10, 10)?
@@ -519,6 +537,30 @@ priv fn in_file(route: Route, req: bl.Req, p: Place) -> bl.Resp needs { Shop } f
         .Guard => {
             set_guard(p, req.json<GuardBody>()?.guard)?
             bl.Resp.json(200, card_of(p)?)
+        }
+        .Github => bl.Resp.json(200, about_github(p)?)
+        .LeaveForRepos => {
+            need_calm("github", p.member().user(), 40, 30)?
+            bl.Resp.json(200, LinkAnswer { link: leave_for_repos(p)? })
+        }
+        .ConnectRepo => {
+            need_calm("github", p.member().user(), 40, 30)?
+            later(connect_repo(p, req.json<ConnectBody>()?)?)
+        }
+        .EndRepo => {
+            disconnect(p)?
+            ok()
+        }
+        .NewBranch => bl.Resp.json(201, IdAnswer { id: new_branch(p, req.json<NameBody>()?.name)? })
+        .Propose => {
+            need_calm("github", p.member().user(), 40, 30)?
+            propose(p, req.json<ProposeBody>()?)?
+            ok()
+        }
+        .LookAtGithub => {
+            need_calm("github", p.member().user(), 40, 30)?
+            look_at_github(p)?
+            ok()
         }
         .UseRules => {
             use_rules(p, req.json<IdsBody>()?.ids)?

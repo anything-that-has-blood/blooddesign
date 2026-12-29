@@ -17,7 +17,7 @@ const WEEK: i64 = 604_800_000
 priv struct Status {
     version: str, origin: str, accounts: i64, active: i64, workspaces: i64, designs: i64
     file_bytes: i64, database_bytes: i64, runs: i64, tokens_in: i64, tokens_out: i64, waiting: i64, running: i64
-    mail: bool, people: Vec<Account>, notes: Vec<Note>
+    mail: bool, local: bool = false, people: Vec<Account>, notes: Vec<Note>
 }
 
 // ── Notes ──
@@ -184,7 +184,7 @@ priv fn status() -> Status needs { Shop } fails { bl.Fail } {
     let m = sql.text(month())
     let guests = "workspace IN (SELECT id FROM workspaces WHERE plan = 'guest')"
     Status {
-        version: site.version.clone(), origin: site.origin.clone(), mail: site.mail
+        version: site.version.clone(), origin: site.origin.clone(), mail: site.mail, local: site.local
         accounts: count("SELECT count(*) FROM users WHERE $REAL", [])?
         active: count("SELECT count(DISTINCT user) FROM sessions WHERE expires > ?", [sql.int(now_ms() + (SESSION_DAYS - 7) * DAY)])?
         workspaces: count("SELECT count(*) FROM workspaces WHERE plan <> 'guest'", [])?
@@ -204,16 +204,17 @@ FROM users u WHERE u.email NOT LIKE '%@guest.invalid' AND u.email <> 'you@localh
     }
 }
 
-/// `/internal/operate`, for the commands of `blooddesign serve`.
+/// `/internal/operate`, for the commands of `blooddesign serve` and `blooddesign local`. Without accounts there is nobody to invite or block.
 priv fn answer_owner(req: bl.Req) -> bl.Resp needs { Shop } fails { bl.Fail } {
     let key = Settings.site().owner_key
     if key == "" || !std.crypto.ct_eq(req.header("x-owner-key") ?? "", key) { fail .NotFound }
     let o = req.json<Order>()?
     if o.what == "status" { return bl.Resp.json(200, status()?) }
+    if Settings.site().local && o.what != "copy" { fail .NotFound }
     bl.Resp.json(200, operate(o, "Somebody on the computer of the server")?)
 }
 
-/// What `blooddesign serve` needs to talk to this server: it is in the data folder, where only the owner can read it.
+/// What the commands of `blooddesign` need to talk to this server: it is in the data folder, where only the owner can read it.
 @derive(std.Json) priv struct Control { address: str, key: str }
 
 priv fn write_control(data: str, address: str, key: str) needs { std.sys.Fs } fails { std.sys.IoError } {

@@ -55,7 +55,10 @@ priv fn clean_face(f: Face) -> Option<Face> {
     .Some(Face { family, weight: clean_weights(f.weight), italic: f.italic, src: f.src.clone() })
 }
 
-priv fn Face.is_same(f: Face, o: Face) -> bool { f.family == o.family && f.weight == o.weight && f.italic == o.italic }
+/// `Ferry Sans 700 italic`: no two faces of a design have the same one.
+pub fn Face.title(f: Face) -> str { "${f.family} ${f.weight}${if f.italic { " italic" } else { "" }}" }
+
+pub fn Face.is_same(f: Face, o: Face) -> bool { f.family == o.family && f.weight == o.weight && f.italic == o.italic }
 
 pub fn Doc.set_face(mut d: Doc, face: Face) -> Vec<Op> fails { Refused } {
     let fresh = clean_face(face) ?? fail Refused { why: "\"${cut(face.family, 80)}\" is no typeface with a file that can be used" }

@@ -1,0 +1,176 @@
+/// Brings a part of an older form of a design back, such as one layer, a screen or a value of a version. All else stays as it is, but
+/// what that part needs comes along: the components that it shows, and its values and typefaces.
+namespace engine
+
+/// The changes that bring something back. `what` is a `layer`, which comes back alone, or with all in it when it is gone; a `screen`
+/// or a component with all in it; a `value`, a `page` or a `typeface`. The ids are those of `Difference`.
+pub fn Doc.bring_back(d: Doc, old: Doc, what: str, id: str) -> Vec<Op> fails { Refused } {
+    let b = Bringer { now: d.clone(), old: old.clone(), goal: d.clone(), moved: old.moved_among(d) }
+    match what {
+        "layer" => if d.has(id) { b.take(id)? } else { b.take_all(id)? }
+        "screen" => if d.has(id) { b.take_whole(id)? } else { b.take_all(id)? }
+        "value" => b.take_value(id)?
+        "page" => b.take_page(id)?
+        "typeface" => b.take_face(id)?
+        _ => fail Refused { why: "there is nothing of the kind \"$what\"" }
+    }
+    b.take_needs()
+    b.check_instances()?
+    let goal = Doc.from_saved(b.goal.saved())
+    if b.goal.nodes.keys_view().any({ k => !goal.has(k) }) { fail Refused { why: "it does not fit into the design as it is now" } }
+    d.diff(goal)?
+}
+
+/// `goal` is the design on its way to what it will be. Between two steps it need not be right.
+priv struct Bringer {
+    now: Doc
+    old: Doc
+    goal: Doc
+    /// The layers that have another place now among the same siblings.
+    moved: Set<str>
+    /// Everything that came back, as text, to see which values it names.
+    text: str = ""
+}
+
+/// A row with `id` at the place that it had among those that are still there.
+priv fn put_back(row: Vec<str>, id: str, old: Vec<str>) -> Vec<str> {
+    let out = row.filter({ o => o != id })
+    let at = out.len()
+    let from = (place_in(old, id) ?? old.len()) + 1
+    for i in from..old.len() { if place_in(out, old[i]) is .Some(p) {
+        at = p
+        break
+    } }
+    let _ = try out.insert(at, id.clone())
+    out
+}
+
+priv fn Bringer.put(mut b: Bringer, id: str, parent: str) {
+    let from = b.goal.parent_of(id)
+    if from != "" { b.goal.drop_kid(from, id) }
+    b.goal.kids.insert(parent.clone(), put_back(b.goal.children(parent), id, b.old.children(parent)))
+    let n = b.goal.nodes.remove(id) ?? return
+    n.parent = parent.clone()
+    b.goal.nodes.insert(id.clone(), move n)
+}
+
+/// One layer with the values that it had, at the place that it had.
+priv fn Bringer.take(mut b: Bringer, id: str) fails { Refused } {
+    let n = b.old.nodes.get_cloned(id) ?? fail Refused { why: "it was not there yet" }
+    b.text.push(std.json.encode(n))
+    let here = b.goal.parent_of(id)
+    let parent = if b.goal.knows(n.parent) { n.parent.clone() } else if here != "" { here.clone() } else { b.page_for(id) }
+    let is_placed = here == parent && !b.moved.contains(id)
+    n.parent = parent.clone()
+    // Others show it as a component by now.
+    if !n.component && b.is_shown(id) { n.component = true }
+    if !is_placed && here != "" { b.goal.drop_kid(here, id) }
+    let (of, frame) = (n.of.clone(), n.kind == .Frame)
+    b.goal.nodes.insert(id.clone(), move n)
+    if !is_placed { b.goal.kids.insert(parent.clone(), put_back(b.goal.children(parent), id, b.old.children(parent))) }
+    if of != "" && !b.goal.has(of) && b.old.has(of) { b.take_all(of)? }
+    // The versions of a frame for other sizes went away with it.
+    if frame && here == "" { for v in b.old.views_of(id) { if !b.goal.has(v.id) { b.take_all(v.id)? } } }
+}
+
+/// The page on which something was whose frame is gone. The page comes back too when it is gone.
+priv fn Bringer.page_for(mut b: Bringer, id: str) -> str {
+    let page = b.old.page_of(id)
+    if !b.goal.is_page(page) { b.take_sheet(page) }
+    page
+}
+
+/// A layer that is gone, with all that was in it. What is somewhere else by now stays there.
+priv fn Bringer.take_all(mut b: Bringer, id: str) fails { Refused } {
+    if b.goal.has(id) { return }
+    b.take(id)?
+    for kid in b.old.children(id) { b.take_all(kid)? }
+}
+
+/// A screen or a component that is still there, with everything in it as it was.
+priv fn Bringer.take_whole(mut b: Bringer, id: str) fails { Refused } {
+    let had = Set.new<str>()
+    let was = b.old.subtree(id)
+    for n in was { let _ = had.insert(n.id.clone()) }
+    let fresh: Vec<str> = []
+    for n in b.goal.subtree(id) {
+        if had.contains(n.id) { continue }
+        // What came here from another place goes back there, and stays when that place is gone.
+        if b.old.has(n.id) { b.put(n.id, if b.goal.knows(b.old.parent_of(n.id)) { b.old.parent_of(n.id) } else { id.clone() }) } else { fresh.push(n.id.clone()) }
+    }
+    for n in was { b.take(n.id)? }
+    for n in was {
+        let kids = b.old.children(n.id)
+        kids.reverse()
+        for kid in kids { b.put(kid, n.id) }
+    }
+    for f in fresh {
+        if !b.goal.has(f) { continue }
+        b.goal.drop_kid(b.goal.parent_of(f), f)
+        for n in b.goal.subtree(f) {
+            let _ = b.goal.nodes.remove(n.id)
+            let _ = b.goal.kids.remove(n.id)
+        }
+    }
+}
+
+priv fn Bringer.is_shown(b: Bringer, id: str) -> bool { b.goal.nodes.values_view().any({ n => n.of == id && !n.is_view() }) }
+
+/// An instance never loses its component by this.
+priv fn Bringer.check_instances(b: Bringer) fails { Refused } {
+    for n in b.goal.nodes.values_view() {
+        if n.of != "" && !b.goal.has(n.of) && b.now.has(n.of) { fail Refused { why: "the component \"${b.now.title_of(n.of)}\" in it is newer, and other layers show it. Move it out first" } }
+    }
+}
+
+// ── What is no layer ──
+
+priv fn Bringer.take_value(mut b: Bringer, name: str) fails { Refused } {
+    let t = b.old.token_of(name) ?? fail Refused { why: "there was no such value yet" }
+    b.text.push(std.json.encode(t))
+    let (was, here) = (b.old.tokens.map({ o => o.name.clone() }), b.goal.tokens.map({ o => o.name.clone() }))
+    let (stays, _) = steady(was, here)
+    let all = Map.new<str, Token>()
+    for o in b.goal.tokens { all.insert(o.name.clone(), o.clone()) }
+    all.insert(name.clone(), t)
+    b.goal.tokens = []
+    for k in if stays.contains(name) { here } else { put_back(here, name, was) } { if all.get_cloned(k) is .Some(o) { b.goal.tokens.push(o) } }
+}
+
+/// A page by itself, at its place and with its name.
+priv fn Bringer.take_sheet(mut b: Bringer, id: str) {
+    let p = b.old.pages.find({ o => o.id == id }) ?? return
+    let (was, here) = (b.old.pages.map({ o => o.id.clone() }), b.goal.pages.map({ o => o.id.clone() }))
+    let (stays, _) = steady(was, here)
+    let all = b.goal.pages.filter({ o => o.id != id })
+    all.push(p.clone())
+    b.goal.pages = []
+    for k in if stays.contains(id) { here } else { put_back(here, id, was) } { if all.find({ o => o.id == k }) is .Some(o) { b.goal.pages.push(o.clone()) } }
+}
+
+priv fn Bringer.take_page(mut b: Bringer, id: str) fails { Refused } {
+    if !b.old.is_page(id) { fail Refused { why: "there was no such page yet" } }
+    let is_gone = !b.goal.is_page(id)
+    b.take_sheet(id)
+    if is_gone { for kid in b.old.children(id) { b.take_all(kid)? } }
+}
+
+priv fn Bringer.take_face(mut b: Bringer, title: str) fails { Refused } {
+    let f = b.old.face_of(title) ?? fail Refused { why: "there was no such typeface yet" }
+    for i in 0..b.goal.faces.len() { if b.goal.faces[i].is_same(f) {
+        b.goal.faces[i] = f.clone()
+        return
+    } }
+    b.goal.faces.push(f)
+}
+
+/// Brings the values and the typefaces along that something names and that are gone.
+priv fn Bringer.take_needs(mut b: Bringer) {
+    let seen: u64 = 0
+    // A value can name another one.
+    while seen < b.text.len() {
+        seen = b.text.len()
+        for t in b.old.tokens { if b.goal.token_of(t.name).is_none() && (b.text.contains("var(--${t.name})") || b.text.contains("var(--${t.name},")) { let _ = try b.take_value(t.name) } }
+    }
+    for f in b.old.faces { if b.text.contains(f.family) && !b.goal.faces.any({ o => o.family == f.family }) { b.goal.faces.push(f.clone()) } }
+}

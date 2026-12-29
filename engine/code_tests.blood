@@ -1,0 +1,190 @@
+/// Components that stand for code, and what React code makes of them.
+namespace engine
+
+const BUTTON: str = r#"{"from":"antd","name":"Button","props":{"":{"htmlType":"button"},"size=large":{"size":"large"},"tone=main":{"type":"primary"}},"text":"children"}"#
+
+/// A button in two variants, of which the first has the link, and a screen that uses them.
+priv fn shop() -> Doc {
+    let d = Doc.empty()
+    let pad = Map.new<str, str>()
+    pad.insert("padding-top", "12px")
+    let words = Map.new<str, str>()
+    words.insert("n2/text", "Pay")
+    let _ = d.apply_all([
+        .Add { node: Node { id: "n1", parent: "page1", name: "Large", component: true, family: "Button", variant: "size=large, tone=main", style: pad } }
+        .Add { node: Node { id: "n2", parent: "n1", kind: .Text, name: "Label", text: "Go" } }
+        .Add { node: Node { id: "n3", parent: "page1", name: "Small", component: true, family: "Button", variant: "size=small, tone=main" } }
+        .Add { node: Node { id: "n4", parent: "n3", kind: .Text, name: "Label", text: "Go" } }
+        .Add { node: Node { id: "n5", parent: "page1", name: "Pay" } }
+        .Set { id: "n1", key: "stands_for", value: BUTTON.clone() }
+        .Add { node: Node { id: "go", kind: .Instance, parent: "n5", of: "n1", over: words } }
+        .Add { node: Node { id: "later", kind: .Instance, parent: "n5", of: "n3" } }
+    ])
+    d
+}
+
+priv fn link_of(d: Doc, id: str) -> str { if d.nodes.get_cloned(id) is .Some(n) { n.get("stands_for") ?? "" } else { "" } }
+
+priv fn trouble_of(value: str) -> str { let d = shop(); match (try d.apply(.Set { id: "n1", key: "stands_for", value: value.clone() })) { .Ok(_) => "", .Err(e) => e.why.clone() } }
+
+test "a copy of a component becomes the component in code" {
+    let d = shop()
+    let code = d.export_react("n5")
+    std.test.assert_eq("head", code.jsx[0..code.jsx.find("export") ?? 0].clone(), "import { Button } from \"antd\";\nimport \"./Pay.css\";\n\n")
+    assert code.jsx.contains("      <Button htmlType=\"button\" size=\"large\" type=\"primary\">Pay</Button>\n")
+    // The other variant of the family has the same link, and its own properties.
+    assert code.jsx.contains("      <Button htmlType=\"button\" type=\"primary\">Go</Button>\n")
+    assert !code.jsx.contains("In the design") && !code.css.contains("padding: 12px")
+    assert code.css.contains("@layer neutral {") && code.css.contains(".dy div>svg{width:100%")
+    // Whoever builds the button itself gets its layers.
+    let own = d.export_react("n1")
+    assert own.jsx.contains(">Go</div>") && !own.jsx.contains("antd") && !own.css.contains("@layer")
+    // A web page knows nothing of it.
+    assert !d.export_html(["n5"], "", "", .Code).contains("antd")
+}
+
+test "without a link the code stays as it was" {
+    let d = shop()
+    let _ = d.apply(.Set { id: "n1", key: "stands_for", value: "" })?
+    let code = d.export_react("n5")
+    assert code.jsx.starts_with("import \"./Pay.css\";\n\nexport function Pay()") && code.css.starts_with(RESET)
+    assert code.jsx.contains(">Pay</div>") && !code.jsx.contains("In the design")
+}
+
+test "what the code cannot say is in a comment" {
+    let d = shop()
+    let name = "Label */} <script>"
+    let _ = d.apply_all([
+        .Set { id: "n2", key: "name", value: name.clone() }
+        .Set { id: "go", key: "style.width", value: "100%" }
+        .Set { id: "go", key: "over.n2/style.color", value: "red" }
+        .Set { id: "go", key: "link", value: "#n1" }
+        .Set { id: "later", key: "over.n4/hidden", value: "true" }
+    ])
+    let jsx = d.export_react("n5").jsx
+    assert jsx.contains("{/* In the design: link: Large; width: 100%; \"Label * /} <script>\" color: red */}\n        <Button")
+    // Words that do not show do not come along.
+    assert jsx.contains("{/* In the design: \"Label\" hidden: true */}\n        <Button htmlType=\"button\" type=\"primary\" />")
+}
+
+test "the words go where the link says" {
+    let d = shop()
+    let _ = d.apply_all([
+        .Set { id: "n1", key: "stands_for", value: r#"{"from":"src/ui/Field.tsx","name":"Field","props":{"":{"disabled":"false","data-kind":"true love"}},"text":"placeholder"}"# }
+        .Set { id: "go", key: "over.n2/text", value: "<b>\"Name\"</b><br>&amp; {more}" }
+    ])
+    let jsx = d.export_react("n5").jsx
+    assert jsx.starts_with("import { Field } from \"src/ui/Field\";\n")
+    assert jsx.contains("<Field disabled={false} data-kind=\"true love\" placeholder=\"&quot;Name&quot; &amp; {more}\" />")
+    let _ = d.apply(.Set { id: "n1", key: "stands_for", value: r#"{"from":"src/ui/Field.tsx","name":"Field"}"# })?
+    assert d.export_react("n5").jsx.contains("\"Label\" text: \"Name\" & {more} */}\n        <Field />")
+    // They stay words, whatever they say.
+    let _ = d.apply_all([.Set { id: "n1", key: "stands_for", value: r#"{"from":"a","name":"B","text":"title"}"# }, .Set { id: "go", key: "over.n2/text", value: "true" }, .Set { id: "later", key: "over.n4/text", value: "two\nlines" }])
+    assert d.export_react("n5").jsx.contains("<B title=\"true\" />") && d.export_react("n5").jsx.contains("<B title=\"two lines\" />")
+    // Words that would run as an address stay out of a property.
+    let _ = d.apply_all([.Set { id: "n1", key: "stands_for", value: r#"{"from":"a","name":"Link","text":"href"}"# }, .Set { id: "go", key: "over.n2/text", value: "java script:alert(1)" }])
+    assert d.export_react("n5").jsx.contains("<Link />") && !d.export_react("n5").jsx.contains("href=\"java")
+}
+
+test "two components with one name, and one that is called as the screen, get names of their own" {
+    let d = shop()
+    let _ = d.apply_all([
+        .Set { id: "n3", key: "family", value: "Other" }
+        .Set { id: "n3", key: "stands_for", value: r#"{"from":"@radix-ui/themes","name":"Button"}"# }
+        .Set { id: "n5", key: "name", value: "Button" }
+    ])
+    let code = d.export_react("n5")
+    assert code.name == "Button"
+    assert code.jsx.starts_with("import { Button as Button2 } from \"antd\";\nimport { Button as Button3 } from \"@radix-ui/themes\";\nimport \"./Button.css\";")
+    assert code.jsx.contains("<Button2 ") && code.jsx.contains("<Button3 />")
+}
+
+test "a component that only shows at some sizes does so in code too" {
+    let d = shop()
+    let ids = Ids { prefix: "v" }
+    let _ = d.apply_all(d.add_size("n5", "phone", mut ids))
+    let phone = d.views_of("n5")[0].id.clone()
+    let _ = d.apply_all([.Set { id: phone.clone(), key: "over.go/hidden", value: "true" }, .Set { id: phone, key: "over.later/style.width", value: "100%" }])
+    let code = d.export_react("n5")
+    assert code.jsx.contains("          <Button htmlType=\"button\" size=\"large\" type=\"primary\">Pay</Button>\n        </div>")
+    assert code.css.contains("{\n  display: contents;\n}") && code.css.contains("@media (max-width: 767.98px)") && code.css.contains("    display: none;")
+    assert code.jsx.contains("width: 100% on a phone")
+}
+
+test "nobody writes code through a link" {
+    let good = "{\"from\":\"a\",\"name\":\"B\",\"props\":{\"\":{\"c\":\"d\"}},\"text\":\"e\"}"
+    std.test.assert_eq("good", trouble_of(good), "")
+    for from in ["", "a\\\";alert(1);\\\"", "../secret", "/etc/x", "a/../b", "./a", "a//b", "https://evil.test/x.js", "a b", "a\\nb", "a'b", "a\\\\b", "-a", "a/", "node:fs", "`a`", "$" , "a/.b"] {
+        assert trouble_of(good.replace("\"from\":\"a\"", "\"from\":\"$from\"")).contains("is no package")
+    }
+    for name in ["", "button", "B onClick={x}", "B><script", "B.C", "B/*", "1B", "B-C", "B\\n", "É", "import", "B;"] {
+        assert trouble_of(good.replace("\"name\":\"B\"", "\"name\":\"$name\"")).contains("is no name of a component")
+    }
+    for prop in ["", "onClick", "onclick", "ONLOAD", "dangerouslySetInnerHTML", "srcDoc", "ref", "key", "style", "children", "{...x}", "a b", "a=b", "a>", "1a", "a:b", "e", "__proto__"] {
+        assert trouble_of(good.replace("\"c\":", "\"$prop\":")).contains("cannot be a property")
+    }
+    for value in ["javascript:alert(1)", " Java Script:alert(1)", "java\\nscript:alert(1)", "vbscript:x", "data:text/html,x", "a\\u0000b", std.text.repeat("a", 201)] {
+        assert trouble_of(good.replace("\"d\"", "\"$value\"")).contains("cannot be the value")
+    }
+    for text in ["onClick", "style", "a b", "dangerouslySetInnerHTML", "{x}"] { assert trouble_of(good.replace("\"text\":\"e\"", "\"text\":\"$text\"")).contains("cannot take the words") }
+    for other in ["{}", "[]", "x", "{\"from\":\"a\",\"name\":\"B\",\"code\":\"x\"}", good.replace("\"d\"", "{\"x\":1}"), good.replace("\"d\"", "1")] { assert trouble_of(other).contains("stands_for has to be like") }
+    assert trouble_of(good.replace("\"\":{", "\"large\":{")).contains("is no variant")
+
+    // What is allowed stays a text, whatever is in it.
+    let d = shop()
+    let _ = d.apply(.Set { id: "n1", key: "stands_for", value: good.replace("\"d\"", r#""\"}><script>{alert(1)}</script> \\ ${x} `""#) })?
+    assert d.export_react("n5").jsx.contains(r#"<B c="&quot;}&gt;&lt;script&gt;{alert(1)}&lt;/script&gt; \ ${x} `" e="Pay" />"#)
+    // A design that comes from somewhere else goes through the same checks.
+    let bad = Doc.load(d.save().replace("\"name\":\"B\"", "\"name\":\"B onClick={x}\""))?
+    assert link_of(bad, "n1") == "" && bad.has("n1") && !bad.export_react("n5").jsx.contains("onClick")
+}
+
+test "a link goes wherever its component goes" {
+    let d = shop()
+    // Written in another order it is the same.
+    let _ = d.apply(.Set { id: "n1", key: "stands_for", value: r#"{"name":"Button","from":"antd","text":"children","props":{"tone=main":{"type":"primary"},"size=large":{"size":"large"},"":{"htmlType":"button"}}}"# })?
+    std.test.assert_eq("kept", link_of(d, "n1"), BUTTON)
+    let back = d.apply(.Set { id: "n1", key: "stands_for", value: "" })?
+    let _ = d.apply_all(back)
+    std.test.assert_eq("undone", link_of(d, "n1"), BUTTON)
+
+    assert d.html_of("n1").contains("data-stands-for=\"{&quot;from&quot;:&quot;antd&quot;") && d.outline("n1", 1).contains(" in code <Button> from antd")
+    let again = drawn(d.html_of("n1"))
+    std.test.assert_eq("drawn", link_of(again, again.children("page1")[0]), BUTTON)
+
+    let ids = Ids { prefix: "p" }
+    let copy = d.clone()
+    let _ = copy.apply_all(copy.paste(copy.copied(["n1"]), "page1", "", mut ids))
+    std.test.assert_eq("pasted", link_of(copy, copy.children("page1")[3]), BUTTON)
+    let _ = copy.apply_all(copy.detach("go", mut ids))
+    assert copy.nodes.values().filter({ n => n.stands_for.is_some() }).len() == 2
+
+    let parts = Parts { system: "house", edition: 1, nodes: clean_parts(d.for_publishing()) }
+    let other = Doc.empty()
+    let _ = other.apply_all(other.adopt(parts, ["n3"]))
+    std.test.assert_eq("adopted", link_of(other, "house-n1"), BUTTON)
+    assert other.code_of("house-n3").is_some()
+    let _ = d.apply(.Set { id: "n1", key: "stands_for", value: BUTTON.replace("antd", "@acme/ui") })?
+    let _ = other.apply_all(other.renew(Parts { system: "house", edition: 2, nodes: d.for_publishing() }))
+    assert link_of(other, "house-n1").contains("@acme/ui")
+
+    let bundled = BundledDesign { name: "Shop", doc: d.save() }.open()?.0
+    std.test.assert_eq("bundled", bundled.save(), d.save())
+    let before = shop()
+    let ops: Vec<Op> = [.Set { id: "n1", key: "stands_for", value: BUTTON.replace("antd", "@acme/ui") }]
+    std.test.assert_eq("diff", std.json.encode(before.diff(d)?), std.json.encode(ops))
+    assert before.compare(d).components[0].edits[0].key == "stands_for"
+}
+
+test "a folder says what is wrong with a link" {
+    let d = shop()
+    let files = files_of(d)
+    let path = if opened(files).names.get_cloned("n1") is .Some(p) { p.clone() } else { "" }
+    assert file_in(files, path).contains("  \"stands_for\": {\n    \"from\": \"antd\",\n    \"name\": \"Button\",\n")
+    check_round(d)
+    for (old, new, why) in [("\"name\": \"Button\",\n    \"props", "\"name\": \"x()\",\n    \"props", "\"x()\" is no name of a component in code"), ("\"text\": \"children\"", "\"words\": \"children\"", "words")] {
+        let all = files.map({ f => if f.path == path { FolderFile { path: f.path.clone(), text: f.text.replace(old, new) } } else { f.clone() } })
+        let got = Folder { files: all }.open()
+        assert got.flaws.len() > 0 && got.flaws[0].file == path && got.flaws[0].words().contains(why)
+    }
+}

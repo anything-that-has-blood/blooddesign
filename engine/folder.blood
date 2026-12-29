@@ -1,0 +1,604 @@
+/// A design as a folder of text files, for Git. One layer that lies on a page is one file, so that a small change is a small
+/// difference. `docs/folder.md` describes the form. Nothing here reads or writes a disk: the command line does that.
+namespace engine
+
+const FOLDER: str = "blooddesign-folder"
+const FOLDER_VERSION: u64 = 1
+const SHEET: str = "design.json"
+const VALUES: str = "values.json"
+/// The values of the design system that the design follows, as the server had them.
+const HOUSE: str = "system.json"
+/// How much a folder may hold in its text files.
+pub const MOST_FOLDER: u64 = 120_000_000
+
+@derive(Eq, std.Json)
+pub struct FolderFile { pub path: str, pub text: str }
+
+/// The text files of a folder, and the names of what is in `assets/`.
+pub struct Folder { pub files: Vec<FolderFile> = [], pub assets: Vec<str> = [] }
+
+/// The design system that a design follows.
+@derive(Eq, std.Json)
+@std.Json(deny_unknown_fields)
+pub struct SystemName { pub id: str, pub name: str = "" }
+
+/// What the server keeps beside a design. `values` are those of its design system, when somebody watches over them.
+@derive(Eq, std.Json)
+pub struct Label { pub name: str, @std.Json(omit_empty: true) pub system: Option<SystemName> = .None, @std.Json(omit_empty: true) pub values: Vec<Token> = [] }
+
+/// What is wrong in a folder, and where.
+@derive(Eq, std.Json)
+pub struct Flaw { pub file: str, @std.Json(omit_empty: true) pub layer: str = "", pub line: u64 = 0, pub why: str }
+
+pub fn Flaw.words(f: Flaw) -> str { "${f.file}${if f.line > 0 { ", line ${f.line}" } else { "" }}: ${f.why}" }
+
+/// What a folder holds. With flaws, the design lacks what could not be taken.
+pub struct Opened {
+    pub doc: Doc
+    pub label: Label
+    /// The file of each layer that lies on a page, and of the loose layers of a page, by their ids.
+    pub names: Map<str, str>
+    pub flaws: Vec<Flaw> = []
+    /// Pictures and components that were gone already when the folder was written. They keep nobody from reading it.
+    pub lost: Vec<Flaw> = []
+}
+
+/// The file `design.json`.
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct DesignFile {
+    format: str = ""
+    version: u64 = 0
+    name: str = ""
+    @std.Json(omit_empty: true) system: Option<SystemName> = .None
+    pages: Vec<FiledPage> = []
+    @std.Json(omit_empty: true) typefaces: Vec<FiledFace> = []
+    /// Pictures and components that the design names although they were gone when it was written.
+    @std.Json(omit_empty: true) gone: Vec<str> = []
+}
+
+/// `layers` has what lies on the page, from back to front: a file, or the id of a layer in the file `loose`.
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct FiledPage { id: str, @std.Json(omit_empty: true) name: str = "", @std.Json(omit_empty: true) loose: str = "", @std.Json(omit_empty: true) layers: Vec<str> = [] }
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct FiledFace { family: str, weight: str = "400", @std.Json(omit_empty: true) italic: Option<bool> = .None, file: str }
+
+/// `system` is there in `system.json` only, and says whose values these are.
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct ValueFile { @std.Json(omit_empty: true) system: str = "", values: Vec<FiledValue> = [] }
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct FiledValue {
+    name: str
+    value: str
+    @std.Json(omit_empty: true) dark: str = ""
+    @std.Json(omit_empty: true) kind: str = ""
+    @std.Json(omit_empty: true) label: str = ""
+    @std.Json(omit_empty: true) min: Option<f64> = .None
+    @std.Json(omit_empty: true) max: Option<f64> = .None
+    @std.Json(omit_empty: true) step: Option<f64> = .None
+}
+
+/// The small layers of a page, which share a file.
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct LooseFile { page: str, layers: Vec<FiledLayer> = [] }
+
+/// A layer as files have it. What is not said is as in `Node`.
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct FiledLayer {
+    id: str
+    @std.Json(omit_empty: true) kind: Option<Kind> = .None
+    @std.Json(omit_empty: true) name: str = ""
+    @std.Json(omit_empty: true) component: Option<bool> = .None
+    @std.Json(omit_empty: true) family: str = ""
+    @std.Json(omit_empty: true) variant: str = ""
+    @std.Json(omit_empty: true) stands_for: Option<StandsFor> = .None
+    @std.Json(omit_empty: true) origin: str = ""
+    @std.Json(omit_empty: true) of: str = ""
+    @std.Json(omit_empty: true) size: str = ""
+    @std.Json(omit_empty: true) option: str = ""
+    @std.Json(omit_empty: true) tag: str = ""
+    @std.Json(omit_empty: true) text: str = ""
+    /// The file with the code of a live frame.
+    @std.Json(omit_empty: true) code: str = ""
+    @std.Json(omit_empty: true) src: str = ""
+    @std.Json(omit_empty: true) link: str = ""
+    @std.Json(omit_empty: true) motion: str = ""
+    @std.Json(omit_empty: true) theme: str = ""
+    @std.Json(omit_empty: true) hidden: Option<bool> = .None
+    @std.Json(omit_empty: true) locked: Option<bool> = .None
+    @std.Json(omit_empty: true) backdrop: Option<bool> = .None
+    @std.Json(omit_empty: true) style: Map<str, str> = Map.new<str, str>()
+    @std.Json(omit_empty: true) hover: Map<str, str> = Map.new<str, str>()
+    @std.Json(omit_empty: true) press: Map<str, str> = Map.new<str, str>()
+    @std.Json(omit_empty: true) over: Map<str, str> = Map.new<str, str>()
+    @std.Json(omit_empty: true) layers: Vec<FiledLayer> = []
+}
+
+// ── Writing ──
+
+/// The files of a design, the same ones for the same design. `names` has the files that layers and pages have already, by
+/// their ids: they stay, whatever the layer is called now. `assets` are the names of the pictures and fonts that are there.
+pub fn Doc.folder(d: Doc, label: Label, names: Map<str, str>, assets: Vec<str>) -> Vec<FolderFile> {
+    let sheet = DesignFile { format: FOLDER.clone(), version: FOLDER_VERSION, name: label.name.clone(), system: label.system.clone(), gone: d.gone(assets) }
+    for f in d.faces { sheet.typefaces.push(FiledFace { family: f.family.clone(), weight: f.weight.clone(), italic: only_yes(f.italic), file: f.src.clone() }) }
+    let files = d.file_names(names)
+    let live = Set.new<str>()
+    let out: Vec<FolderFile> = []
+    for p in d.pages {
+        let page = FiledPage { id: p.id.clone(), name: p.name.clone() }
+        let loose = LooseFile { page: p.id.clone() }
+        for id in d.children(p.id) {
+            let layer = d.filed_layer(id, mut live, mut out)
+            if files.get_cloned(id) is .Some(path) {
+                page.layers.push(path.clone())
+                out.push(FolderFile { path, text: in_lines(layer) })
+            } else {
+                page.layers.push(id.clone())
+                loose.layers.push(move layer)
+            }
+        }
+        if loose.layers.len() > 0 {
+            page.loose = files.get_cloned(p.id) ?? ""
+            out.push(FolderFile { path: page.loose.clone(), text: in_lines(loose) })
+        }
+        sheet.pages.push(move page)
+    }
+    out.push(FolderFile { path: VALUES.clone(), text: in_lines(ValueFile { values: d.tokens.map({ t => filed_value(t) }) }) })
+    if label.system is .Some(s) { if label.values.len() > 0 { out.push(FolderFile { path: HOUSE.clone(), text: in_lines(ValueFile { system: s.id.clone(), values: label.values.map({ t => filed_value(t) }) }) }) } }
+    out.push(FolderFile { path: SHEET.clone(), text: in_lines(sheet) })
+    out
+}
+
+/// The design as it is after it was loaded once more. Some values that were kept long ago get their last form only then,
+/// and a folder has to give back exactly what was written.
+pub fn Doc.settled(d: Doc) -> Doc fails { std.json.Bad } {
+    let text = d.save()
+    let out = Doc.load(text)?
+    for _ in 0..4 {
+        let again = out.save()
+        if again == text { break }
+        out = Doc.load(again)?
+        text = again
+    }
+    out
+}
+
+priv fn only_yes(on: bool) -> Option<bool> { if on { .Some(true) } else { .None } }
+
+priv fn unless(x: f64, usual: f64) -> Option<f64> { if x == usual { .None } else { .Some(x) } }
+
+priv fn in_lines<T: std.Json>(x: T) -> str {
+    let one = std.json.encode(x)
+    "${std.json.format_pretty_with(one, std.json.PrettyOptions { max_output: MOST_FOLDER }) ?? one}\n"
+}
+
+priv fn filed_value(t: Token) -> FiledValue {
+    FiledValue { name: t.name.clone(), value: t.value.clone(), dark: t.dark.clone(), kind: if t.kind == "color" { "" } else { t.kind.clone() }, label: t.label.clone(), min: unless(t.min, 0.0), max: unless(t.max, 0.0), step: unless(t.step, 1.0) }
+}
+
+priv fn FiledValue.token(v: FiledValue) -> Token {
+    Token { name: v.name.clone(), value: v.value.clone(), dark: v.dark.clone(), kind: if v.kind == "" { "color" } else { v.kind.clone() }, label: v.label.clone(), min: v.min ?? 0.0, max: v.max ?? 0.0, step: v.step ?? 1.0 }
+}
+
+priv fn filed_node(n: Node) -> FiledLayer {
+    let is_live = n.kind == .Live
+    FiledLayer {
+        id: n.id.clone(), kind: if n.kind == .Frame { .None } else { .Some(n.kind) }, name: n.name.clone(), component: only_yes(n.component), family: n.family.clone(), variant: n.variant.clone(), stands_for: n.stands_for.clone(), origin: n.origin.clone()
+        of: n.of.clone(), size: n.size.clone(), option: n.option.clone(), tag: n.tag.clone(), text: if is_live { "" } else { n.text.clone() }, code: if is_live { n.text.clone() } else { "" }
+        src: n.src.clone(), link: n.link.clone(), motion: n.motion.clone(), theme: n.theme.clone(), hidden: only_yes(n.hidden), locked: only_yes(n.locked), backdrop: only_yes(n.backdrop)
+        style: n.style.clone(), hover: n.hover.clone(), press: n.press.clone(), over: n.over.clone()
+    }
+}
+
+/// The node without what is in it. For a live frame `text` is the file with its code.
+priv fn FiledLayer.node(l: FiledLayer, parent: str) -> Node {
+    let kind = l.kind ?? .Frame
+    Node {
+        id: l.id.clone(), kind, name: l.name.clone(), parent: parent.clone(), tag: l.tag.clone(), text: if kind == .Live { l.code.clone() } else { l.text.clone() }, src: l.src.clone()
+        link: l.link.clone(), motion: l.motion.clone(), of: l.of.clone(), size: l.size.clone(), style: l.style.clone(), hover: l.hover.clone(), press: l.press.clone(), over: l.over.clone()
+        family: l.family.clone(), variant: l.variant.clone(), stands_for: l.stands_for.clone(), origin: l.origin.clone(), option: l.option.clone(), theme: l.theme.clone()
+        hidden: l.hidden ?? false, locked: l.locked ?? false, component: l.component ?? false, backdrop: l.backdrop ?? false
+    }
+}
+
+/// A layer with all that is in it. The code of live frames goes to files of its own.
+priv fn Doc.filed_layer(d: Doc, id: str, mut live: Set<str>, mut out: Vec<FolderFile>) -> FiledLayer {
+    let n = d.nodes.get_cloned(id) ?? Node { id: id.clone(), parent: "" }
+    let layer = filed_node(n)
+    if n.kind == .Live && n.text != "" {
+        layer.code = free_path("live", id, "html", mut live)
+        out.push(FolderFile { path: layer.code.clone(), text: n.text.clone() })
+    }
+    for kid in d.children(id) { layer.layers.push(d.filed_layer(kid, mut live, mut out)) }
+    layer
+}
+
+/// The same for a design out of one file, in which live frames name the file with their code already.
+priv fn filed_alone(d: Doc, id: str) -> FiledLayer {
+    let layer = filed_node(d.nodes.get_cloned(id) ?? Node { id: id.clone(), parent: "" })
+    for kid in d.children(id) { layer.layers.push(filed_alone(d, kid)) }
+    layer
+}
+
+/// The components and pictures that the design names and that are not there.
+priv fn Doc.gone(d: Doc, assets: Vec<str>) -> Vec<str> {
+    let here = Set.new<str>()
+    for a in assets { let _ = here.insert(a.clone()) }
+    for f in d.faces { for a in assets_in(f.src) { let _ = here.insert(a.clone()) } }
+    let out: Vec<str> = []
+    for n in d.nodes.values_view() { if n.of != "" && !d.has(n.of) && !out.contains(n.of) { out.push(n.of.clone()) } }
+    for a in assets_in(d.save()) { if !here.contains(a) { out.push("$ASSETS$a") } }
+    out.sort()
+    out
+}
+
+/// The file of each layer on a page that has its own, and of the loose layers of each page.
+priv fn Doc.file_names(d: Doc, names: Map<str, str>) -> Map<str, str> {
+    let homes: Vec<(str, str, str)> = []
+    for p in d.pages {
+        let kids = d.children(p.id)
+        for id in kids {
+            let n = d.nodes.get_view(id) ?? continue
+            let is_own = n.component || n.kind == .Frame || n.kind == .Instance || n.kind == .Live
+            if is_own { homes.push((id.clone(), if n.component || p.id == STORE { "components" } else { "screens" }, d.title_of(id))) }
+        }
+        homes.push((p.id.clone(), "pages", if p.name == "" { p.id.clone() } else { p.name.clone() }))
+    }
+    let taken = Set.new<str>()
+    let out = Map.new<str, str>()
+    for (id, home, _) in homes {
+        let leaf = (names.get_cloned(id) ?? "").split("/").get_cloned(1) ?? continue
+        let path = "$home/$leaf"
+        if is_leaf(leaf) && leaf.ends_with(".json") && taken.insert(std.text.lower(path)) { out.insert(id.clone(), path) }
+    }
+    for (id, home, title) in homes { if !out.contains(id) { out.insert(id.clone(), free_path(home, plain_name(title, home), "json", mut taken)) } }
+    out
+}
+
+/// A path that nothing else has, also where large and small letters are the same.
+priv fn free_path(home: str, name: str, end: str, mut taken: Set<str>) -> str {
+    let out = "$home/$name.$end"
+    let i: u64 = 2
+    while !taken.insert(std.text.lower(out)) {
+        out = "$home/$name-$i.$end"
+        i += 1
+    }
+    out
+}
+
+/// Names that Windows keeps for devices.
+const DEVICES: str = " con prn aux nul com1 com2 com3 com4 com5 com6 com7 com8 com9 lpt1 lpt2 lpt3 lpt4 lpt5 lpt6 lpt7 lpt8 lpt9 "
+
+/// `Checkout, phone` as `checkout-phone`.
+priv fn plain_name(title: str, home: str) -> str {
+    let out: str = ""
+    let b: [u8] = std.text.lower(title)
+    for c in b {
+        if out.len() >= 48 { break }
+        if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') { std.text.push_byte(mut out, c) } else if out != "" && !out.ends_with("-") { out.push("-") }
+    }
+    if out.ends_with("-") { out = out[0..out.len() - 1].clone() }
+    if out == "" || DEVICES.contains(" $out ") { "${home[0..home.len() - 1]}${if out == "" { "" } else { "-$out" }}" } else { out }
+}
+
+/// Whether this is the name of a file, and never a way to another folder.
+pub fn is_leaf(name: str) -> bool {
+    let b: [u8] = name
+    for c in b { if c < 32 || c == 127 || c == '/' || c == '\\' || c == ':' || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|' { return false } }
+    name.len() > 0 && name.len() <= 200 && !name.starts_with(".") && !name.starts_with("-") && !name.ends_with(".") && !name.ends_with(" ")
+}
+
+/// Whether a design keeps its files at such a path.
+pub fn is_folder_path(path: str) -> bool {
+    if path == SHEET || path == VALUES || path == HOUSE { return true }
+    let parts = path.split("/")
+    if parts.len() != 2 || !is_leaf(parts[1]) { return false }
+    match parts[0] {
+        "screens" | "components" | "pages" => parts[1].ends_with(".json")
+        "live" => parts[1].ends_with(".html")
+        _ => false
+    }
+}
+
+// ── Reading ──
+
+/// A folder on its way to a design.
+priv struct Unfolder {
+    files: Map<str, str>
+    used: Set<str>
+    doc: Doc
+    names: Map<str, str>
+    /// In which file each layer is.
+    from: Map<str, str>
+    flaws: Vec<Flaw> = []
+    lost: Vec<Flaw> = []
+    /// Whether all files are there. For one file alone, the text of a live frame is the name of the file with its code.
+    is_whole: bool = true
+}
+
+priv fn unfolder(files: Map<str, str>) -> Unfolder {
+    Unfolder { files: files.clone(), used: Set.new<str>(), doc: Doc { pages: [], tokens: [], faces: [], nodes: Map.new<str, Node>(), kids: Map.new<str, Vec<str>>() }, names: Map.new<str, str>(), from: Map.new<str, str>() }
+}
+
+/// Reads the files of a folder. They may come from strangers and from merges, so everything goes through the same checks as a
+/// drawing, and what cannot be taken is told.
+pub fn Folder.open(f: Folder) -> Opened {
+    let r = unfolder(Map.new<str, str>())
+    let size: u64 = 0
+    for one in f.files {
+        size += one.text.len()
+        r.files.insert(one.path.clone(), one.text.clone())
+    }
+    if size > MOST_FOLDER {
+        r.flaws.push(Flaw { file: SHEET.clone(), why: "The files are larger than a design can be." })
+        return r.done(Label { name: "" })
+    }
+    let sheet = r.sheet() catch { flaw => {
+        r.flaws.push(flaw.clone())
+        return r.done(Label { name: "" })
+    } }
+    let house = r.house(sheet.system)
+    r.values()
+    take_typefaces(mut r, sheet)
+    for p in sheet.pages { if (try r.doc.apply(.AddPage { page: Page { id: p.id.clone(), name: p.name.clone() }, before: "" })) is .Err(e) { r.flaws.push(Flaw { file: SHEET.clone(), why: "A page cannot be taken: ${e.why}." }) } }
+    if r.doc.shown_pages().len() == 0 { r.flaws.push(Flaw { file: SHEET.clone(), why: "There is no page." }) }
+    for p in sheet.pages { if r.doc.is_page(p.id) { r.page(p) } }
+    for one in f.files { if is_folder_path(one.path) && !r.used.contains(one.path) { r.flaws.push(Flaw { file: one.path.clone(), why: if one.path.starts_with("live/") { "No live frame uses this file." } else { "design.json does not name this file, so it is on no page." } }) } }
+    r.check_names(sheet.gone, f.assets)
+    r.done(Label { name: sheet.name.clone(), system: sheet.system.clone(), values: house })
+}
+
+priv fn take_typefaces(mut r: Unfolder, sheet: DesignFile) {
+    for t in sheet.typefaces {
+        let face = Face { family: t.family.clone(), weight: t.weight.clone(), italic: t.italic ?? false, src: t.file.clone() }
+        if (try r.doc.apply(.SetFace { face })) is .Err(e) { r.flaws.push(Flaw { file: SHEET.clone(), why: "The typeface \"${cut(t.family, 80)}\" cannot be used: ${e.why}." }) }
+    }
+}
+
+priv fn Unfolder.done(r: Unfolder, label: Label) -> Opened { Opened { doc: r.doc.clone(), label: label.clone(), names: r.names.clone(), flaws: r.flaws.clone(), lost: r.lost.clone() } }
+
+/// The text of a file that has to be there, and that Git did not leave in the middle of a merge.
+priv fn Unfolder.text(mut r: Unfolder, path: str) -> str fails { Flaw } {
+    let text = r.files.get_cloned(path) ?? fail Flaw { file: path.clone(), why: "This file is missing." }
+    let _ = r.used.insert(path.clone())
+    if mark_in(text) is .Some(line) { fail Flaw { file: path.clone(), line, why: "Git left the mark of a merge here. Choose what stays, and take the marks away." } }
+    text
+}
+
+priv fn Unfolder.read<T: std.Json>(mut r: Unfolder, path: str) -> T fails { Flaw } { parsed<T>(r.text(path)?, path)? }
+
+/// The line on which a merge by lines left its mark.
+priv fn mark_in(text: str) -> Option<u64> {
+    if !text.contains("<<<<<<<") { return .None }
+    let first: Option<u64> = .None
+    let line: u64 = 0
+    for l in text.lines() {
+        line += 1
+        if first is .None && l.starts_with("<<<<<<< ") { first = .Some(line) }
+        if first is .Some(_) && l.starts_with(">>>>>>> ") { return first }
+    }
+    .None
+}
+
+priv fn Unfolder.sheet(mut r: Unfolder) -> DesignFile fails { Flaw } { sheet_from(r.text(SHEET)?, SHEET)? }
+
+/// `design.json` from its text. A newer form says so before anything else is read.
+priv fn sheet_from(text: str, path: str) -> DesignFile fails { Flaw } {
+    let head = std.json.decode<BundleHead>(text) catch { e => fail not_json(path, text, e) }
+    if head.format != FOLDER { fail Flaw { file: path.clone(), why: "This is not a design of blooddesign." } }
+    if head.version > FOLDER_VERSION { fail Flaw { file: path.clone(), why: "This comes from a newer blooddesign. Update this one, then try again." } }
+    parsed<DesignFile>(text, path)?
+}
+
+priv fn not_json(path: str, text: str, e: std.json.Bad) -> Flaw { Flaw { file: path.clone(), line: e.location(text).line, why: "This cannot be read: ${cut(e.format_in(text), 200)}." } }
+
+/// A file as what it stands for. A name that nobody knows, or that is there twice, is an error: a merge by lines makes such files.
+priv fn parsed<T: std.Json>(text: str, path: str) -> T fails { Flaw } {
+    let out = std.json.decode<T>(text) catch { e => fail not_json(path, text, e) }
+    let p = std.json.Pull.new(text)
+    if (twice_in(mut p) ?? .None) is .Some(key) { fail Flaw { file: path.clone(), line: line_at(text, key.1), why: "\"${cut(key.0, 80)}\" is there twice." } }
+    out
+}
+
+/// A key that an object has twice, and where the second one is.
+priv fn twice_in(mut p: std.json.Pull) -> Option<(str, u64)> fails { std.json.Bad } {
+    match p.peek_kind()? {
+        .Object => {
+            let seen = Set.new<str>()
+            p.enter_object()?
+            loop {
+                let at = p.offset()
+                let raw = p.next_field_key()? ?? break
+                let key = std.json.key_str(raw)?
+                if !seen.insert(key.clone()) { return .Some((key, at + 1)) }
+                if twice_in(mut p)? is .Some(found) { return .Some(found.clone()) }
+            }
+        }
+        .Array => {
+            p.enter_array()?
+            while p.next_elem_kind()? is .Some(_) { if twice_in(mut p)? is .Some(found) { return .Some(found.clone()) } }
+        }
+        _ => p.skip_value()?
+    }
+    .None
+}
+
+/// The line of a byte that is not white space, at `at` or after it.
+priv fn line_at(text: str, at: u64) -> u64 {
+    let b: [u8] = text
+    let line: u64 = 1
+    for i in 0..b.len() {
+        if i >= at && b[i] != ' ' && b[i] != '\n' && b[i] != '\r' && b[i] != ',' { break }
+        if b[i] == '\n' { line += 1 }
+    }
+    line
+}
+
+/// The line on which a layer begins in the text of a file, or 0.
+pub fn line_of(text: str, id: str) -> u64 { line_at(text, text.find("\"id\": \"$id\"") ?? return 0) }
+
+priv fn Unfolder.line_of(r: Unfolder, path: str, id: str) -> u64 { line_of(r.files.get_cloned(path) ?? "", id) }
+
+priv fn Unfolder.flaw(mut r: Unfolder, path: str, id: str, why: str) { r.flaws.push(Flaw { file: path.clone(), layer: id.clone(), line: r.line_of(path, id), why: why.clone() }) }
+
+priv fn Unfolder.values(mut r: Unfolder) {
+    let all = try r.read<ValueFile>(VALUES)
+    match all {
+        .Ok(file) => {
+            if file.system != "" { r.flaws.push(Flaw { file: VALUES.clone(), why: "Only system.json has \"system\"." }) }
+            for v in file.values { take_value(mut r, VALUES, v) }
+        }
+        .Err(e) => r.flaws.push(e.clone())
+    }
+}
+
+/// The values of the design system. Those of another one than the design follows do not count.
+priv fn Unfolder.house(mut r: Unfolder, system: Option<SystemName>) -> Vec<Token> {
+    if !r.files.contains(HOUSE) { return [] }
+    let all = try r.read<ValueFile>(HOUSE)
+    match all {
+        .Ok(file) => {
+            let is_ours = if system is .Some(s) { s.id == file.system } else { false }
+            if !is_ours { return [] }
+            for v in file.values { take_value(mut r, HOUSE, v) }
+            let out = r.doc.tokens.clone()
+            r.doc.tokens.clear()
+            out
+        }
+        .Err(e) => {
+            r.flaws.push(e.clone())
+            []
+        }
+    }
+}
+
+priv fn take_value(mut r: Unfolder, path: str, v: FiledValue) {
+    let name = cut(v.name, 80)
+    let why = if r.doc.tokens.any({ t => t.name == v.name }) { "The value \"$name\" is there twice." } else {
+        match (try r.doc.apply(.SetToken { token: v.token() })) {
+            .Err(e) => "The value \"$name\" cannot be taken: ${e.why}."
+            .Ok(_) => {
+                let kept = r.doc.tokens[r.doc.tokens.len() - 1].clone()
+                if v.dark != "" && kept.dark == "" { "The dark value of \"$name\" cannot be \"${cut(v.dark, 80)}\"." } else if v.kind != "" && v.kind != kept.kind { "\"$name\" cannot be of the kind \"${cut(v.kind, 80)}\"." } else { "" }
+            }
+        }
+    }
+    if why != "" {
+        let text = r.files.get_cloned(path) ?? ""
+        let at = text.find("\"name\": \"${v.name}\"") ?? 0
+        r.flaws.push(Flaw { file: path.clone(), line: if at == 0 { 0 } else { line_at(text, at) }, why })
+    }
+}
+
+priv fn Unfolder.page(mut r: Unfolder, p: FiledPage) {
+    let loose = Map.new<str, FiledLayer>()
+    if p.loose != "" {
+        let file = try r.read<LooseFile>(p.loose)
+        match file {
+            .Ok(all) => {
+                r.names.insert(p.id.clone(), p.loose.clone())
+                if all.page != p.id { r.flaws.push(Flaw { file: p.loose.clone(), why: "This file is for the page \"${cut(all.page, 40)}\", and design.json names it for \"${p.id}\"." }) }
+                for l in all.layers {
+                    if loose.contains(l.id) { r.flaw(p.loose, l.id, "The id ${cut(l.id, 40)} is there twice.") }
+                    loose.insert(l.id.clone(), l.clone())
+                }
+            }
+            .Err(e) => {
+                r.flaws.push(e.clone())
+                // Its layers are not missing: nobody can read them.
+                for entry in p.layers { if entry.contains("/") { r.screen(p, entry) } }
+                return
+            }
+        }
+    }
+    for entry in p.layers {
+        if entry.contains("/") {
+            r.screen(p, entry)
+            continue
+        }
+        match loose.remove(entry) {
+            .Some(l) => take_layer(mut r, l, p.id, p.loose)
+            .None => r.flaws.push(Flaw { file: SHEET.clone(), layer: cut(entry, 40), why: if r.doc.has(entry) { "The layer ${cut(entry, 40)} is there twice." } else { "The layer ${cut(entry, 40)} of the page \"${cut(p.name, 80)}\" is missing." } })
+        }
+    }
+    for id in loose.keys() { r.flaw(p.loose, id, "design.json does not name the layer ${cut(id, 40)}, so it is on no page.") }
+}
+
+priv fn Unfolder.screen(mut r: Unfolder, p: FiledPage, path: str) {
+    if r.used.contains(path) { return r.flaws.push(Flaw { file: SHEET.clone(), why: "The file ${cut(path, 200)} is there twice." }) }
+    let read = try r.read<FiledLayer>(path)
+    match read {
+        .Ok(l) => {
+            take_layer(mut r, l, p.id, path)
+            if r.from.get_cloned(l.id) == .Some(path.clone()) { r.names.insert(l.id.clone(), path.clone()) }
+        }
+        .Err(e) => r.flaws.push(e.clone())
+    }
+}
+
+/// Takes a layer and all that is in it. What is in one that cannot be taken goes with it.
+priv fn take_layer(mut r: Unfolder, l: FiledLayer, parent: str, path: str) {
+    let id = cut(l.id, 40)
+    if r.from.get_cloned(l.id) is .Some(other) { return r.flaw(path, l.id, "The id $id is there twice${if other == path { "" } else { ", also in $other" }}.") }
+    let n = l.node(parent)
+    if r.is_whole && n.kind == .Live && l.code != "" {
+        let code = try r.text(l.code)
+        match code {
+            .Ok(text) => n.text = text.clone()
+            .Err(e) => return r.flaws.push(Flaw { layer: l.id.clone(), ..e.clone() })
+        }
+    }
+    if n.kind == .Live && l.text != "" || n.kind != .Live && l.code != "" { r.flaw(path, l.id, "Only a live frame has \"code\", and it has no \"text\".") }
+    if (try r.doc.apply(.Add { node: n.clone(), before: "" })) is .Err(e) { return r.flaw(path, l.id, "The layer $id cannot be taken: ${e.why}.") }
+    r.from.insert(l.id.clone(), path.clone())
+    let trouble = code_trouble(n)
+    if trouble != "" { r.flaw(path, l.id, "The code of the layer $id cannot be taken: $trouble.") }
+    for key in r.doc.lost_of(n) { if key != "stands_for" { r.flaw(path, l.id, "\"${cut(key, 120)}\" of the layer $id cannot be \"${cut(n.get(key) ?? "", 80)}\".") } }
+    for kid in l.layers { take_layer(mut r, kid, l.id, path) }
+}
+
+/// The keys of a node whose values did not get into the design.
+priv fn Doc.lost_of(d: Doc, n: Node) -> Vec<str> {
+    let kept = d.nodes.get_view(n.id) ?? return []
+    let out: Vec<str> = []
+    for key in PLAIN_KEYS { if (n.get(key) ?? "") != "" && (kept.get(key) ?? "") == "" { out.push(key.clone()) } }
+    for (head, all) in [("style", n.style.clone()), ("hover", n.hover.clone()), ("press", n.press.clone())] {
+        for k in all.keys_view() {
+            let rules = Map.new<str, str>()
+            push_rule(mut rules, k, all.get_cloned(k) ?? "")
+            if rules.len() == 0 { out.push("$head.$k") }
+        }
+    }
+    for k in n.over.keys_view() { if !kept.over.contains(k) { out.push("over.$k") } }
+    out
+}
+
+/// Whether everything that the design names is there: components, and pictures in `assets/`.
+priv fn Unfolder.check_names(mut r: Unfolder, gone: Vec<str>, assets: Vec<str>) {
+    let known = Set.new<str>()
+    for a in assets { let _ = known.insert("$ASSETS$a") }
+    for f in r.doc.faces { let _ = known.insert(f.src.clone()) }
+    for n in r.doc.nodes.values() {
+        if n.of == "" || r.doc.has(n.of) || known.contains(n.of) { continue }
+        let path = r.from.get_cloned(n.id) ?? SHEET
+        let flaw = Flaw { file: path.clone(), layer: n.id.clone(), line: r.line_of(path, n.id), why: "The instance ${n.id} shows the component ${n.of}, which is missing." }
+        if gone.contains(n.of) { r.lost.push(flaw) } else { r.flaws.push(flaw) }
+    }
+    for path in r.files.keys() {
+        if !r.used.contains(path) || path == SHEET { continue }
+        let text = r.files.get_cloned(path) ?? continue
+        for a in assets_in(text) {
+            if known.contains("$ASSETS$a") { continue }
+            let flaw = Flaw { file: path.clone(), line: line_at(text, text.find("$ASSETS$a") ?? 0), why: "The picture assets/$a is missing." }
+            if gone.contains("$ASSETS$a") { r.lost.push(flaw) } else { r.flaws.push(flaw) }
+        }
+    }
+}

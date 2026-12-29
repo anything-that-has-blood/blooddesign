@@ -153,7 +153,8 @@ const codeTask = (name: string) =>
     `3. Call create_design with the name “${name}”. Set the values with set_values, under the names that the project uses, with dark ones if it has them.`,
     '4. Draw each component as a frame of its own with var(--name) for the values. Give each data-component="true", data-family with its name, and data-variant such as "size=large, tone=quiet".',
     '5. Look at each, compare it with the real one, and correct what differs.',
-    '6. Call save_design_system with from: the id of the design. In guide write the rules that you saw: spacing, tone, when to use what.',
+    '6. Say which code each component is, with edit_nodes and stands_for: the file or the package, its name there, and the properties for each variant. React code of a design then uses your components.',
+    '7. Call save_design_system with from: the id of the design. In guide write the rules that you saw: spacing, tone, when to use what.',
     '',
     'At the end give me the address of the design, and say what you left out.',
   ].join('\n')
