@@ -3,12 +3,13 @@ import { accent } from '../brand'
 import { track } from '../insights'
 import { isFont } from '../typeface'
 import { copyText, tell, tellWhy } from '../ui'
-import { isFigma } from '../waiting'
+import { isDesign } from '../waiting'
+import { sourceOf } from '../webfile'
 import { around, type Box, bottom, right } from './canvas'
 import { isWindow } from './crop'
 import { type DesignNode, type Op, px, round, type Style } from './engine'
 import { answerFonts, placeLayers, readCopied } from './figfile'
-import { reachable } from './files'
+import { inside, reachable } from './files'
 import { type Hold, type Holds, holdsOf, isPinned, type Place, pinned } from './pins'
 import { type Studio, setOp } from './studio'
 
@@ -405,32 +406,26 @@ const measured = async (file: File): Promise<{ w: number; h: number }> => {
   return size
 }
 
-/** A picture with its data in its address, for a design that no server keeps. */
-const inside = (file: File): Promise<string> =>
-  new Promise((done, fail) => {
-    if (file.size > 140_000) {
-      fail(new Error('Without an account, an image can have 140 KB at most.'))
-      return
-    }
-    const reader = new FileReader()
-    reader.onload = () => done(typeof reader.result === 'string' ? reader.result : '')
-    reader.onerror = () => fail(new Error('This image could not be read.'))
-    reader.readAsDataURL(file)
-  })
-
-/** Asks what of a Figma file to take. */
-export const importFigma = (s: Studio, file: File) => {
-  if (s.stays) s.figma.set(file)
-  else tell('Importing from Figma needs an account, because the pictures of the file have to be kept somewhere.')
+/** Asks what of a Figma file or of web pages to take. */
+export const importFile = async (s: Studio, file: File) => {
+  try {
+    const source = await sourceOf(file)
+    if (source === 'web') s.web.set(file)
+    else if (!source) tell('This file has neither a web page nor a Figma design in it.')
+    else if (s.stays) s.figma.set(file)
+    else tell('Importing from Figma needs an account, because the pictures of the file have to be kept somewhere.')
+  } catch (error) {
+    tellWhy(error)
+  }
 }
 
 export const addPictures = async (s: Studio, all: File[]) => {
   if (!s.may) return
   const letters = all.filter(isFont)
   if (letters.length > 0) s.bring.set({ files: letters })
-  const figma = all.find(isFigma)
-  if (figma) importFigma(s, figma)
-  const files = all.filter((file) => !isFont(file) && !isFigma(file))
+  const design = all.find(isDesign)
+  if (design) importFile(s, design)
+  const files = all.filter((file) => !isFont(file) && !isDesign(file))
   if (files.length === 0) return
   track('add pictures', { files: files.length })
   for (const file of files) {

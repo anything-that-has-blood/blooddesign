@@ -37,7 +37,7 @@ pub fn Importer.note_lost(mut im: Importer, css: str) {
         if name.starts_with("--") || QUIET.contains(" $name ") { continue }
         if !takes(name) {
             if !name.starts_with("-") { im.note("the property $name") }
-        } else if clean_value(d.1) is .None { im.note("$name: ${cut(d.1.trim(), 80)}") }
+        } else if clean_value(d.1) is .None { im.note(if d.1.contains("data:") { "a $name with a picture that is too large to lie in the design" } else { "$name: ${cut(d.1.trim(), 80)}" }) }
     }
 }
 

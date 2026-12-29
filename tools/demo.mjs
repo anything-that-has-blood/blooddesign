@@ -5,7 +5,7 @@ const main = readFileSync('server/main.blood', 'utf8')
 const policy = (name) => {
   const all = main.match(new RegExp(`^const ${name}: str = "(.*)"$`, 'm'))?.[1]
   if (!all) throw new Error(`${name} is not in server/main.blood`)
-  // These two work only as headers. live.ts and live.html see to the closed frame.
+  // These two work only as headers. live.ts, webread.ts and the two pages see to the closed frame.
   return all.split('; ').filter((rule) => !/^(sandbox|frame-ancestors) /.test(rule)).join('; ')
 }
 const guard = (html, name) => {
@@ -15,7 +15,7 @@ const guard = (html, name) => {
 }
 const write = (name, text) => writeFileSync(`web/demo/${name}`, text)
 
-write('live.html', guard(readFileSync('web/demo/live.html', 'utf8'), 'LIVE_POLICY'))
+for (const name of ['live.html', 'read.html']) write(name, guard(readFileSync(`web/demo/${name}`, 'utf8'), 'LIVE_POLICY'))
 const home = 'https://anything-that-has-blood.github.io/blooddesign/'
 const card = `<meta property="og:title" content="blooddesign" />
     <meta property="og:description" content="A design tool where you and any AI model work on the same canvas." />

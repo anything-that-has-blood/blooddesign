@@ -1,0 +1,637 @@
+<!doctype html>
+<meta charset="utf-8" />
+<script>
+  // Runs a web page that somebody brings, and writes down what it shows as HTML with the styles that its author wrote.
+  // As in live.html, the server gives this page an origin of its own and no network, and without such an origin it runs nothing.
+  // The page that runs here can say anything in its name, so whoever hears it has to check what it says.
+  if (self.origin === 'null') {
+    const MOST_ELEMENTS = 20_000
+    const QUIET_FOR = 500
+    const wait = setTimeout.bind(window)
+    const now = performance.now.bind(performance)
+    const say = parent.postMessage.bind(parent)
+
+    // ── The files of the page ──
+
+    const isText = (path) => /\.(html?|m?js|jsx|tsx?|json|css|svg|txt|md)$/i.test(path)
+    const dataOf = (file) =>
+      new Promise((done, fail) => {
+        const reader = new FileReader()
+        reader.onload = () => done(reader.result)
+        reader.onerror = fail
+        reader.readAsDataURL(file)
+      })
+    const run = async ({ html, path, files, named, pick }) => {
+      const held = new Map(files)
+      const urls = new Map()
+      const names = new Map()
+      for (const [name, file] of held) {
+        if (!/^(image|font)\//.test(file.type)) continue
+        // The policy of this page lets fonts in only as data.
+        const url = file.type.startsWith('font/') ? await dataOf(file) : URL.createObjectURL(file)
+        urls.set(name, url)
+        names.set(url, name)
+      }
+      /** The file that an address in `from` is about. */
+      const fileAt = (address, from = path) => {
+        if (/^(data|blob|https?|mailto|javascript):|^\/\/|^#/i.test(address)) return names.get(address)
+        try {
+          const found = new URL(address.replace(/[?#].*$/, ''), `http://a/${from.split('/').map(encodeURIComponent).join('/')}`)
+          const name = decodeURIComponent(found.pathname.slice(1))
+          return held.has(name) ? name : undefined
+        } catch {
+          return undefined
+        }
+      }
+      const withPictures = (text, from) =>
+        text
+          .replace(/url\(\s*(["']?)([^"')]+)\1\s*\)/gi, (all, _, address) => {
+            const url = urls.get(fileAt(address, from))
+            return url ? `url(${url})` : all
+          })
+          .replace(/(["'])([^"'<>\n]{1,300}\.(?:png|jpe?g|webp|gif|svg|avif)|[\w-]{36})\1/gi, (all, quote, address) => {
+            const url = urls.get(fileAt(address, from))
+            return url ? quote + url + quote : all
+          })
+      const textOf = async (name) => withPictures(await held.get(name).text(), name)
+      const attribute = (tag, name) => {
+        const [, a, b, c] = tag.match(new RegExp(`\\s${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, 'i')) ?? []
+        return a ?? b ?? c ?? ''
+      }
+      const inside = (code) => code.replace(/<\/script/gi, '<\\/script').replace(/<!--/g, '<\\!--')
+      const late = []
+      const parts = []
+      let at = 0
+      for (const found of html.matchAll(/<script\b[^>]*\bsrc\s*=[^>]*>\s*<\/script\s*>|<link\b[^>]*>/gi)) {
+        const [tag] = found
+        const link = /^<link/i.test(tag)
+        const name = fileAt(attribute(tag, link ? 'href' : 'src'))
+        if (!name || (link && !/stylesheet/i.test(attribute(tag, 'rel')))) continue
+        parts.push(html.slice(at, found.index))
+        at = found.index + tag.length
+        if (name.endsWith('open-from-disk.js')) continue
+        if (link) parts.push(`<style>${await textOf(name)}</style>`)
+        else {
+          const kind = attribute(tag, 'type')
+          const script = `<script${kind ? ` type="${kind}"` : ''}>${inside(await textOf(name))}<\/script>`
+          if (/\sdefer\b/i.test(tag)) late.push(script)
+          else parts.push(script)
+        }
+      }
+      parts.push(html.slice(at))
+      const joined = withPictures(parts.join('') + late.join(''))
+      // Slides lie below each other until a script shows one at a time.
+      const whole = pick[0]?.part ? joined.replace(/<script\b[^>]*>[^]*?<\/script\s*>/gi, '') : joined
+      if (Object.keys(named).length > 0) {
+        window.__resourceBlobs = Object.fromEntries(Object.entries(named).map(([id, name]) => [id, held.get(name)]))
+        window.__resources = Object.fromEntries(Object.entries(named).map(([id, name]) => [id, urls.get(name) ?? URL.createObjectURL(held.get(name) ?? new Blob())]))
+      }
+      // Pages keep things for the next visit, and ask for the files beside them. Neither is there for such an origin.
+      const drawer = () => {
+        const kept = new Map()
+        return {
+          getItem: (key) => kept.get(String(key)) ?? null,
+          setItem: (key, value) => kept.set(String(key), String(value)),
+          removeItem: (key) => kept.delete(String(key)),
+          clear: () => kept.clear(),
+          key: (i) => [...kept.keys()][i] ?? null,
+          get length() {
+            return kept.size
+          },
+        }
+      }
+      for (const name of ['localStorage', 'sessionStorage']) Object.defineProperty(window, name, { value: drawer() })
+      window.fetch = async (asked) => {
+        const address = String(asked?.url ?? asked)
+        // A page that reads itself looks for its own text, and the scripts that are now in it would mislead it.
+        if (address === location.href) return new Response(withPictures(html))
+        const near = address.startsWith(location.href.replace(/[^/]*$/, '')) ? address.slice(location.href.replace(/[^/]*$/, '').length) : address
+        const name = fileAt(near)
+        if (!name) throw new TypeError(`${address} is not here`)
+        return new Response(isText(name) ? await textOf(name) : held.get(name))
+      }
+      document.open()
+      document.write(whole)
+      document.close()
+      return { fileAt, held }
+    }
+
+    // ── When it rests ──
+
+    const pause = (time) => new Promise((done) => wait(done, time))
+    const rest = async (most) => {
+      const end = now() + most
+      let last = now()
+      const watch = new MutationObserver(() => {
+        last = now()
+      })
+      watch.observe(document, { subtree: true, childList: true, attributes: true, characterData: true })
+      while (now() < end && (document.readyState !== 'complete' || now() - last < QUIET_FOR)) await pause(60)
+      watch.disconnect()
+      return now() < end
+    }
+    /** Some parts only come when somebody scrolls to them. */
+    const scrollThrough = async () => {
+      const high = Math.min(document.documentElement.scrollHeight, 60_000)
+      for (let y = 0; y < high; y += innerHeight * 0.8) {
+        scrollTo(0, y)
+        await pause(40)
+      }
+      scrollTo(0, 0)
+    }
+
+    // ── What its author wrote ──
+
+    /** Splits at a sign that is not inside brackets or quotes. */
+    const split = (text, sign) => {
+      const out = []
+      let from = 0
+      let deep = 0
+      let quote = ''
+      for (let i = 0; i < text.length; i++) {
+        const c = text[i]
+        if (c === '\\') i++
+        else if (quote) quote = c === quote ? '' : quote
+        else if (c === '"' || c === "'") quote = c
+        else if (c === '(' || c === '[') deep++
+        else if (c === ')' || c === ']') deep--
+        else if (c === sign && deep === 0) {
+          out.push(text.slice(from, i))
+          from = i + 1
+        }
+      }
+      out.push(text.slice(from))
+      return out.map((one) => one.trim()).filter(Boolean)
+    }
+    const declarations = (text) =>
+      split(text, ';').flatMap((one) => {
+        const colon = one.indexOf(':')
+        if (colon < 1) return []
+        const strong = /\s*!important$/i
+        const value = one.slice(colon + 1).trim()
+        return [{ name: one.slice(0, colon).trim(), value: value.replace(strong, ''), strong: strong.test(value) }]
+      })
+    /** How strong a selector is, as one number: ids, then classes, then elements. */
+    const strength = (selector) => {
+      let sum = 0
+      const plain = selector
+        .replace(/\\./g, 'x')
+        .replace(/:where\((?:[^()]|\([^()]*\))*\)/g, '')
+        .replace(/:(?:is|not|has)\(((?:[^()]|\([^()]*\))*)\)/g, (_, list) => {
+          sum += Math.max(0, ...split(list, ',').map(strength))
+          return ''
+        })
+        .replace(/\[[^\]]*\]/g, () => {
+          sum += 1000
+          return ''
+        })
+        .replace(/::[\w-]+(\([^)]*\))?/g, () => {
+          sum += 1
+          return ''
+        })
+        .replace(/:[\w-]+(\((?:[^()]|\([^()]*\))*\))?/g, () => {
+          sum += 1000
+          return ''
+        })
+      sum += (plain.match(/#[\w-]+/g)?.length ?? 0) * 1_000_000
+      sum += (plain.match(/\.[\w-]+/g)?.length ?? 0) * 1000
+      sum += plain.replace(/[.#][\w-]+/g, ' ').match(/[\w-]+/g)?.length ?? 0
+      return sum
+    }
+    const HOME = /^(:root|:host|html|body)?((\.|\[data-(theme|mode)=["']?)(dark|light)["']?\]?)?$/i
+
+    const read = ({ pick, links, known, mark }, { fileAt, held }, rested) => {
+      const left = new Map()
+      const note = (what, times = 1) => left.set(what, (left.get(what) ?? 0) + times)
+      if (!rested) note('the page did not come to rest, so this is what it showed after some seconds')
+      const pictures = []
+      const seen = new Map()
+      /** A place for a picture, which gets its address when it is kept. */
+      const pictureFor = (address) => {
+        if (/^https:/i.test(address)) return address
+        if (seen.has(address)) return seen.get(address)
+        const name = fileAt(address)
+        let file = name && held.get(name)
+        const data = address.match(/^data:(image\/[\w+.-]+)(;base64)?,(.*)$/is)
+        if (data) {
+          try {
+            const text = data[2] ? atob(data[3]) : decodeURIComponent(data[3])
+            file = new Blob([data[2] ? Uint8Array.from(text, (c) => c.charCodeAt(0)) : text], { type: data[1] })
+          } catch {}
+        }
+        const place = file ? `${mark}-file-${pictures.push(file) - 1}` : ''
+        if (!file) note('a picture that is not in the file')
+        seen.set(address, place)
+        return place
+      }
+
+      // Which rules are about which elements.
+      const found = new Map()
+      const scoped = new Set()
+      const shared = []
+      const layers = new Map()
+      const layerOf = (name) => {
+        if (!layers.has(name)) layers.set(name, layers.size)
+        return layers.get(name)
+      }
+      let order = 0
+      const give = (el, kind, one) => {
+        if (!found.has(el)) found.set(el, {})
+        const lists = found.get(el)
+        lists[kind] ??= []
+        lists[kind].push(one)
+      }
+      const take = (selector, style, layer, dark) => {
+        const all = declarations(style.cssText)
+        const own = all.filter(({ name }) => name.startsWith('--'))
+        if (own.length > 0) {
+          if (HOME.test(selector)) {
+            const text = `${selector}{${own.map(({ name, value }) => `${name}:${value}`).join(';')}}`
+            shared.push(dark ? `@media (prefers-color-scheme:dark){${text}}` : text)
+          } else for (const { name } of own) scoped.add(name)
+        }
+        if (dark) return
+        const rules = all.filter(({ name }) => !name.startsWith('--'))
+        if (rules.length === 0) return
+        const beside = selector.match(/::?(before|after)$/)
+        const over = selector.match(/:(hover|active)(?![\w-])/)
+        if (over && /[\s>+~]/.test(selector.slice(over.index).replace(/\([^)]*\)/g, ''))) return
+        const kind = `${over ? (over[1] === 'hover' ? 'hover' : 'press') : ''}${beside ? beside[1] : ''}` || 'look'
+        const bare = selector.replace(/::?(before|after)$/, '').replace(/:(hover|active)(?![\w-])/g, '')
+        if (bare.includes('::')) return
+        let all_of = []
+        try {
+          all_of = document.querySelectorAll(bare || '*')
+        } catch {
+          return
+        }
+        const one = { layer: layer ?? 1e9, strength: strength(selector), order: order++, rules }
+        for (const el of all_of) give(el, kind, one)
+      }
+      const walk = (list, layer, dark, around) => {
+        for (const rule of list) {
+          if (rule instanceof CSSStyleRule) {
+            const full = around === '' ? rule.selectorText : split(rule.selectorText, ',').map((one) => (one.includes('&') ? one.replaceAll('&', `:is(${around})`) : `:is(${around}) ${one}`)).join(',')
+            for (const selector of split(full, ',')) take(selector, rule.style, layer, dark)
+            if (rule.cssRules?.length > 0) walk(rule.cssRules, layer, dark, full)
+          } else if (rule instanceof CSSMediaRule) {
+            const when = rule.media.mediaText
+            if (/prefers-color-scheme:\s*dark/.test(when)) walk(rule.cssRules, layer, true, around)
+            else if (matchMedia(when).matches) walk(rule.cssRules, layer, dark, around)
+          } else if (rule instanceof CSSSupportsRule) {
+            if (CSS.supports(rule.conditionText)) walk(rule.cssRules, layer, dark, around)
+          } else if (self.CSSLayerStatementRule && rule instanceof CSSLayerStatementRule) {
+            for (const name of rule.nameList) layerOf(name)
+          } else if (self.CSSLayerBlockRule && rule instanceof CSSLayerBlockRule) {
+            walk(rule.cssRules, layerOf(rule.name || `${layers.size}`), dark, around)
+          } else if (self.CSSNestedDeclarations && rule instanceof CSSNestedDeclarations) {
+            for (const selector of split(around, ',')) take(selector, rule.style, layer, dark)
+          } else if (self.CSSContainerRule && rule instanceof CSSContainerRule) note('styles for the size of a container')
+        }
+      }
+      for (const sheet of [...document.styleSheets, ...document.adoptedStyleSheets]) {
+        try {
+          if (!sheet.disabled && (sheet.media.length === 0 || matchMedia(sheet.media.mediaText).matches)) walk(sheet.cssRules, undefined, false, '')
+        } catch {
+          if (!/fonts\.googleapis\.com/.test(sheet.href ?? '')) note('a style sheet from another site')
+        }
+      }
+
+      // Motion is shown at its end.
+      const moved = new Map()
+      let motions = 0
+      for (const motion of document.getAnimations()) {
+        const el = motion.effect?.target
+        if (!el || motion.effect.pseudoElement) continue
+        if (!(motion instanceof CSSTransition)) motions++
+        try {
+          motion.finish()
+          if (motion instanceof CSSTransition) continue
+          const names = motion.effect.getKeyframes().flatMap((frame) => Object.keys(frame))
+          moved.set(el, [...(moved.get(el) ?? []), ...names.filter((name) => !['offset', 'computedOffset', 'easing', 'composite'].includes(name))])
+        } catch {
+          motion.cancel()
+        }
+      }
+      if (motions > 0) note('an animation, shown as it is at its end', motions)
+
+      for (const { part } of pick) {
+        if (!part) continue
+        for (let el = document.querySelectorAll(part.selector)[part.index]?.parentElement; el && el !== document.body; el = el.parentElement) {
+          for (const [name, value] of [['display', 'block'], ['visibility', 'visible'], ['opacity', '1'], ['transform', 'none'], ['content-visibility', 'visible']]) el.style.setProperty(name, value, 'important')
+        }
+      }
+
+      const root = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16
+      const familyOf = (list) => split(list, ',')[0]?.replace(/^["']|["']$/g, '') ?? ''
+      const sides = { vw: innerWidth, vh: innerHeight, vmin: Math.min(innerWidth, innerHeight), vmax: Math.max(innerWidth, innerHeight) }
+      const isUsual = (name) => /^(ui-|system-ui|-apple-system|blinkmacsystemfont|serif|sans-serif|monospace|cursive|fantasy|inherit|initial|unset|var\()/i.test(name) || known.includes(name)
+      const strange = []
+      for (const el of document.querySelectorAll('body, body *')) {
+        if (![...el.childNodes].some((kid) => kid.nodeType === 3 && kid.data.trim()) || !el.checkVisibility()) continue
+        const family = familyOf(getComputedStyle(el).fontFamily)
+        if (family && !isUsual(family) && !strange.includes(family)) strange.push(family)
+      }
+      const named = strange.map((name) => new RegExp(`(["']?)(?<![\\w-])${name.replace(/[^\w ]/g, '\\$&')}(?![\\w-])\\1`, 'gi'))
+      /** Resolves values that only hold inside of an element, and writes the rest as people do. */
+      const plain = (value, el) => {
+        let out = value
+        for (let i = 0; i < 20; i++) {
+          const at = [...out.matchAll(/var\(\s*(--[\w-]+)/g)].find(([, name]) => scoped.has(name))
+          if (!at) break
+          let end = at.index + 4
+          for (let deep = 1; end < out.length && deep > 0; end++) deep += out[end] === '(' ? 1 : out[end] === ')' ? -1 : 0
+          const given = getComputedStyle(el).getPropertyValue(at[1]).trim()
+          const instead = out.slice(at.index + at[0].length, end - 1).replace(/^\s*,/, '').trim()
+          out = out.slice(0, at.index) + (given || instead) + out.slice(end)
+        }
+        out = out.replace(/rgb\((\d+), (\d+), (\d+)\)/g, (_, ...all) => `#${all.slice(0, 3).map((n) => Number(n).toString(16).padStart(2, '0')).join('')}`)
+        out = out.replace(/url\(\s*(["']?)(.+?)\1\s*\)/gi, (_, quote, address) => {
+          const place = pictureFor(address)
+          return place ? `url(${place})` : 'none'
+        })
+        for (const [i, name] of named.entries()) out = out.replace(name, `${mark}-font-${i}`)
+        const px = (n) => `${Number(n.toFixed(2))}px`
+        out = out.replace(/(?<![\w-])(-?[\d.]+)[dsl]?(vw|vh|vmin|vmax)\b/g, (_, n, unit) => px((n * sides[unit]) / 100))
+        return root === 16 ? out : out.replace(/(?<![\w-])(-?[\d.]+)rem\b/g, (_, n) => px(n * root))
+      }
+      /** What a browser adds when somebody writes `font` or `border`. */
+      const UNSAID = /^(font-(variant|stretch|optical|size-adjust|kerning|variation|language|feature|palette|synthesis|width)|border-image)/
+      /** How high a line of a font is when nobody says it, as a part of its size. */
+      const usualLine = (look) => {
+        const probe = document.createElement('div')
+        probe.textContent = 'x'
+        probe.style.cssText = `all:initial;display:block;position:absolute;font-family:${look.fontFamily};font-weight:${look.fontWeight};font-size:100px;line-height:normal`
+        document.documentElement.append(probe)
+        const high = probe.offsetHeight / 100
+        probe.remove()
+        return String(high || 1.2)
+      }
+      const lettersOf = (look, el) => [
+        ['font-family', plain(look.fontFamily, el)],
+        ['font-size', look.fontSize],
+        ['font-weight', look.fontWeight],
+        ['font-style', look.fontStyle],
+        ['line-height', look.lineHeight === 'normal' ? usualLine(look) : look.lineHeight],
+      ]
+      const css = (el, kind) => {
+        const all = (found.get(el)?.[kind] ?? []).toSorted((a, b) => a.layer - b.layer || a.strength - b.strength || a.order - b.order)
+        const own = kind === 'look' ? declarations(el.getAttribute('style') ?? '') : []
+        for (const { name } of own) if (name.startsWith('--') && el !== document.body && el !== document.documentElement) scoped.add(name)
+        const rules = [...all.flatMap((one) => one.rules), ...own.filter(({ name }) => !name.startsWith('--'))]
+        const strong = rules.filter((rule) => rule.strong)
+        const out = [...rules.filter((rule) => !rule.strong), ...strong]
+          .filter(({ name, value }) => !/^animation/.test(name) && !(UNSAID.test(name) && /^(normal|none|auto|inherit|initial|unset|100%)$/.test(value)))
+          .flatMap(({ name, value }) => (name === 'font' ? lettersOf(getComputedStyle(el), el) : [[name, plain(value, el)]]))
+        // A design has one property for each side of a border.
+        const sides = new Set(out.flatMap(([name]) => name.match(/^border-(top|right|bottom|left)-(?:color|style|width)$/)?.[1] ?? []))
+        if (kind === 'look' && sides.size > 0) {
+          const look = getComputedStyle(el)
+          for (const side of sides) out.push([`border-${side}`, ['width', 'style', 'color'].map((part) => plain(look.getPropertyValue(`border-${side}-${part}`), el)).join(' ')])
+          for (let i = out.length - 1; i >= 0; i--) if (/^border-(top|right|bottom|left)-(color|style|width)$/.test(out[i][0])) out.splice(i, 1)
+        }
+        if (kind === 'look' && moved.has(el)) {
+          const look = getComputedStyle(el)
+          for (const key of new Set(moved.get(el))) {
+            const name = key.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)
+            const value = look.getPropertyValue(name)
+            if (value) out.push([name, /^matrix\(1, 0, 0, 1, 0, 0\)$/.test(value) ? 'none' : plain(value, el)])
+          }
+        }
+        return out
+      }
+      const escape = (text) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+      const inline = (rules) => rules.map(([name, value]) => `${name}:${value}`).join(';')
+      const styled = (name, rules) => (rules.length > 0 ? ` ${name}="${escape(inline(rules))}"` : '')
+
+      const NOTHING = new Set(['script', 'style', 'link', 'meta', 'title', 'template', 'noscript', 'head', 'base', 'helmet'])
+      const DRAWN = ['fill', 'fill-opacity', 'fill-rule', 'stroke', 'stroke-width', 'stroke-linecap', 'stroke-linejoin', 'stroke-dasharray', 'stroke-opacity', 'opacity', 'stop-color', 'stop-opacity', 'font-size', 'font-family', 'font-weight', 'text-anchor', 'letter-spacing']
+      let count = 0
+      let hidden = 0
+
+      const svg = (el, more) => {
+        const copy = el.cloneNode(true)
+        const from = [el, ...el.querySelectorAll('*')]
+        const to = [copy, ...copy.querySelectorAll('*')]
+        for (const [i, one] of from.entries()) {
+          for (const [name, value] of css(one, 'look')) if (DRAWN.includes(name)) to[i].setAttribute(name, value)
+          if (one.localName !== 'use') continue
+          const id = (one.getAttribute('href') ?? one.getAttribute('xlink:href') ?? '').slice(1)
+          const part = id && document.getElementById(id)
+          if (part && !el.contains(part)) copy.prepend(Object.assign(document.createElementNS('http://www.w3.org/2000/svg', 'defs'), { innerHTML: part.outerHTML }))
+        }
+        const size = ['width', 'height'].flatMap((side) => (el.hasAttribute(side) ? [] : [[side, `${Math.round(el.getBoundingClientRect()[side] * 100) / 100}px`]]))
+        copy.setAttribute('style', inline([...size, ...css(el, 'look'), ...more]))
+        return copy.outerHTML
+      }
+      const beside = (el, side) => {
+        if (!found.get(el)?.[side]) return ''
+        const look = getComputedStyle(el, `::${side}`)
+        if (look.content === 'none' || look.content === 'normal' || look.display === 'none') return ''
+        const words = look.content.match(/^"((?:[^"\\]|\\.)*)"/)?.[1].replace(/\\(.)/g, '$1') ?? ''
+        const rules = css(el, side).filter(([name]) => name !== 'content')
+        return words.trim() ? `<span${styled('style', rules)}>${escape(words)}</span>` : `<div${styled('style', rules)}></div>`
+      }
+      const kids = (el) => {
+        let out = beside(el, 'before')
+        const kept = getComputedStyle(el).whiteSpace.startsWith('pre')
+        for (const kid of el.childNodes) {
+          if (kid.nodeType === 3) out += kept ? escape(kid.data).replace(/\n/g, '<br>') : escape(kid.data)
+          else if (kid.nodeType === 1) out += write(kid, [])
+        }
+        return out + beside(el, 'after')
+      }
+      /**
+       * In a design each frame holds what lies in it by its place. On a page such an element may belong to the window or
+       * to a frame further out, so it gets the place that it has in the element around it.
+       */
+      const pinned = (el, look) => {
+        const around = el.parentElement
+        if (!/^(fixed|absolute)$/.test(look.position) || !around || (look.position === 'absolute' && el.offsetParent === around)) return []
+        const box = el.getBoundingClientRect()
+        const from = around === document.body ? { left: 0, top: -scrollY } : around.getBoundingClientRect()
+        const edge = getComputedStyle(around)
+        const px = (n) => `${Math.round(n * 100) / 100}px`
+        const place = [['left', px(box.left - from.left - parseFloat(edge.borderLeftWidth))], ['top', px(box.top - from.top - parseFloat(edge.borderTopWidth))]]
+        return [['position', 'absolute'], ...place, ['right', 'auto'], ['bottom', 'auto'], ['width', px(Math.ceil(box.width))], ['height', px(box.height)], ['transform', 'none']]
+      }
+      /**
+       * In the flow of a page the margins of neighbours lie over each other, and headings, texts and lists have some that
+       * nobody wrote. In a column of a design each margin counts, so an element says only what it adds.
+       */
+      const flows = (look) => /^(block|flex|grid|list-item|table|flow-root)$/.test(look.display) && !/^(fixed|absolute)$/.test(look.position) && look.float === 'none'
+      const neighbour = (el, way) => {
+        let next = el[way]
+        while (next && !flows(getComputedStyle(next))) next = next[way]
+        return next
+      }
+      const size = (look, side) => parseFloat(look[side]) || 0
+      /** Whether nothing keeps the margins of what is inside apart from its own, at the `Top` or the `Bottom`. */
+      const lets = (look, side) => /^(block|list-item)$/.test(look.display) && look.overflow === 'visible' && !/^(fixed|absolute)$/.test(look.position) && size(look, `padding${side}`) === 0 && size(look, `border${side}Width`) === 0
+      const below = (el) => {
+        const look = getComputedStyle(el)
+        const last = el.lastElementChild && (flows(getComputedStyle(el.lastElementChild)) ? el.lastElementChild : neighbour(el.lastElementChild, 'previousElementSibling'))
+        return Math.max(size(look, 'marginBottom'), last && lets(look, 'Bottom') ? below(last) : 0)
+      }
+      /** The margin that is there already above an element. */
+      const above = (el) => {
+        const before = neighbour(el, 'previousElementSibling')
+        if (before) return below(before)
+        const holder = el.parentElement && getComputedStyle(el.parentElement)
+        return holder && el !== document.body && lets(holder, 'Top') ? Math.max(size(holder, 'marginTop'), above(el.parentElement)) : 0
+      }
+      const spaced = (el, look) => {
+        const around = el.parentElement
+        if (!around || !flows(look)) return []
+        const holder = getComputedStyle(around)
+        if (!/^(block|list-item|flow-root)$/.test(holder.display)) return []
+        const [top, bottom] = [size(look, 'marginTop'), size(look, 'marginBottom')]
+        const under = !neighbour(el, 'nextElementSibling') && lets(holder, 'Bottom') ? size(holder, 'marginBottom') : 0
+        const less = (own, other) => (own > 0 && other > 0 ? Math.max(own - other, 0) : own)
+        const out = []
+        const give = (name, now, was) => {
+          if (now !== was || (was !== 0 && !found.get(el)?.look?.some(({ rules }) => rules.some((rule) => rule.name === name)) && !el.style.getPropertyValue(name))) out.push([name, `${now}px`])
+        }
+        give('margin-top', less(top, above(el)), top)
+        give('margin-bottom', less(bottom, under), bottom)
+        for (const side of ['Left', 'Right']) {
+          const name = `margin-${side.toLowerCase()}`
+          if (/^(blockquote|figure|dd)$/.test(el.localName)) give(name, size(look, `margin${side}`), size(look, `margin${side}`))
+        }
+        if (/^(ul|ol|menu)$/.test(el.localName)) give('padding-left', size(look, 'paddingLeft'), size(look, 'paddingLeft'))
+        return out
+      }
+      const MARKS = { disc: '•', circle: '◦', square: '▪' }
+      /** The mark in front of an entry of a list, which belongs to no element. */
+      const marked = (el, look) => {
+        if (look.display !== 'list-item' || look.listStyleType === 'none' || el.localName !== 'li') return ''
+        const mark = MARKS[look.listStyleType] ?? `${[...el.parentElement.children].filter((one) => one.localName === 'li').indexOf(el) + (el.parentElement.start ?? 1)}.`
+        return `<div style="position:absolute;top:0;left:-1.3em">${mark}</div>`
+      }
+      /** Words in a text have no border, but they can have a line below them. */
+      const lined = (look) =>
+        look.display === 'inline' && look.borderBottomWidth !== '0px' && look.borderTopWidth === '0px' ? [['text-decoration', 'underline']] : []
+      /** In a design a width has the edges and borders in it. On a page it has them only when somebody says so. */
+      const fullSize = (rules, look) => {
+        if (look.boxSizing === 'border-box') return rules
+        const extra = (a, b) => ['padding', 'border'].reduce((sum, kind) => sum + [a, b].reduce((n, side) => n + (parseFloat(look[`${kind}${side}${kind === 'border' ? 'Width' : ''}`]) || 0), 0), 0)
+        const add = { width: extra('Left', 'Right'), height: extra('Top', 'Bottom') }
+        return rules.map(([name, value]) => {
+          const more = add[name.replace(/^(min|max)-/, '')]
+          return more && /^[\d.]+px$/.test(value) ? [name, `${Math.round((parseFloat(value) + more) * 100) / 100}px`] : [name, value]
+        })
+      }
+      const write = (el, more, name = '', id = '', before = []) => {
+        const tag = el.localName
+        if (NOTHING.has(tag) || ++count > MOST_ELEMENTS) return ''
+        const look = getComputedStyle(el)
+        if (look.display === 'none' || (tag === 'input' && el.type === 'hidden')) {
+          hidden++
+          return ''
+        }
+        if (tag === 'svg') return svg(el, more)
+        // An element that is only there to hold others gives its place to them.
+        if (more.length === 0 && (look.display === 'contents' || (tag.includes('-') && look.display === 'inline'))) return kids(el)
+        const said = fullSize(css(el, 'look'), look)
+        const unsaid = (name, value) => (said.some(([one]) => one === name) ? [] : [[name, value]])
+        // Browsers draw a link in blue and with a line below it, unless its author says otherwise.
+        const usual = tag === 'a' && el.hasAttribute('href') ? [...unsaid('color', plain(look.color, el)), ...unsaid('text-decoration', look.textDecorationLine)] : []
+        const rules = [...before, ...usual, ...said, ...spaced(el, look), ...lined(look), ...more, ...pinned(el, look)]
+        const has = (name) => rules.some(([one, value]) => one === name && value !== 'auto')
+        let words = `${styled('style', rules)}${styled('data-hover', css(el, 'hover'))}${styled('data-press', css(el, 'press'))}`
+        if (name) words += ` data-name="${escape(name)}"`
+        if (id) words += ` data-id="${escape(id)}"`
+        if (tag === 'a') {
+          const to = el.getAttribute('href') ?? ''
+          const page = links[fileAt(to) ?? '']
+          if (page) words += ` data-link="#${escape(page)}"`
+          else if (/^(https:|mailto:)/.test(to)) words += ` href="${escape(to)}"`
+        }
+        const box = el.getBoundingClientRect()
+        const sized = (style) => {
+          for (const side of ['width', 'height']) if (!has(side) && !has('inset') && box[side] > 0) style.push([side, `${Math.round(box[side] * 100) / 100}px`])
+          return styled('style', style)
+        }
+        if (tag === 'img') {
+          const src = pictureFor(el.currentSrc || el.src || el.getAttribute('src') || '')
+          return `<img src="${escape(src)}" alt="${escape(el.alt)}"${sized([['object-fit', look.objectFit], ...rules])}>`
+        }
+        if (tag === 'canvas') {
+          try {
+            return `<img src="${escape(pictureFor(el.toDataURL()))}" alt="Drawing"${sized(rules)}>`
+          } catch {
+            note('a drawing of a script')
+            return ''
+          }
+        }
+        if (tag === 'input' || tag === 'textarea' || tag === 'select') {
+          const value = tag === 'select' ? (el.selectedOptions[0]?.text ?? '') : /^(checkbox|radio|range|color|file)$/.test(el.type) ? '' : el.value
+          return `<${value || el.placeholder ? tag : 'div'} value="${escape(value)}" placeholder="${escape(el.placeholder ?? '')}"${words}></${value || el.placeholder ? tag : 'div'}>`
+        }
+        if (['iframe', 'video', 'audio', 'object', 'embed'].includes(tag)) {
+          note({ iframe: 'a page inside of the page', video: 'a video', audio: 'a sound' }[tag] ?? 'an embedded file')
+          return `<div${words.replace(styled('style', rules), '')}${sized(rules)}></div>`
+        }
+        const kind = tag === 'body' ? 'div' : tag
+        return `<${kind}${words}>${marked(el, look)}${kids(el)}</${kind}>`
+      }
+
+      /** The page itself: what `html` and `body` look like, in one frame. */
+      const letters = (el) => {
+        const look = getComputedStyle(el)
+        return [
+          ...lettersOf(look, el),
+          ['letter-spacing', look.letterSpacing === 'normal' ? '0px' : look.letterSpacing],
+          ['text-align', look.textAlign === 'start' ? 'left' : look.textAlign],
+          ['color', plain(look.color, el)],
+        ]
+      }
+      const whole = ({ id, name, w, h }) => {
+        const { documentElement: top, body } = document
+        const outer = css(top, 'look')
+        const inner = css(body, 'look')
+        const look = getComputedStyle(body)
+        const paper = [look, getComputedStyle(top)].every((one) => one.backgroundColor === 'rgba(0, 0, 0, 0)' && one.backgroundImage === 'none') ? [['background-color', '#ffffff']] : []
+        const margin = (side) => parseFloat(look[`margin${side}`]) || 0
+        const free = Math.abs(body.offsetWidth + margin('Left') + margin('Right') - top.clientWidth) < 2
+        const edges = ['Top', 'Right', 'Bottom', 'Left'].flatMap((side) => (margin(side) > 0 ? [[`padding-${side.toLowerCase()}`, `${margin(side) + parseFloat(look[`padding${side}`])}px`]] : []))
+        const high = h && top.scrollHeight <= h ? [['height', `${h}px`]] : [['height', 'auto']]
+        const size = [['position', 'relative'], ['width', `${w}px`], ...high, ['overflow', 'hidden']]
+        if (free) {
+          count++
+          const rules = [...letters(body), ...paper, ...outer, ...inner.filter(([name]) => !name.startsWith('margin')), ...edges, ...size]
+          return `<div data-id="${escape(id)}" data-name="${escape(name)}"${styled('style', rules)}>${kids(body)}</div>`
+        }
+        return `<div data-id="${escape(id)}" data-name="${escape(name)}"${styled('style', [...letters(top), ...paper, ...outer, ...size])}>${write(body, [])}</div>`
+      }
+      // Styles in elements may name values that hold only there, and have to be known before anything is written.
+      for (const el of document.querySelectorAll('[style*="--"]')) if (el !== document.body) css(el, 'look')
+      const frames = pick.map((one) => {
+        if (!one.part) return whole(one)
+        const el = document.querySelectorAll(one.part.selector)[one.part.index]
+        const size = [['position', 'relative'], ['width', `${one.w}px`], ['height', `${one.h}px`], ['overflow', 'hidden']]
+        return el ? write(el, size, one.name, one.id, letters(el.parentElement)) : ''
+      })
+      if (count > MOST_ELEMENTS) note('elements beyond the first 20,000')
+      if (hidden > 0) note('a hidden part', hidden)
+      const values = shared.map((text) => plain(text, document.documentElement)).join('')
+      return { frames, values, pictures, fonts: strange, left: [...left].map(([what, n]) => (n > 1 ? `${what} (${n} times)` : what)) }
+    }
+
+    const start = async (e) => {
+      if (e.source !== parent || !Array.isArray(e.data?.pick)) return
+      removeEventListener('message', start)
+      try {
+        const files = await run(e.data)
+        const rested = await rest(e.data.patience)
+        await scrollThrough()
+        if (rested) await rest(1500)
+        say({ read: read(e.data, files, rested) }, '*')
+      } catch (error) {
+        say({ trouble: String(error) }, '*')
+      }
+    }
+    addEventListener('message', start)
+    say('blooddesign:ready', '*')
+  }
+</script>
