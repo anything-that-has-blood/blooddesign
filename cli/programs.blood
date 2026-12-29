@@ -1,6 +1,5 @@
-/// `blooddesign local`: the whole service for one person on their own computer, without a login. It starts the server with
-/// `--local` and the workers, one of which starts a Chrome for pictures, and stops them again. They come out of this program, or from
-/// where tools/build.sh puts them.
+/// The programs of the service, for `blooddesign local` and `blooddesign serve`: the server and the workers, one of which starts a Chrome
+/// for pictures. They come out of this program, or from where tools/build.sh puts them, and are started, looked after and stopped here.
 namespace cli
 
 /// Runs a program with a larger stack where the system allows it: deep designs need it.
@@ -63,13 +62,6 @@ priv fn open_parts() -> Opened needs { Machine } fails { Trouble } {
 /// Keeps other versions from clearing the folder away, as long as it is open.
 pub fn Opened.keep(o: Opened) -> Option<std.os.Fd> needs { std.sys.Fs } { if o.unpacked is .Some(folder) { (try hold(folder)).ok() } else { .None } }
 
-/// The folder with the designs. It is the same one from wherever the command runs.
-priv fn data_folder() -> str needs { std.sys.Env } {
-    if std.sys.Env.var_non_empty("DATA") is .Some(d) { return d }
-    let share = std.sys.Env.var_non_empty("XDG_DATA_HOME") ?? "${std.sys.Env.var("HOME") ?? "."}/.local/share"
-    "$share/blooddesign"
-}
-
 /// A Chrome or Chromium of this computer, or nothing.
 priv fn chrome_of(named: str) -> Option<str> needs { std.sys.Env, std.sys.Fs } {
     if named != "" { return .Some(named.clone()) }
@@ -93,35 +85,6 @@ priv fn helper(program: str, args: Vec<str>, env: Vec<str>) -> Helper {
     command.stdout = .Inherit
     command.stderr = .Inherit
     Helper { command, child: .None, since: 0 }
-}
-
-/// Runs until Ctrl-C, or until the server ends.
-priv fn run_local(port_text: str, host: Option<str>) needs { Machine } fails { Trouble } {
-    let port = port_of(port_text)?
-    let name = host ?? ""
-    if host.is_some() { check_host(name)? }
-    if is_taken(port) { fail Trouble { why: "Port $port is in use. Choose another one: blooddesign local --port ${if port < 60_000 { port + 10 } else { port - 10 }}" } }
-    let opened = open_parts()?
-    let using = opened.keep()
-    defer { if move using is .Some(fd) { std.sys.Fs.close_quiet(move fd) } }
-    let data = data_folder()
-    std.sys.Fs.make_dir_all(data) catch { _ => fail Trouble { why: "$data cannot be made." } }
-    let origin = "http://localhost:$port"
-    let fixed: Vec<(str, str)> = [("ORIGIN", origin.clone()), ("DATA", data.clone()), ("LOCAL_MODELS", "1")]
-    let settings = merge_settings([fixed, from_environment()])
-    let chrome = chrome_of(settings.get("CHROME_BIN")) ?? ""
-    let own: Vec<(str, str)> = [("CHROME_BIN", chrome.clone()), ("CHROME_PROFILE", "$data/chrome"), ("WORKER_KEY", fresh_key()?), ("SERVER", "http://127.0.0.1:$port"), ("PAGE", opened.parts.page), ("VERSION", VERSION)]
-    let helpers: Vec<Helper> = Vec.new_linear()
-    helpers.push_linear(helper(opened.parts.server, ["--local", "$port", name.clone()], environment_for("s", settings, own)))
-    helpers.push_linear(helper(opened.parts.worker, ["quick"], environment_for("q", settings, own)))
-    for _ in 0..2 { helpers.push_linear(helper(opened.parts.worker, ["chat"], environment_for("c", settings, own))) }
-    if chrome == "" && settings.get("CHROME") == "" { std.sys.Stdio.eprintln(NO_CHROME) }
-    if name != "" {
-        let parts = name.split(":")
-        say("Forward it with: tailscale serve --bg --https=${if parts.len() > 1 { parts[1].clone() } else { "$port" }} http://127.0.0.1:$port\nWhoever reaches that address can read and change all designs.")
-    }
-    say("Your designs are in $data.\nConnect an agent: claude mcp add --transport http blooddesign $origin/mcp\nCtrl-C stops it.")
-    supervise(move helpers)?
 }
 
 /// Keeps the programs running until somebody stops them. The first one is the server: when it ends, all end.

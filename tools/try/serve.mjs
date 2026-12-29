@@ -78,12 +78,13 @@ const visitor = () => {
 }
 
 // The mail server takes mail only from who logs in, and only after STARTTLS.
-const curve = ['-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:P-256', '-nodes']
+// The openssl of a Mac would name no curve and sign with SHA-1.
+const curve = ['-sha256', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:P-256', '-pkeyopt', 'ec_param_enc:named_curve', '-nodes']
 const openssl = (...words) => execFileSync('openssl', words, { cwd: folder, stdio: 'ignore' })
 openssl('req', '-x509', ...curve, '-days', '2', '-subj', '/CN=Yard', '-addext', 'basicConstraints=critical,CA:TRUE', '-keyout', 'ca.key', '-out', 'ca.pem')
 openssl('req', ...curve, '-subj', '/CN=localhost', '-keyout', 'key.pem', '-out', 'asked.pem')
 writeFileSync(`${folder}/names`, 'subjectAltName=DNS:localhost\nbasicConstraints=CA:FALSE\n')
-openssl('x509', '-req', '-in', 'asked.pem', '-CA', 'ca.pem', '-CAkey', 'ca.key', '-days', '2', '-extfile', 'names', '-out', 'cert.pem')
+openssl('x509', '-req', '-sha256', '-in', 'asked.pem', '-CA', 'ca.pem', '-CAkey', 'ca.key', '-CAcreateserial', '-days', '2', '-extfile', 'names', '-out', 'cert.pem')
 const secureContext = createSecureContext({ key: readFileSync(`${folder}/key.pem`), cert: readFileSync(`${folder}/cert.pem`) })
 const mails = []
 let refuses = false
@@ -277,6 +278,42 @@ try {
     assert.match(JSON.stringify((await ada('GET', `/api/files/${file}`)).body), /Card/)
     assert.equal((await ada('GET', `/api/workspaces/${space}/models`)).body.length, 1)
     await stop(service)
+  })
+
+  // The program of an older release has none of this.
+  await step('local has the same options and commands, for one person without an account', async () => {
+    const data = `${folder}/alone`
+    const one = ['--data', data, '--port', String(port)]
+    assert.match((await command(['local', '--address', '0.0.0.0'])).said, /listens on this computer only/)
+    assert.match((await command(['local', '--prot', '9000'])).said, /no option --prot/)
+    assert.match((await command(['local', 'invite', 'bob@yard.test'])).said, /one user and no login/)
+    assert.match((await command(['serve', '--host', 'a.test'])).said, /--host is for blooddesign local/)
+    assert.match((await command(['local', 'status', ...one])).said, /No service has run/)
+    assert.match(await works(['local', '--check', ...one]), /Login +none/)
+    assert.match(await works(['local', 'install', ...one]), /blooddesign[^]*alone/)
+    assert.ok(!existsSync(data))
+    // Settings that belong to `serve` change nothing here, least of all who gets in.
+    const alone = spawn(program, ['local', ...one], { env: { ...env, ADDRESS: '0.0.0.0', ORIGIN: 'https://design.test', SIGNUP_ALLOW: '*' }, stdio: 'ignore' })
+    running.add(alone)
+    alone.on('exit', () => running.delete(alone))
+    const at = { BLOODDESIGN_ADDRESS: `http://127.0.0.1:${port}` }
+    await until(async () => (await command(['list'], at)).status === 0, 'local does not answer')
+    const me = (await visitor()('GET', '/api/me')).body
+    assert.ok(me.local && !me.operator, JSON.stringify(me))
+    assert.equal(spawnSync('curl', ['-s', '-o', '/dev/null', '-w', '%{http_code}', '-H', 'Host: design.test', home], { encoding: 'utf8' }).stdout, '403')
+    const id = (await works(['new', 'Boat'], at)).match(/\/d\/(\w+)/)[1]
+    const status = await works(['local', 'status', ...one])
+    assert.match(status, /1 with 1 designs/)
+    assert.ok(!status.includes('Accounts') && !status.includes('installed'), status)
+    assert.equal(statSync(`${data}/control`).mode & 0o077, 0)
+    assert.match((await command(['local', ...one])).said, /in use/)
+    await works(['backup', `${folder}/alone.tar.gz`, '--local', '--data', data])
+    alone.kill('SIGTERM')
+    await until(() => !running.has(alone), 'local does not stop')
+    await works(['restore', `${folder}/alone.tar.gz`, '--local', '--data', `${folder}/again`])
+    const again = await start(['local', '--port', String(port), '--data', `${folder}/again`])
+    assert.match(await works(['list'], at), new RegExp(id))
+    await stop(again)
   })
 
   await step('the first account gets the designs of blooddesign local', async () => {
