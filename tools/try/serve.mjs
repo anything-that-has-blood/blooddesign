@@ -335,6 +335,14 @@ try {
     await stop(service)
   })
 
+  await step('after a forced stop nothing keeps the port or the folder', async () => {
+    const words = ['local', '--port', String(port), '--data', `${folder}/forced`]
+    const forced = await start(words)
+    forced.child.kill('SIGKILL')
+    await until(async () => !(await fetch(`${home}/health`).then(() => true, () => false)), 'the server stays', 25)
+    await stop(await start(words))
+  })
+
   await step('a unit for systemd is shown, and nothing is written', async () => {
     if (process.platform === 'darwin') return assert.match(await works(['serve', 'install']), /<key>ProgramArguments/)
     const text = await works(['serve', 'install'])
