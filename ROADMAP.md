@@ -18,7 +18,7 @@ As of 29 December 2026. The order is a proposal; real use decides.
 - Tests with real mail and Stripe accounts. The tests use stand-in servers.
 - A faster start with a large database. The server checks all of it each time, which takes 11 to 26 seconds with 10 GB.
 - A security review from outside. Blood and Bloodline are early versions, and nobody audited their cryptography. [SECURITY.md](SECURITY.md#open-points) has all open points.
-- A trial of `blooddesign serve install` on a Mac. The one for systemd was tried on Debian.
+- A trial of `blooddesign serve install --write` on a Mac. `tools/try/serve.mjs` passes there, and the unit for systemd was tried on Debian.
 
 ## Done
 

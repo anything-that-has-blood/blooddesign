@@ -369,16 +369,25 @@ export const makeLayers = (s: Studio, id: string, code: string) => {
   for (const one of page.querySelectorAll('style, script')) one.remove()
   const size = `position:relative;width:${css(w)};height:${css(h)};overflow:hidden;background-color:#ffffff`
   const html = `<style>.live-body{${size}}${look}</style><div class="live-body" style="width:${css(w)};height:${css(h)}">${page.body.innerHTML}</div>`
-  const ids = s.engine('import', { html, parent: s.canvas.parent(id) || pageOf(s), before: '', instead: id })
+  const parent = s.canvas.parent(id) || pageOf(s)
+  const { ids, left_out } = s.engine('import', { html, parent, before: '', instead: id })
   s.changed()
   s.drawNow()
   s.pick(ids)
+  tellLeftOut(left_out)
+}
+
+const tellLeftOut = (things: string[]) => {
+  if (things.length === 0) return
+  const more = things.length > 3 ? ` and ${things.length - 3} more` : ''
+  tell(`Left out: ${things.slice(0, 3).join('; ')}${more}.`)
 }
 
 export const draw = (s: Studio, html: string, parent = pageOf(s), before = '') => {
-  const ids = s.engine('import', { html, parent, before, instead: '' })
+  const { ids, left_out } = s.engine('import', { html, parent, before, instead: '' })
   if (ids.length > 0) settle(s, ids, parent)
   else tell('There was nothing to draw in that.')
+  tellLeftOut(left_out)
 }
 
 export const place = (s: Studio, component: string) => {

@@ -1,0 +1,185 @@
+/// Selectors of CSS, as far as the import reads them: tags, classes, ids and attributes, also inside of each other.
+namespace engine
+
+/// What one element has to be. `child` says that it lies directly in the one before it.
+pub struct Compound {
+    tag: str = ""
+    id: str = ""
+    classes: Vec<str> = []
+    attrs: Vec<(str, Option<str>)> = []
+    child: bool = false
+    first: bool = false
+    last: bool = false
+}
+
+/// `state` is empty, `hover` or `active`, and is about the last part.
+pub struct Selector { parts: Vec<Compound>, state: str = "" }
+
+const MOST_PARTS: u64 = 8
+/// How far up it looks for what an element lies in. Frames of a design go less deep.
+const MOST_UP: u64 = 100
+
+/// The selector, or nothing when it says more than the import knows.
+priv fn selector_of(text: str) -> Option<Selector> {
+    let b: [u8] = text
+    let out = Selector { parts: [] }
+    let part = Compound {}
+    let begun = false
+    let at: u64 = 0
+    while at < b.len() {
+        let c = b[at]
+        if is_space(c) || c == '>' {
+            if begun {
+                if out.state != "" { return .None }
+                out.parts.push(part.clone())
+                part = Compound {}
+                begun = false
+            }
+            if c == '>' {
+                if out.parts.len() == 0 || part.child { return .None }
+                part.child = true
+            }
+            at += 1
+            continue
+        }
+        if c == '[' {
+            let end = text.find_from("]", at) ?? return .None
+            part.attrs.push(attr_test(text[at + 1..end])?)
+            at = end + 1
+        } else if c == '*' { at += 1 } else {
+            let sign = c == '.' || c == '#' || c == ':'
+            let (name, end) = css_name(text, if sign { at + 1 } else { at })
+            if name == "" { return .None }
+            match c {
+                '.' => part.classes.push(name)
+                '#' => part.id = name
+                ':' => match name {
+                    "root" | "host" => part.tag = "html"
+                    "first-child" => part.first = true
+                    "last-child" => part.last = true
+                    "hover" | "active" => {
+                        if out.state != "" { return .None }
+                        out.state = name
+                    }
+                    _ => return .None
+                }
+                _ => {
+                    if begun { return .None }
+                    part.tag = std.text.lower(name)
+                }
+            }
+            at = end
+        }
+        begun = true
+    }
+    if !begun || out.parts.len() >= MOST_PARTS { return .None }
+    out.parts.push(part)
+    .Some(out)
+}
+
+/// The name that begins at `from` and where it ends. A class such as `md\:flex` has its signs written with a `\`.
+priv fn css_name(text: str, from: u64) -> (str, u64) {
+    let b: [u8] = text
+    let out: str = ""
+    let at = from
+    while at < b.len() {
+        let next = at + 1
+        if b[at] == '\\' && next < b.len() {
+            next = at + 2
+            while next < b.len() && !text.is_char_boundary(next) { next += 1 }
+            out.push(text[at + 1..next])
+        } else if is_word(b[at]) || b[at] >= 128 {
+            while next < b.len() && !text.is_char_boundary(next) { next += 1 }
+            out.push(text[at..next])
+        } else { break }
+        at = next
+    }
+    (out, at)
+}
+
+/// `open`, `type=text` or `type="text"`.
+priv fn attr_test(text: str) -> Option<(str, Option<str>)> {
+    let sign = text.find("=") ?? return if is_id(text.trim()) { .Some((std.text.lower(text.trim()), .None)) } else { .None }
+    let name = text[0..sign].trim().clone()
+    let value = text[sign + 1..].trim().clone()
+    if value.len() > 1 && (value.starts_with("\"") || value.starts_with("'")) { value = value[1..value.len() - 1].clone() }
+    if is_id(name) { .Some((std.text.lower(name), .Some(value))) } else { .None }
+}
+
+/// The stronger selector wins, whichever comes first: ids, then classes and attributes, then tags.
+pub fn Selector.weight(s: Selector) -> u64 {
+    let out: u64 = 0
+    for p in s.parts { out += (if p.id != "" { 10_000 } else { 0 }) + (p.classes.len() + p.attrs.len() + (if p.first { 1 } else { 0 }) + (if p.last { 1 } else { 0 })) * 100 + (if p.tag != "" { 1 } else { 0 }) }
+    out
+}
+
+/// The name under which a rule is found again: that of an element has to be the same.
+pub fn Compound.key(p: Compound) -> str { if p.id != "" { "#${p.id}" } else if p.classes.len() > 0 { ".${p.classes[0]}" } else if p.tag != "" { p.tag.clone() } else { "*" } }
+
+priv fn Compound.fits(p: Compound, els: Vec<El>, i: u64) -> bool {
+    let e = els[i]
+    if (p.tag != "" && p.tag != e.tag) || (p.id != "" && p.id != e.attr("id")) { return false }
+    if p.classes.len() > 0 {
+        let classes = " ${e.attr("class")} "
+        for c in p.classes { if !classes.contains(" $c ") { return false } }
+    }
+    for a in p.attrs {
+        let found = e.attrs.any({ x => std.text.lower(x.0) == a.0 && (match a.1 { .Some(v) => v == x.1, .None => true }) })
+        if !found { return false }
+    }
+    if !p.first && !p.last { return true }
+    let beside = els[e.parent].kids.filter({ k => els[k].tag != "" })
+    (!p.first || beside[0] == i) && (!p.last || beside[beside.len() - 1] == i)
+}
+
+/// Whether it means every element.
+pub fn Compound.is_any(p: Compound) -> bool { p.key() == "*" && p.attrs.len() == 0 && !p.first && !p.last }
+
+/// Whether an element is what a selector means, and lies in what it names. It never does when there are no `tries` left.
+pub fn Selector.fits(s: Selector, els: Vec<El>, i: u64, mut tries: u64) -> bool {
+    if tries == 0 { return false }
+    tries -= 1
+    let last = s.parts.len() - 1
+    if !s.parts[last].fits(els, i) { return false }
+    if last == 0 { return true }
+    // Each part may be met right here or, when it does not have to be the direct one, at any place above.
+    let anywhere = Vec.filled(last, false)
+    let here = Vec.filled(last, false)
+    if s.parts[last].child { here[last - 1] = true } else { anywhere[last - 1] = true }
+    let up = els[i].parent
+    for _ in 0..MOST_UP {
+        if up == 0 || tries == 0 { return false }
+        tries -= 1
+        let next = Vec.filled(last, false)
+        let wider = anywhere.clone()
+        for k in 0..last {
+            if !(anywhere[k] || here[k]) || !s.parts[k].fits(els, up) { continue }
+            if k == 0 { return true }
+            if s.parts[k].child { next[k - 1] = true } else { wider[k - 1] = true }
+        }
+        anywhere = wider
+        here = next
+        up = els[up].parent
+    }
+    false
+}
+
+/// Whether a selector is about the whole page, and then whether about its dark look.
+pub fn Selector.home(s: Selector) -> Option<bool> {
+    if s.parts.len() != 1 || s.state != "" { return .None }
+    let p = s.parts[0]
+    let dark = false
+    let light = false
+    for c in p.classes { match c { "dark" => dark = true, "light" => light = true, _ => return .None } }
+    for a in p.attrs {
+        if a.0 != "data-theme" && a.0 != "data-mode" { return .None }
+        match a.1 { .Some("dark") => dark = true, .Some("light") => light = true, _ => return .None }
+    }
+    if p.id != "" || p.first || p.last || !(p.tag == "html" || p.tag == "body" || (p.tag == "" && (dark || light))) { return .None }
+    .Some(dark)
+}
+
+test "a selector is read, or not at all" {
+    for good in [".a", "p.a.b", "#x", ".a .b", ".a>.b > c", "[data-open]", "a[type='x y']:hover", ".md\\:flex", "*", ".a > *", "li:first-child"] { assert selector_of(good).is_some() }
+    for bad in ["", ">a", "a>", "a>>b", ".a:hover .b", ".a + .b", ".a~.b", "a::before", ".a:nth-child(2)", "[x^=y]", ".", ".a:hover:active", "& .b"] { std.test.assert_eq(bad, "${selector_of(bad).is_some()}", "false") }
+}

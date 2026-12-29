@@ -13,13 +13,14 @@ import {
   type Remark,
   type Skill,
   type Vote,
+  why,
 } from '../api'
 import { me } from '../me'
 import { type Brought, keepFont } from '../Typefaces'
 import { deviceName, freeColor, tell, tellWhy } from '../ui'
 import { around, type Box, bottom, Canvas, type Line, right, type View } from './canvas'
 import { type Cell, cell } from './cell'
-import { type About, type Engine, type Layer, type Op, openEngine, type Style } from './engine'
+import { type About, type Engine, type Layer, type Op, openEngine, type Style, type Token } from './engine'
 import type { Shapes, Sketch } from './shapes'
 import type { Words } from './words'
 
@@ -43,6 +44,7 @@ export type Visitor = {
 type At = { visit: string; name: string; page: string; nodes: string[] }
 export type Saving = 'saved' | 'saving' | 'offline'
 type Here = Omit<Visitor, 'visit' | 'seen' | 'colour'>
+type House = { id: string; name: string; tokens: Token[] }
 type Change = { seq: number; tag: string; author: string; ops: Op[] }
 type Said = { job: string; t: 'start' | 'text' | 'tool' | 'miss' | 'trouble' | 'end'; v: string }
 
@@ -82,6 +84,9 @@ export class Studio {
   readonly votes = cell<Vote[]>([])
   /** Counts up when a design system that this design uses has a new edition. */
   readonly edition = cell(0)
+  /** The design system that this design follows. The design in which one is made follows none. */
+  readonly house = cell<House | undefined>(undefined)
+  readonly houseLost = cell('')
   /** The frame whose options somebody makes or compares. */
   readonly choosing = cell<{ id: string; compare: boolean } | undefined>(undefined)
   readonly messages = cell<Message[]>([])
@@ -164,6 +169,7 @@ export class Studio {
       stream.removeEventListener('change', keep)
       studio.listen(stream)
       studio.readFonts().catch(() => undefined)
+      studio.readHouse()
       for (const change of early) studio.take(change)
       return studio
     } catch (error) {
@@ -275,6 +281,25 @@ export class Studio {
     if (!this.stays || !this.may) return
     this.fonts.set(await get<Font[]>(`/workspaces/${this.opened.card.workspace}/fonts`))
     this.fillFaces()
+  }
+
+  async readHouse() {
+    const { system, source } = this.card.now
+    this.houseLost.set('')
+    if (this.house.now?.id !== system) this.house.set(undefined)
+    if (!this.stays || system === '' || source !== '') return
+    try {
+      const got = await get<House>(`/files/${this.file}/system`)
+      if (this.card.now.system === got.id) this.house.set(got)
+    } catch (error) {
+      this.houseLost.set(why(error))
+    }
+  }
+
+  /** The values that the design is compared with, or nothing. Tracks what it reads. */
+  compared(): Token[] | undefined {
+    const card = this.card.see()
+    return card.guard === 'off' || card.source !== '' ? undefined : this.house.see()?.tokens
   }
 
   /** Gives the design the files of typefaces that it names. The server does so too, but this shows them at once. */
@@ -510,11 +535,16 @@ export class Studio {
       this.visitors.set(this.visitors.now.map((v) => (v.visit === visit ? { ...v, seen } : v)))
     })
     on<{ name: string; branch: string }>('folder', (f) => this.folder.set({ ...f, seen: Date.now() }))
-    on<Card>('card', (card) => this.card.set(card))
+    on<Card>('card', (card) => {
+      const { system, source } = this.card.now
+      this.card.set(card)
+      if (card.system !== system || card.source !== source) this.readHouse()
+    })
     on('comments', () => this.readRemarks())
     on('votes', () => this.readVotes())
     on<{ id: string }>('system', ({ id }) => {
       this.edition.set(this.edition.now + 1)
+      if (this.card.now.system === id) this.readHouse()
       if (this.card.now.system === id || this.about.now.components.some((c) => c.origin.startsWith(`${id}/`)))
         tell('Its design system has a new edition. Take it in the Library, under Components.')
     })

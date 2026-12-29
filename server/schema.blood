@@ -93,5 +93,7 @@ ALTER TABLE jobs ADD COLUMN since INTEGER NOT NULL DEFAULT 0;
 "# }
         // Of people without an account, who have the link of a design. `voter` is a hash of what their browser made up.
         sql.Migration { version: 17, name: "guest votes", up: "CREATE TABLE guest_votes (file TEXT NOT NULL REFERENCES files(id) ON DELETE CASCADE, node TEXT NOT NULL, voter TEXT NOT NULL, PRIMARY KEY (file, node, voter))" }
+        // How agents have to keep to the design system: off, tell or keep.
+        sql.Migration { version: 18, name: "guard", up: "ALTER TABLE files ADD COLUMN guard TEXT NOT NULL DEFAULT 'off'" }
     ]
 }

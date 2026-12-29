@@ -1816,6 +1816,117 @@
   gap: 8px;
 }
 
+.part-of > .wait {
+  min-height: 120px;
+}
+
+.outside-count {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 500;
+}
+
+.outside-count > svg,
+.mark {
+  color: var(--danger);
+}
+
+.mark {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 100%;
+  min-height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  cursor: pointer;
+}
+
+.mark:hover,
+.mark[aria-expanded="true"] {
+  background: var(--danger-soft);
+}
+
+.marked {
+  justify-content: space-between;
+}
+
+.strays {
+  display: grid;
+  gap: 2px;
+  margin-top: 6px;
+}
+
+.strays h4 {
+  margin: 6px 0 0;
+  overflow: hidden;
+  color: var(--ink-2);
+  font-size: 12px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.stray {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.stray > button:first-child {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 36px;
+  margin-left: -6px;
+  padding: 2px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+
+.stray > button:first-child:hover {
+  background: var(--field);
+}
+
+.stray > .btn {
+  flex: none;
+  max-width: 50%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.stray > button > span,
+.stray small,
+.stray small > .mono {
+  overflow: hidden;
+  min-width: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.stray small {
+  display: block;
+  color: var(--ink-2);
+  font-size: 12px;
+}
+
+.chip {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  border: 1px solid var(--line-strong);
+  border-radius: 4px;
+}
+
 .slider input {
   flex: 1;
   min-width: 0;
