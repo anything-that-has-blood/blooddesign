@@ -3,6 +3,7 @@ import { at } from '../route'
 import { type FigmaPage, type FigmaSent, heard } from './engine'
 import type { Ask } from './figma-worker'
 import { fonts, moreFonts } from './fonts'
+import { loadCode } from './load'
 import type { Studio } from './studio'
 
 /** What the engine knows for the whole visit, for the next design that opens. Only the engine looks into it. */
@@ -11,9 +12,9 @@ let memory = ''
 /** What reads Figma files is WebAssembly of its own, and comes when somebody needs it. */
 let reader: Promise<WebAssembly.Module> | undefined
 const getReader = () => {
-  reader ??= WebAssembly.compileStreaming(fetch(at('/figma.wasm'))).catch(() => {
+  reader ??= loadCode(at('/figma.wasm'), 'The part that reads Figma files did not load').catch((error) => {
     reader = undefined
-    throw new Error('The part that reads Figma files did not load. Look at your connection and try again.')
+    throw error
   })
   return reader
 }

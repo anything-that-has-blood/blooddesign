@@ -1,4 +1,5 @@
-import { at, CODE_MS, within } from '../route'
+import { at } from '../route'
+import { loadCode } from './load'
 import { openDesk } from './wasm'
 
 export type Kind = 'frame' | 'text' | 'image' | 'svg' | 'instance' | 'live'
@@ -260,19 +261,17 @@ export type Engine = <M extends keyof Methods>(method: M, args: Methods[M][0]) =
 
 /** The compiled engine. The server names its version in the page, so that a browser can keep it. */
 const compile = () =>
-  within(
-    CODE_MS,
-    WebAssembly.compileStreaming(
-      fetch(document.querySelector<HTMLMetaElement>('meta[name=engine]')?.content ?? at('/engine.wasm')),
-    ),
+  loadCode(
+    document.querySelector<HTMLMetaElement>('meta[name=engine]')?.content ?? at('/engine.wasm'),
+    'The editor did not load',
   )
 let code: Promise<WebAssembly.Module> | undefined = compile()
 /** When it did not load, the next one who needs it tries again. */
 const compiled = () => {
   code ??= compile()
-  return code.catch(() => {
+  return code.catch((error) => {
     code = undefined
-    throw new Error('The editor did not load. Check the connection and try again.')
+    throw error
   })
 }
 code.catch(() => undefined)

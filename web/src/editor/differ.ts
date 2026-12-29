@@ -1,5 +1,6 @@
-import { at, CODE_MS, within } from '../route'
+import { at } from '../route'
 import { heard, type Op, placed } from './engine'
+import { loadCode } from './load'
 import { openDesk } from './wasm'
 
 /** One value that is different. The keys are those of `Edit` in `engine/diff.blood`. */
@@ -27,9 +28,9 @@ type Methods = {
 /** What compares designs is WebAssembly of its own, and comes when somebody needs it. */
 let code: Promise<WebAssembly.Module> | undefined
 const compiled = () => {
-  code ??= within(CODE_MS, WebAssembly.compileStreaming(fetch(at('/differ.wasm')))).catch(() => {
+  code ??= loadCode(at('/differ.wasm'), 'The part that compares designs did not load').catch((error) => {
     code = undefined
-    throw new Error('The part that compares designs did not load. Check the connection and try again.')
+    throw error
   })
   return code
 }

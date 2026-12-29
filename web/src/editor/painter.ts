@@ -1,4 +1,5 @@
 import { at } from '../route'
+import { loadCode } from './load'
 import { cased, levelOf } from './reading'
 import { crashed, lost, step } from './trace'
 
@@ -144,9 +145,11 @@ export class Painter {
   readonly took: Record<string, number> = {}
 
   static async open(redraw: () => void): Promise<Painter> {
-    const { instance } = await WebAssembly.instantiateStreaming(fetch(at('/painter.wasm')))
-    if (!isWasm(instance.exports)) throw new Error('The painter does not fit this page.')
-    return new Painter(instance.exports, redraw)
+    const { exports } = await WebAssembly.instantiate(
+      await loadCode(at('/painter.wasm'), 'The WebGL painter did not load'),
+    )
+    if (!isWasm(exports)) throw new Error('The painter does not fit this page.')
+    return new Painter(exports, redraw)
   }
 
   private constructor(

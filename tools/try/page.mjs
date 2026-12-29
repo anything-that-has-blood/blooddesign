@@ -60,6 +60,27 @@ try {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } })
   const page = watch(await context.newPage())
 
+  await step('an engine that arrives damaged loads again, and one that does not come says why', async () => {
+    const lossy = await browser.newContext({ viewport: { width: 390, height: 844 } })
+    const phone = watch(await lossy.newPage())
+    let asked = 0
+    await phone.route('**/engine.wasm*', async (route) => {
+      if (asked++ > 0) return route.continue()
+      const whole = await (await route.fetch()).body()
+      await route.fulfill({ status: 200, contentType: 'application/wasm', body: whole.subarray(0, 1000) })
+    })
+    await demo(phone)
+    assert.ok(asked > 1, 'the engine is asked for again')
+    await phone.unroute('**/engine.wasm*')
+    await phone.route('**/engine.wasm*', (route) => route.abort())
+    await phone.reload()
+    await phone.locator('.lost [role=alert]', { hasText: /The editor did not load \(.+\)\. Check/ }).waitFor()
+    await phone.unroute('**/engine.wasm*')
+    await phone.click('.lost button')
+    await phone.locator('.world >> text=Hold my seats').waitFor()
+    await lossy.close()
+  })
+
   await step('without an account, a look changes the whole design', async () => {
     await page.goto(`${home}/try?sample=ferry`)
     await page.locator('.world >> text=Hold my seats').waitFor()
