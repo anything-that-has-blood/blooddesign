@@ -482,7 +482,7 @@ priv fn in_file(route: Route, req: bl.Req, p: Place) -> bl.Resp needs { Shop } f
             bl.Resp.json(201, comment(p, b.thread, b.page, b.node, b.x, b.y, b.body)?)
         }
         .Resolve => {
-            resolve_thread(p, id, req.json<OnBody>()?.on)?
+            resolve_thread(p, id, req.json<OnBody>()?.on, p.member().user())?
             ok()
         }
         .DeleteComment => {

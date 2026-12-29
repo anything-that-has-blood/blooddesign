@@ -130,6 +130,9 @@ export type Remark = {
   at: number
   /** The page of one that is on no layer. */
   page: string
+  /** A person or an agent. Empty: nobody kept who it was. */
+  resolved_by: string
+  resolved_at: number
 }
 export type Message = { id: string; role: 'user' | 'agent'; author: string; parts: string; at: number }
 export type Part = { t: 'text' | 'skill' | 'tool' | 'miss' | 'trouble'; v: string }

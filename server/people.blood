@@ -282,6 +282,7 @@ priv fn delete_person(user: User) needs { sql.Db, bl.Live, Settings, std.sys.Fs 
     end_lines(user.id)?
     for w in workspaces_of(user.id)? { if w.role == "owner" { delete_workspace(enter(user.id, w.id)?)? } else { take_out(w.id, user.id)? } }
     for table in ["comments", "messages", "versions", "changes"] { let _ = run("UPDATE $table SET author = 'Somebody' WHERE author = ?", [id.clone()])? }
+    let _ = run("UPDATE comments SET resolver = 'Somebody' WHERE resolver = ?", [id.clone()])?
     let _ = run("DELETE FROM jobs WHERE user = ?", [id.clone()])?
     for table in ["invites", "passes"] { let _ = run("DELETE FROM $table WHERE email = ?", [sql.text(user.email)])? }
     let _ = run("DELETE FROM notes WHERE instr(words, ?) > 0", [sql.text(user.email)])?

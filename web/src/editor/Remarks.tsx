@@ -27,6 +27,10 @@ export const besideOf = (s: Studio, at: Point, node: string): Point => {
   return { x: (edge - at.x) * s.canvas.view.z < 420 ? Math.max(edge, at.x) : at.x, y: at.y }
 }
 
+/** Who resolved a thread, and when. Older ones only know that it is. */
+const resolvedWords = (r: Remark) =>
+  r.resolved_by ? `Resolved by ${r.resolved_by}, ${ago(r.resolved_at)}` : 'Resolved'
+
 export const heads = (all: Remark[]) => all.filter((r) => r.thread === r.id || r.thread === '')
 
 type Its = { node: string; page: string; x: number; y: number }
@@ -340,6 +344,9 @@ export function Remarks(props: { s: Studio; open: string; show: (id: string) => 
                 <Show when={r().replies > 0}>
                   <span class="hint">{r().replies === 1 ? '1 reply' : `${r().replies} replies`}</span>
                 </Show>
+                <Show when={r().resolved}>
+                  <span class="hint">{resolvedWords(r())}</span>
+                </Show>
               </button>
             </li>
           )}
@@ -360,7 +367,10 @@ function Thread(props: { s: Studio; id: string; close: () => void }) {
       const r = s.remarks.now.find((one) => one.id === props.id)
       if (!r) return
       await post(`${path(r.id)}/resolve`, { on: !r.resolved })
-      s.remarks.set(s.remarks.now.map((one) => (one.thread === r.id ? { ...one, resolved: !r.resolved } : one)))
+      const now = r.resolved
+        ? { resolved: false, resolved_by: '', resolved_at: 0 }
+        : { resolved: true, resolved_by: s.opened.me.name, resolved_at: Date.now() }
+      s.remarks.set(s.remarks.now.map((one) => (one.thread === r.id ? { ...one, ...now } : one)))
       if (!r.resolved) props.close()
     })
   const drop = () =>
@@ -384,6 +394,7 @@ function Thread(props: { s: Studio; id: string; close: () => void }) {
             </div>
           )}
         </For>
+        <Show when={head()?.resolved ? head() : undefined}>{(r) => <p class="hint">{resolvedWords(r())}</p>}</Show>
       </div>
       <Writing
         hint="Write a reply"

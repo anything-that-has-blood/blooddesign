@@ -175,9 +175,11 @@ pub fn restore(p: Place, id: str) needs { sql.Db, Rooms, std.sys.Random, std.sys
 @derive(std.Json, sql.Row)
 pub struct Comment {
     pub id: str, pub thread: str, pub node: str, pub x: f64, pub y: f64, pub author: str, pub author_id: str, pub body: str, pub resolved: bool, pub at: i64, pub page: str
+    /// The name of a person or an agent. Empty for those that were resolved before it was kept.
+    pub resolved_by: str, pub resolved_at: i64
 }
 
-const COMMENT: str = "SELECT c.id, c.thread, c.node, c.x, c.y, coalesce(u.name, c.author) AS author, c.author AS author_id, c.body, c.resolved, c.at, c.page FROM comments c LEFT JOIN users u ON u.id = c.author"
+const COMMENT: str = "SELECT c.id, c.thread, c.node, c.x, c.y, coalesce(u.name, c.author) AS author, c.author AS author_id, c.body, c.resolved, c.at, c.page, CASE WHEN c.resolver LIKE 'agent:%' THEN substr(c.resolver, 7) ELSE coalesce(r.name, c.resolver) END AS resolved_by, c.resolved_at FROM comments c LEFT JOIN users u ON u.id = c.author LEFT JOIN users r ON r.id = c.resolver"
 
 pub fn comments_of(p: Place) -> Vec<Comment> needs { sql.Db } fails { bl.Fail } { rows<Comment>("$COMMENT WHERE c.file = ? ORDER BY c.at LIMIT 2000", [sql.text(p.file)])? }
 
@@ -192,8 +194,11 @@ pub fn comment(p: Place, thread: str, page: str, node: str, x: f64, y: f64, body
     row<Comment>("$COMMENT WHERE c.id = ?", [sql.text(id)])?
 }
 
-pub fn resolve_thread(p: Place, thread: str, done: bool) needs { sql.Db, bl.Live } fails { bl.Fail } {
-    let n = run("UPDATE comments SET resolved = ? WHERE thread = ? AND file = ?", [sql.bool(done), sql.text(thread), sql.text(p.file)])?
+/// `by` is the id of a user, or `agent:` and the name of an agent.
+pub fn resolve_thread(p: Place, thread: str, done: bool, by: str) needs { sql.Db, bl.Live, std.sys.Clock } fails { bl.Fail } {
+    let who = if done { by.clone() } else { "" }
+    let when = if done { now_ms() } else { 0 }
+    let n = run("UPDATE comments SET resolved = ?, resolver = ?, resolved_at = ? WHERE thread = ? AND file = ?", [sql.bool(done), sql.text(who), sql.int(when), sql.text(thread), sql.text(p.file)])?
     if n == 0 { fail .NotFound }
     tell_file(p.file, "comments", "{}")
 }

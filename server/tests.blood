@@ -390,6 +390,9 @@ test "an agent draws, edits and reads, and a person sees it" {
         assert words_of(agent(key, "edit_nodes", "{\"design\":\"$file\",\"edits\":[{\"id\":\"nope\"}]}")).contains("there is no node nope")
         assert ada.get("/api/files/$file").contains("Big card")
         assert words_of(agent(key, "get_code", "{\"design\":\"$file\",\"node\":\"$id\",\"format\":\"react\"}")).contains("BigCard")
+        let thread = part(ada.send("POST", "/api/files/$file/comments", r#"{"body":"Too wide","node":"","x":1,"y":1}"#).body, "thread")
+        let _ = agent(key, "comment", "{\"design\":\"$file\",\"thread\":\"$thread\",\"resolve\":true}")
+        assert words_of(agent(key, "list_comments", "{\"design\":\"$file\"}")).contains("(done, by cli)")
 
         // A component can stand for code, and only for a name in a package or a file.
         let _ = agent(key, "make_component", "{\"design\":\"$file\",\"id\":\"$id\"}")
@@ -1745,11 +1748,13 @@ test "the first account runs the service, and lets others in without opening the
         assert owner(r#"{"what":"delete","who":"ada@any.test"}"#).status == 422
         assert owner(r#"{"what":"operator","who":"ada@any.test"}"#).status == 200
         assert owner(r#"{"what":"operator","who":"bob@any.test","on":false}"#).status == 200
-        assert bob.send("POST", "/api/files/$file/comments", r#"{"body":"Nice","node":"","x":1,"y":1}"#).status == 201
+        let nice = part(bob.send("POST", "/api/files/$file/comments", r#"{"body":"Nice","node":"","x":1,"y":1}"#).body, "thread")
+        assert bob.send("POST", "/api/files/$file/comments/$nice/resolve", r#"{"on":true}"#).status == 200
+        assert !ada.get("/api/files/$file/comments").contains("\"resolved_by\":\"\"") && !ada.get("/api/files/$file/comments").contains("\"resolved_by\":\"Somebody\"")
         assert owner(r#"{"what":"delete","who":"bob@any.test"}"#).status == 200
         assert bob.send("GET", "/api/workspaces", "").status == 401
         let left = ada.get("/api/files/$file/comments")
-        assert left.contains("Nice") && left.contains("Somebody")
+        assert left.contains("Nice") && left.contains("\"author\":\"Somebody\"") && left.contains("\"resolved_by\":\"Somebody\"")
         assert count("SELECT count(*) FROM users", [])? == 1 && count("SELECT count(*) FROM workspaces", [])? == 1
         assert !owner(r#"{"what":"status"}"#).body.contains("bob@any.test")
     }
