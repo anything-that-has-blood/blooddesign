@@ -1,0 +1,281 @@
+/// `blooddesign backup FILE` and `blooddesign restore FILE`, and the copy of the data of `local` for `serve`.
+///
+/// A backup is a .tar.gz that `tar -xzf` opens too: `backup.json`, the database, and the folders with uploaded pictures and
+/// typefaces, their smaller copies and the covers of links. `secret`, which opens the kept keys of models, is only in it when
+/// somebody asks. While the server runs, it makes the copy of the database, so that nothing is half written.
+namespace cli
+
+const ABOUT: str = "backup.json"
+const BACKUP_FORMAT: u64 = 1
+const FOLDERS: Vec<str> = ["assets", "copies", "covers"]
+/// How much is packed at a time. Each piece is a gzip of its own, and one after the other they are one too.
+const PIECE: u64 = 4_194_304
+
+@derive(std.Json) priv struct About { format: u64, blooddesign: str, secret: bool }
+
+/// A file of the data folder: where it is now, and its name in the folder.
+priv struct Kept { at: str, name: str }
+
+/// Everything that belongs to the data. `database` is where the copy of the database is.
+priv fn kept_files(data: str, database: str, secret: bool) -> Vec<Kept> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out: Vec<Kept> = []
+    if !std.sys.Fs.exists(database)? { fail std.sys.io_of(std.os.ENOENT, database) }
+    for end in ["", "-wal"] { if std.sys.Fs.exists("$database$end")? { out.push(Kept { at: "$database$end", name: "designyard.db$end" }) } }
+    if secret && std.sys.Fs.exists("$data/secret")? { out.push(Kept { at: "$data/secret", name: "secret" }) }
+    for folder in FOLDERS {
+        if !std.sys.Fs.exists("$data/$folder")? { continue }
+        let names: Vec<str> = []
+        files_in(data, folder, mut names)?
+        for name in names { out.push(Kept { at: "$data/$name", name: name.clone() }) }
+    }
+    out
+}
+
+/// Whether a file of a backup belongs into a data folder, and nowhere else.
+priv fn is_kept(name: str) -> bool {
+    if name == "designyard.db" || name == "designyard.db-wal" || name == "secret" { return true }
+    let parts = name.split("/")
+    parts.len() == 2 && FOLDERS.contains(parts[0]) && is_inside(name) && !parts[1].starts_with(".")
+}
+
+/// The folder that a command means: the one of `serve`, or with --local the one of `local`.
+priv fn folder_of(flags: Map<str, str>) -> str needs { std.sys.Env, std.sys.Fs } fails { Trouble } {
+    if flags.contains("local") { return flags.get_cloned("data") ?? data_folder() }
+    ready_of(flags)?.data
+}
+
+/// Holds the folder like a server does, or nothing when one works in it.
+priv fn hold_data(data: str) -> Option<std.sys.Fs.Lock> needs { std.sys.Fs } fails { Trouble } {
+    std.sys.Fs.try_lock_path("$data/designyard.db") catch { _ => fail Trouble { why: "The folder $data cannot be locked. Look whether it is yours." } }
+}
+
+priv fn backup(file: str, flags: Map<str, str>) needs { Shell } fails { Trouble } {
+    if file == "" { fail Trouble { why: "Say where to: blooddesign backup FILE.tar.gz" } }
+    if is_there(file) { fail Trouble { why: "$file is there already." } }
+    let data = folder_of(flags)?
+    if !is_there("$data/designyard.db") { fail Trouble { why: "There is no data in $data." } }
+    let secret = flags.contains("with-secret")
+    let held = hold_data(data)?
+    defer { if move held is .Some(l) { std.sys.Fs.Lock.release(move l) } }
+    if held is .None && flags.contains("local") { fail Trouble { why: "blooddesign local runs. Stop it first." } }
+    let copy = if held is .None { "$data/backups/${copied(order(flags, "copy", "")?)?}" } else { "" }
+    let count: Option<u64> = try { write_backup(kept_files(data, if copy == "" { "$data/designyard.db" } else { copy }, secret)?, file, secret)? }
+    if copy != "" { for end in ["", "-wal"] { let _ = try std.sys.Fs.remove("$copy$end") } }
+    let .Some(n) = count else {
+        let _ = try std.sys.Fs.remove(file)
+        fail Trouble { why: "$file could not be written. Look whether there is room." }
+    }
+    say("$n files of $data are in $file.${if secret { " It has the secret that opens the keys of models, so keep it where nobody else gets at it." } else { " The secret that opens the kept keys of models is not in it: keep $data/secret apart, or use --with-secret." }}")
+}
+
+/// The name of the copy that a server made.
+priv fn copied(answer: str) -> str fails { Trouble } {
+    let name = (std.json.decode<Outcome>(answer) ?? Outcome {}).words
+    if !name.starts_with("copy-") || name.contains("/") { fail Trouble { why: "The service made no copy of its database. Start it again with this version." } }
+    name
+}
+
+/// Packs what was gathered and writes it behind the rest.
+priv fn pack_piece(fd: std.os.Fd, mut raw: Vec<u8>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if raw.len() == 0 { return }
+    std.sys.Fs.write_all(fd, std.compress.gzip.compress(raw))?
+    raw.clear()
+}
+
+priv fn write_backup(files: Vec<Kept>, to: str, secret: bool) -> u64 needs { std.sys.Fs } fails { std.sys.IoError, tar.Error } {
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(to), .CreateNew, 0o600)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let out = tar.Writer.new()
+    let raw: Vec<u8> = []
+    let about = std.json.encode(About { format: BACKUP_FORMAT, blooddesign: VERSION.clone(), secret })
+    out.write_entry(tar.Header { mode: 0o600, ..tar.Header.file(ABOUT, about.len()) }, about, mut raw)?
+    let count: u64 = 0
+    for f in files {
+        // Somebody may delete a picture while this runs.
+        let from = std.sys.Fs.open(f.at, .Read) catch { e => {
+            if f.name.contains("/") { continue }
+            fail e
+        } }
+        defer std.sys.Fs.close_quiet(move from)
+        let size = std.sys.Fs.size(from)?
+        out.begin_entry(tar.Header { mode: 0o600, ..tar.Header.file(f.name, size) }, mut raw)?
+        let at: u64 = 0
+        while at < size {
+            let part = std.bytes.Bytes.new()
+            let got = std.sys.Fs.read_at(from, at, std.num.min(PIECE, size - at), mut part)?
+            if got == 0 { fail std.sys.io_of(std.os.EIO, f.at) }
+            out.write_data(part.view_of(), mut raw)?
+            at += got
+            if raw.len() >= PIECE { pack_piece(fd, mut raw)? }
+        }
+        out.end_entry(mut raw)?
+        count += 1
+    }
+    tar.Writer.finish(move out, mut raw)?
+    pack_piece(fd, mut raw)?
+    std.sys.Fs.sync(fd, .Stable)?
+    count
+}
+
+/// Whether nothing is in a folder that a restore would write over.
+priv fn is_free(data: str) -> bool needs { std.sys.Fs } {
+    let all = std.sys.Fs.list(data) catch { _ => return !is_there(data) }
+    !all.any({ e => is_kept(e.name) || FOLDERS.contains(e.name) })
+}
+
+priv fn restore(file: str, flags: Map<str, str>) needs { Machine } fails { Trouble } {
+    if file == "" { fail Trouble { why: "Say what: blooddesign restore FILE.tar.gz" } }
+    let data = folder_of(flags)?
+    if !is_free(data) { fail Trouble { why: "There is data in $data already. Move it away first, or choose an empty folder with --data." } }
+    make_data(data) catch { _ => fail Trouble { why: "$data cannot be made." } }
+    let about = read_backup(file, data) catch {
+        Trouble { why } => {
+            clear_data(data)
+            fail Trouble { why }
+        }
+        _ => {
+            clear_data(data)
+            fail Trouble { why: "$file is damaged, or there is no room in $data. Nothing was kept." }
+        }
+    }
+    leave_to_service(data)
+    say("The backup is in $data.${if about.secret { "" } else { " It came without its secret. Put the one of that time at $data/secret before the start, or people have to add the keys of their models again." }}")
+}
+
+/// What root puts there belongs to root. When the folder does too, systemd gives all of it to the user of the service at the next
+/// start, and in a container deploy/start.sh does.
+priv fn leave_to_service(data: str) needs { std.sys.Process, std.sys.Stdio } {
+    if !is_root() { return }
+    let command = std.sys.command("chown")
+    command.args = ["-RH", "0:0", data.clone()]
+    let done: Option<bool> = try { std.sys.run_bytes(command, 4096)?.status == .Code { code: 0 } }
+    if done != .Some(true) { std.sys.Stdio.eprintln("The files belong to root now. Give them to the user of the service.") }
+}
+
+/// Takes away what a restore wrote that did not come to its end.
+priv fn clear_data(data: str) needs { std.sys.Fs } {
+    for name in ["designyard.db", "designyard.db-wal", "secret"] { let _ = try std.sys.Fs.remove("$data/$name") }
+    for folder in FOLDERS { let _ = try std.sys.Fs.remove_tree("$data/$folder") }
+}
+
+priv fn read_backup(file: str, data: str) -> About needs { std.sys.Fs } fails { std.sys.IoError, tar.Error, std.compress.gzip.Error, std.json.Bad, Trouble } {
+    let fd = std.sys.Fs.open(file, .Read) catch { _ => fail Trouble { why: "$file cannot be read." } }
+    defer std.sys.Fs.close_quiet(move fd)
+    let size = std.sys.Fs.size(fd)?
+    let unpacked = std.compress.gzip.Decoder.with_options(std.compress.gzip.Options { max_out: std.u64.MAX })
+    let r = tar.Reader.with_options(tar.Options.extract())
+    let about: Option<About> = .None
+    let name = ""
+    let small: Vec<u8> = []
+    let to: Option<std.os.Fd> = .None
+    defer { if move to is .Some(f) { std.sys.Fs.close_quiet(move f) } }
+    let at: u64 = 0
+    let ended = false
+    loop {
+        match r.next()? {
+            .Entry { header } => {
+                name = header.path.clone()
+                if name == ABOUT { continue }
+                if about is .None { fail Trouble { why: "$file is no backup of blooddesign." } }
+                if header.kind != .Regular || !is_kept(name) { fail Trouble { why: "$file has a file that does not belong into a backup: ${short(name)}" } }
+                let path = "$data/$name"
+                std.sys.Fs.make_dir_all(path[0..path.rfind("/") ?? 0].clone())?
+                let old: Option<std.os.Fd> = std.mem.replace(mut to, .Some(std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .CreateNew, 0o600)?))
+                if move old is .Some(f) { std.sys.Fs.close_quiet(move f) }
+            }
+            .Data { at, len } => {
+                let part = r.buffer()[at..at + len]
+                if name == ABOUT { small.push_bytes(part) } else if to is .Some(f) { std.sys.Fs.write_all(f, part)? }
+            }
+            .EntryEnd => {
+                if name == ABOUT {
+                    let a = std.json.decode<About>(std.text.from_utf8_lossy(small))?
+                    if a.format > BACKUP_FORMAT { fail Trouble { why: "$file comes from blooddesign ${a.blooddesign}, which is newer. Install that one first." } }
+                    about = .Some(a)
+                } else {
+                    if to is .Some(f) { std.sys.Fs.sync(f, .Stable)? }
+                    let old: Option<std.os.Fd> = std.mem.replace(mut to, .None)
+                    if move old is .Some(f) { std.sys.Fs.close_quiet(move f) }
+                }
+            }
+            .End => break
+            .NeedMore => {
+                if ended { r.finish() } else {
+                    let raw: Vec<u8> = []
+                    if at < size {
+                        let part = std.bytes.Bytes.new()
+                        at += std.sys.Fs.read_at(fd, at, std.num.min(65_536, size - at), mut part)?
+                        let _ = unpacked.push_bounded(part.view_of(), PIECE, mut raw)?
+                    } else if unpacked.finish_bounded(PIECE, mut raw)? == 0 { ended = true }
+                    loop {
+                        r.push(raw)
+                        raw.clear()
+                        if unpacked.push_bounded([], PIECE, mut raw)?.1 == 0 { break }
+                    }
+                }
+            }
+        }
+    }
+    if !is_there("$data/designyard.db") { fail Trouble { why: "$file has no database, so it is no whole backup." } }
+    about ?? fail Trouble { why: "$file is no backup of blooddesign." }
+}
+
+/// `serve copy-local`: puts a copy of the designs of `blooddesign local` where `serve` looks. The first account then has them.
+priv fn copy_local(flags: Map<str, str>) needs { Machine } fails { Trouble } {
+    let from = flags.get_cloned("from") ?? data_folder()
+    let r = ready_of(flags)?
+    if r.settings.has("SECRET") { fail Trouble { why: "SECRET is set, but the kept keys of models open only with the secret of $from. Take SECRET out of the settings first." } }
+    if from == r.data { fail Trouble { why: "Both are the folder $from. Give serve another one with --data." } }
+    if !is_there("$from/designyard.db") { fail Trouble { why: "There are no designs in $from. Another folder: blooddesign serve copy-local --from ~/.local/share/blooddesign" } }
+    if !is_free(r.data) { fail Trouble { why: "There is data in ${r.data} already. This only goes into an empty folder." } }
+    let held = hold_data(from)?
+    defer { if move held is .Some(l) { std.sys.Fs.Lock.release(move l) } }
+    if held is .None { fail Trouble { why: "blooddesign local runs. Stop it first, so that nothing is missing." } }
+    let done = try {
+        make_data(r.data)?
+        for f in kept_files(from, "$from/designyard.db", true)? {
+            let path = "${r.data}/${f.name}"
+            std.sys.Fs.make_dir_all(path[0..path.rfind("/") ?? 0].clone())?
+            let _ = std.sys.Fs.copy_file(f.at, path)?
+        }
+    }
+    if done is .Err(_) {
+        clear_data(r.data)
+        fail Trouble { why: "The designs could not be copied to ${r.data}. Look whether there is room. Nothing was kept there." }
+    }
+    leave_to_service(r.data)
+    say("A copy of your designs is in ${r.data}. Run blooddesign serve and open the link that it shows: the first account gets them all. Agents need a key there, from “MCP and keys”. $from stays as it is.")
+}
+
+test "a backup comes back as it was, without its secret unless somebody asks" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("backup")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let data = "${t.path()}/data"
+        std.sys.Fs.make_dir_all("$data/assets")?
+        std.sys.Fs.make_dir_all("$data/covers")?
+        let large = Vec.filled<u8>(9_000_000, 7)
+        for (name, what) in [("designyard.db", large.clone()), ("designyard.db-wal", [1, 2, 3]), ("secret", [4]), ("assets/abc.png", [5, 6]), ("covers/empty.jpg", []), ("owner", [9]), ("control", [9])] { std.sys.Fs.write("$data/$name", what.clone())? }
+        for secret in [false, true] {
+            let (file, to) = ("${t.path()}/$secret.tar.gz", "${t.path()}/to-$secret")
+            assert write_backup(kept_files(data, "$data/designyard.db", secret)?, file, secret)? == (if secret { 5 } else { 4 })
+            std.sys.Fs.make_dir_all(to)?
+            assert is_free(to)
+            assert read_backup(file, to)?.secret == secret
+            assert std.sys.Fs.read("$to/designyard.db")? == large && std.sys.Fs.read("$to/assets/abc.png")? == [5, 6]
+            assert is_there("$to/covers/empty.jpg") && is_there("$to/secret") == secret && !is_there("$to/owner") && !is_there("$to/control")
+            assert !is_free(to)
+            // One that was cut off is no backup.
+            let whole = std.sys.Fs.read(file)?
+            std.sys.Fs.write("$file.cut", std.slice.to_vec(whole[0..whole.len() / 2]))?
+            std.sys.Fs.make_dir_all("$to-cut")?
+            let cut: Option<About> = try { read_backup("$file.cut", "$to-cut")? }
+            assert cut is .None
+        }
+    }
+}
+
+test "only files of a data folder come out of a backup" {
+    for good in ["designyard.db", "designyard.db-wal", "secret", "assets/a1", "covers/x.jpg"] { assert is_kept(good) }
+    for bad in ["../x", "assets/../secret", "/etc/passwd", "assets", "assets/a/b", "assets/.hidden", "control", "server", ""] { assert !is_kept(bad) }
+}

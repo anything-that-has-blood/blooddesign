@@ -1,8 +1,9 @@
-import { Play as PlayIcon } from 'lucide'
+import { Columns2, Play as PlayIcon } from 'lucide'
 import { createEffect, createSignal, onSettled, Show } from 'solid-js'
 import { get, type Opened, why } from '../api'
 import { showAll } from '../editor/commands'
 import { Board } from '../editor/Editor'
+import { Compare } from '../editor/Options'
 import { Pages } from '../editor/Pages'
 import { Play } from '../editor/Play'
 import { Studio } from '../editor/studio'
@@ -14,6 +15,7 @@ export function Shared(props: { link: string }) {
   const [studio, setStudio] = createSignal<Studio>()
   const [trouble, setTrouble] = createSignal('')
   const [playing, setPlaying] = createSignal(false)
+  const [comparing, setComparing] = createSignal('')
   let begin: () => Promise<unknown> = () => Promise.resolve()
   onSettled(() => {
     let open: Studio | undefined
@@ -39,10 +41,11 @@ export function Shared(props: { link: string }) {
         seq: 0,
         run: null,
         models: [],
-        me: { id: '', email: '', name: '' },
+        me: { id: 'you', email: '', name: 'You' },
       }
       const asked = new URLSearchParams(location.search)
       open = await Studio.show('', opened)
+      open.link = props.link
       const page = open.engine('about', null).pages.find((p) => p.id === asked.get('page'))
       if (page) open.turnTo(page.id)
       document.title = name
@@ -78,6 +81,20 @@ export function Shared(props: { link: string }) {
               <button type="button" class="btn plain small" onClick={() => showAll(s)}>
                 Show everything
               </button>
+              <Show when={s.layers.see().find((l) => l.option)?.option}>
+                {(first) => (
+                  <button
+                    type="button"
+                    class="btn small"
+                    onClick={() => {
+                      s.readVotes()
+                      setComparing(first())
+                    }}
+                  >
+                    <Icon of={Columns2} size={15} /> Compare options
+                  </button>
+                )}
+              </Show>
               <button type="button" class="btn main" onClick={() => setPlaying(true)}>
                 <Icon of={PlayIcon} size={15} /> Play
               </button>
@@ -89,6 +106,9 @@ export function Shared(props: { link: string }) {
           </main>
           <Show when={playing()}>
             <Play s={s} first="" close={() => setPlaying(false)} />
+          </Show>
+          <Show when={comparing()} keyed>
+            {(id) => <Compare s={s} id={id} more={() => undefined} close={() => setComparing('')} />}
           </Show>
         </div>
       )}

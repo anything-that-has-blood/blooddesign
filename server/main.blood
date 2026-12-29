@@ -3,7 +3,7 @@
 ///   server [ADDRESS] [PORT]      defaults to 127.0.0.1 8080
 ///   server --local [PORT [HOST]] for one person on this computer, without a login: see local.blood
 ///
-/// The rest comes from the environment: see tools/start.sh.
+/// The rest comes from the environment. `blooddesign serve` and `blooddesign local` start it: see cli/settings.blood.
 namespace server
 
 /// A Figma file of 30 MB, in base64.
@@ -48,7 +48,7 @@ pub layer App(page: str): bl.Web needs { Shop, bl.Log, bl.Sessions, bl.otel.Trac
         let whole = req.path.clone()
         bl.otel.requests(bl.Req { path: loggable(whole), ..req.clone() }, route_of(req)) { seen =>
             provide { bl.otel.Queries(seen.span()), bl.Log.For(seen.span()) } {
-                bl.access_log(seen) { seen =>
+                logged(seen) { seen =>
                     bl.secure_headers(bl.Req { path: whole.clone(), ..seen.clone() }) { req =>
                         if local { bl.recover(try answer_local(req, page)) } else { bl.sessions(req) { req => bl.recover(try answer(req, page)) } }
                     }
@@ -56,6 +56,14 @@ pub layer App(page: str): bl.Web needs { Shop, bl.Log, bl.Sessions, bl.otel.Trac
             }
         }
     }
+}
+
+/// A line in the log for each request, or with LOG_REQUESTS=0 only for those that failed here.
+priv fn logged(req: bl.Req, next: bl.Req -> bl.Resp from { next }) -> bl.Resp needs { Settings, bl.Log } {
+    if Settings.site().log_requests { return bl.access_log(req, next) }
+    let resp = next(req)
+    if resp.status >= 500 { let _ = bl.access_log(req, { _ => bl.Resp.empty(resp.status) }) }
+    resp
 }
 
 /// What traces and metrics call a request: the pattern of its address, never the address itself.
@@ -68,7 +76,7 @@ priv fn route_of(req: bl.Req) -> str {
 /// The first two parts of the path, which are never a secret.
 priv fn loggable(path: str) -> str {
     let parts = path.split("/")
-    if parts.len() < 4 && !path.starts_with("/s/") && !path.starts_with("/join/") && !path.starts_with("/reset/") && !path.starts_with("/enter/") { return engine.cut(path, 60) }
+    if parts.len() < 4 && !path.starts_with("/s/") && !path.starts_with("/join/") && !path.starts_with("/reset/") && !path.starts_with("/enter/") && !path.starts_with("/welcome/") { return engine.cut(path, 60) }
     "/${engine.cut(parts[1], 30)}/-"
 }
 
@@ -140,14 +148,6 @@ priv fn home_of_file(path: str, page: str) -> str needs { Settings, std.sys.Fs }
     if is_ours && brand != "" && (std.sys.Fs.exists("$brand$path") ?? false) { brand } else { page.clone() }
 }
 
-/// Settings that do nothing without each other, and what does not work then.
-const TOGETHER: Vec<(Vec<str>, str)> = [
-    (["RESEND_KEY", "MAIL_FROM"], "no mail is sent")
-    (["GOOGLE_ID", "GOOGLE_SECRET"], "nobody can log in with Google")
-    (["GITHUB_ID", "GITHUB_SECRET"], "nobody can log in with GitHub")
-    (["STRIPE_KEY", "STRIPE_WEBHOOK_SECRET", "STRIPE_PRICE_PRO", "STRIPE_PRICE_TEAM"], "plans cannot be sold as they should")
-]
-
 pub fn main() -> u8 {
     provide { std.sys.Host } {
         let args = std.os.args()
@@ -156,10 +156,12 @@ pub fn main() -> u8 {
         let address = parse_address(if local { "127.0.0.1" } else { args.get_cloned(0) ?? "127.0.0.1" })
         let port = std.num.parse_u64(args.get_cloned(1) ?? "8080") ?? 0
         let site = Site {
-            origin: setting("ORIGIN", "http://localhost:8080"), secret: setting("SECRET", ""), worker_key: setting("WORKER_KEY", "")
+            origin: setting("ORIGIN", "http://localhost:8080"), secret: setting("SECRET", ""), worker_key: setting("WORKER_KEY", ""), version: setting("VERSION", "")
             stripe_key: setting("STRIPE_KEY", ""), stripe_hook: setting("STRIPE_WEBHOOK_SECRET", "")
             price_pro: setting("STRIPE_PRICE_PRO", ""), price_team: setting("STRIPE_PRICE_TEAM", "")
-            mail: setting("RESEND_KEY", "") != "", google: setting("GOOGLE_ID", ""), google_secret: setting("GOOGLE_SECRET", ""), github: setting("GITHUB_ID", ""), github_secret: setting("GITHUB_SECRET", ""), house_model: setting("HOUSE_MODEL", ""), local_models: setting("LOCAL_MODELS", "") == "1"
+            mail: setting("RESEND_KEY", "") != "" || setting("SMTP", "") != "", proxy: setting("PROXY", ""), log_requests: setting("LOG_REQUESTS", "1") != "0"
+            limits: Limits { designs: number("LIMIT_DESIGNS"), people: number("LIMIT_PEOPLE"), runs: number("LIMIT_RUNS"), storage_mb: number("LIMIT_STORAGE_MB") }
+            google: setting("GOOGLE_ID", ""), google_secret: setting("GOOGLE_SECRET", ""), github: setting("GITHUB_ID", ""), github_secret: setting("GITHUB_SECRET", ""), house_model: setting("HOUSE_MODEL", ""), local_models: setting("LOCAL_MODELS", "") == "1"
             signup_allow: setting("SIGNUP_ALLOW", ""), guests: (std.num.parse_u64(setting("GUESTS", "0")) ?? 0).to_i64(), data: setting("DATA", "data")
             name: setting("NAME", "blooddesign"), brand: setting("BRAND", ""), contact: setting("CONTACT", ""), umami: setting("UMAMI_SITE", "")
         }
@@ -195,14 +197,9 @@ pub fn main() -> u8 {
             site = Site { origin, secret, worker_key, house_model: site.house_model.clone(), local_models: true, local: true, local_host: host, guests: site.guests, data: site.data.clone(), name: site.name.clone(), brand: site.brand.clone(), contact: site.contact.clone() }
         }
         if !local {
-            for (names, what) in TOGETHER {
-                let missing = names.filter { n => setting(n, "") == "" }
-                if missing.len() == 0 || missing.len() == names.len() { continue }
-                std.sys.Stdio.eprintln("server: $what, because ${std.text.join(missing, " and ")} ${if missing.len() == 1 { "is" } else { "are" }} not set. ${std.text.join(names, ", ")} belong together.")
-            }
-            if site.origin.starts_with("http://") && !is_this_computer(site.origin["http://".len()..]) {
-                std.sys.Stdio.eprintln("server: nobody stays logged in on ${site.origin}, because browsers keep the login only with HTTPS. Put a proxy with TLS in front, and set ORIGIN to its address with https://.")
-            }
+            // `blooddesign serve` looks at the settings before it starts this.
+            if site.secret == "" { site.secret = kept_secret(site.data) catch { _ => "" } }
+            site.owner_key = std.text.to_hex(std.sys.Random.bytes(32) catch { _ => [] })
             // Otherwise people would wait for links to log in that never come.
             if setting("MAIL_FROM", "") == "" { site.mail = false }
         }
@@ -232,6 +229,8 @@ pub fn main() -> u8 {
     }
 }
 
+priv fn number(name: str) -> i64 needs { std.sys.Env } { (std.num.parse_u64(setting(name, "0")) ?? 0).to_i64() }
+
 priv fn setting(name: str, other: str) -> str needs { std.sys.Env } { std.sys.Env.var(name) ?? other.clone() }
 
 /// Listens until the process is told to stop.
@@ -246,6 +245,11 @@ priv fn listen(address: [u8; 4], port: u16, site: Site, page: str) needs { std.s
     defer bl.otel.close(move telemetry)
     provide { bl.Log.Stderr, bl.otel.Logs(telemetry), bl.otel.Live(telemetry), sql.sqlite.Open("${site.data}/designyard.db", sql.sqlite.OpenOptions {}), http.SseHub.Memory(topics), bl.server.Sender, Settings.Of(site.clone()), bl.ratelimit.Memory, bl.Later.Memory, Rooms.Memory, Pantry.Memory, SqlSessions } {
         renew_tables(site.data, migrations())?
+        end_runs() catch { _ => std.sys.Stdio.eprintln("The runs of before could not be ended.") }
+        if !site.local {
+            write_control(site.data, "${if address == [0, 0, 0, 0] { "127.0.0.1" } else { "${address[0]}.${address[1]}.${address[2]}.${address[3]}" }}:$port", site.owner_key)?
+            if (first_link() catch { _ => .None }) is .Some(link) { std.sys.Stdio.eprintln("There is no account yet. This link makes the first one, which runs the service. It works once, for a day:\n  $link") }
+        }
         provide { App(page) } { bl.otel.run(telemetry) { bl.server.serve_later_on(address, port, limits)? } }
         Rooms.settle()
     }

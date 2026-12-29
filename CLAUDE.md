@@ -13,6 +13,7 @@ what needs one, and links and files of the start page and the editor go through 
 | Check and test all | `sh tools/check.sh` |
 | A model without a key | `node tools/try/model.mjs`, then add `http://127.0.0.1:9444/v1` as a custom model |
 | Logins, payments and mail, with stand-ins | `node tools/try/money.mjs` (takes `bin/`) |
+| `blooddesign serve` from the outside: settings, first account, mail, backup | `node tools/try/serve.mjs` (takes `bin/`, or the program that `BLOODDESIGN` names) |
 | The demo on GitHub Pages | `sh tools/build.sh`, `sh tools/demo.sh`, then `node tools/try/demo.mjs` |
 | Take the pictures of the editor for the start page | `sh tools/demo.sh`, then `node tools/start.mjs` (`CHROME_BIN` names the browser) |
 | Use the page as people do | `(cd tools/try && npm ci)`, then `SERVER=http://localhost:5180 node tools/try/page.mjs` |
@@ -60,13 +61,22 @@ what needs one, and links and files of the start page and the editor go through 
   one, for the page and for the agent. Whatever such a key may reach is open to strangers: keep it bounded.
 - `server/local.blood` is the mode without a login: every request gets the session of one user, and an agent without a key is that
   user too. `is_from_here` is all that protects it, so no route may go around it. `cli/local.blood` starts and stops the programs.
+- `cli/serve.blood` is `blooddesign serve`, the service with logins, which the container runs too. `SETTINGS` in `cli/settings.blood` has each
+  setting, how it is checked, and which program gets it: a new one goes there, or no program ever sees it.
+- `server/operate.blood` has what operators and `blooddesign serve status|invite|block|..` do. The commands of `cli/operate.blood` reach it over
+  `/internal/operate` with the key that `listen` writes to `control` in the data folder. An operator must never get at designs of others:
+  what opens an account is for the computer only, see `.Operate` in `api.blood`.
+- `cli/backup.blood` copies a data folder. A new file or folder in there has to be in `kept_files`, or a restore loses it.
+- `cli/install.blood` has the files for systemd and launchd. For root, settings and data are those of the system.
+- `worker/browser.blood` starts Chrome and speaks to it over pipes. With `CHROME=host:port` it uses one that runs already.
+- `worker/smtp.blood` sends mail to a mail server. `SECURITY.md` lists threats with answers: correct it when an answer changes.
 - A release is one file for each system: `tools/release.sh` attaches the server, the worker and the page to the end of the program, and
   `cli/parts.blood` unpacks them. To release, raise `VERSION` in `cli/main.blood`, push the tag `v` with that version, wait for
   `release.yml`, which builds the Linux programs into a draft, and run `sh tools/publish.sh` on a Mac, which adds its own and publishes.
 - Telemetry is `bl.otel`, set up in `listen` in `server/main.blood`. Traces and the log get the address from `loggable` and the name from
   `route_of`, because an address can hold a secret. Never pass them the whole one.
 - `worker/` is another process. It takes jobs from `/internal/claim`: `chat` runs a model with the tools of the MCP server,
-  `look` takes a picture with Chromium. It has no database. Chromium reaches no address outside: `camera.blood` gets pictures and
+  `look` takes a picture with Chromium, `mail` sends one. It has no database. Chromium reaches no address outside: `camera.blood` gets pictures and
   fonts for it, through a client that refuses private addresses.
 - `painter/` draws the canvas with WebGL and is off unless somebody asks for it. The browser still lays out the design: `painter.ts` reads
   where elements and words are and how they look, `scene.blood` turns that into quads, `atlas.blood` finds places for words and
