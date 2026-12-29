@@ -721,3 +721,9 @@ test "a link keeps how the next frame comes" {
     let _ = d.apply_all(back)
     assert d.save().contains("from-right 3000")
 }
+
+test "nobody asks Google for a typeface that every computer has" {
+    let d = drawn("<div><p style=\"font-family:Times\">a</p><p style=\"font-family:'Helvetica Neue'\">b</p><p style=\"font-family:Lora\">c</p></div>")
+    let page = d.export_html(["n1"], "", "", .Picture)
+    assert page.contains("family=Lora:") && !page.contains("Times:") && !page.contains("Helvetica+Neue:")
+}

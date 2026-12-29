@@ -74,7 +74,10 @@ pub fn Doc.fonts(d: Doc) -> Vec<str> {
 priv fn first_font(list: str) -> str {
     let first = first_name(list)
     match first {
-        "system-ui" | "sans-serif" | "serif" | "monospace" | "ui-monospace" | "ui-sans-serif" | "ui-serif" | "inherit" | "cursive" | "Arial" | "Helvetica" | "Georgia" | "Times New Roman" | "Courier New" | "Verdana" | "-apple-system" => ""
+        "system-ui" | "sans-serif" | "serif" | "monospace" | "ui-monospace" | "ui-sans-serif" | "ui-serif" | "inherit" | "cursive" | "-apple-system" | "BlinkMacSystemFont" => ""
+        // `USUAL` in webread.ts has the same ones. An imported page without a typeface names that of the computer, such as Times on macOS.
+        "Arial" | "Helvetica" | "Helvetica Neue" | "Georgia" | "Times" | "Times New Roman" | "Courier" | "Courier New" | "Verdana" | "Tahoma" | "Segoe UI" => ""
+        "Menlo" | "Monaco" | "Consolas" | "SF Mono" | "SFMono-Regular" => ""
         _ => first
     }
 }
