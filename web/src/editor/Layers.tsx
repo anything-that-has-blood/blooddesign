@@ -1,4 +1,4 @@
-import type { IconNode } from 'lucide'
+import type { IconNode } from 'bloodicons/nodes'
 import {
   ChevronRight,
   Component,
@@ -13,7 +13,7 @@ import {
   Search,
   Type,
   Zap,
-} from 'lucide'
+} from 'bloodicons/nodes'
 import { createEffect, createMemo, createSignal, For, onSettled, Show } from 'solid-js'
 import { Icon, openMenu } from '../ui'
 import * as todo from './commands'

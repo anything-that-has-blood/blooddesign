@@ -1,4 +1,4 @@
-import type { IconNode } from 'lucide'
+import type { IconNode } from 'bloodicons/nodes'
 import {
   Bot,
   Cable,
@@ -43,7 +43,7 @@ import {
   TriangleAlert,
   Type,
   Undo2,
-} from 'lucide'
+} from 'bloodicons/nodes'
 import type { Element as Piece } from 'solid-js'
 import { createEffect, createMemo, createSignal, For, Match, onSettled, Show, Switch } from 'solid-js'
 import { patch, post, type System, why } from '../api'

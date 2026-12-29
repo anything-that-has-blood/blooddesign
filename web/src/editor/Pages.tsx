@@ -1,4 +1,4 @@
-import { Plus } from 'lucide'
+import { Plus } from 'bloodicons/nodes'
 import { createEffect, createSignal, For, Show } from 'solid-js'
 import { Icon, openMenu } from '../ui'
 import { Naming } from './Layers'

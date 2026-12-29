@@ -1,4 +1,4 @@
-import { Check, Ellipsis, Import, Pencil, Play as PlayIcon, Plus, Search } from 'lucide'
+import { Check, Ellipsis, Import, Pencil, Play as PlayIcon, Plus, Search } from 'bloodicons/nodes'
 import { createEffect, createMemo, createSignal, For, onSettled, Show } from 'solid-js'
 import { ago, type Card, get, type Home, patch, post, remove, type Skill, why } from '../api'
 import { isDesignFile, openDesigns, saveDesigns } from '../bundle'

@@ -1,4 +1,4 @@
-import { Code, Copy, LayoutTemplate, MessagesSquare, Palette, Plus, Trash2 } from 'lucide'
+import { Code, Copy, LayoutTemplate, MessagesSquare, Palette, Plus, Trash2 } from 'bloodicons/nodes'
 import { createEffect, createSignal, For, Match, Show, Switch } from 'solid-js'
 import { ago, type Card, get, type Home, type Model, post, remove, type Skill, type System } from '../api'
 import { NAME } from '../brand'

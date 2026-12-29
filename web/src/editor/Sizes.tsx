@@ -1,4 +1,4 @@
-import { CornerUpLeft, Monitor, Plus, Smartphone, Tablet } from 'lucide'
+import { CornerUpLeft, Monitor, Plus, Smartphone, Tablet } from 'bloodicons/nodes'
 import { For, Show } from 'solid-js'
 import { type Choice, Icon, tell } from '../ui'
 import { showPicked } from './commands'

@@ -1,4 +1,4 @@
-import { Upload, X } from 'lucide'
+import { Upload, X } from 'bloodicons/nodes'
 import { createSignal, For, onCleanup, Show } from 'solid-js'
 import { base64, type Font, post, why } from './api'
 import { track } from './insights'

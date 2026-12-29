@@ -88,7 +88,7 @@
     "@fontsource/spectral": "6.0.0",
     "@fontsource/zilla-slab": "6.0.0",
     "@solidjs/web": "2.0.6",
-    "lucide": "1.96.0",
+    "bloodicons": "https://github.com/anything-that-has-blood/bloodicons/releases/download/v0.2.0/bloodicons-0.2.0.tgz",
     "solid-js": "2.0.6"
   },
   "devDependencies": {

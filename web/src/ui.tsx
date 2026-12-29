@@ -1,5 +1,5 @@
 import { Portal } from '@solidjs/web'
-import { Check, type IconNode, Monitor, Moon, Sun, X } from 'lucide'
+import { Check, type IconNode, Monitor, Moon, Sun, X } from 'bloodicons/nodes'
 import type { Element as Piece } from 'solid-js'
 import { createSignal, For, onSettled, Show, untrack } from 'solid-js'
 import { why } from './api'
@@ -23,7 +23,8 @@ export function Icon(props: { of: IconNode; size?: number }) {
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
-      stroke-width="1.8"
+      // A line of 1.5 is too faint below 20 pixels.
+      stroke-width={(props.size ?? 16) < 20 ? 1.8 : 1.5}
       stroke-linecap="round"
       stroke-linejoin="round"
       aria-hidden="true"

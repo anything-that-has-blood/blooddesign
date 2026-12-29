@@ -1,4 +1,4 @@
-import { Download } from 'lucide'
+import { Download } from 'bloodicons/nodes'
 import { createSignal, Show } from 'solid-js'
 import { post } from '../api'
 import { saveDesigns } from '../bundle'

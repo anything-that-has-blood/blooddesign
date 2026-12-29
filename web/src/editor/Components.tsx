@@ -1,4 +1,4 @@
-import { RefreshCw } from 'lucide'
+import { RefreshCw } from 'bloodicons/nodes'
 import { createEffect, createMemo, createSignal, For, Show } from 'solid-js'
 import { get, post, type System } from '../api'
 import { Act, menuUnder, Trouble, tell, tellWhy, useWork } from '../ui'

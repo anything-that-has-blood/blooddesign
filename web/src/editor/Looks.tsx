@@ -1,4 +1,4 @@
-import { ArrowUp, ChevronRight, Droplet, Layers2, Minus, Plus } from 'lucide'
+import { ArrowUp, ChevronRight, Droplet, Layers2, Minus, Plus } from 'bloodicons/nodes'
 import type { Element as Piece } from 'solid-js'
 import { createMemo, createSignal, For, Show } from 'solid-js'
 import { keepPicture } from '../api'

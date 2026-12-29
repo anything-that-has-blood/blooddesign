@@ -1,4 +1,4 @@
-import type { IconNode } from 'lucide'
+import type { IconNode } from 'bloodicons/nodes'
 import {
   Bot,
   Cable,
@@ -12,7 +12,7 @@ import {
   Settings,
   Trash2,
   Users,
-} from 'lucide'
+} from 'bloodicons/nodes'
 import { createEffect, createMemo, createSignal, For, Match, onSettled, Show, Switch } from 'solid-js'
 import { get, type Home, patch, post, type Workspace, why } from '../api'
 import { askAgain, offered } from '../insights'

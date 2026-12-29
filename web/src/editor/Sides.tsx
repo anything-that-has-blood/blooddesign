@@ -1,4 +1,4 @@
-import { Moon, Sun } from 'lucide'
+import { Moon, Sun } from 'bloodicons/nodes'
 import type { Element as Piece } from 'solid-js'
 import { createEffect, createMemo, createSignal, For, onSettled, Show } from 'solid-js'
 import { Icon } from '../ui'

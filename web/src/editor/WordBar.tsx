@@ -1,4 +1,14 @@
-import { Bold, Check, type IconNode, Italic, Link, RemoveFormatting, Strikethrough, Underline, Unlink } from 'lucide'
+import {
+  Bold,
+  Check,
+  type IconNode,
+  Italic,
+  Link,
+  RemoveFormatting,
+  Strikethrough,
+  Underline,
+  Unlink,
+} from 'bloodicons/nodes'
 import { createMemo, For, onSettled, Show, untrack } from 'solid-js'
 import { Icon, tell } from '../ui'
 import { Color } from './color'

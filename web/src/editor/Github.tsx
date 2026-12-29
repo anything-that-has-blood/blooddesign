@@ -1,4 +1,4 @@
-import { ExternalLink, GitBranch, GitMerge, RefreshCw } from 'lucide'
+import { ExternalLink, GitBranch, GitMerge, RefreshCw } from 'bloodicons/nodes'
 import { createSignal, For, Match, Show, Switch } from 'solid-js'
 import { type Github, post, type RepoBranch, type RepoLink, remove } from '../api'
 import { NAME } from '../brand'

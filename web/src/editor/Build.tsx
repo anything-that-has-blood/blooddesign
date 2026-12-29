@@ -1,4 +1,4 @@
-import { Check, Copy } from 'lucide'
+import { Check, Copy } from 'bloodicons/nodes'
 import { createEffect, createSignal, Show } from 'solid-js'
 import { ago, get, type Key } from '../api'
 import { NAME } from '../brand'

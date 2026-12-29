@@ -1,4 +1,4 @@
-import { Copy, Plus, Trash2 } from 'lucide'
+import { Copy, Plus, Trash2 } from 'bloodicons/nodes'
 import { createEffect, createSignal, For, Show } from 'solid-js'
 import {
   ago,

@@ -1,4 +1,4 @@
-import { Check, Copy, Plus, ThumbsUp, X } from 'lucide'
+import { Check, Copy, Plus, ThumbsUp, X } from 'bloodicons/nodes'
 import { createMemo, createSignal, For, onSettled, Show } from 'solid-js'
 import { NAME } from '../brand'
 import { copyText, Face, Icon, Sheet, tell, tellWhy } from '../ui'

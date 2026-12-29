@@ -1,4 +1,4 @@
-import { Minus, Plus } from 'lucide'
+import { Minus, Plus } from 'bloodicons/nodes'
 import { createSignal, For, Match, Show, Switch } from 'solid-js'
 import { get, post, type System } from '../api'
 import { accent } from '../brand'

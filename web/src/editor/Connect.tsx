@@ -1,4 +1,4 @@
-import { Check, Copy } from 'lucide'
+import { Check, Copy } from 'bloodicons/nodes'
 import { createSignal, Show } from 'solid-js'
 import { copyText, Doing, Icon, Sheet } from '../ui'
 import { GUEST_SERVER, guestWays } from '../ways'

@@ -1,4 +1,4 @@
-import { MoveLeft, MoveRight } from 'lucide'
+import { MoveLeft, MoveRight } from 'bloodicons/nodes'
 import type { Element as Piece } from 'solid-js'
 import { createMemo, Show } from 'solid-js'
 import { Color } from './color'

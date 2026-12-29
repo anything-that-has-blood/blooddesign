@@ -1,4 +1,4 @@
-import { Copy } from 'lucide'
+import { Copy } from 'bloodicons/nodes'
 import { createSignal, For, Show } from 'solid-js'
 import { ago, type Card, get, post, type Version } from '../api'
 import { Act, copyText, Icon, Sheet, Trouble, tell, tellWhy, useWork } from '../ui'

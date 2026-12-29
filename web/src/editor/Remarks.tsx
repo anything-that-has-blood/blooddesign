@@ -1,4 +1,4 @@
-import { List, MessageCircle, X } from 'lucide'
+import { List, MessageCircle, X } from 'bloodicons/nodes'
 import type { Element as Piece } from 'solid-js'
 import { createEffect, createMemo, createSignal, For, onSettled, Show } from 'solid-js'
 import { ago, post, type Remark, remove, why as whyOf } from '../api'

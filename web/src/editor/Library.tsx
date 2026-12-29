@@ -1,4 +1,4 @@
-import { ChevronDown, Copy, FileUp, PenLine, Plus, Search } from 'lucide'
+import { ChevronDown, Copy, FileUp, PenLine, Plus, Search } from 'bloodicons/nodes'
 import { createEffect, createMemo, createSignal, For, Show } from 'solid-js'
 import { post, remove, type Skill } from '../api'
 import { Act, copyText, during, Icon, menuUnder, Sheet, Trouble, tell, tellWhy, useWork } from '../ui'

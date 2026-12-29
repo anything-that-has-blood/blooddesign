@@ -1,4 +1,4 @@
-import { CircleAlert } from 'lucide'
+import { CircleAlert } from 'bloodicons/nodes'
 import { createEffect, createMemo, createSignal, For, Show } from 'solid-js'
 import { type Card, post } from '../api'
 import { Wait } from '../opening'

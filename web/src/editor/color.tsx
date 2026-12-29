@@ -1,4 +1,4 @@
-import { Pipette } from 'lucide'
+import { Pipette } from 'bloodicons/nodes'
 import type { Element as Piece } from 'solid-js'
 import { createMemo, createSignal, For, Show } from 'solid-js'
 import { Icon } from '../ui'

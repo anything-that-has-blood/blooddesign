@@ -1,5 +1,5 @@
 import { Portal } from '@solidjs/web'
-import { X } from 'lucide'
+import { X } from 'bloodicons/nodes'
 import { createEffect, createMemo, createSignal, For, onSettled, Show } from 'solid-js'
 import { type Asked, type Conflict, get, post, why } from '../api'
 import { Wait } from '../opening'

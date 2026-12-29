@@ -1,5 +1,5 @@
 import { Portal } from '@solidjs/web'
-import { ChevronRight, type IconNode } from 'lucide'
+import { ChevronRight, type IconNode } from 'bloodicons/nodes'
 import type { Element as Piece } from 'solid-js'
 import { createMemo, createSignal, For, onSettled, Show } from 'solid-js'
 import { Icon } from '../ui'

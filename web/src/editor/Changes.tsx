@@ -1,5 +1,5 @@
 import { Portal } from '@solidjs/web'
-import { ChevronsLeftRight, Columns2, Undo2, X } from 'lucide'
+import { ChevronsLeftRight, Columns2, Undo2, X } from 'bloodicons/nodes'
 import { createEffect, createMemo, createSignal, For, onSettled, Show } from 'solid-js'
 import { ago, get, type Version, why } from '../api'
 import { Wait } from '../opening'

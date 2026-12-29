@@ -35,7 +35,7 @@ import {
   Upload,
   WrapText,
   Zap,
-} from 'lucide'
+} from 'bloodicons/nodes'
 import type { Element as Piece } from 'solid-js'
 import { createMemo, createSignal, For, Match, Show, Switch } from 'solid-js'
 import { keepPicture } from '../api'

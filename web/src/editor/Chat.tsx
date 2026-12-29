@@ -1,4 +1,4 @@
-import { ArrowUp, Check, Eraser, LibraryBig, Paperclip, Square, TriangleAlert, X } from 'lucide'
+import { ArrowUp, Check, Eraser, LibraryBig, Paperclip, Square, TriangleAlert, X } from 'bloodicons/nodes'
 import type { Element as Piece } from 'solid-js'
 import { createEffect, createMemo, createSignal, For, Show } from 'solid-js'
 import { keepPicture, type Message, type Part, post, remove, type Skill } from '../api'

@@ -1,4 +1,4 @@
-import { Columns2, Play as PlayIcon } from 'lucide'
+import { Columns2, Play as PlayIcon } from 'bloodicons/nodes'
 import { createEffect, createSignal, onSettled, Show } from 'solid-js'
 import { get, type Opened, why } from '../api'
 import { showAll } from '../editor/commands'

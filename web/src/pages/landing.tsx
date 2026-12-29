@@ -1,4 +1,4 @@
-import { Copy } from 'lucide'
+import { Copy } from 'bloodicons/nodes'
 import { For, Show } from 'solid-js'
 import { DEMO, HANDLE, NAME, SOURCE } from '../brand'
 import { me } from '../me'

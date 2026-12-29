@@ -1,4 +1,4 @@
-import { ArrowLeft, ArrowRight, ChevronDown, X } from 'lucide'
+import { ArrowLeft, ArrowRight, ChevronDown, X } from 'bloodicons/nodes'
 import { createEffect, createSignal, onSettled, Show } from 'solid-js'
 import { Icon } from '../ui'
 import { placed } from './engine'
