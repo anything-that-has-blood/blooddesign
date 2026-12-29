@@ -4,6 +4,7 @@ namespace server
 @derive(Copy)
 priv enum Route {
     Me, SignUp, LogIn, LogOut, Forgot, Reset, Link, Leave, Social, Enter, Rename, Password
+    Pass, UsePass, Server, Operate
     Workspaces, NewWorkspace, Workspace, RenameWorkspace, DeleteWorkspace, ChangeRole, Invite, DropInvite, Offer, Accept
     Files, NewFile, File, RenameFile, Trash, Restore, DeleteFile, Share, Events, Change, Here, Thumb, Screens
     Versions, SaveVersion, VersionDoc, GoBack
@@ -13,13 +14,14 @@ priv enum Route {
     Systems, KeepSystem, DeleteSystem, UseSystem, NewSystem, Parts, Publish
     Library, Skills, KeepSkill, DeleteSkill, UseRules
     Models, AddModel, DeleteModel, Keys, NewKey, DeleteKey
-    Buy, Portal, Client, Approve, Shared, SharedDoc
+    Buy, Portal, Client, Approve, Shared, SharedDoc, SharedVote
     NewGuest, Guest, EndGuest, GuestEvents, GuestChange, GuestHere
 }
 
 priv const ROUTES: bl.Router<Route> = bl.Router.new<Route>()
     .get("/api/me", .Me).post("/api/signup", .SignUp).post("/api/login", .LogIn).post("/api/logout", .LogOut)
     .post("/api/forgot", .Forgot).post("/api/reset", .Reset).post("/api/link", .Link).post("/api/leave", .Leave).post("/api/social", .Social).post("/api/enter", .Enter).patch("/api/me", .Rename).post("/api/password", .Password)
+    .get("/api/welcome/{secret}", .Pass).post("/api/welcome/{secret}", .UsePass).get("/api/server", .Server).post("/api/server", .Operate)
     .get("/api/workspaces", .Workspaces).post("/api/workspaces", .NewWorkspace)
     .get("/api/workspaces/{w}", .Workspace).patch("/api/workspaces/{w}", .RenameWorkspace).delete("/api/workspaces/{w}", .DeleteWorkspace)
     .post("/api/workspaces/{w}/members", .ChangeRole).post("/api/workspaces/{w}/invites", .Invite).delete("/api/workspaces/{w}/invites/{id}", .DropInvite)
@@ -42,17 +44,23 @@ priv const ROUTES: bl.Router<Route> = bl.Router.new<Route>()
     .get("/api/workspaces/{w}/keys", .Keys).post("/api/workspaces/{w}/keys", .NewKey).delete("/api/workspaces/{w}/keys/{id}", .DeleteKey)
     .post("/api/workspaces/{w}/buy", .Buy).post("/api/workspaces/{w}/portal", .Portal)
     .get("/api/apps/{id}", .Client).post("/api/apps", .Approve)
-    .get("/api/shared/{link}", .Shared).get("/api/shared/{link}/doc", .SharedDoc)
+    .get("/api/shared/{link}", .Shared).get("/api/shared/{link}/doc", .SharedDoc).post("/api/shared/{link}/votes", .SharedVote)
     .post("/api/guests", .NewGuest).get("/api/guests/{key}", .Guest).delete("/api/guests/{key}", .EndGuest)
     .get("/api/guests/{key}/events", .GuestEvents).post("/api/guests/{key}/changes", .GuestChange).post("/api/guests/{key}/here", .GuestHere)
 
 /// Who asks, as far as limits care. The proxy in front says it; without one it is one for all.
-priv fn visitor_of(req: bl.Req) -> str {
-    bl.ratelimit.visitor_of(req, if req.header("cf-connecting-ip").is_some() { "cf-connecting-ip" } else { "x-forwarded-for" })
+priv fn visitor_of(req: bl.Req) -> str needs { Settings } {
+    match Settings.site().proxy {
+        "none" => "somebody"
+        "cloudflare" => bl.ratelimit.visitor_of(req, "cf-connecting-ip")
+        "forwarded" => bl.ratelimit.visitor_of(req, "x-forwarded-for")
+        _ => bl.ratelimit.visitor_of(req, if req.header("cf-connecting-ip").is_some() { "cf-connecting-ip" } else { "x-forwarded-for" })
+    }
 }
 
 @derive(std.Json) priv struct SignUpBody { email: str, name: str = "", password: str, invitation: str = "" }
 @derive(std.Json) priv struct LogInBody { email: str, password: str }
+@derive(std.Json) priv struct PassBody { email: str = "", name: str = "", password: str = "" }
 @derive(std.Json) priv struct ResetBody { secret: str, password: str }
 @derive(std.Json) priv struct LinkBody { email: str, name: str = "", next: str = "" }
 @derive(std.Json) priv struct LeaveBody { kind: str }
@@ -81,7 +89,7 @@ priv fn visitor_of(req: bl.Req) -> str {
 @derive(std.Json) priv struct UseBody { id: str, values: bool = true }
 @derive(std.Json) priv struct IdsBody { ids: Vec<str> }
 
-@derive(std.Json) priv struct MeAnswer { user: Option<User>, csrf: str, workspaces: Vec<Workspace>, mail: bool, google: str, github: str, sells: bool, papers: Vec<str>, contact: str, umami: str, open: bool, guests: bool, local: bool }
+@derive(std.Json) priv struct MeAnswer { user: Option<User>, csrf: str, workspaces: Vec<Workspace>, mail: bool, google: str, github: str, sells: bool, papers: Vec<str>, contact: str, umami: str, open: bool, guests: bool, local: bool, operator: bool = false }
 @derive(std.Json) priv struct WorkspaceAnswer { id: str, role: str, plan: Plan, usage: Usage, people: Vec<Person>, invites: Vec<Invite>, plans: Vec<Plan>, paid: bool }
 @derive(std.Json) priv struct FileAnswer { card: Card, role: str, seq: u64, run: Option<Job>, models: Vec<Model>, me: User }
 @derive(std.Json) priv struct GuestBody { doc: str }
@@ -156,12 +164,26 @@ priv fn api(req: bl.Req) -> bl.Resp needs { Shop, bl.Sessions } fails { bl.Fail 
             need_calm("enter", visitor_of(req), 20, 10)?
             return welcome(end_enter(req.json<SecretBody>()?.secret)?)?
         }
+        .Pass => {
+            need_calm("enter", visitor_of(req), 20, 10)?
+            return bl.Resp.json(200, pass_of(req.param("secret") ?? "")?).with_header("cache-control", "no-store")
+        }
+        .UsePass => {
+            need_calm("enter", visitor_of(req), 20, 10)?
+            let b = req.json<PassBody>()?
+            return welcome(use_pass(req.param("secret") ?? "", b.email, b.name, b.password)?)?
+        }
         .Library => return bl.Resp.json(200, shelf()).with_header("cache-control", "public, max-age=600")
         .Offer => return bl.Resp.json(200, offer_of(req.param("secret") ?? "")?)
         .Shared => return bl.Resp.json(200, shared(req.param("link") ?? "")?)
         .SharedDoc => {
             let s = shared(req.param("link") ?? "")?
             return with_design(req, s.id, { _ => std.json.encode(SharedAnswer { name: s.name.clone() }) })?
+        }
+        .SharedVote => {
+            let b = req.json<GuestVote>()?
+            if b.node == "" { need_calm("guest-votes", visitor_of(req), 30, 60)? } else { need_calm("guest-vote", visitor_of(req), 20, 4)? }
+            return bl.Resp.json(200, guest_vote(req.param("link") ?? "", b)?).with_header("cache-control", "no-store")
         }
         .NewGuest => {
             need_calm("guest", visitor_of(req), 5, 1)?
@@ -193,6 +215,14 @@ priv fn api(req: bl.Req) -> bl.Resp needs { Shop, bl.Sessions } fails { bl.Fail 
         .Workspaces => bl.Resp.json(200, workspaces_of(me)?)
         .NewWorkspace => bl.Resp.json(201, IdAnswer { id: new_workspace(me, req.json<NameBody>()?.name)?.workspace() })
         .Accept => bl.Resp.json(200, IdAnswer { id: accept(user_of(me)?, req.param("secret") ?? "")?.workspace() })
+        .Server | .Operate => {
+            if !is_operator(me)? { fail .NotFound }
+            if route is .Server { return bl.Resp.json(200, status()?).with_header("cache-control", "no-store") }
+            let o = req.json<Order>()?
+            // Who runs the service could open the account of somebody else, and so their designs. That takes the computer itself.
+            if o.what == "reset" || o.what == "copy" || o.what == "delete" { fail .NotFound }
+            bl.Resp.json(200, operate(o, user_of(me)?.email)?)
+        }
         .Client => bl.Resp.json(200, client_of(req.param("id") ?? "")?)
         .Approve => bl.Resp.json(200, LinkAnswer { link: approve(me, req.json<Approval>()?)? })
         _ => fail .NotFound
@@ -209,6 +239,7 @@ priv fn me(session: Option<bl.Session>) -> bl.Resp needs { sql.Db, Settings, std
     if session is .Some(s) {
         answer.user = .Some(user_of(s.data)?)
         answer.csrf = bl.csrf_token(s)
+        answer.operator = is_operator(s.data)?
         answer.workspaces = workspaces_of(s.data)?
     }
     bl.Resp.json(200, answer).with_header("cache-control", "no-store")
@@ -220,14 +251,15 @@ priv fn welcome(user: User) -> bl.Resp needs { sql.Db, Settings, bl.Sessions, st
     resp.with_session(s)
 }
 
-@derive(std.Json) priv struct Mail { to: str, subject: str, text: str }
+/// After `until`, the link in it works no more, and the mail is not worth sending.
+@derive(std.Json) priv struct Mail { to: str, subject: str, text: str, until: i64 = 0 }
 
 /// A link to choose a password. It goes to the log, where only whoever runs the service can read it.
 priv fn send_link(user: User, secret: str, subject: str, what: str) needs { Shop } fails { bl.Fail } {
     let link = "${Settings.site().origin}/reset/$secret"
     let home = workspaces_of(user.id)?
     if home.len() == 0 { return }
-    let mail = Mail { to: user.email.clone(), subject: subject.clone(), text: "Hello ${user.name},\n\n$what here within the next hour:\n$link\n\nIf you did not ask for this, you can forget this mail." }
+    let mail = Mail { to: user.email.clone(), subject: subject.clone(), text: "Hello ${user.name},\n\n$what here within the next hour:\n$link\n\nIf you did not ask for this, you can forget this mail.", until: now_ms() + HOUR }
     let _ = new_job("mail", home[0].id, "", "", std.json.encode(mail))?
 }
 
@@ -238,7 +270,7 @@ priv fn send_entry(email: str, secret: str, next: str) needs { Shop } fails { bl
         link.push("?next=")
         std.enc.push_percent(mut link, next, .Component)
     }
-    let mail = Mail { to: tidy_email(email)?, subject: "Log in to ${Settings.site().name}", text: "Hello,\n\nOpen this link within 15 minutes to log in. It works once:\n$link\n\nIf you did not ask for this, you can forget this mail." }
+    let mail = Mail { to: tidy_email(email)?, subject: "Log in to ${Settings.site().name}", text: "Hello,\n\nOpen this link within 15 minutes to log in. It works once:\n$link\n\nIf you did not ask for this, you can forget this mail.", until: now_ms() + LINK_MS }
     let _ = new_job("mail", "", "", "", std.json.encode(mail))?
 }
 

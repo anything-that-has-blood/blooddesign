@@ -51,6 +51,14 @@ jobs:
       - run: node tools/try/merge.mjs
       - run: node tools/try/sync.mjs
 
+      # GitHub's Ubuntu knows Google Chrome, so it may make its sandbox.
+      - name: Try the service without a container
+        run: |
+          (cd tools/try && npm ci --no-audit --no-fund)
+          curl -fsSL --retry 6 https://github.com/anything-that-has-blood/blooddesign/releases/latest/download/blooddesign-linux-x86_64 -o "$RUNNER_TEMP/before"
+          chmod +x "$RUNNER_TEMP/before"
+          BEFORE="$RUNNER_TEMP/before" CHROME_BIN=/usr/bin/google-chrome node tools/try/serve.mjs
+
       - name: Try the image
         run: |
           docker build -t blooddesign release
@@ -64,7 +72,6 @@ jobs:
           node tools/try/model.mjs 9444 0.0.0.0 &
           export MODEL=http://172.17.0.1:9444
           node tools/try/whole.mjs
-          (cd tools/try && npm ci --no-audit --no-fund)
           SERVER=http://localhost:8080 node tools/try/page.mjs
           SERVER=http://localhost:8080 node tools/try/words.mjs
           SERVER=http://localhost:8080 node tools/try/sizes.mjs

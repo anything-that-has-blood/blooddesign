@@ -1,9 +1,12 @@
 /// Takes jobs from the server and does them, one at a time. Start several to do several.
 ///
 ///   worker chat       runs agents in designs
-///   worker quick      takes pictures, sends mail, and talks to Stripe, Google and GitHub
+///   worker see        opens one page in Chrome to see whether that works
+///   worker mail TO    sends one mail to see whether that works
+///   worker quick      takes pictures, and talks to Stripe, Google and GitHub
+///   worker post       sends mail, on its own because a mail server may take its time
 ///
-/// The environment has SERVER, WORKER_KEY, CHROME (host and port of its debugger), and the settings that cli/settings.blood gives it.
+/// The environment has SERVER, WORKER_KEY, CHROME_BIN and CHROME_PROFILE, or CHROME (host and port of the debugger of one that runs), and the settings that cli/settings.blood gives it.
 namespace worker
 
 /// The way back to the server.
@@ -46,8 +49,10 @@ pub struct Trouble { pub why: str }
 pub fn main() -> u8 {
     provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup } {
         let mode = std.os.args().get_cloned(0) ?? ""
-        let kinds = match mode { "chat" => "[\"chat\"]", "quick" => "[\"look\",\"shrink\",\"mail\",\"stripe\",\"social\"]", _ => {
-            std.sys.Stdio.eprintln("usage: worker chat | quick")
+        if mode == "mail" { return try_mail(std.os.args().get_cloned(1) ?? "") }
+        if mode == "see" { return try_chrome() }
+        let kinds = match mode { "chat" => "[\"chat\"]", "quick" => "[\"look\",\"shrink\",\"stripe\",\"social\"]", "post" => "[\"mail\"]", _ => {
+            std.sys.Stdio.eprintln("usage: worker chat | quick | post | see | mail TO")
             return 2
         } }
         let near = http.ClientReactorConfig { allow_http: true, allow_private_ips: true, idle_pool_timeout_ms: 2000 }
@@ -56,7 +61,7 @@ pub fn main() -> u8 {
         provide { http.Client.Reactor(near) } {
             provide { Home.At(setting("SERVER"), setting("WORKER_KEY"), setting("CHROME")) } {
                 provide { http.Client.Reactor(http.ClientReactorConfig {}) } {
-                    provide { Outside.Web } {
+                    provide { Outside.Web, Browser.Piped(setting("CHROME_BIN"), setting("CHROME_PROFILE"), setting("CHROME_SANDBOX") != "0") } {
                         provide { http.Client.Reactor(far) } { work(kinds) }
                     }
                 }
@@ -73,7 +78,7 @@ priv fn address_of(name: str, usual: str) -> str needs { std.sys.Env } { std.sys
 
 priv fn wait(ms: i64) needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.millis(ms)) }
 
-pub bundle Tools = { Home, http.Client, std.sys.Env, std.sys.Stdio, Web }
+pub bundle Tools = { Home, http.Client, std.sys.Env, std.sys.Stdio, Web, Post }
 
 priv fn work(kinds: str) needs { Tools } {
     while true {
@@ -122,8 +127,37 @@ priv fn do_job(job: Job, mut done: Done) -> str needs { Tools } fails { Trouble 
 @derive(std.Json) priv struct Mail { to: str, subject: str, text: str }
 @derive(std.Json) priv struct Outgoing { from: str, to: Vec<str>, subject: str, text: str }
 
-priv fn send_mail(input: str) -> str needs { http.Client, std.sys.Env, std.sys.Stdio } fails { Trouble } {
+/// `blooddesign serve --check --mail TO` runs this.
+/// The first start on a computer takes long, because Chrome looks at all typefaces.
+priv fn try_chrome() -> u8 needs { std.sys.Host } {
+    provide { Browser.Piped(setting("CHROME_BIN"), setting("CHROME_PROFILE"), setting("CHROME_SANDBOX") != "0") } {
+        let made: Option<bool> = try {
+            Browser.send("{\"id\":1,\"method\":\"Target.createTarget\",\"params\":{\"url\":\"about:blank\"}}")?
+            (Browser.next(std.sys.Clock.now() + 60_000_000_000) ?? "").contains("targetId")
+        }
+        if made == .Some(true) { 0 } else { 1 }
+    }
+}
+
+priv fn try_mail(to: str) -> u8 needs { std.sys.Host, std.tasks.Tasks, http.HostLookup } {
+    provide { http.Client.Reactor(http.ClientReactorConfig { allow_http: true, allow_private_ips: true }) } {
+        let mail = Mail { to: to.clone(), subject: "Mail works", text: "This mail comes from your blooddesign${if setting("ORIGIN") == "" { "" } else { " at ${setting("ORIGIN")}" }}. Links to log in will reach people in the same way." }
+        match (try send_mail(std.json.encode(mail))) {
+            .Ok(_) => 0
+            .Err(e) => {
+                std.sys.Stdio.eprintln(e.why)
+                1
+            }
+        }
+    }
+}
+
+priv fn send_mail(input: str) -> str needs { http.Client, std.sys.Env, std.sys.Stdio, Post } fails { Trouble } {
     let m = std.json.decode<Mail>(input) catch { _ => fail Trouble { why: "This is not a mail." } }
+    if setting("SMTP") != "" && setting("MAIL_FROM") != "" {
+        post_mail(setting("SMTP"), setting("SMTP_CA"), setting("MAIL_FROM"), m)?
+        return ""
+    }
     let key = setting("RESEND_KEY")
     if key == "" || setting("MAIL_FROM") == "" {
         // Only whoever runs the service reads this.
