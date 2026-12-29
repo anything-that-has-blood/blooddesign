@@ -197,6 +197,21 @@ test "a damaged folder says which file and why" {
     for f in files { for cut_at in [0u64, 1, f.text.len() / 3, f.text.len() - 2] { assert opened(with_text(files, f.path, "x${f.text[0..f.text.floor_char_boundary(cut_at)]}")).flaws.len() > 0 || f.path.ends_with(".html") } }
 }
 
+test "the values of the design system come back, and only with their own system" {
+    let house = Label { values: [Token { name: "accent", value: "#1a56db", dark: "#8ab4ff" }, Token { name: "body", value: "Inter, sans-serif", kind: "font" }], ..label() }
+    let files = rich().folder(house, Map.new<str, str>(), [])
+    let back = opened(files)
+    assert back.flaws.len() == 0 && back.label == house && back.doc.save() == rich().save()
+    assert file_in(files_of(rich()), HOUSE) == ""
+    let text = file_in(files, HOUSE)
+    let other = opened(with_text(files, HOUSE, text.replace("workbench", "other")))
+    assert other.flaws.len() == 0 && other.label.values.len() == 0
+    assert told(with_text(files, HOUSE, "{")).starts_with("system.json, line 1") && told(with_text(files, HOUSE, text.replace("\"body\"", "\"accent\""))).contains("The value \"accent\" is there twice")
+    assert told(with_text(files, VALUES, text)).contains("Only system.json has")
+    let m = merge_file(HOUSE, text, text.replace("#1a56db", "#000000"), text.replace("Inter", "Georgia"))?
+    assert m.conflicts.len() == 0 && m.text == text.replace("#1a56db", "#000000").replace("Inter", "Georgia")
+}
+
 test "a folder tells of pictures that are missing, and remembers those that were gone" {
     let d = Doc.empty()
     let _ = d.apply(.Add { node: Node { id: "a", kind: .Frame, parent: "page1", name: "Card" } })?

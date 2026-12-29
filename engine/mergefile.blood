@@ -26,7 +26,10 @@ pub fn merge_file(path: str, base: str, ours: str, theirs: str) -> MergedFile fa
         .Sheet => merge_sheets(path, if base == "" { DesignFile {} } else { sheet_from(base, before)? }, sheet_from(ours, here)?, sheet_from(theirs, there)?)?
         .Values => {
             let m = merge(values_in(before, base)?, values_in(here, ours)?, values_in(there, theirs)?, Set.new<str>())
-            MergedFile { text: in_lines(ValueFile { values: m.doc.tokens.map({ t => filed_value(t) }) }), conflicts: m.conflicts.clone() }
+            let (was, own, other) = (house_in(before, base)?, house_in(here, ours)?, house_in(there, theirs)?)
+            let conflicts = m.conflicts.clone()
+            let system = either(Conflict { what: "file", id: path.clone(), title: path.clone(), key: "system", base: was, ours: own, theirs: other }, mut conflicts)
+            MergedFile { text: in_lines(ValueFile { system, values: m.doc.tokens.map({ t => filed_value(t) }) }), conflicts }
         }
         .Loose => {
             let (o, t) = (loose_in(here, ours)?, loose_in(there, theirs)?)
@@ -92,10 +95,13 @@ priv fn values_in(path: str, text: str) -> Doc fails { Flaw } {
     let r = one_file(HOLDER)
     if text != "" {
         r.files.insert(VALUES.clone(), text.clone())
-        for v in (parsed<ValueFile>(text, path)?).values { take_value(mut r, v) }
+        for v in (parsed<ValueFile>(text, path)?).values { take_value(mut r, VALUES, v) }
     }
     sound(r, path)?
 }
+
+/// Whose values a file has, or nothing for those of the design itself.
+priv fn house_in(path: str, text: str) -> str fails { Flaw } { if text == "" { "" } else { parsed<ValueFile>(text, path)?.system } }
 
 // ── design.json ──
 

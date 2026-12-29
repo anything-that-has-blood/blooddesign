@@ -41,6 +41,11 @@ Both take --port, --data FOLDER and --env FILE with settings, and have these:
   blooddesign skill NAME              Show a skill; -o FOLDER saves it as FOLDER/NAME/SKILL.md for coding agents
   blooddesign link DESIGN FOLDER      Keep a design in a folder of text files, for Git
   blooddesign link FOLDER             Make a design from such a folder, as after a clone
+  blooddesign check [FOLDER]          Say what is wrong with the design in a folder: files that cannot be read, screens,
+                                    components and pictures that are gone, and values outside of its design
+                                    system. Needs no server
+  blooddesign compare A B [FOLDER]    Say what changed between two commits, in Markdown. -o review.html also makes
+                                    a page with each screen before and after. Needs no server
   blooddesign sync [FOLDER]           Bring the changes of the design to the folder, and those of the folder
                                     to the design. --watch goes on while people work.
                                     --take folder or --take design decides where both changed the same,
@@ -122,6 +127,8 @@ priv fn run(args: Vec<str>) needs { Shell } fails { Trouble } {
         "help" => return say(HELP)
         "version" => return say(VERSION)
         "attach" => return attach(first, second, words.get_cloned(3) ?? "")?
+        "check" if !flags.contains("help") => return run_check(first)?
+        "compare" if !flags.contains("help") => return run_compare(words, flags.get_cloned("out") ?? "")?
         "merge-file" if !flags.contains("help") => return merge_for_git(words)?
         "link" | "sync" if !flags.contains("help") => return keep_in_step(words, flags)?
         "serve" if !flags.contains("help") => {
@@ -224,7 +231,7 @@ priv fn keep_in_step(words: Vec<str>, flags: Map<str, str>) needs { Shell } fail
 priv fn options_of(command: str) -> Vec<str> {
     match command {
         "read" => ["html"]
-        "look" | "skill" => ["out"]
+        "look" | "skill" | "compare" => ["out"]
         "code" => ["react", "godot", "out"]
         "link" | "sync" => ["take", "yes", "watch", "fonts"]
         "backup" => ["local", "env", "data", "port", "with-secret"]
@@ -444,7 +451,7 @@ test "a design is meant by its address or its id" {
 }
 
 test "a command refuses an option that it does not know" {
-    for (command, name, good) in [("read", "html", true), ("read", "htlm", false), ("code", "react", true), ("list", "json", false), ("look", "out", true), ("sync", "take", true), ("link", "out", false), ("draw", "out", false), ("backup", "local", true), ("restore", "with-secret", false), ("local", "host", true)] {
+    for (command, name, good) in [("read", "html", true), ("read", "htlm", false), ("code", "react", true), ("list", "json", false), ("look", "out", true), ("sync", "take", true), ("compare", "out", true), ("check", "out", false), ("link", "out", false), ("draw", "out", false), ("backup", "local", true), ("restore", "with-secret", false), ("local", "host", true)] {
         let flags = Map.new<str, str>()
         flags.insert(name.clone(), "x")
         std.test.assert_eq("$command $name", (try check_flags(command, flags)) is .Ok(_), good)

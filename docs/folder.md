@@ -7,6 +7,7 @@
 design/
   design.json                name, design system, pages with what lies on them, typefaces
   values.json                shared values, in their order
+  system.json                the values of its design system, to compare the design with
   screens/checkout.json      a frame, an instance or a live frame on a page, with all that is in it
   components/button.json     the same for components, also those of the page "store"
   pages/page-1.json          the other layers of a page, such as a text or a picture beside the screens
@@ -61,6 +62,28 @@ always gives the same bytes.
 
 `values` is a list. Each value has a `name` and a `value`, and may have `dark`, `kind` (`color` when it is left out), `label`, `min`, `max`
 and `step`.
+
+## system.json
+
+```json
+{
+  "system": "workbench",
+  "values": [
+    {
+      "name": "accent",
+      "value": "#1a56db",
+      "dark": "#8ab4ff"
+    }
+  ]
+}
+```
+
+A copy of the values of the design system, in the form of `values.json`. With it, [`blooddesign check`](review.md) says what is outside of the system without
+a server. `system` is the `id` of the system in `design.json`. A copy of another system does not count, and `check` says so.
+
+- `blooddesign sync` writes it, and brings the new values when the system gets a new edition. What somebody changes in it by hand goes again.
+- It is only there when people or agents are told to keep to the system. When this is off for a design, `sync` takes the file away.
+- A folder from before does not have it and stays as good as it was.
 
 ## A layer
 

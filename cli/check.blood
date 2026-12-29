@@ -1,0 +1,94 @@
+/// `blooddesign check`: says what is wrong with a design in a folder. It needs no server, so it also runs where a pull request is tested.
+namespace cli
+
+/// How many problems a person reads at once.
+const MOST_TOLD: u64 = 200
+
+/// A design as it was read, and what is wrong with it.
+pub struct Checked { found: Found, opened: engine.Opened, problems: Vec<engine.Flaw>, note: str = "" }
+
+/// The text of strangers for a terminal, a log and a page: one line, without the signs that steer a terminal or turn the order of
+/// the letters around.
+priv fn one_line(text: str) -> str {
+    let out = std.text.Builder.new()
+    for c in text.chars() {
+        let is_break = c < 32 || c == 127 || c == 0x2028 || c == 0x2029
+        let is_hidden = (c > 127 && c < 160) || c == 0x200e || c == 0x200f || c == 0xfeff || (c >= 0x202a && c <= 0x202e) || (c >= 0x2066 && c <= 0x2069)
+        if is_break { out.push_byte(' ') } else if !is_hidden { let _ = out.push_scalar(c) }
+    }
+    out.to_str()
+}
+
+priv fn checked(found: Found) -> Checked {
+    let o = found.open()
+    let out = Checked { found: found.clone(), opened: o.clone(), problems: o.flaws.clone() }
+    for l in o.lost { out.problems.push(l.clone()) }
+    for n in o.doc.nodes.values_view() {
+        if !n.link.starts_with("#") { continue }
+        let to = n.link[1..].clone()
+        // A screen in a file that cannot be read is not gone.
+        if o.doc.has(to) || (o.flaws.len() > 0 && found.folder.files.any({ f => f.text.contains("\"$to\"") })) { continue }
+        out.problems.push(engine.Flaw { file: file_of(o, n.id), layer: n.id.clone(), why: "\"${engine.cut(o.doc.title_of(n.id), 60)}\" leads to the screen $to, which is gone." })
+    }
+    if o.label.values.len() > 0 {
+        for b in o.doc.breaches(o.label.values) {
+            if b.hint { continue }
+            let value = if b.value.starts_with("var(") { "" } else { " ${engine.cut(b.value, 80)}" }
+            out.problems.push(engine.Flaw { file: file_of(o, b.node), layer: b.node.clone(), why: "\"${engine.cut(o.doc.title_of(b.node), 60)}\", ${key_words(o.doc, b.key)}$value: ${b.why}.${if b.near == "" { "" } else { " Use var(${b.near})." }}" })
+        }
+    } else if found.folder.files.any({ f => f.path == "system.json" }) {
+        if !o.flaws.any({ f => f.file == "system.json" }) { out.problems.push(engine.Flaw { file: "system.json", why: "These are not the values of the design system that the design follows. Bring them with: blooddesign sync" }) }
+    } else if o.label.system.is_some() { out.note = "The folder has no values of the design system \"${engine.cut(system_words(o.label), 60)}\", so colours, typefaces and shadows were not compared with it." }
+    // What belongs to one file comes together, in the order in which it was found.
+    let files: Vec<str> = []
+    for p in out.problems { if !files.contains(p.file) { files.push(p.file.clone()) } }
+    let sorted: Vec<engine.Flaw> = []
+    for f in files { for p in out.problems { if p.file == f { sorted.push(p.clone()) } } }
+    out.problems = sorted
+    out
+}
+
+/// The file in which a layer is.
+priv fn file_of(o: engine.Opened, id: str) -> str {
+    let at = id.clone()
+    for _ in 0..80 {
+        if o.names.get_cloned(at) is .Some(file) { return file }
+        at = o.doc.parent_of(at)
+        if at == "" { break }
+    }
+    "design.json"
+}
+
+/// The key of a change in words: `color`, `color on hover`, or `"Label" color` for what an instance changes in its component.
+priv fn key_words(d: engine.Doc, key: str) -> str {
+    if key.starts_with("style.") { return key["style.".len()..].clone() }
+    if key.starts_with("hover.") { return "${key["hover.".len()..]} on hover" }
+    if key.starts_with("press.") { return "${key["press.".len()..]} while pressed" }
+    if !key.starts_with("over.") { return key.replace("/", " ") }
+    let out = ""
+    let way = key["over.".len()..].clone()
+    for step in way.split("/") { out.push("${if out == "" { "" } else { " " }}${if d.has(step) { "\"${engine.cut(d.title_of(step), 40)}\"" } else { key_words(d, step) }}") }
+    out
+}
+
+/// The first of the problems as lines, each with the line on which its layer begins.
+pub fn Checked.lines(c: Checked, most: u64) -> Vec<str> {
+    let texts = Map.new<str, str>()
+    for f in c.found.folder.files { texts.insert(f.path.clone(), f.text.clone()) }
+    let out: Vec<str> = []
+    for p in c.problems[0..std.num.min(c.problems.len(), most)].to_vec() {
+        let line = if p.line > 0 || p.layer == "" { p.line } else if texts.get_view(p.file) is .Some(text) { engine.line_of(text, p.layer) } else { 0 }
+        out.push(one_line(engine.Flaw { line, ..p.clone() }.words()))
+    }
+    out
+}
+
+priv fn run_check(folder: str) needs { std.sys.Fs, std.sys.Stdio } fails { Trouble } {
+    let root = full_path(if folder == "" { "." } else { folder })?
+    let c = checked(Disk { root: root.clone() }.found()?)
+    for line in c.lines(MOST_TOLD) { say(line) }
+    if c.problems.len() > MOST_TOLD { say("and ${c.problems.len() - MOST_TOLD} more") }
+    if c.note != "" { std.sys.Stdio.eprintln(one_line(c.note)) }
+    if c.problems.len() > 0 { fail Trouble { why: "${counted(c.problems.len(), "problem")} in $root." } }
+    say("Nothing is wrong in $root.")
+}

@@ -119,6 +119,13 @@ blooddesign sync --watch           # keep both in step while people work
 
 [docs/folder.md](docs/folder.md) describes the files.
 
+A pull request can show what changes in the design. Both commands need no server, and [a workflow for GitHub](docs/review.md) runs them:
+
+```sh
+blooddesign check design/                              # fails when something is missing or outside of the design system
+blooddesign compare main HEAD design/ -o review.html   # what changed, and each screen before and after
+```
+
 ## The library
 
 `server/shelf.blood` has the skills that every workspace gets: moves (work on what is there), pieces (things to design),

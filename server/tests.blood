@@ -1331,6 +1331,21 @@ test "a guarded design refuses a drawing with other values, and takes the correc
     }
 }
 
+test "a folder gets the values of a system that somebody watches over" {
+    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Fixed, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(TEST_SITE.clone()), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, Pantry.Memory, SqlSessions, bl.otel.Off, App("page") } {
+        let _ = sql.migrate(migrations())?
+        let s = guarded("")?
+        for path in ["/${s.file}", "/${s.file}/here"] {
+            let got = by_folder(if path.ends_with("here") { "POST" } else { "GET" }, path, s.key, "{}")
+            assert std.json.decode<Vec<engine.Token>>(raw_of(got.body, "values"))?.len() == 5
+        }
+        let _ = s.ada.send("POST", "/api/files/${s.file}/guard", r#"{"guard":"off"}"#)
+        assert raw_of(by_folder("GET", "/${s.file}", s.key, "").body, "values") == "[]"
+        // A system is not outside of itself.
+        assert raw_of(by_folder("GET", "/${s.source}", s.key, "").body, "values") == "[]"
+    }
+}
+
 test "every way around the guard is closed" {
     provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Fixed, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(TEST_SITE.clone()), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, Pantry.Memory, SqlSessions, bl.otel.Off, App("page") } {
         let _ = sql.migrate(migrations())?

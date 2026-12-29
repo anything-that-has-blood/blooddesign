@@ -15,6 +15,7 @@ what needs one, and links and files of the start page and the editor go through 
 | Logins, payments and mail, with stand-ins | `node tools/try/money.mjs` (takes `bin/`) |
 | Merge two branches with a design | `node tools/try/merge.mjs` (takes `bin/`) |
 | A day with a design in Git, with a server and a clone of its own | `node tools/try/sync.mjs` (takes `bin/`) |
+| Review a design in a pull request, with the steps of the workflow | `node tools/try/review.mjs` (takes `bin/`) |
 | `blooddesign serve` from the outside: settings, first account, mail, backup | `node tools/try/serve.mjs` (takes `bin/`, or the program that `BLOODDESIGN` names) |
 | `serve install` with a real systemd or launchd | `node tools/try/service.mjs dist/PROGRAM`, only on a computer of the CI: `release.yml` does it on Linux, and on macOS for a tag or with `gh workflow run release.yml` |
 | The demo on GitHub Pages | `sh tools/build.sh`, `sh tools/demo.sh`, then `node tools/try/demo.mjs` |
@@ -53,6 +54,10 @@ what needs one, and links and files of the start page and the editor go through 
 - `cli/sync.blood` keeps a folder and a design in step. `.blooddesign/state.json` in the folder has what both had last. The server takes changes
   first, then the plan for the files is kept, then they are written, so that it may stop anywhere: `sync_tests.blood` stops it at each
   step. `server/sync.blood` answers it, takes a key of the kind `api` only, and never hears of a path.
+- `cli/check.blood` says what is wrong in a folder, and `compare.blood` what changed between two commits, which `commits.blood` reads with `git`.
+  What looks different is found by drawing each screen of both designs as HTML without names and values, and looking for the names of values in it.
+  `review.blood` makes the page. All of it comes from strangers: a name goes through `md` or `text_of`, a design is only drawn in a frame without
+  scripts, and `docs/design-review.yml` stays without secrets. `system.json` in the folder has the values that `check` compares with.
 - `reader/` reads Figma files and is WebAssembly of its own, `figma.wasm`: everybody loads the engine, so keep it small.
 - The page opens a design before it hears of changes. `here` answers the number of the last change, and `catchUp` in `studio.ts` loads
   the design again if one was missed. The engine is built with `--opt z`, and `tools/pack.mjs` puts a `.br` beside each file of the page.

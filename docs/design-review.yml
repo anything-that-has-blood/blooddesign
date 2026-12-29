@@ -1,0 +1,48 @@
+# Checks the design in design/ and shows what a pull request changes in it. Copy this file to .github/workflows/ in your repository.
+# https://github.com/anything-that-has-blood/blooddesign/blob/main/docs/review.md says what to fill in.
+#
+# A pull request can come from a stranger. So this runs with a token that only reads, without secrets, and writes no comment.
+name: Design
+
+on:
+  pull_request:
+    paths: ['design/**']
+
+permissions:
+  contents: read
+
+jobs:
+  review:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      DESIGN: design
+      VERSION: 0.3.0
+      # The line of blooddesign-linux-x86_64 in SHA256SUMS of that release.
+      CHECKSUM: put-the-checksum-here
+    steps:
+      # v7.0.1. The commit that GitHub makes of both branches, and the one before it, which is the branch to merge into.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Get blooddesign
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/blooddesign" "https://github.com/anything-that-has-blood/blooddesign/releases/download/v$VERSION/blooddesign-linux-x86_64"
+          echo "$CHECKSUM  $RUNNER_TEMP/blooddesign" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/blooddesign"
+
+      - name: Compare
+        run: |
+          "$RUNNER_TEMP/blooddesign" compare HEAD^1 HEAD "$DESIGN" -o "$RUNNER_TEMP/review.html" >> "$GITHUB_STEP_SUMMARY"
+
+      # v7.0.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: design-review
+          path: ${{ runner.temp }}/review.html
+
+      - name: Check
+        run: |
+          "$RUNNER_TEMP/blooddesign" check "$DESIGN"
