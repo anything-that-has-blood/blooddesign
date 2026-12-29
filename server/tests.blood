@@ -575,6 +575,8 @@ test "the library: what is picked reaches the agent, and rules stay" {
     }
 }
 
+priv fn ballot(who: str, node: str) -> str { "{\"voter\":\"$who, made up by a browser\",\"node\":\"$node\",\"on\":true}" }
+
 test "people choose between options of a page" {
     provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Fixed, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(TEST_SITE.clone()), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, Pantry.Memory, SqlSessions, bl.otel.Off, App("page") } {
         let _ = sql.migrate(migrations())?
@@ -596,6 +598,21 @@ test "people choose between options of a page" {
         assert ada.send("GET", "/api/files/$file/votes", "").body.split("\"node\"").len() == 2
         assert ada.send("POST", "/api/files/$file/votes", "{\"node\":\"$one\",\"on\":false}").status == 200
         std.test.assert_eq("votes", ada.send("GET", "/api/files/$file/votes", "").body, "[]")
+
+        // Who has the link votes once in each browser, and sees no names.
+        let nobody = Visitor { cookie: "", csrf: "" }
+        let link = part(ada.send("POST", "/api/files/$file/share", r#"{"on":true}"#).body, "link")
+        assert ada.send("POST", "/api/files/$file/votes", "{\"node\":\"$one\",\"on\":true}").status == 200
+        for who in ["first", "first", "second"] { assert nobody.send("POST", "/api/shared/$link/votes", ballot(who, one)).status == 200 }
+        let seen = nobody.send("POST", "/api/shared/$link/votes", ballot("first", "")).body
+        assert seen.contains("\"user\":\"you\"") && seen.contains("\"others\":2") && !seen.contains("ada")
+        assert ada.get("/api/files/$file/votes").contains("\"others\":2")
+        assert nobody.send("POST", "/api/shared/$link/votes", ballot("first", "nothing")).status == 404
+        assert nobody.send("POST", "/api/shared/$link/votes", r#"{"voter":"short"}"#).status == 400
+        assert nobody.send("POST", "/api/shared/$link/votes", ballot("first", one).replace("true", "false")).status == 200
+        assert ada.get("/api/files/$file/votes").contains("\"others\":1")
+        assert ada.send("POST", "/api/files/$file/share", r#"{"on":false}"#).status == 200
+        assert nobody.send("POST", "/api/shared/$link/votes", ballot("second", one)).status == 404
 
         assert words_of(agent(key, "choose_option", "{\"design\":\"$file\",\"node\":\"$one\"}")).starts_with("Done")
         let after = words_of(agent(key, "read_design", "{\"design\":\"$file\"}"))

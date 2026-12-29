@@ -50,7 +50,7 @@ journalctl -u blooddesign     # has the link for the first account
 ```
 
 systemd gives it a user of its own without a login and without a home, which reaches only these data and `/var/cache/blooddesign`. It gets the
-settings as a credential, so that only root can read the file. After a failure it starts again. `systemd-analyze security blooddesign` shows what it may not do.
+settings as a credential, so that only root can read the file, which needs systemd 247 or later. After a failure it starts again. `systemd-analyze security blooddesign` shows what it may not do.
 
 **macOS**: `blooddesign serve install --write` makes a LaunchAgent, which runs while you are logged in. The log is `~/Library/Logs/blooddesign.log`.
 
@@ -66,7 +66,7 @@ off: its chat says so after the start, and it goes on when somebody asks it.
 ### Take the designs of `blooddesign local` along
 
 ```sh
-blooddesign serve copy-local
+blooddesign serve copy-local     # stop blooddesign local first
 blooddesign serve
 ```
 
@@ -119,7 +119,7 @@ that `--env FILE` names. The first that has a setting counts. A change counts fr
 | `PROXY` | What is in front: `cloudflare`, `forwarded` for all others, or `none`. See [A proxy with TLS](#a-proxy-with-tls) |
 | `MAIL_FROM` | The sender of links to log in and of invitations, such as `blooddesign <hello@example.com>` |
 | `SMTP` | A [mail server](#mail), such as `smtps://user:password@mail.example.com` |
-| `SMTP_CA` | A file with the certificate that signed the one of the mail server, when it is one of your own |
+| `SMTP_CA` | A file with the certificate of your own authority, when that signed the one of the mail server. One that signed itself is refused |
 | `RESEND_KEY` | Sends mail with [Resend](https://resend.com) instead |
 | `GOOGLE_ID`, `GOOGLE_SECRET` | Lets people log in with Google. `ORIGIN` must start with `https://`, or be on `http://localhost` |
 | `GITHUB_ID`, `GITHUB_SECRET` | Lets people log in with GitHub, with the same rule for `ORIGIN` |

@@ -127,11 +127,12 @@ priv fn do_job(job: Job, mut done: Done) -> str needs { Tools } fails { Trouble 
 @derive(std.Json) priv struct Outgoing { from: str, to: Vec<str>, subject: str, text: str }
 
 /// `blooddesign serve --check --mail TO` runs this.
+/// The first start on a computer takes long, because Chrome looks at all typefaces.
 priv fn try_chrome() -> u8 needs { std.sys.Host } {
     provide { Browser.Piped(setting("CHROME_BIN"), setting("CHROME_PROFILE"), setting("CHROME_SANDBOX") != "0") } {
         let made: Option<bool> = try {
             Browser.send("{\"id\":1,\"method\":\"Target.createTarget\",\"params\":{\"url\":\"about:blank\"}}")?
-            (Browser.next(std.sys.Clock.now() + 15_000_000_000) ?? "").contains("targetId")
+            (Browser.next(std.sys.Clock.now() + 60_000_000_000) ?? "").contains("targetId")
         }
         if made == .Some(true) { 0 } else { 1 }
     }

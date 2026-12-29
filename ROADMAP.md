@@ -8,7 +8,6 @@ As of 29 December 2026. The order is a proposal; real use decides.
 
 ## Smaller improvements
 
-- Votes on options for guests with a link. Today only members of the workspace can vote.
 - Export for Unity UI Toolkit, next to Godot.
 - The program for Windows without WSL.
 - WebGL as the default of the canvas. Today it is a trial.
@@ -36,7 +35,7 @@ As of 29 December 2026. The order is a proposal; real use decides.
 - Whole designs as a file, for another blooddesign, by hand and for agents
 - Export as PNG, JPG, WebP, PDF, PowerPoint, HTML, React and Godot, and drawings as SVG
 - Guide from a design to a build
-- Options of a page: draw, compare, vote, choose
+- Options of a page: draw, compare, vote, choose. Whoever has the link of a design votes too, without an account
 - Design systems with components, variants and editions, and a picture of each component in the Library
 - Automatic versions, each 15 minutes while people work
 - Shared links show a title and a picture of the design where they are pasted

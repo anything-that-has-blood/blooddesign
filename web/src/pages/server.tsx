@@ -36,6 +36,8 @@ type Outcome = { words: string; link: string }
 
 const size = (bytes: number) => (bytes < 1e6 ? `${Math.ceil(bytes / 1e3)} KB` : `${Math.round(bytes / 1e6)} MB`)
 
+const some = (n: number, what: string) => `${n} ${what}${n === 1 ? '' : 's'}`
+
 /** For operators: how the whole service is doing, and who has an account. It shows no designs of others. */
 export function Server() {
   const [status, setStatus] = createSignal<Status>()
@@ -70,7 +72,7 @@ export function Server() {
           <Head
             part
             title="This server"
-            about={`Version ${s().version || 'of a build'}. ${s().accounts} accounts, ${s().active} of them were here in the last 7 days. ${s().workspaces} workspaces with ${s().designs} designs, ${size(s().file_bytes)} of files and ${size(s().database_bytes)} of database. This month: ${s().runs} runs with the model for all. Now: ${s().running} jobs run, ${s().waiting} wait.`}
+            about={`Version ${s().version || 'of a build'}. ${some(s().accounts, 'account')}, ${s().active} of them here in the last 7 days. ${some(s().workspaces, 'workspace')} with ${some(s().designs, 'design')}, ${size(s().file_bytes)} of files and ${size(s().database_bytes)} of database. This month: ${some(s().runs, 'run')} with the model for all. Now: ${some(s().running, 'job')} at work, ${s().waiting} waiting.`}
           />
           <form class="row line-form" onSubmit={send(inviting, 'invite')}>
             <input class="input" type="email" name="who" required placeholder="name@company.com" aria-label="Email" />
@@ -84,7 +86,7 @@ export function Server() {
                 const about = () =>
                   [
                     p().email,
-                    `${p().designs} designs, ${size(p().bytes)}`,
+                    `${some(p().designs, 'design')}, ${size(p().bytes)}`,
                     p().operator ? 'operator' : '',
                     p().blocked ? 'blocked' : '',
                   ]

@@ -14,7 +14,7 @@ priv enum Route {
     Systems, KeepSystem, DeleteSystem, UseSystem, NewSystem, Parts, Publish
     Library, Skills, KeepSkill, DeleteSkill, UseRules
     Models, AddModel, DeleteModel, Keys, NewKey, DeleteKey
-    Buy, Portal, Client, Approve, Shared, SharedDoc
+    Buy, Portal, Client, Approve, Shared, SharedDoc, SharedVote
     NewGuest, Guest, EndGuest, GuestEvents, GuestChange, GuestHere
 }
 
@@ -44,7 +44,7 @@ priv const ROUTES: bl.Router<Route> = bl.Router.new<Route>()
     .get("/api/workspaces/{w}/keys", .Keys).post("/api/workspaces/{w}/keys", .NewKey).delete("/api/workspaces/{w}/keys/{id}", .DeleteKey)
     .post("/api/workspaces/{w}/buy", .Buy).post("/api/workspaces/{w}/portal", .Portal)
     .get("/api/apps/{id}", .Client).post("/api/apps", .Approve)
-    .get("/api/shared/{link}", .Shared).get("/api/shared/{link}/doc", .SharedDoc)
+    .get("/api/shared/{link}", .Shared).get("/api/shared/{link}/doc", .SharedDoc).post("/api/shared/{link}/votes", .SharedVote)
     .post("/api/guests", .NewGuest).get("/api/guests/{key}", .Guest).delete("/api/guests/{key}", .EndGuest)
     .get("/api/guests/{key}/events", .GuestEvents).post("/api/guests/{key}/changes", .GuestChange).post("/api/guests/{key}/here", .GuestHere)
 
@@ -179,6 +179,10 @@ priv fn api(req: bl.Req) -> bl.Resp needs { Shop, bl.Sessions } fails { bl.Fail 
         .SharedDoc => {
             let s = shared(req.param("link") ?? "")?
             return with_design(req, s.id, { _ => std.json.encode(SharedAnswer { name: s.name.clone() }) })?
+        }
+        .SharedVote => {
+            need_calm("guest-vote", visitor_of(req), 30, 30)?
+            return bl.Resp.json(200, guest_vote(req.param("link") ?? "", req.json<GuestVote>()?)?).with_header("cache-control", "no-store")
         }
         .NewGuest => {
             need_calm("guest", visitor_of(req), 5, 1)?

@@ -44,7 +44,8 @@ priv fn ask_service(flags: Map<str, str>, what: str, who: str) needs { Shell } f
 }
 
 priv fn show_status(flags: Map<str, str>) needs { Shell } fails { Trouble } {
-    let s = std.json.decode<Status>(order(flags, "status", "")?) catch { _ => fail Trouble { why: "The service has another version than this program. Start it again." } }
+    let text = order(flags, "status", "")?
+    let s = std.json.decode<Status>(text) catch { _ => fail Trouble { why: "The service has another version than this program. Start it again." } }
     say(status_text(s, VERSION))
 }
 

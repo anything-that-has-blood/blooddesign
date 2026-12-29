@@ -159,6 +159,8 @@ priv fn person(email: str) -> User needs { sql.Db } fails { bl.Fail } {
     maybe<User>("SELECT id, email, name FROM users WHERE email = ? AND $REAL", [sql.text(address)])? ?? fail bl.invalid("email", "has no account here")
 }
 
+priv fn size_of(path: str) -> i64 needs { std.sys.Fs } { match (try std.sys.Fs.stat(path)) { .Ok(f) => f.len.to_i64(), .Err(_) => 0 } }
+
 priv fn status() -> Status needs { Shop } fails { bl.Fail } {
     let site = Settings.site()
     let m = sql.text(month())
@@ -170,7 +172,7 @@ priv fn status() -> Status needs { Shop } fails { bl.Fail } {
         workspaces: count("SELECT count(*) FROM workspaces WHERE plan <> 'guest'", [])?
         designs: count("SELECT count(*) FROM files WHERE trashed = 0 AND NOT $guests", [])?
         file_bytes: count("SELECT coalesce(sum(size), 0) FROM assets", [])?
-        database_bytes: match (try std.sys.Fs.stat("${site.data}/designyard.db")) { .Ok(f) => f.len.to_i64(), .Err(_) => 0 }
+        database_bytes: size_of("${site.data}/designyard.db") + size_of("${site.data}/designyard.db-wal")
         runs: count("SELECT coalesce(sum(runs), 0) FROM usage WHERE month = ?", [m.clone()])?
         tokens_in: count("SELECT coalesce(sum(tokens_in), 0) FROM usage WHERE month = ?", [m.clone()])?
         tokens_out: count("SELECT coalesce(sum(tokens_out), 0) FROM usage WHERE month = ?", [m])?

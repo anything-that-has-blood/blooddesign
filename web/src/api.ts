@@ -119,7 +119,8 @@ export type Job = { id: string; state: string; answer: string }
 export type Picture = { id: string; name: string; kind: string; size: number; at: number }
 /** A font file of a workspace. `weight` has two numbers when the file has all weights between them. */
 export type Font = { id: string; family: string; weight: string; italic: number; size: number; at: number }
-export type Vote = { node: string; user: string; name: string }
+/** The vote of one person, or how many `others` there are without a name. */
+export type Vote = { node: string; user: string; name: string; others: number }
 export type Opened = {
   card: Card
   role: Role

@@ -53,7 +53,9 @@ jobs:
       - name: Try the service without a container
         run: |
           (cd tools/try && npm ci --no-audit --no-fund)
-          CHROME_BIN=/usr/bin/google-chrome node tools/try/serve.mjs
+          curl -fsSL --retry 6 https://github.com/anything-that-has-blood/blooddesign/releases/latest/download/blooddesign-linux-x86_64 -o "$RUNNER_TEMP/before"
+          chmod +x "$RUNNER_TEMP/before"
+          BEFORE="$RUNNER_TEMP/before" CHROME_BIN=/usr/bin/google-chrome node tools/try/serve.mjs
 
       - name: Try the image
         run: |

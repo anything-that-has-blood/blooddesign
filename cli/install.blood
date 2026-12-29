@@ -14,7 +14,8 @@ priv fn is_root() -> bool { std.os.current_euid() == .Some(0) }
 priv fn is_in_container() -> bool needs { std.sys.Fs } { is_there("/.dockerenv") || is_there("/run/.containerenv") }
 
 /// It has a user of its own that exists only while it runs, and folders that nobody else can read. Chrome needs namespaces for
-/// its sandbox, and memory that it writes and then runs, so the unit cannot forbid these two.
+/// its sandbox, and memory that it writes and then runs, so the unit cannot forbid these two. The program unpacks its
+/// parts into the cache, from where nothing would run without `ExecPaths`.
 priv fn systemd_unit(program: str, file: str) -> str {
     """
     [Unit]
@@ -32,6 +33,7 @@ priv fn systemd_unit(program: str, file: str) -> str {
     StateDirectoryMode=0700
     CacheDirectory=blooddesign
     CacheDirectoryMode=0700
+    ExecPaths=%C/blooddesign
     UMask=0077
     Restart=on-failure
     RestartSec=5

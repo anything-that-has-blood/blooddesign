@@ -1,8 +1,9 @@
 // Runs `blooddesign serve` as people do on their own server: wrong settings, the first account in a browser, mail over SMTP with
 // this script as the mail server, pictures, a stop while an agent works, a backup, and the designs of `blooddesign local`.
-// It takes bin/blooddesign, or the program that BLOODDESIGN names. CHROME_BIN names the browser.
+// It takes bin/blooddesign, or the program that BLOODDESIGN names. CHROME_BIN names the browser. With BEFORE, the program of an older
+// release makes the designs that `serve` then takes over, so that an update is tried too.
 import assert from 'node:assert/strict'
-import { execFileSync, spawn, spawnSync } from 'node:child_process'
+import { execFile, execFileSync, spawn, spawnSync } from 'node:child_process'
 import { existsSync, globSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { createServer as listen } from 'node:net'
@@ -33,18 +34,16 @@ const until = async (ask, what, tries = 150) => {
   assert.fail(what)
 }
 /** Runs a command to its end. */
-const command = (words, more = {}) => {
-  const { status, stdout, stderr } = spawnSync(program, words, { env: { ...env, ...more }, encoding: 'utf8' })
-  return { status, said: stdout + stderr }
-}
-const works = (words, more) => {
-  const got = command(words, more)
+const command = (words, more = {}) =>
+  new Promise((done) => execFile(program, words, { env: { ...env, ...more } }, (error, stdout, stderr) => done({ status: error ? error.code : 0, said: stdout + stderr })))
+const works = async (words, more) => {
+  const got = await command(words, more)
   assert.equal(got.status, 0, `${words.join(' ')}: ${got.said}`)
   return got.said
 }
 /** Starts a service, and waits until it answers. */
-const start = async (words) => {
-  const child = spawn(program, words, { env, stdio: ['ignore', 'pipe', 'pipe'] })
+const start = async (words, by = program) => {
+  const child = spawn(by, words, { env, stdio: ['ignore', 'pipe', 'pipe'] })
   running.add(child)
   const service = { child, said: '' }
   for (const out of [child.stdout, child.stderr]) out.setEncoding('utf8').on('data', (text) => (service.said += text))
@@ -79,8 +78,13 @@ const visitor = () => {
 }
 
 // The mail server takes mail only from who logs in, and only after STARTTLS.
-execFileSync('openssl', ['req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:P-256', '-nodes', '-days', '2', '-subj', '/CN=localhost', '-addext', 'subjectAltName=DNS:localhost', '-addext', 'basicConstraints=critical,CA:TRUE', '-keyout', `${folder}/key.pem`, '-out', `${folder}/ca.pem`], { stdio: 'ignore' })
-const secureContext = createSecureContext({ key: readFileSync(`${folder}/key.pem`), cert: readFileSync(`${folder}/ca.pem`) })
+const curve = ['-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:P-256', '-nodes']
+const openssl = (...words) => execFileSync('openssl', words, { cwd: folder, stdio: 'ignore' })
+openssl('req', '-x509', ...curve, '-days', '2', '-subj', '/CN=Yard', '-addext', 'basicConstraints=critical,CA:TRUE', '-keyout', 'ca.key', '-out', 'ca.pem')
+openssl('req', ...curve, '-subj', '/CN=localhost', '-keyout', 'key.pem', '-out', 'asked.pem')
+writeFileSync(`${folder}/names`, 'subjectAltName=DNS:localhost\nbasicConstraints=CA:FALSE\n')
+openssl('x509', '-req', '-in', 'asked.pem', '-CA', 'ca.pem', '-CAkey', 'ca.key', '-days', '2', '-extfile', 'names', '-out', 'cert.pem')
+const secureContext = createSecureContext({ key: readFileSync(`${folder}/key.pem`), cert: readFileSync(`${folder}/cert.pem`) })
 const mails = []
 let refuses = false
 const talk = (socket, safe) => {
@@ -99,7 +103,8 @@ const talk = (socket, safe) => {
       if (letter) {
         if (line !== '.') letter.lines.push(line)
         else {
-          mails.push({ ...letter, text: letter.lines.join('\n') })
+          const [head, body] = letter.lines.join('\n').split('\n\n')
+          mails.push({ head, text: Buffer.from(body, 'base64').toString() })
           letter = undefined
           say('250 taken')
         }
@@ -158,7 +163,7 @@ try {
     ]) {
       write(wrong)
       for (const words_of of [serve, [...serve, '--check']]) {
-        const { status, said } = command(words_of)
+        const { status, said } = await command(words_of)
         assert.equal(status, 1, said)
         assert.match(said, words)
       }
@@ -166,17 +171,19 @@ try {
     assert.ok(!existsSync(base.DATA))
     // What belongs to `local` never opens `serve` without a login.
     write()
-    assert.equal(command(['local', '--host', '0.0.0.0']).status, 1)
+    assert.match((await command(['serve', 'status', '--env', settings])).said, /No service has run/)
+    assert.equal((await command(['local', '--host', '0.0.0.0'])).status, 1)
   })
 
   await step('the check shows no secret, starts Chrome and sends a mail', async () => {
-    const said = works([...serve, '--check', '--mail', 'ada@yard.test'])
+    const said = await works([...serve, '--check', '--mail', 'ada@yard.test'])
     assert.ok(!said.includes('pass%3Aword') && !said.includes('pass:word') && !said.includes('ada%40'), said)
     assert.ok(!said.includes('does not start'), said)
     assert.match(said, /Mail +over localhost/)
   })
   await until(() => mails.length === 1, 'no mail came')
-  assert.match(mails[0].text, /Mail works[\s\S]+This mail comes from your blooddesign/)
+  assert.match(mails[0].head, /^To: ada@yard\.test\nSubject: Mail works$/m)
+  assert.match(mails[0].text, /^This mail comes from your blooddesign/)
 
   let service = await start(serve)
   const [, first] = await until(() => service.said.match(/(http:\/\/localhost:\d+\/welcome\/\w+)/), 'no link for the first account')
@@ -195,7 +202,8 @@ try {
     await page.getByLabel('Email').fill('ada@yard.test')
     await page.getByLabel('Name').fill('Ada')
     await page.locator('form button').last().click()
-    await page.getByText('This server').first().click()
+    await page.waitForURL(/\/w\//)
+    await page.goto(page.url().replace(/(\/w\/\w+).*/, '$1/server'))
     await page.getByRole('heading', { name: 'This server' }).waitFor()
     await page.getByLabel('Email').fill('eve@yard.test')
     await page.getByRole('button', { name: 'Make a link for an account' }).click()
@@ -208,11 +216,11 @@ try {
   await step('a mail with a link lets the first account in on another computer', async () => {
     refuses = true
     assert.equal((await ada('POST', '/api/link', { email: 'ada@yard.test', name: '', next: '/' })).status, 200)
-    await until(() => /tried again/.test(works(['serve', 'status', '--env', settings])), 'a mail that did not arrive is not shown')
+    await until(async () => /tried again/.test(await works(['serve', 'status', '--env', settings])), 'a mail that did not arrive is not shown')
     refuses = false
     assert.equal((await ada('POST', '/api/link', { email: 'ada@yard.test', name: '', next: '/' })).status, 200)
     const mail = await until(() => mails.length > 1 && mails.at(-1), 'no mail came')
-    const [, secret] = mail.text.replaceAll('=\n', '').match(/\/enter\/([a-z0-9]+)/)
+    const [, secret] = mail.text.match(/\/enter\/([a-z0-9]+)/)
     assert.equal((await ada('POST', '/api/enter', { secret })).body.operator, true)
   })
 
@@ -231,15 +239,15 @@ try {
   })
 
   await step('commands ask the service that runs', async () => {
-    const link = works(['serve', 'invite', 'bob@yard.test', '--env', settings]).match(/\/welcome\/(\w+)/)[1]
+    const link = (await works(['serve', 'invite', 'bob@yard.test', '--env', settings])).match(/\/welcome\/(\w+)/)[1]
     const bob = visitor()
-    assert.equal((await bob('POST', `/api/welcome/${link}`, { email: 'bob@yard.test', name: 'Bob', password: '' })).status, 201)
+    assert.equal((await bob('POST', `/api/welcome/${link}`, { email: 'bob@yard.test', name: 'Bob', password: '' })).status, 200)
     assert.equal((await bob('GET', '/api/server')).status, 404)
     assert.equal((await bob('GET', `/api/files/${file}`)).status, 404)
-    works(['serve', 'block', 'bob@yard.test', '--env', settings])
+    await works(['serve', 'block', 'bob@yard.test', '--env', settings])
     assert.equal((await bob('GET', '/api/me')).body.user ?? null, null)
-    assert.match(works(['serve', 'status', '--env', settings]), /bob@yard\.test.+blocked/)
-    assert.equal(command(['serve', 'invite', 'bob@yard.test', '--env', settings]).status, 1)
+    assert.match(await works(['serve', 'status', '--env', settings]), /bob@yard\.test.+blocked/)
+    assert.equal((await command(['serve', 'invite', 'bob@yard.test', '--env', settings])).status, 1)
   })
 
   await step('a stop ends quickly, and a run that it cut off says so', async () => {
@@ -257,13 +265,13 @@ try {
 
   const copy = `${folder}/copy.tar.gz`
   await step('a backup while it runs comes back in another folder', async () => {
-    works(['backup', copy, '--with-secret', '--env', settings])
+    await works(['backup', copy, '--with-secret', '--env', settings])
     assert.equal(statSync(copy).mode & 0o077, 0)
     execFileSync('tar', ['-tzf', copy])
-    assert.equal(command(['restore', copy, '--env', settings]).status, 1, 'never over data that is there')
+    assert.equal((await command(['restore', copy, '--env', settings])).status, 1, 'never over data that is there')
     await stop(service)
     write({ DATA: `${folder}/restored` })
-    works(['restore', copy, '--env', settings])
+    await works(['restore', copy, '--env', settings])
     service = await start(serve)
     assert.ok(!service.said.includes('/welcome/'))
     assert.match(JSON.stringify((await ada('GET', `/api/files/${file}`)).body), /Card/)
@@ -272,13 +280,14 @@ try {
   })
 
   await step('the first account gets the designs of blooddesign local', async () => {
-    const local = await start(['local', '--port', String(port)])
+    const local = await start(['local', '--port', String(port)], process.env.BEFORE && resolve(process.env.BEFORE))
     const at = { BLOODDESIGN_ADDRESS: `http://127.0.0.1:${port}` }
-    works(['new', 'Boat'], at)
+    await works(['new', 'Boat'], at)
     write({ DATA: `${folder}/taken` })
-    assert.equal(command(['serve', 'copy-local', '--env', settings]).status, 1, 'not while local runs')
+    // Version 0.2.0 did not hold its folder yet.
+    if (!process.env.BEFORE) assert.equal((await command(['serve', 'copy-local', '--env', settings])).status, 1, 'not while local runs')
     await stop(local)
-    works(['serve', 'copy-local', '--env', settings])
+    await works(['serve', 'copy-local', '--env', settings])
     service = await start(serve)
     const [, link] = await until(() => service.said.match(/\/welcome\/(\w+)/), 'no link for the first account')
     const eve = visitor()
@@ -290,8 +299,8 @@ try {
   })
 
   await step('a unit for systemd is shown, and nothing is written', async () => {
-    if (process.platform === 'darwin') return assert.match(works(['serve', 'install']), /<key>ProgramArguments/)
-    const text = works(['serve', 'install'])
+    if (process.platform === 'darwin') return assert.match(await works(['serve', 'install']), /<key>ProgramArguments/)
+    const text = await works(['serve', 'install'])
     writeFileSync(`${folder}/blooddesign.service`, text.slice(0, text.indexOf('\nThis belongs into')))
     if (spawnSync('systemd-analyze', ['--version']).status === 0) execFileSync('systemd-analyze', ['verify', `${folder}/blooddesign.service`], { stdio: 'inherit' })
   })
