@@ -21,6 +21,8 @@ priv struct Desk { session: Option<Session>, figma: FigDesk, shelf: Option<Parts
 @derive(std.Json) priv struct ImportArgs { html: str, parent: str, before: str = "", instead: str = "" }
 @derive(std.Json) priv struct Brought { ids: Vec<str>, left_out: Vec<str> }
 @derive(std.Json) priv struct GodotArgs { id: str, dark: bool }
+@derive(std.Json) priv struct OutsideArgs { system: Vec<Token>, id: str = "" }
+@derive(std.Json) priv struct CorrectArgs { system: Vec<Token>, node: str = "", key: str = "", value: str = "" }
 @derive(std.Json) priv struct ShelfArgs { id: str, theme: str = "" }
 @derive(std.Json) priv struct ExportArgs { ids: Vec<str>, title: str = "", theme: str = "", use: str = "" }
 
@@ -209,6 +211,18 @@ priv fn Session.answer(mut s: Session, name: str, text: str) -> str fails { std.
             let a = std.json.decode<GodotArgs>(text)?
             std.json.encode(s.doc.export_godot(a.id, a.dark, false))
         }
+        "outside" => std.json.encode(s.outside(std.json.decode<OutsideArgs>(text)?.system))
+        "outside_here" => {
+            let a = std.json.decode<OutsideArgs>(text)?
+            std.json.encode(s.doc.breaches_at(a.system, a.id))
+        }
+        "correct" => {
+            let a = std.json.decode<CorrectArgs>(text)?
+            let wrong = if a.node == "" { s.doc.breaches(a.system).filter({ b => b.exact }) } else { s.doc.breaches_at(a.system, a.node).filter({ b => b.key == a.key && b.value == a.value }) }
+            let ops = s.doc.corrected(a.system, wrong)
+            s.change(ops, "")
+            std.json.encode(ops.len() > 0)
+        }
         "save" => std.json.encode(s.doc.save())
         _ => "null"
     }
@@ -277,6 +291,33 @@ pub fn Doc.draw(d: Doc, html: str, parent: str, before: str, instead: str, mut i
     Drawing { ops: out, left_out }
 }
 
+/// What is outside of the design system in a whole design. A design can have thousands, so the list ends at `MOST_LISTED`.
+@derive(std.Json)
+priv struct Outside {
+    count: u64
+    /// How many have the same value in the system.
+    same: u64
+    hints: u64
+    list: Vec<Stray>
+}
+
+@derive(std.Json) priv struct Stray { breach: Breach, page: str, screen: str, title: str }
+
+const MOST_LISTED: u64 = 1_000
+
+priv fn Session.outside(s: Session, system: Vec<Token>) -> Outside {
+    let all = s.doc.breaches(system)
+    let hints = all.filter({ b => b.hint })
+    let wrong = all.filter({ b => !b.hint })
+    let out = Outside { count: wrong.len(), same: wrong.filter({ b => b.exact }).len(), hints: hints.len(), list: [] }
+    for part in [wrong, hints] {
+        let shown = [part[i].clone() for i in 0..std.num.min(part.len(), MOST_LISTED)]
+        let places = s.whereabouts(shown.map({ b => b.node.clone() }))
+        for i in 0..std.num.min(places.len(), shown.len()) { out.list.push(Stray { breach: shown[i].clone(), page: places[i].page.clone(), screen: places[i].screen.clone(), title: places[i].title.clone() }) }
+    }
+    out
+}
+
 priv fn Session.about(s: Session) -> About {
     About {
         pages: s.doc.shown_pages(), tokens: s.doc.tokens.clone(), faces: s.doc.faces.clone(), components: s.doc.components(), page: s.page.clone()
@@ -314,6 +355,24 @@ test "the page calls through one door" {
     std.test.assert_eq("tx", desk.call("send", "")?, r#"{"tag":"a-1","ops":[{"op":"set","id":"n2","key":"text","value":"two"}]}"#)
     assert desk.call("picture", "")?.contains("\"html\":\"two\"")
     assert desk.call("import", r#"{"html":"<b>x</b>","parent":"n1"}"#)? == r#"{"ids":["a1"],"left_out":[]}"#
+}
+
+test "the page asks what is outside of the design system, and puts it right in one step" {
+    let desk = Desk { session: .None, figma: FigDesk.new(), answer: "" }
+    let system = r##""system":[{"name":"ink","value":"#111111"},{"name":"accent","value":"#2563eb"}]"##
+    let _ = desk.call("doc", r##"{"pages":[{"id":"page1","name":"One"}],"nodes":[{"id":"n1","parent":"page1","name":"Shop","style":{"color":"#111111","background-color":"#2563eb"}},{"id":"n2","parent":"n1","kind":"text","text":"one","style":{"color":"#2563ec"}},{"id":"n3","parent":"n1","kind":"text","text":"two","style":{"color":"#111"}}]}"##)?
+    let _ = desk.call("open", r#"{"seq":4,"me":"a"}"#)?
+    let all = std.json.decode<Outside>(desk.call("outside", "{$system}")?)?
+    assert all.count == 4 && all.same == 3 && all.hints == 0 && all.list.len() == 4
+    assert all.list[2].title == "one" && all.list[2].screen == "Shop" && all.list[2].breach.near == "--accent" && !all.list[2].breach.exact
+    assert desk.call("outside_here", "{$system,\"id\":\"n3\"}")?.contains("\"near\":\"--ink\"")
+    assert desk.call("correct", "{$system}")? == "true"
+    std.test.assert_eq("left", std.json.decode<Outside>(desk.call("outside", "{$system}")?)?.count, 1)
+    assert desk.call("correct", "{$system}")? == "false"
+    let _ = desk.call("undo", "")?
+    std.test.assert_eq("back", std.json.decode<Outside>(desk.call("outside", "{$system}")?)?.count, 4)
+    assert desk.call("correct", "{$system,\"node\":\"n2\",\"key\":\"style.color\",\"value\":\"#2563ec\"}")? == "true"
+    std.test.assert_eq("one less", std.json.decode<Outside>(desk.call("outside", "{$system}")?)?.count, 3)
 }
 
 test "a component of a design system shows itself before a design has it" {

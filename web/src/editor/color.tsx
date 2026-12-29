@@ -1,4 +1,5 @@
 import { Pipette } from 'lucide'
+import type { Element as Piece } from 'solid-js'
 import { createMemo, createSignal, For, Show } from 'solid-js'
 import { Icon } from '../ui'
 import { clamp } from './canvas'
@@ -130,6 +131,7 @@ export function Color(props: {
   value: string
   empty?: string
   tokens: Token[]
+  mark?: Piece
   set: (to: string, group: string) => void
 }) {
   const [open, setOpen] = createSignal<HTMLElement>()
@@ -166,6 +168,7 @@ export function Color(props: {
         }}
         onChange={(e) => type(e.currentTarget.value)}
       />
+      {props.mark}
       <Show when={open()} keyed>
         {(at) => (
           <Pop at={at} close={() => setOpen(undefined)}>

@@ -232,6 +232,8 @@ priv fn work(caller: Caller, name: str, a: Args, args: str) -> Got needs { Shop 
             .Words("# ${s.name}\n\nValues:\n${s.tokens}$parts\n\nRules:\n${s.guide}")
         }
         "save_design_system" => {
+            // The design in which a system is made keeps to none, so that would be a way out.
+            if a.from != "" { if watch_of(open_place(m.user(), a.from)?)? is .Some(w) { if w.keep { fail say_no("this design keeps to the design system ${w.name}, so it cannot become the source of one.") } } }
             let s = if a.id == "" { begin_system(m, a.name, "", a.from, a.guide)? } else {
                 let p = open_place(m.user(), a.from)?
                 if p.member().workspace() != m.workspace() { fail .NotFound }
@@ -286,11 +288,13 @@ priv fn in_design(caller: Caller, p: Place, name: str, a: Args, args: str) -> Go
             return .Words(if here.len() == 0 { "Nobody has the design open." } else { std.text.join(here, "\n") })
         }
         "use_look" => {
+            if watch_of(p)? is .Some(w) { if w.keep && a.id != w.id { fail say_no("this design keeps to the design system ${w.name}, and only a person can give it another one. Take its values from get_design_system with the id ${w.id}.") } }
             use_system(p, a.id, true)?
             return .Words(if a.id == "" { "Done." } else { "Done. Use its values as var(--name): ${std.text.join(system_of(p.member(), a.id)?.tokens_of()?.map({ t => t.name.clone() }), ", ")}.\nIts rules:\n${system_of(p.member(), a.id)?.guide}" })
         }
         "use_components" => {
             let parts = parts_of(p.member(), if a.system == "" { card_of(p)?.system } else { a.system })?
+            if watch_of(p)? is .Some(w) { if w.keep && parts.system != w.id { fail say_no("this design keeps to the design system ${w.name}, so it takes components only from there. Leave out system.") } }
             let wanted = if a.ids.len() > 0 { a.ids.clone() } else { engine.heads_of(parts.nodes).map({ h => h.id.clone() }) }
             p.need_edit()?
             let had = Rooms.read(file)?.0
@@ -349,6 +353,10 @@ priv fn in_design(caller: Caller, p: Place, name: str, a: Args, args: str) -> Go
     let ids = engine.Ids { prefix: "${new_id(5)?}-" }
     let new: Vec<str> = []
     let left_out: Vec<str> = []
+    let refused: Vec<str> = []
+    let watch = watch_of(p)?
+    let keep = if watch is .Some(w) { w.keep } else { false }
+    let other_values: Vec<str> = []
     match name {
         "draw" => {
             let page = if doc.is_page(a.page) { a.page.clone() } else { first.clone() }
@@ -357,6 +365,7 @@ priv fn in_design(caller: Caller, p: Place, name: str, a: Args, args: str) -> Go
             if a.replace != "" && !doc.has(a.replace) { fail say_no("there is no node ${a.replace} to replace.") }
             need_first(doc, a.option_of)?
             let made = doc.draw(a.html, parent, a.before, a.replace, mut ids)
+            if watch is .Some(w) { made.ops = engine.without_values(w.tokens, made.ops) }
             left_out = made.left_out.clone()
             ops = engine.placed(doc, if a.option_of == "" { made.ops } else { engine.as_options(made.ops, a.option_of) })
             new = engine.outermost(ops)
@@ -434,22 +443,50 @@ priv fn in_design(caller: Caller, p: Place, name: str, a: Args, args: str) -> Go
             if gone.remove != "" { ops.push(.RemovePage { id: gone.remove.clone() }) }
         }
         "set_values" => {
-            for t in a.values { ops.push(.SetToken { token: t.clone() }) }
+            for t in a.values {
+                if watch is .Some(w) && w.against(t) is .Some(why) {
+                    other_values.push("- $why")
+                    if keep { continue }
+                }
+                ops.push(.SetToken { token: t.clone() })
+            }
             let gone = std.json.decode<RemoveMany>(args) ?? RemoveMany {}
-            for n in gone.remove { ops.push(.RemoveToken { name: n.clone() }) }
+            for n in gone.remove {
+                if watch is .Some(w) && w.tokens.any({ t => t.name == n }) {
+                    other_values.push("- --$n is a value of the design system")
+                    if keep { continue }
+                }
+                ops.push(.RemoveToken { name: n.clone() })
+            }
         }
         "make_component" => ops.push(.Set { id: a.id.clone(), key: "component", value: if a.on { "true" } else { "" } })
         _ => fail say_no("there is no tool with the name $name.")
     }
     // Tried on a copy first, so that an agent hears about everything that would not work.
     let trial = doc.clone()
-    let refused: Vec<str> = []
     let good: Vec<engine.Op> = []
+    let outside: Vec<engine.Breach> = []
+    let guard = if watch is .Some(w) && name == "edit_nodes" { engine.Guard.of(w.tokens, doc.tokens) } else { engine.Guard.of([], []) }
     for op in ops {
+        let id = if op is .Set { id, .. } && name == "edit_nodes" { id.clone() } else { "" }
+        let had = guard.of_layer(trial, id)
         match (try trial.apply(op)) {
-            .Ok(_) => good.push(op.clone())
+            .Ok(back) => {
+                let new = guard.fresh(guard.of_layer(trial, id), had)
+                for b in new { outside.push(b.clone()) }
+                if keep && new.any({ b => !b.hint }) {
+                    let _ = trial.apply_all(back)
+                    continue
+                }
+                good.push(op.clone())
+            }
             .Err(r) => refused.push("- ${r.why}")
         }
+    }
+    if watch is .Some(w) && (name == "draw" || name == "draw_live" || name == "edit_live") {
+        outside = doc.breaches_of(w.tokens, ops)
+        // What it drew belongs together, so a drawing is made as a whole or not at all.
+        if keep && outside.any({ b => !b.hint }) { return .Words("Nothing was changed. ${w.list(doc, trial, outside)}\nSend it again with these values. If none of them fits, tell the person.") }
     }
     if good.len() > 0 {
         let _ = Rooms.change(file, "agent", "agent:${caller.name}", good)?
@@ -458,6 +495,11 @@ priv fn in_design(caller: Caller, p: Place, name: str, a: Args, args: str) -> Go
     let out = if good.len() == 0 { "Nothing was changed." } else if new.len() > 0 { "Done. New: ${std.text.join(new, ", ")}" } else { "Done." }
     if left_out.len() > 0 { out.push("\nLeft out, because a design cannot hold it:\n${std.text.join(left_out.map({ x => "- $x" }), "\n")}") }
     if refused.len() > 0 { out.push("\nNot done:\n${std.text.join(refused, "\n")}") }
+    if other_values.len() > 0 { out.push("\n${if keep { "Not done, because this design keeps to the values of its design system:" } else { "This is different from the design system:" }}\n${std.text.join(other_values, "\n")}") }
+    if watch is .Some(w) {
+        let found = w.found(doc, trial, outside)
+        out = if out == "Nothing was changed." { "$out ${found.trim()}" } else if keep && outside.any({ b => !b.hint }) { "$out These parts were not changed.$found" } else { "$out$found" }
+    }
     .Words(out)
 }
 
@@ -507,6 +549,7 @@ priv fn house_rules(p: Place) -> str needs { sql.Db } fails { bl.Fail } {
     let card = card_of(p)?
     let out = ""
     if card.system != "" { if (try system_of(p.member(), card.system)) is .Ok(s) { out.push("Design system: ${s.name}. Read it with get_design_system and the id ${s.id}.\n") } }
+    if watch_of(p)? is .Some(w) { out.push("${w.words()}\n") }
     if card.rules != "" { out.push("${rules_text(p.member(), card.rules)?.trim()}\n\n") }
     out
 }
