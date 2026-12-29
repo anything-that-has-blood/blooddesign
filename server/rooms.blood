@@ -22,6 +22,8 @@ priv struct Room {
     /// When the last version was kept, and who made the last change.
     kept: i64
     author: str
+    /// Whether the last change came from a folder.
+    by_folder: bool = false
     /// How much may still be written into the design of a guest. All others have no such end.
     left: Option<i64>
     /// What each visitor last said about where they are, by their name for this visit.
@@ -155,7 +157,10 @@ priv fn Room.change(mut r: Room, file: str, tag: str, author: str, ops: Vec<engi
         if rest < 0 { fail bl.invalid("plan", "a guest design holds no more. With an account there is no such end") }
         let _ = run("UPDATE guests SET room = ? WHERE file = ?", [sql.int(rest), sql.text(file)])?
         r.left = .Some(rest)
-    } else if now_ms() - r.kept >= VERSION_EVERY { keep_auto(file, mut r)? }
+    } else if tag == FOLDER_TAG && !r.by_folder {
+        // One version for all changes that come from a folder one after the other: what was there before them.
+        keep_auto(file, mut r, "Before a change from a folder")?
+    } else if now_ms() - r.kept >= VERSION_EVERY { keep_auto(file, mut r, "Automatic")? }
     // Whoever names a typeface of the workspace gets its files with it: a person, an agent or a design system. They come
     // first, so that no page asks somebody else for a font of this name.
     if tag != FACES_TAG && r.left.is_none() && text.contains("font") {
@@ -171,6 +176,7 @@ priv fn Room.change(mut r: Room, file: str, tag: str, author: str, ops: Vec<engi
     count_screens(file, mut r)?
     r.seq = seq
     r.author = author.clone()
+    r.by_folder = tag == FOLDER_TAG
     tell_file(file, "change", std.json.encode(News { seq, tag: tag.clone(), author: author.clone(), ops: ops.clone() }))
     age_cover(file)?
     if seq - r.noted >= NOTE_EVERY { note(file, mut r)? }
@@ -186,11 +192,11 @@ priv fn count_screens(file: str, mut r: Room) needs { sql.Db } fails { bl.Fail }
 }
 
 /// Keeps what was there before a change as a version, so that nobody has to think of it.
-priv fn keep_auto(file: str, mut r: Room) needs { sql.Db, std.sys.Clock } fails { bl.Fail } {
+priv fn keep_auto(file: str, mut r: Room, name: str) needs { sql.Db, std.sys.Clock } fails { bl.Fail } {
     r.kept = now_ms()
     if r.doc.nodes.len() == 0 { return }
     let by = if r.author.starts_with("agent:") { r.author["agent:".len()..].clone() } else { r.author.clone() }
-    let _ = run("INSERT INTO versions (id, file, name, author, doc, at, auto) VALUES (?, ?, 'Automatic', ?, ?, ?, 1) ON CONFLICT DO NOTHING", [sql.text("$file-${r.seq}"), sql.text(file), sql.text(by), sql.text(r.doc.save()), sql.int(r.kept)])?
+    let _ = run("INSERT INTO versions (id, file, name, author, doc, at, auto) VALUES (?, ?, ?, ?, ?, ?, 1) ON CONFLICT DO NOTHING", [sql.text("$file-${r.seq}"), sql.text(file), sql.text(name), sql.text(by), sql.text(r.doc.save()), sql.int(r.kept)])?
     let _ = run("DELETE FROM versions WHERE file = ?1 AND auto = 1 AND id NOT IN (SELECT id FROM versions WHERE file = ?1 AND auto = 1 ORDER BY at DESC LIMIT $MOST_AUTO)", [sql.text(file)])?
 }
 

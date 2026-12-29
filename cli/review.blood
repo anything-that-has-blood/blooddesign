@@ -1,0 +1,276 @@
+/// The page of `blooddesign compare`: each screen before and after, in one file that needs nothing else. What it shows comes from
+/// strangers. The browser draws it in closed frames without scripts, and the page may run only its own script, by its hash.
+namespace cli
+
+/// How many screens have pictures, how large their HTML is together, and how large all pictures and fonts are.
+const MOST_PAIRS: u64 = 120
+const MOST_PAGE: u64 = 40_000_000
+const MOST_PICTURES: u64 = 60_000_000
+
+/// A screen at both moments, as the script of the page reads it.
+@derive(std.Json) priv struct Pair { was: str = "", now: str = "" }
+@derive(std.Json) priv struct Shown { pairs: Vec<Pair> = [], pictures: Map<str, str> = Map.new<str, str>() }
+
+const STYLE: str = r##"
+:root{color-scheme:light dark;--ground:light-dark(#f3f2f1,#171615);--panel:light-dark(#fff,#201f1e);--line:light-dark(#e3e2e1,#323130);--ink:light-dark(#1a1918,#f1f0ef);--quiet:light-dark(#5a5958,#b7b6b5);--wrong:light-dark(#934600,#ffb066)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--ground);color:var(--ink);font:15px/1.5 system-ui,sans-serif;overflow-wrap:anywhere}
+main{max-width:1440px;margin:0 auto;padding:40px 24px 80px}
+h1{font-size:28px;line-height:1.2;margin:0 0 8px}
+h2{font-size:20px;margin:48px 0 16px}
+h3{font-size:16px;margin:0}
+p,ul,figure{margin:0;padding:0}
+header p,.quiet{color:var(--quiet)}
+header{display:flex;flex-wrap:wrap;gap:16px;justify-content:space-between;align-items:end}
+button{font:inherit;color:inherit;background:var(--panel);border:1px solid var(--line);border-radius:7px;min-height:36px;padding:0 14px;cursor:pointer}
+button:focus-visible{outline:2px solid;outline-offset:2px}
+.note{margin-top:16px;color:var(--quiet)}
+.list{list-style:none;display:grid;gap:12px}
+.list ul{list-style:none;color:var(--quiet)}
+.problems li{color:var(--wrong)}
+code{font:13px/1.5 ui-monospace,monospace}
+.dot{display:inline-block;width:14px;height:14px;border-radius:4px;border:1px solid var(--line);vertical-align:-2px;margin-right:4px}
+article{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:20px;margin-bottom:24px}
+article>.about{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:baseline;margin-bottom:12px}
+article .list{gap:2px;margin-bottom:16px;font-size:14px;color:var(--quiet)}
+.pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.pair figcaption{color:var(--quiet);font-size:13px;margin-bottom:6px}
+.look{background:#e7e6e5;color:#5a5958;border-radius:7px;overflow:hidden;min-height:80px;display:grid;place-items:center;font-size:14px}
+.dark .look{background:#131211;color:#b7b6b5}
+.look div{overflow:hidden}
+.look iframe{border:0;display:block;transform-origin:0 0;color-scheme:light;pointer-events:none}
+@media(max-width:700px){main{padding:24px 16px 48px}.pair{grid-template-columns:minmax(0,1fr)}}
+"##
+
+/// Draws a pair when it comes near the view. The frames cannot run anything: their sandbox allows no scripts, and neither does the policy.
+const SCRIPT: str = r##"
+const data = JSON.parse(document.getElementById('data').textContent)
+const whole = (html) => html.replace(/\/assets\/([\w-]{1,40}\.\w{1,6})/g, (at, name) => (Object.hasOwn(data.pictures, name) ? data.pictures[name] : at))
+const fit = (look) => {
+  const frame = look.querySelector('iframe')
+  const page = frame?.contentDocument
+  const top = page?.body?.firstElementChild
+  if (!top) return
+  page.body.dataset.theme = document.body.classList.contains('dark') ? 'dark' : 'light'
+  page.body.style.width = 'max-content'
+  const box = top.getBoundingClientRect()
+  const width = Math.max(1, Math.ceil(box.width))
+  const height = Math.max(1, Math.ceil(box.height))
+  const scale = Math.min(1, look.clientWidth / width)
+  Object.assign(frame.style, { width: `${width}px`, height: `${height}px`, transform: `scale(${scale})` })
+  Object.assign(frame.parentElement.style, { width: `${width * scale}px`, height: `${height * scale}px` })
+}
+const draw = (look) => {
+  const html = data.pairs[look.dataset.pair][look.dataset.side]
+  if (!html || look.querySelector('iframe')) return
+  const frame = document.createElement('iframe')
+  frame.setAttribute('sandbox', 'allow-same-origin')
+  frame.inert = true
+  frame.title = look.dataset.title
+  frame.style.width = '1280px'
+  frame.addEventListener('load', () => {
+    fit(look)
+    frame.contentDocument?.fonts.ready.then(() => fit(look))
+  })
+  frame.srcdoc = whole(html)
+  const box = document.createElement('div')
+  box.append(frame)
+  look.replaceChildren(box)
+}
+const looks = document.querySelectorAll('.look[data-pair]')
+const near = new IntersectionObserver((all) => all.forEach((one) => one.isIntersecting && (near.unobserve(one.target), draw(one.target))), { rootMargin: '800px' })
+looks.forEach((look) => near.observe(look))
+addEventListener('resize', () => looks.forEach(fit))
+addEventListener('beforeprint', () => looks.forEach(draw))
+document.getElementById('theme')?.addEventListener('click', (event) => {
+  const dark = document.body.classList.toggle('dark')
+  event.target.textContent = dark ? 'Show the designs in light' : 'Show the designs in dark'
+  looks.forEach(fit)
+})
+"##
+
+priv fn text_of(t: str) -> str { engine.escape(one_line(t)) }
+priv fn code_of(t: str) -> str { "<code>${text_of(engine.cut(t, 160))}</code>" }
+
+/// The design with an empty box, which says its name, in the place of each live frame.
+priv fn without_code(d: engine.Doc) -> engine.Doc {
+    let out = d.clone()
+    for id in d.nodes.keys() {
+        let n = d.nodes.get_cloned(id) ?? continue
+        if n.kind != .Live { continue }
+        let name = engine.escape(one_line(engine.cut(d.title_of(id), 80)))
+        n.kind = .Frame
+        n.text = ""
+        for (key, value) in [("display", "flex"), ("align-items", "center"), ("justify-content", "center"), ("border-width", "1px"), ("border-style", "dashed"), ("border-color", "#888888"), ("overflow", "hidden")] { n.style.insert(key.clone(), value.clone()) }
+        out.nodes.insert(id.clone(), n)
+        let label = "$id-name"
+        out.nodes.insert(label.clone(), engine.Node { id: label.clone(), kind: .Text, parent: id.clone(), text: name, style: { 
+            let s = Map.new<str, str>()
+            s.insert("color", "#767676")
+            s.insert("font-size", "14px")
+            s
+        } })
+        out.kids.insert(id.clone(), [label])
+    }
+    out
+}
+
+/// A screen as a page of its own that asks nobody for anything.
+priv fn closed_page(d: engine.Doc, id: str) -> str {
+    let html = d.export_html([id.clone()], "", "", .Picture)
+    let from = html.find("<link rel=\"stylesheet\" href=\"https://fonts.googleapis.com/") ?? return html
+    let body = html.find("<style>") ?? return html
+    if from > body { return html }
+    "${html[0..from]}${html[body..]}"
+}
+
+/// How a browser is told what a file is, by the end of its name. Nothing for what it does not draw.
+priv fn kind_of_asset(name: str) -> str {
+    let dot = name.rfind(".") ?? return ""
+    match std.text.lower(name[dot + 1..]) {
+        "png" => "image/png"
+        "jpg" | "jpeg" => "image/jpeg"
+        "webp" => "image/webp"
+        "gif" => "image/gif"
+        "avif" => "image/avif"
+        "svg" => "image/svg+xml"
+        "woff2" => "font/woff2"
+        "woff" => "font/woff"
+        "ttf" => "font/ttf"
+        "otf" => "font/otf"
+        _ => ""
+    }
+}
+
+/// A colour that is safe in a style, or nothing.
+priv fn swatch(color: str) -> str {
+    let b: [u8] = color
+    if b.len() == 0 || b.len() > 80 || color.contains("url") || color.contains("var") { return "" }
+    for c in b { if !(is_letter(c) || " #(),.%/".contains(std.text.from_scalar(c.to_u32()))) { return "" } }
+    "<span class=\"dot\" style=\"background:$color\"></span>"
+}
+
+priv fn page_edit(d: engine.Doc, e: engine.Edit) -> str {
+    let key = text_of(if e.key == "in" { "lies in" } else if e.key == "order" { "place" } else { key_words(d, e.key) })
+    if e.was == "" { "$key: now ${code_of(e.now)}" } else if e.now == "" { "$key: no longer ${code_of(e.was)}" } else { "$key: ${code_of(e.was)} → ${code_of(e.now)}" }
+}
+
+priv fn Review.page_values(r: Review, all: Vec<engine.Difference>, with_screens: bool, mut out: str) {
+    out.push("<ul class=\"list\">")
+    for v in all[0..std.num.min(all.len(), 200)].to_vec() {
+        let dots = ""
+        for e in v.edits { if e.key == "value" || e.key == "dark" { dots.push("${swatch(e.was)}${swatch(e.now)}") } }
+        out.push("<li>$dots${code_of(value_words(v))}${how_words(v.how)}")
+        let screens = if with_screens { r.shows(v.id) } else { [] }
+        if screens.len() > 0 { out.push("<p class=\"quiet\">Looks different because of it: ${text_of(some_of(screens))}</p>") }
+        out.push("</li>")
+    }
+    if all.len() > 200 { out.push("<li>and ${all.len() - 200} more</li>") }
+    out.push("</ul>")
+}
+
+priv fn page_side(pair: u64, side: str, name: str, title: str, has: bool, empty: str) -> str {
+    let look = if has { "<div class=\"look\" data-pair=\"$pair\" data-side=\"$side\" data-title=\"${engine.escape_attr(one_line("$title, $name"))}\">Needs JavaScript to show</div>" } else { "<div class=\"look\">$empty</div>" }
+    "<figure><figcaption>$name</figcaption>$look</figure>"
+}
+
+/// The whole page. The pictures come out of the two commits.
+pub fn Review.page(r: Review, p: Place, before: Option<Snapshot>, after: Option<Snapshot>, mut known: Map<str, Vec<u8>>) -> str needs { std.sys.Process } fails { Trouble } {
+    let (old, new) = (without_code(r.was.opened.doc), without_code(r.now.opened.doc))
+    let shown = Shown {}
+    let body: str = ""
+    let size: u64 = 0
+    let left_out: u64 = 0
+    for (title, is_component) in [("Components", true), ("Screens", false)] {
+        let all = r.seen.filter({ s => s.is_component == is_component })
+        if all.len() == 0 { continue }
+        body.push("<section><h2>$title</h2>")
+        for s in all {
+            let d = if s.how == .Gone { r.was.opened.doc } else { r.now.opened.doc }
+            let why = s.because()
+            let what = match s.how { .New => "New", .Gone => "Removed", .Different => if s.change.is_none() { "Looks different" } else { "Changed" } }
+            body.push("<article><div class=\"about\"><h3>${text_of(engine.cut(s.title, 80))}</h3><span class=\"quiet\">$what${if why == "" { "" } else { "${if s.change.is_none() { " because of" } else { ", shows" }} ${text_of(why)}" }}</span></div>")
+            let lines: Vec<str> = []
+            for e in s.edits() { lines.push(page_edit(d, e)) }
+            if s.change is .Some(c) { if c.how == .Different { for l in c.layers {
+                let who = text_of(engine.cut(l.title, 60))
+                if l.how != .Different { lines.push("$who${how_words(l.how)}") }
+                for e in (if l.how == .Different { l.edits.clone() } else { [] }) { lines.push("$who, ${page_edit(d, e)}") }
+            } } }
+            if lines.len() > 0 {
+                body.push("<ul class=\"list\">")
+                for l in lines[0..std.num.min(lines.len(), MOST_EDITS)].to_vec() { body.push("<li>$l</li>") }
+                if lines.len() > MOST_EDITS { body.push("<li>and ${lines.len() - MOST_EDITS} more</li>") }
+                body.push("</ul>")
+            }
+            if !s.looks { body.push("<p class=\"quiet\">It looks the same.</p>") } else if shown.pairs.len() >= MOST_PAIRS || size > MOST_PAGE {
+                left_out += 1
+                body.push("<p class=\"quiet\">Not drawn, because there are so many.</p>")
+            } else {
+                let pair = Pair { was: if s.how == .New { "" } else { closed_page(old, s.id) }, now: if s.how == .Gone { "" } else { closed_page(new, s.id) } }
+                size += pair.was.len() + pair.now.len()
+                body.push("<div class=\"pair\">${page_side(shown.pairs.len(), "was", "Before", s.title, pair.was != "", "It was not there")}${page_side(shown.pairs.len(), "now", "After", s.title, pair.now != "", "It is not there any more")}</div>")
+                shown.pairs.push(pair)
+            }
+            body.push("</article>")
+        }
+        body.push("</section>")
+    }
+    let lost = p.add_pictures(mut shown, before, after, mut known)?
+    let head: str = ""
+    for n in r.notes { head.push("<p class=\"note\">${text_of(n)}</p>") }
+    if left_out > 0 { head.push("<p class=\"note\">${counted(left_out, "screen")} could not be drawn here, because there are so many.</p>") }
+    if lost > 0 { head.push("<p class=\"note\">${counted(lost, "picture")} ${if lost == 1 { "is" } else { "are" }} not in this file.</p>") }
+    if r.now.problems.len() > 0 {
+        head.push("<section><h2>Problems</h2><ul class=\"list problems\">")
+        for line in r.now.lines(MOST_TOLD) { head.push("<li>${text_of(line)}</li>") }
+        if r.now.problems.len() > MOST_TOLD { head.push("<li>and ${r.now.problems.len() - MOST_TOLD} more</li>") }
+        head.push("</ul></section>")
+    }
+    if r.had && r.has && r.now.opened.label.values.len() > 0 && r.house.len() > 0 {
+        head.push("<section><h2>Values of the design system</h2>")
+        r.page_values(r.house, false, mut head)
+        head.push("</section>")
+    }
+    if r.changes.values.len() > 0 {
+        head.push("<section><h2>Values</h2>")
+        r.page_values(r.changes.values, true, mut head)
+        head.push("</section>")
+    }
+    if r.behind.len() > 0 {
+        head.push("<section><h2>Code</h2><ul class=\"list\">")
+        for b in r.behind { head.push("<li>${text_of(engine.cut(b.title, 80))} ${if b.is_gone { "stands for ${code_of(b.path)}, which is not in the repository." } else { "changed in the design, and ${code_of(b.path)} did not." }}</li>") }
+        head.push("</ul></section>")
+    }
+    let title = text_of(r.name())
+    let has_dark = old.tokens.any({ t => t.dark != "" }) || new.tokens.any({ t => t.dark != "" })
+    let button = if has_dark && shown.pairs.len() > 0 { "<button id=\"theme\" type=\"button\">Show the designs in dark</button>" } else { "" }
+    let hash = std.enc.base64_str(std.crypto.sha256(std.bytes.of_str(SCRIPT)), .Standard)
+    let policy = "default-src 'none'; script-src 'sha256-$hash'; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'"
+    let data = std.json.encode(shown).replace("<", "\\u003c")
+    "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta http-equiv=\"content-security-policy\" content=\"$policy\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<meta name=\"referrer\" content=\"no-referrer\">\n<title>$title, before and after</title>\n<style>$STYLE</style>\n</head>\n<body>\n<main>\n<header><div><h1>$title</h1><p>${if !r.has { "The design is gone" } else if !r.had { "The design is new: ${r.counts()}" } else { r.counts() }}.</p></div>$button</header>\n$head\n$body\n</main>\n<script type=\"application/json\" id=\"data\">$data</script>\n<script>$SCRIPT</script>\n</body>\n</html>\n"
+}
+
+/// Puts the pictures and fonts of the drawn screens into the page, each once, and says how many are missing.
+pub fn Place.add_pictures(p: Place, mut shown: Shown, before: Option<Snapshot>, after: Option<Snapshot>, mut known: Map<str, Vec<u8>>) -> u64 needs { std.sys.Process } fails { Trouble } {
+    let here = Map.new<str, Blob>()
+    for one in [before.clone(), after.clone()] { if one is .Some(s) { for name in s.pictures.keys() { if s.pictures.get_cloned(name) is .Some(b) { here.insert(name.clone(), b) } } } }
+    let names = Set.new<str>()
+    for pair in shown.pairs { for text in [pair.was.clone(), pair.now.clone()] { for name in engine.assets_in(text) { let _ = names.insert(name.clone()) } } }
+    let (wanted, left, lost) = (Map.new<str, Blob>(), MOST_PICTURES, 0u64)
+    for name in names.items_view() {
+        let blob = here.get_cloned(name) ?? Blob { hash: "", size: 0 }
+        if blob.hash == "" || blob.size > left || kind_of_asset(name) == "" {
+            lost += 1
+            continue
+        }
+        left -= blob.size
+        wanted.insert(name.clone(), blob)
+    }
+    blobs(p.root, wanted.values(), mut known)?
+    for name in wanted.keys() {
+        let raw = if wanted.get_cloned(name) is .Some(b) { known.get_cloned(b.hash) ?? [] } else { [] }
+        shown.pictures.insert(name.clone(), "data:${kind_of_asset(name)};base64,${std.enc.base64_str(raw, .Standard)}")
+    }
+    lost
+}

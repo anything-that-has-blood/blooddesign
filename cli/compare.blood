@@ -1,0 +1,453 @@
+/// `blooddesign compare`: what changed in a design between two commits, in words for a pull request. `review.blood` makes a page of it.
+namespace cli
+
+const MOST_LISTED_PROBLEMS: u64 = 50
+/// How many changes of one screen, and how many screens for one value, the words name.
+const MOST_EDITS: u64 = 12
+const MOST_NAMED: u64 = 20
+/// How much is drawn to find out which screens look different. Components in components can stand for far more than a file holds.
+const MOST_DRAWN: u64 = 400_000_000
+
+/// A screen or a component that is new, gone, changed, or only looks different because of something else.
+pub struct Seen {
+    id: str
+    title: str
+    is_component: bool
+    how: engine.Fate = .Different
+    change: Option<engine.Difference> = .None
+    /// Whether the two pictures differ.
+    looks: bool = true
+    /// The changed values that it shows, and the changed components and screens.
+    values: Vec<str> = []
+    through: Vec<str> = []
+}
+
+pub struct Review {
+    folder: str
+    was: Checked
+    now: Checked
+    /// Whether there was a design, and whether there is one now.
+    had: bool
+    has: bool
+    changes: engine.Comparison
+    /// What is different in the values of the design system beside the design.
+    house: Vec<engine.Difference>
+    seen: Vec<Seen>
+    notes: Vec<str> = []
+    /// Components that changed, and whose code did not or is not there.
+    behind: Vec<Behind> = []
+}
+
+/// A component and the file of the repository that it stands for.
+pub struct Behind { title: str, path: str, is_gone: bool = false }
+
+// ── What looks different ──
+
+/// A design without everything that does not show: names, links, and what its values are.
+priv fn bare(d: engine.Doc) -> engine.Doc {
+    let out = d.clone()
+    out.tokens = []
+    out.faces = []
+    for id in d.nodes.keys() { if d.nodes.get_cloned(id) is .Some(n) {
+        n.name = ""
+        n.link = ""
+        n.motion = ""
+        out.nodes.insert(id.clone(), n)
+    } }
+    out
+}
+
+priv fn drawn_as(bare: engine.Doc, id: str) -> str { bare.export_html([id.clone()], "", "", .Picture) }
+
+priv fn is_letter(c: u8) -> bool { (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' }
+
+/// The names in `--name`, wherever they are: in styles, in drawings and in the code of live frames.
+priv fn values_in(text: str) -> Set<str> {
+    let b = std.bytes.of_str(text)
+    let out = Set.new<str>()
+    let at = std.bytes.find(b, 0, b.len(), b"--")
+    while at < b.len() {
+        let end = at + 2
+        while end < b.len() && is_letter(b[end]) { end += 1 }
+        if end > at + 2 && (at == 0 || !is_letter(b[at - 1])) { let _ = out.insert(text[at + 2..end].clone()) }
+        at = std.bytes.find(b, end, b.len(), b"--")
+    }
+    out
+}
+
+/// The same with the values of which these are made.
+priv fn with_sources(d: engine.Doc, names: Set<str>) -> Set<str> {
+    let out = Set.new<str>()
+    let next = names.items_view().to_vec()
+    while next.len() > 0 {
+        let name = next.pop() ?? ""
+        if !out.insert(name.clone()) { continue }
+        if d.tokens.find({ t => t.name == name }) is .Some(t) { for n in values_in("${t.value} ${t.dark}").items_view() { next.push(n.clone()) } }
+    }
+    out
+}
+
+/// What the instances in a layer show, also those in what they show.
+priv fn shown_in(d: engine.Doc, id: str) -> Set<str> {
+    let out = Set.new<str>()
+    let next: Vec<str> = [id.clone()]
+    while next.len() > 0 {
+        for n in d.subtree(next.pop() ?? "") { if n.of != "" && out.insert(n.of.clone()) { next.push(n.of.clone()) } }
+    }
+    out
+}
+
+priv fn tops(d: engine.Doc) -> Vec<str> {
+    let out: Vec<str> = []
+    for p in d.pages { for id in d.children(p.id) { out.push(id.clone()) } }
+    out
+}
+
+priv fn is_component(d: engine.Doc, id: str) -> bool { if d.nodes.get_view(id) is .Some(n) { n.component } else { false } }
+
+/// Changes of a value that somebody sees, and not only its name for people or its slider.
+priv fn is_seen(d: engine.Difference) -> bool { d.how != .Different || d.edits.any({ e => e.key == "value" || e.key == "dark" || e.key == "kind" }) }
+
+/// Everything on the pages that is new, gone or different, in the order of the pages.
+priv fn all_seen(a: engine.Doc, b: engine.Doc, changes: engine.Comparison, mut notes: Vec<str>) -> Vec<Seen> {
+    let known = Map.new<str, engine.Difference>()
+    for one in changes.components { known.insert(one.id.clone(), one.clone()) }
+    for one in changes.screens { known.insert(one.id.clone(), one.clone()) }
+    let values = changes.values.filter({ v => is_seen(v) }).map({ v => v.id.clone() })
+    let (old, new) = (bare(a), bare(b))
+    let out: Vec<Seen> = []
+    let left = MOST_DRAWN
+    for id in tops(b) {
+        let change = known.remove(id)
+        let one = Seen { id: id.clone(), title: b.title_of(id), is_component: is_component(b, id), change }
+        if !a.has(id) {
+            // What nobody told of could not be compared.
+            if one.change.is_some() { out.push(Seen { how: .New, ..one }) }
+            continue
+        }
+        if left == 0 {
+            if one.change.is_some() { out.push(one) }
+            continue
+        }
+        let (before, after) = (drawn_as(old, id), drawn_as(new, id))
+        left -= std.num.min(left, before.len() + after.len())
+        let (here, there) = (with_sources(a, values_in(before)), with_sources(b, values_in(after)))
+        one.values = values.filter({ v => here.contains(v) && there.contains(v) })
+        one.looks = before != after || one.values.len() > 0
+        if one.looks || one.change.is_some() { out.push(one) }
+    }
+    if left == 0 { notes.push("This design is too large to compare all of its screens, so some of those that only look different are not here.") }
+    // What is left is gone.
+    for id in tops(a) { if known.remove(id) is .Some(one) { out.push(Seen { id: id.clone(), title: one.title.clone(), is_component: is_component(a, id), how: .Gone, change: .Some(one.clone()) }) } }
+    let sources = out.filter({ s => s.looks && s.how == .Different }).map({ s => (s.id.clone(), s.title.clone()) })
+    for i in 0..out.len() {
+        if out[i].how != .Different { continue }
+        let shown = shown_in(b, out[i].id)
+        out[i].through = sources.filter({ s => shown.contains(s.0) }).map({ s => s.1.clone() })
+    }
+    out
+}
+
+// ── The review ──
+
+priv fn nothing(pages: Vec<engine.Page>) -> Checked {
+    let doc = engine.Doc.empty()
+    doc.pages = pages.clone()
+    Checked { found: Found { folder: engine.Folder {} }, opened: engine.Opened { doc, label: engine.Label { name: "" }, names: Map.new<str, str>() }, problems: [] }
+}
+
+priv fn only_values(values: Vec<engine.Token>) -> engine.Doc {
+    let d = engine.Doc.empty()
+    d.tokens = values.clone()
+    d
+}
+
+/// The differences without what is only gone because its file, or the layer itself, cannot be read.
+priv fn without_torn(all: Vec<engine.Difference>, was: engine.Opened, torn: Set<str>) -> Vec<engine.Difference> {
+    let out: Vec<engine.Difference> = []
+    for d in all {
+        if d.how == .Gone && (torn.contains(d.id) || torn.contains(file_of(was, d.id))) { continue }
+        let one = engine.Difference { layers: without_torn(d.layers, was, torn), ..d.clone() }
+        if one.how != .Different || one.edits.len() + one.layers.len() > 0 { out.push(one) }
+    }
+    out
+}
+
+/// Compares the design at two moments. Nothing means that the folder did not have one, or has none any more.
+priv fn reviewed(folder: str, before: Option<Checked>, after: Option<Checked>) -> Review {
+    let was = before.clone() ?? nothing(if after is .Some(c) { c.opened.doc.pages.clone() } else { [] })
+    let now = after.clone() ?? nothing(was.opened.doc.pages)
+    let (a, b) = (was.opened.doc.clone(), now.opened.doc.clone())
+    let changes = a.compare(b)
+    let notes: Vec<str> = []
+    // What nobody can read is not gone.
+    let torn = Set.new<str>()
+    for f in now.opened.flaws {
+        let _ = torn.insert(f.file.clone())
+        if f.layer != "" { let _ = torn.insert(f.layer.clone()) }
+    }
+    if now.opened.flaws.len() > 0 {
+        changes.screens = without_torn(changes.screens, was.opened, torn)
+        changes.components = without_torn(changes.components, was.opened, torn)
+        if torn.contains("values.json") { changes.values = changes.values.filter({ v => v.how != .Gone }) }
+        if torn.contains("design.json") {
+            changes.pages = changes.pages.filter({ p => p.how != .Gone })
+            changes.typefaces = changes.typefaces.filter({ t => t.how != .Gone })
+        }
+        // Nothing at all could be read.
+        if b.pages.len() == 0 {
+            changes = engine.Comparison {}
+            notes.push("The design cannot be read, so nothing could be compared.")
+        }
+    }
+    if was.opened.flaws.len() > 0 { notes.push("The older design cannot be read whole, so something can be named as new here that was there before.") }
+    let house = only_values(was.opened.label.values).compare(only_values(now.opened.label.values)).values
+    let seen = if b.pages.len() == 0 { [] } else { all_seen(a, b, changes, mut notes) }
+    if now.note != "" { notes.push(now.note.clone()) }
+    Review { folder: folder.clone(), had: before.is_some(), has: after.is_some(), changes, house, seen, notes, was, now }
+}
+
+pub fn Review.name(r: Review) -> str {
+    let name = if r.has { r.now.opened.label.name.clone() } else { r.was.opened.label.name.clone() }
+    if name.trim() == "" { "Design" } else { name }
+}
+
+/// `2 changed values, 1 new screen, 3 screens look different, 1 problem`
+pub fn Review.counts(r: Review) -> str {
+    let out: Vec<str> = []
+    if r.changes.values.len() > 0 { out.push(counted(r.changes.values.len(), "changed value")) }
+    for (what, is_component) in [("component", true), ("screen", false)] {
+        let all = r.seen.filter({ s => s.is_component == is_component })
+        for (how, word) in [(engine.Fate.New, "new"), (engine.Fate.Gone, "removed"), (engine.Fate.Different, "changed")] {
+            let n = all.filter({ s => s.how == how && s.change.is_some() }).len()
+            if n > 0 { out.push(counted(n, "$word $what")) }
+        }
+        let other = all.filter({ s => s.change.is_none() }).len()
+        if other > 0 { out.push("${counted(other, what)} ${if other == 1 { "looks" } else { "look" }} different") }
+    }
+    if r.now.problems.len() > 0 { out.push(counted(r.now.problems.len(), "problem")) }
+    if out.len() == 0 { "Nothing changed" } else { std.text.join(out, ", ") }
+}
+
+/// The first names of a list, and how many more there are.
+priv fn some_of(all: Vec<str>) -> str {
+    let some = all[0..std.num.min(all.len(), MOST_NAMED)].to_vec()
+    "${std.text.join(some, ", ")}${if all.len() > MOST_NAMED { " and ${all.len() - MOST_NAMED} more" } else { "" }}"
+}
+
+/// The changes of a screen that are worth a word. Where it lies on its page is not.
+pub fn Seen.edits(s: Seen) -> Vec<engine.Edit> {
+    if s.change is .Some(c) { if c.how == .Different { return c.edits.filter({ e => !" style.left style.top style.position order ".contains(" ${e.key} ") }) } }
+    []
+}
+
+/// The changed components that stand for a file of the repository, each file once.
+pub fn Review.with_files(r: Review) -> Vec<Behind> {
+    let out: Vec<Behind> = []
+    let d = r.now.opened.doc.clone()
+    for s in r.seen {
+        if !s.is_component || s.how != .Different { continue }
+        let layers = if s.change is .Some(c) { c.layers.len() } else { 0 }
+        if layers == 0 && s.edits().all({ e => " name stands_for family variant locked ".contains(" ${e.key} ") }) { continue }
+        let code = d.code_of(s.id) ?? continue
+        if !code.is_file() || out.any({ b => b.path == code.from }) { continue }
+        let family = if d.nodes.get_view(s.id) is .Some(n) { n.family.clone() } else { "" }
+        out.push(Behind { title: if family == "" { s.title.clone() } else { family }, path: code.from.clone() })
+    }
+    out
+}
+
+/// Those of the files that are the same in both commits, or gone in the later one.
+priv fn left_behind(root: str, from: str, to: str, all: Vec<Behind>) -> Vec<Behind> needs { std.sys.Process } fails { Trouble } {
+    if all.len() == 0 { return [] }
+    let paths = all.map({ b => b.path.clone() })
+    let changed = named_by(root, ["--literal-pathspecs", "diff-tree", "-r", "-z", "--name-only", "--no-renames", from.clone(), to.clone(), "--"], paths)?
+    let there = named_by(root, ["--literal-pathspecs", "ls-tree", "-z", "--name-only", "--full-tree", to.clone(), "--"], paths)?
+    all.filter({ b => !there.contains(b.path) || !changed.contains(b.path) }).map({ b => Behind { is_gone: !there.contains(b.path), ..b.clone() } })
+}
+
+/// The files that `git` names when it is asked about these.
+priv fn named_by(root: str, ask: Vec<str>, paths: Vec<str>) -> Set<str> needs { std.sys.Process } fails { Trouble } {
+    let args = ask.clone()
+    for p in paths { args.push(p.clone()) }
+    let out = Set.new<str>()
+    for name in std.text.from_utf8_lossy(git(root, args)? ?? []).split("\0") { let _ = out.insert(name.clone()) }
+    out
+}
+
+// ── Markdown ──
+
+/// Text of strangers in Markdown. Everything that Markdown gives a meaning is told not to have one, also what would become a link.
+priv fn md(text: str) -> str {
+    let out = std.text.Builder.new()
+    for c in one_line(engine.cut(text, 80)).chars() {
+        let is_sign = c < 128 && !is_letter(c.to_u8()) && c != ' ' && c != ',' && c != '\''
+        if is_sign || c == '_' { out.push_byte('\\') }
+        let _ = out.push_scalar(c)
+    }
+    out.to_str()
+}
+
+/// Text of strangers as code, in as many marks as it needs to stay in them.
+priv fn md_code(text: str) -> str {
+    let inside = one_line(engine.cut(text, 160)).trim().clone()
+    let (longest, row) = (0u64, 0u64)
+    let b: [u8] = inside
+    for c in b {
+        row = if c == '`' { row + 1 } else { 0 }
+        longest = std.num.max(longest, row)
+    }
+    let marks = std.text.repeat("`", longest + 1)
+    let gap = if longest > 0 { " " } else { "" }
+    if inside == "" { "nothing" } else { "$marks$gap$inside$gap$marks" }
+}
+
+/// `was → now` for one property.
+priv fn md_edit(d: engine.Doc, e: engine.Edit) -> str {
+    let key = md(if e.key == "in" { "lies in" } else if e.key == "order" { "place" } else { key_words(d, e.key) })
+    if e.was == "" { "$key: now ${md_code(e.now)}" } else if e.now == "" { "$key: no longer ${md_code(e.was)}" } else { "$key: ${md_code(e.was)} → ${md_code(e.now)}" }
+}
+
+priv fn how_words(how: engine.Fate) -> str { match how { .New => " is new", .Gone => " is gone", .Different => "" } }
+
+/// `--accent: #1a56db → #0b6bcb`
+priv fn value_words(v: engine.Difference) -> str {
+    let was = v.edits.find({ e => e.key == "value" })
+    let head = if was is .Some(e) { if v.how == .New { "--${v.id}: ${e.now}" } else { "--${v.id}: ${e.was} → ${e.now}" } } else { "--${v.id}" }
+    let dark = if v.edits.find({ e => e.key == "dark" }) is .Some(e) { ", dark: ${if v.how == .New || e.was == "" { "" } else { "${e.was} → " }}${if e.now == "" { "none" } else { e.now.clone() }}" } else { "" }
+    "$head$dark"
+}
+
+pub fn Review.md_values(r: Review, all: Vec<engine.Difference>, with_screens: bool, mut out: str) {
+    for v in all[0..std.num.min(all.len(), MOST_LISTED_PROBLEMS)].to_vec() {
+        out.push("- ${md_code(value_words(v))}${how_words(v.how)}\n")
+        if v.how == .Different { for e in v.edits { if e.key != "value" && e.key != "dark" { out.push("  - ${md_edit(r.now.opened.doc, e)}\n") } } }
+        if !with_screens { continue }
+        let where_it_shows = r.shows(v.id)
+        if where_it_shows.len() > 0 { out.push("  - Looks different because of it: ${some_of(where_it_shows.map({ t => md(t) }))}\n") }
+    }
+    if all.len() > MOST_LISTED_PROBLEMS { out.push("- and ${all.len() - MOST_LISTED_PROBLEMS} more\n") }
+}
+
+/// The screens and components that look different because of a value.
+pub fn Review.shows(r: Review, value: str) -> Vec<str> {
+    r.seen.filter({ s => s.values.contains(value) }).map({ s => if s.is_component { "${s.title} (component)" } else { s.title.clone() } })
+}
+
+/// Why something looks different although nobody changed it, or an empty text.
+pub fn Seen.because(s: Seen) -> str {
+    let all: Vec<str> = []
+    for v in s.values { all.push("--$v") }
+    for t in s.through { all.push(t.clone()) }
+    some_of(all)
+}
+
+pub fn Review.md_seen(r: Review, s: Seen, mut out: str) {
+    let d = if s.how == .Gone { r.was.opened.doc } else { r.now.opened.doc }
+    out.push("- **${md(s.title)}**${if s.how != .Different { how_words(s.how) } else if s.change.is_none() { " looks different" } else { "" }}\n")
+    let lines: Vec<str> = []
+    for e in s.edits() { lines.push(md_edit(d, e)) }
+    if s.change is .Some(c) { if c.how == .Different { for l in c.layers {
+        let who = md(l.title)
+        if l.how != .Different { lines.push("$who${how_words(l.how)}") }
+        for e in (if l.how == .Different { l.edits.clone() } else { [] }) { lines.push("$who, ${md_edit(d, e)}") }
+    } } }
+    for l in lines[0..std.num.min(lines.len(), MOST_EDITS)].to_vec() { out.push("  - $l\n") }
+    if lines.len() > MOST_EDITS { out.push("  - and ${lines.len() - MOST_EDITS} more\n") }
+    if s.how == .Different && lines.len() == 0 && s.change.is_some() { out.push("  - It has another place on its page\n") }
+    if s.how == .Different && s.values.len() + s.through.len() > 0 { out.push("  - Shows ${some_of(s.values.map({ v => md_code("--$v") }))}${if s.values.len() > 0 && s.through.len() > 0 { ", " } else { "" }}${some_of(s.through.map({ t => md(t) }))}\n") }
+}
+
+/// The review in Markdown, for the summary of a job or a comment.
+pub fn Review.markdown(r: Review) -> str {
+    let out = "## ${md(r.name())}\n\n${if !r.has { "The design is gone" } else if !r.had { "The design is new: ${r.counts()}" } else { r.counts() }}.\n"
+    for n in r.notes { out.push("\n${md_long(n)}\n") }
+    if r.now.problems.len() > 0 {
+        out.push("\n### Problems\n\n")
+        for line in r.now.lines(MOST_LISTED_PROBLEMS) { out.push("- ${md_code_long(line)}\n") }
+        if r.now.problems.len() > MOST_LISTED_PROBLEMS { out.push("- and ${r.now.problems.len() - MOST_LISTED_PROBLEMS} more\n") }
+    }
+    let (was, now) = (r.was.opened.label.clone(), r.now.opened.label.clone())
+    let about: Vec<str> = []
+    if r.had && r.has {
+        if was.name != now.name { about.push("The name is ${md_code(now.name)}, and was ${md_code(was.name)}") }
+        if id_of(was.system) != id_of(now.system) { about.push("The design system is ${md_code(system_words(now))}, and was ${md_code(system_words(was))}") }
+        if was.values.len() > 0 && now.values.len() == 0 { about.push("The folder has no values of a design system any more, so nothing is compared with them") }
+    }
+    if about.len() > 0 {
+        out.push("\n### Design\n\n")
+        for a in about { out.push("- $a\n") }
+    }
+    if r.had && r.has && now.values.len() > 0 && r.house.len() > 0 {
+        out.push("\n### Values of the design system\n\nThe design is compared with these.\n\n")
+        r.md_values(r.house, false, mut out)
+    }
+    if r.changes.values.len() > 0 {
+        out.push("\n### Values\n\n")
+        r.md_values(r.changes.values, true, mut out)
+    }
+    for (title, is_component) in [("Components", true), ("Screens", false)] {
+        let all = r.seen.filter({ s => s.is_component == is_component })
+        if all.len() == 0 { continue }
+        out.push("\n### $title\n\n")
+        for s in all[0..std.num.min(all.len(), 100)].to_vec() { r.md_seen(s, mut out) }
+        if all.len() > 100 { out.push("- and ${all.len() - 100} more\n") }
+    }
+    if r.behind.len() > 0 {
+        out.push("\n### Code\n\n")
+        for b in r.behind { out.push(if b.is_gone { "- ${md(b.title)} stands for ${md_code(b.path)}, which is not in the repository.\n" } else { "- ${md(b.title)} changed in the design, and ${md_code(b.path)} did not.\n" }) }
+    }
+    for (title, all) in [("Pages", r.changes.pages.clone()), ("Typefaces", r.changes.typefaces.clone())] {
+        if all.len() == 0 { continue }
+        out.push("\n### $title\n\n")
+        for one in all[0..std.num.min(all.len(), 50)].to_vec() {
+            out.push("- ${md(one.title)}${how_words(one.how)}\n")
+            if one.how == .Different { for e in one.edits { out.push("  - ${md_edit(r.now.opened.doc, e)}\n") } }
+        }
+    }
+    out
+}
+
+priv fn system_words(l: engine.Label) -> str { if l.system is .Some(s) { if s.name == "" { s.id.clone() } else { s.name.clone() } } else { "none" } }
+
+/// A whole sentence, which can be longer than a name.
+priv fn md_long(text: str) -> str {
+    let out: Vec<str> = []
+    let rest = one_line(text)
+    while rest.len() > 0 {
+        let at = std.num.max(rest.floor_char_boundary(std.num.min(rest.len(), 72)), 1)
+        out.push(md(rest[0..at]))
+        rest = rest[at..].clone()
+    }
+    std.text.join(out, "")
+}
+
+priv fn md_code_long(line: str) -> str {
+    let halves = std.text.split_once(line, ": ") ?? return md_long(line)
+    "${md_code(halves.before)}: ${md_long(halves.after)}"
+}
+
+// ── The command ──
+
+/// The place of a folder in its repository.
+priv fn place_in_repo(folder: str) -> Place needs { std.sys.Fs } fails { Trouble } {
+    let full = full_path(if folder == "" { "." } else { folder })?
+    let r = repo_of(full) ?? fail Trouble { why: "$full is in no Git repository." }
+    Place { root: r.root.clone(), path: if full == r.root { "" } else { full[r.root.len() + 1..].clone() } }
+}
+
+priv fn run_compare(words: Vec<str>, out: str) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Trouble } {
+    if words.len() < 3 { fail Trouble { why: "Say which commits and which folder: blooddesign compare main HEAD design -o review.html" } }
+    let p = place_in_repo(words.get_cloned(3) ?? "")?
+    let (from, to) = (commit_of(p.root, words[1])?, commit_of(p.root, words[2])?)
+    let known = Map.new<str, Vec<u8>>()
+    let (before, after) = (p.snapshot(from, mut known)?, p.snapshot(to, mut known)?)
+    if before.is_none() && after.is_none() { fail Trouble { why: "There is no design in ${if p.path == "" { p.root } else { p.path }} in these commits." } }
+    let r = reviewed(p.path, if before is .Some(s) { .Some(checked(s.found)) } else { .None }, if after is .Some(s) { .Some(checked(s.found)) } else { .None })
+    r.behind = left_behind(p.root, from, to, r.with_files())?
+    if out != "" {
+        let page = r.page(p, before, after, mut known)?
+        std.sys.Fs.write(out, bytes_of(page)) catch { _ => fail Trouble { why: "$out could not be written." } }
+    }
+    say(r.markdown())
+}

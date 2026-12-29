@@ -13,7 +13,14 @@ what needs one, and links and files of the start page and the editor go through 
 | Check and test all | `sh tools/check.sh` |
 | A model without a key | `node tools/try/model.mjs`, then add `http://127.0.0.1:9444/v1` as a custom model |
 | Logins, payments and mail, with stand-ins | `node tools/try/money.mjs` (takes `bin/`) |
+| Merge two branches with a design | `node tools/try/merge.mjs` (takes `bin/`) |
+| A day with a design in Git, with a server and a clone of its own | `node tools/try/sync.mjs` (takes `bin/`) |
+| A design in a repository, with a stand-in for GitHub | `node tools/try/github.mjs` (takes `bin/` and `web/dist`) |
+| Make the GitHub App of a server | `ORIGIN=https://... node tools/github-app.mjs` |
+| Review a design in a pull request, with the steps of the workflow | `node tools/try/review.mjs` (takes `bin/`) |
+| Compile the React code of components that stand for Ant Design | `(cd tools/try/code && npm ci)`, then `node tools/try/code.mjs` (takes `bin/`) |
 | `blooddesign serve` from the outside: settings, first account, mail, backup | `node tools/try/serve.mjs` (takes `bin/`, or the program that `BLOODDESIGN` names) |
+| `serve install` with a real systemd or launchd | `node tools/try/service.mjs dist/PROGRAM`, only on a computer of the CI: `release.yml` does it on Linux, and on macOS for a tag or with `gh workflow run release.yml` |
 | The demo on GitHub Pages | `sh tools/build.sh`, `sh tools/demo.sh`, then `node tools/try/demo.mjs` |
 | Take the pictures of the editor for the start page | `sh tools/demo.sh`, then `node tools/start.mjs` (`CHROME_BIN` names the browser) |
 | Use the page as people do | `(cd tools/try && npm ci)`, then `SERVER=http://localhost:5180 node tools/try/page.mjs` |
@@ -25,6 +32,7 @@ what needs one, and links and files of the start page and the editor go through 
 | See a design drawn with WebGL | Add `?painter=webgl` to its address, and `?painter=dom` to go back. The tab remembers it |
 | Give designs to somebody else as a file | `SERVER=http://localhost:5180 node tools/try/share.mjs` |
 | Comment on a design, on a desktop and a phone | `SERVER=http://localhost:5180 node tools/try/talk.mjs` |
+| Compare versions, bring a part of an old one back, and decide a conflict of `sync` | `node tools/try/compare.mjs` (takes `bin/` and `web/dist`) |
 | Measure how much a server can take | `sh tools/build.sh`, then `node tools/try/load.mjs` (its first lines say how to measure only a part) |
 | Try the looks of words in a text | `SERVER=http://localhost:5180 node tools/try/words.mjs` |
 
@@ -38,6 +46,9 @@ what needs one, and links and files of the start page and the editor go through 
   into its component: `inner/dot/text`.
 - `engine/sizes.blood`: the phone or tablet version of a frame is an instance with a `size`. It shows the frame's own layers, and
   `over` keeps what is different there. `export.blood` turns the versions into `@media` rules of one page.
+- `engine/codelink.blood`: `stands_for` of a component says which code it is, and the variants of a family share it (`code_of`). `export.blood` then
+  writes that component in place of the layers, with the rest in a comment. Links come from strangers and become code: each field goes through
+  `checked`, and `code_tests.blood` has the attacks. `CodeLink.tsx` sets it, agents use `edit_nodes`, and `compare.blood` names files that stayed behind.
 - Figma files: `figopen.blood` opens a `.fig` or what Figma copies, `kiwi.blood` and `figfile.blood` read its records,
   `figma.blood` turns instances into layers, and `figlook.blood` and `fignet.blood` give them styles and drawings.
   `figlink.blood` then compares each copy with its component: one that has the same layers becomes an instance with its
@@ -48,6 +59,28 @@ what needs one, and links and files of the start page and the editor go through 
 - `.blooddesign` files: `engine/bundle.blood` has the form, `server/bundles.blood` makes and takes them. Whatever a design begins to need
   from its workspace has to go into the file too. When an older blooddesign could no longer read it, raise `BUNDLE_VERSION`. Files come
   from strangers: everything in them goes through the same checks as a drawing.
+- A design as a folder for Git: `engine/folder.blood` writes and reads the files (`docs/folder.md`), `diff.blood` finds the `Op`s from one design
+  to another, `merge.blood` puts two designs together that came from the same one, and `mergefile.blood` does it for one file, for Git. The same
+  design has to give the same bytes. Whatever a design begins to keep has to go into the folder and into `diff.blood` too.
+- `cli/sync.blood` keeps a folder and a design in step. `.blooddesign/state.json` in the folder has what both had last. The server takes changes
+  first, then the plan for the files is kept, then they are written, so that it may stop anywhere: `sync_tests.blood` stops it at each
+  step. `server/sync.blood` answers it, takes a key of the kind `api` only, and never hears of a path.
+- `cli/check.blood` says what is wrong in a folder, and `compare.blood` what changed between two commits, which `commits.blood` reads with `git`.
+  What looks different is found by drawing each screen of both designs as HTML without names and values, and looking for the names of values in it.
+  `review.blood` makes the page. All of it comes from strangers: a name goes through `md` or `text_of`, a design is only drawn in a frame without
+  scripts, and `docs/design-review.yml` stays without secrets. `system.json` in the folder has the values that `check` compares with.
+- What `sync` cannot decide, people decide in the page. `cli/asked.blood` sends the conflicts with the designs of both sides, `server/asked.blood`
+  keeps them, with bounds, until all are decided, and `Choose.tsx` shows them. A decision has the name of the conflict and of what both sides had,
+  so it does not count any more when one of them changes. A key may ask and read, and only a person in the page decides.
+- `differ/` compares versions of a design in the page, and is WebAssembly of its own, `differ.wasm`, for the same reason as `reader/`. `Changes.tsx`
+  and `Choose.tsx` lie over the canvas and load it when somebody opens them. `Sides.tsx` draws only what is picked, as a page without scripts in
+  which each layer has its id (`Use.Marked` in `export.blood`), and puts lines around the layers. `engine/bring.blood` finds the `Op`s that bring
+  something back, with what it needs. Whatever a design begins to keep has to come back there too.
+- `server/github.blood` knows which design lives in which repository, and never sees a token or the private key. `worker/github.blood` signs as the
+  App, reads and writes the repository, and merges with a key of the kind `git`, which opens `/folder` of one design until its job ends.
+  `cli/afar.blood` is the code of `sync` on files in memory, so both ways merge alike. Nothing is pushed to the branch that a design follows, and
+  no branch is forced. A message of GitHub is only a reason to look there. The first pull request brings the folder, so a copy keeps in `start` how
+  the design was when the branch began. What both sides changed goes through `asked`, and `go_on_after` starts the next look.
 - `reader/` reads Figma files and is WebAssembly of its own, `figma.wasm`: everybody loads the engine, so keep it small.
 - The page opens a design before it hears of changes. `here` answers the number of the last change, and `catchUp` in `studio.ts` loads
   the design again if one was missed. The engine is built with `--opt z`, and `tools/pack.mjs` puts a `.br` beside each file of the page.
@@ -64,7 +97,9 @@ what needs one, and links and files of the start page and the editor go through 
 - `server/guests.blood` has the designs of `/try` whose visitor connected an agent. A key of the kind `guest` is all that opens
   one, for the page and for the agent. Whatever such a key may reach is open to strangers: keep it bounded.
 - `server/local.blood` is the mode without a login: every request gets the session of one user, and an agent without a key is that
-  user too. `is_from_here` is all that protects it, so no route may go around it. `cli/local.blood` starts and stops the programs.
+  user too. `is_from_here` is all that protects it, so no route may go around it. There are no accounts and nobody else in it.
+- `blooddesign local` and `blooddesign serve` are one thing in `cli/serve.blood`: `run_service` starts both, and the flag `local` tells them apart. A new option or
+  setting is for both, or says in `check_options` or `NOT_LOCAL` for whom it is. `cli/programs.blood` starts, looks after and stops the programs.
 - `cli/serve.blood` is `blooddesign serve`, the service with logins, which the container runs too. `SETTINGS` in `cli/settings.blood` has each
   setting, how it is checked, and which program gets it: a new one goes there, or no program ever sees it.
 - `server/operate.blood` has what operators and `blooddesign serve status|invite|block|..` do. The commands of `cli/operate.blood` reach it over

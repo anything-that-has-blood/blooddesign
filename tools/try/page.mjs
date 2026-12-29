@@ -635,7 +635,7 @@ try {
     await source.click('.left .tabs >> text=Library')
     await source.locator('.component-list >> text=6 variants').first().waitFor()
     const picture = source.locator('.component-picture iframe').first()
-    await until(() => picture.evaluate((frame) => [frame.style.opacity, frame.contentDocument.body.innerText.trim()].join(' ')), (now) => now === '1 Save changes', 'the picture of the button')
+    await until(() => picture.evaluate((frame) => [frame.style.opacity, frame.contentDocument?.body?.innerText.trim()].join(' ')), (now) => now === '1 Save changes', 'the picture of the button')
     await shoot(source, 'source')
 
     await page.keyboard.press('Escape')
@@ -651,10 +651,32 @@ try {
 
     await source.locator('.note.label', { hasText: 'Button' }).nth(3).click()
     await source.locator('.right >> text=Add a variant').waitFor()
+    // The button says which code it is. What cannot be a name is told and not kept.
+    await source.locator('.right .folder', { hasText: 'Code' }).click()
+    const code = source.locator('.right .part-of', { has: source.locator('.folder', { hasText: 'Code' }) })
+    const fill = async (label, text) => {
+      await code.getByLabel(label, { exact: true }).fill(text)
+      await source.keyboard.press('Tab')
+    }
+    await fill('From', 'antd')
+    await fill('Name', 'button')
+    await code.locator('[role=alert]', { hasText: 'is no name of a component' }).waitFor()
+    await fill('Name', 'Button')
+    await code.locator('[role=alert]').waitFor({ state: 'detached' })
+    await fill('Words', 'children')
+    await fill('Always', 'htmlType=button')
+    await fill('size=small', 'size=small\ntype=primary')
+    await shoot(source, 'code')
+    assert.equal(await code.getByLabel('size=small', { exact: true }).inputValue(), 'size=small\ntype=primary')
+    // The variants of a family share it.
+    await source.locator('.note.label', { hasText: 'Button' }).nth(0).click()
+    await until(() => code.getByLabel('Always', { exact: true }).inputValue(), (now) => now === 'htmlType=button', 'the link of the family')
     await source.click('text=Publish')
     await source.locator('text=Edition 2 of House style is out').waitFor()
     await page.click('.stale >> text=Update')
     await page.locator('.stale').waitFor({ state: 'detached' })
+    await copy.click()
+    await page.locator('.right >> text=In code: Button from antd').waitFor()
     await source.close()
   })
 

@@ -9,7 +9,9 @@ import {
   Columns3,
   Download,
   Ellipsis,
+  FolderSync,
   Frame,
+  GitBranch,
   Hammer,
   Hand,
   History,
@@ -38,6 +40,7 @@ import {
   Square,
   Sun,
   SwatchBook,
+  TriangleAlert,
   Type,
   Undo2,
 } from 'lucide'
@@ -48,12 +51,29 @@ import { DEMO, NAME } from '../brand'
 import { track } from '../insights'
 import { me } from '../me'
 import { Wait } from '../opening'
-import { at, go } from '../route'
+import { at, CODE_MS, go, within } from '../route'
 import { TypefaceSheet } from '../Typefaces'
-import { type Choice, colorOf, download, during, Face, Icon, looks, menuUnder, openMenu, tell, tellWhy } from '../ui'
+import {
+  Act,
+  type Choice,
+  colorOf,
+  download,
+  during,
+  Face,
+  Icon,
+  looks,
+  menuUnder,
+  openMenu,
+  Trouble,
+  tell,
+  tellWhy,
+  useWork,
+} from '../ui'
 import { takeWaiting } from '../waiting'
 import { BuildSheet } from './Build'
+import type { Changes as ChangesView } from './Changes'
 import { Chat } from './Chat'
+import type { Choose as ChooseView } from './Choose'
 import { isUnderTop } from './canvas'
 import * as todo from './commands'
 import { Help, ShareSheet, Versions } from './dialogs'
@@ -61,6 +81,7 @@ import { ExportSheet, type Far, pictureName, pictureOf, saidOf } from './Export'
 import { px } from './engine'
 import { FigmaSheet, FontsSheet } from './Figma'
 import { carried } from './files'
+import { GithubSheet } from './Github'
 import { isField, takeGestures } from './gestures'
 import { saveGodot } from './godot'
 import { Inspector } from './Inspector'
@@ -450,14 +471,40 @@ export function Bench(props: { s: Studio; join?: string; restart?: () => void; c
   const [right, setRight] = createSignal<Right>('design')
   const [panels, setPanels] = createSignal(innerWidth >= 760)
   const [playing, setPlaying] = createSignal<{ first: string }>()
-  const [sheet, setSheet] = createSignal<'share' | 'versions' | 'help' | 'build' | 'export' | 'file' | 'picture' | ''>(
-    '',
-  )
+  const [sheet, setSheet] = createSignal<
+    'share' | 'versions' | 'help' | 'build' | 'export' | 'file' | 'picture' | 'github' | ''
+  >(new URLSearchParams(location.search).has('github') ? 'github' : '')
+  /** What compares versions, once somebody wants that. Its code loads then. */
+  const [changes, setChanges] = createSignal<{ from: string; View: typeof ChangesView }>()
+  const unloaded = () => {
+    throw new Error('This view did not load. Check the connection and try again.')
+  }
+  /** The same for what a folder and the design both changed. */
+  const [deciding, setDeciding] = createSignal<{ View: typeof ChooseView }>()
+  const toDecide = useWork()
+  const decide = async () => {
+    const { Choose: View } = await within(CODE_MS, import('./Choose')).catch(unloaded)
+    s.tool.set('move')
+    setDeciding({ View })
+  }
+  const open = () => s.undecided.see().reduce((sum, a) => sum + a.conflicts.filter((c) => c.side === '').length, 0)
+  const compare = async (from: string) => {
+    const { Changes: View } = await within(CODE_MS, import('./Changes')).catch(unloaded)
+    s.tool.set('move')
+    setSheet('')
+    setChanges({ from, View })
+  }
   /** What the sheet for one picture is about. */
   const [alone, setAlone] = createSignal('')
   const [fresh, setFresh] = createSignal<Fresh>()
   const [thread, setThread] = createSignal('')
   const [name, setName] = createSignal(s.opened.card.name)
+  createEffect(
+    () => s.card.see().name,
+    (called) => {
+      setName(called)
+    },
+  )
   let files: HTMLInputElement | undefined
   let bar: HTMLDivElement | undefined
   /** The names of the tools that the bar has no room for. They wrap out of sight, and are in the menu instead. */
@@ -626,6 +673,7 @@ export function Bench(props: { s: Studio; join?: string; restart?: () => void; c
       { text: 'Show everything', line: more.length > 0, do: () => todo.showAll(s) },
       ...lights(),
       ...(s.stays ? [{ text: 'Versions', do: () => setSheet('versions') }] : []),
+      ...(s.stays && me()?.repos ? [{ text: 'Repository', do: () => setSheet('github') }] : []),
       ...(s.may ? [{ text: 'Import from Figma or HTML', line: true, do: () => designs?.click() }] : []),
       { text: 'Export', line: !s.may, do: () => exports({ currentTarget }) },
       ...(s.stays && !me()?.local ? [{ text: 'Share', do: () => setSheet('share') }] : []),
@@ -833,6 +881,30 @@ export function Bench(props: { s: Studio; join?: string; restart?: () => void; c
             <Icon of={states[s.saving.see()].icon} size={14} />
             <Show when={s.saving.see() === 'offline'}>{states.offline.text}</Show>
           </span>
+          <Show when={s.folder.see()}>
+            {(f) => (
+              <span class="state folder" title={`In step with the folder ${f().name}`}>
+                <Icon of={FolderSync} size={14} />
+                <span>{f().branch === '' ? f().name : `${f().name}, ${f().branch}`}</span>
+              </span>
+            )}
+          </Show>
+          <Show when={s.github.see()?.link}>
+            {(l) => (
+              <button
+                type="button"
+                class="btn plain small state folder"
+                title={l().trouble || `In ${l().name}, on the branch ${l().head || l().branch}`}
+                aria-busy={l().busy ? 'true' : undefined}
+                onClick={() => setSheet('github')}
+              >
+                <Show when={!l().busy} fallback={<i class="spin" />}>
+                  <Icon of={l().trouble ? TriangleAlert : GitBranch} size={14} />
+                </Show>
+                <span>{l().head || l().branch}</span>
+              </button>
+            )}
+          </Show>
         </div>
         <div class="tools" role="toolbar" aria-label="Tools" ref={bar}>
           <For each={tools}>
@@ -939,6 +1011,17 @@ export function Bench(props: { s: Studio; join?: string; restart?: () => void; c
               onClick={() => setSheet('versions')}
             >
               <Icon of={History} />
+            </button>
+          </Show>
+          <Show when={s.stays && me()?.repos && !s.github.see()?.link}>
+            <button
+              type="button"
+              class="btn plain icon"
+              title="Repository"
+              aria-label="Repository"
+              onClick={() => setSheet('github')}
+            >
+              <Icon of={GitBranch} />
             </button>
           </Show>
           <button
@@ -1085,6 +1168,15 @@ export function Bench(props: { s: Studio; join?: string; restart?: () => void; c
               </p>
             </div>
           )}
+        </Show>
+        <Show when={open() > 0}>
+          <div class="deciding" role="status">
+            <span>
+              A folder and this design changed the same. {open()} to decide.
+              <Trouble of={toDecide} />
+            </span>
+            <Act of={toDecide} class="btn small main" text="Decide" now="Opening" do={decide} />
+          </div>
         </Show>
         <PenBar s={s} />
         <Show when={isCommenting()}>
@@ -1290,10 +1382,47 @@ export function Bench(props: { s: Studio; join?: string; restart?: () => void; c
       <Show when={sheet() === 'versions'}>
         <Versions
           s={s}
+          compare={compare}
           close={() => setSheet('')}
           open={async (id) => {
             await go(`/d/${id}`)
             setSheet('')
+          }}
+        />
+      </Show>
+      <Show when={changes()} keyed>
+        {({ from, View }) => (
+          <View
+            s={s}
+            from={from}
+            close={() => {
+              setChanges(undefined)
+              s.canvas.stage.focus()
+            }}
+          />
+        )}
+      </Show>
+      <Show when={deciding()} keyed>
+        {({ View }) => (
+          <View
+            s={s}
+            close={() => {
+              setDeciding(undefined)
+              s.canvas.stage.focus()
+            }}
+          />
+        )}
+      </Show>
+      <Show when={sheet() === 'github'}>
+        <GithubSheet
+          s={s}
+          choose={async () => {
+            await decide()
+            setSheet('')
+          }}
+          close={() => {
+            setSheet('')
+            if (location.search) go(location.pathname, true)
           }}
         />
       </Show>

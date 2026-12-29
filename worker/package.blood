@@ -13,6 +13,8 @@ Package {
             source: .Git { url: "https://github.com/anything-that-has-blood/bloodline.git", rev: "abd9385d48a0fe1d642674460bc3a98ce8167bdb", path: "packages/auth" }
             caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
         }
+        Dep { name: "cli", source: .Path { path: "../cli" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "engine", source: .Path { path: "../engine" } }
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "image", source: .Blood }
         Dep { name: "tls", source: .Blood, caps: [.Fs] }

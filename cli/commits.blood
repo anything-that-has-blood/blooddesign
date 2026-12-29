@@ -1,0 +1,103 @@
+/// Reads the files of a design out of commits with the program `git`. Every name goes to it as an argument of its own, and never
+/// through a shell.
+namespace cli
+
+/// How much `git` may say about the files of a folder.
+const MOST_LISTED: u64 = 64_000_000
+const NO_LINK: str = "This is a link. A design has only files and folders of its own."
+
+/// A folder of a repository. `path` is its way from the root, and empty for the root.
+pub struct Place { root: str, path: str }
+
+/// A file of a commit: what Git calls its content, and how many bytes it has.
+pub struct Blob { hash: str, size: u64 }
+
+/// The files of a design in a commit.
+pub struct Snapshot { found: Found, pictures: Map<str, Blob> = Map.new<str, Blob>() }
+
+/// Runs `git` in a folder. Nothing when it says no.
+priv fn git(root: str, args: Vec<str>) -> Option<Vec<u8>> needs { std.sys.Process } fails { Trouble } {
+    let command = std.sys.command("git")
+    command.args = ["-C", root.clone()]
+    for a in args { command.args.push(a.clone()) }
+    let got = std.sys.run_bytes(command, MOST_LISTED) catch { _ => fail Trouble { why: "The program git cannot be started. Install it first." } }
+    if got.truncated { fail Trouble { why: "The folder has more files than a design can have." } }
+    if got.status == .Code(0) { .Some(got.stdout.clone()) } else { .None }
+}
+
+priv fn git_word(root: str, args: Vec<str>) -> Option<str> needs { std.sys.Process } fails { Trouble } {
+    if git(root, args)? is .Some(raw) { .Some((raw.to_str() ?? "").trim().clone()) } else { .None }
+}
+
+/// The hash of the commit that somebody names, such as `main`, `HEAD^1` or `v2`.
+priv fn commit_of(root: str, name: str) -> str needs { std.sys.Process } fails { Trouble } {
+    if name.trim() == "" || name.starts_with("-") { fail Trouble { why: "\"$name\" is no name of a commit." } }
+    git_word(root, ["rev-parse", "--verify", "--quiet", "--end-of-options", "$name^{commit}"])? ?? fail Trouble { why: "There is no commit \"$name\" here. A checkout with a short history does not have the older ones: fetch it first." }
+}
+
+/// What Git has in a folder of a commit, or nothing when the folder is not there.
+pub fn Place.snapshot(p: Place, commit: str, mut known: Map<str, Vec<u8>>) -> Option<Snapshot> needs { std.sys.Process } fails { Trouble } {
+    let tree = git_word(p.root, ["rev-parse", "--verify", "--quiet", "--end-of-options", if p.path == "" { "$commit^{tree}" } else { "$commit:${p.path}" }])? ?? return .None
+    let list = git(p.root, ["ls-tree", "-r", "-z", "-l", "--full-tree", tree])? ?? fail Trouble { why: "${p.path} is no folder in $commit." }
+    let out = Snapshot { found: Found { folder: engine.Folder {} } }
+    let texts: Vec<(str, Blob)> = []
+    let size: u64 = 0
+    for line in std.text.from_utf8_lossy(list).split("\0") {
+        // `100644 blob HASH   SIZE\tNAME`
+        let halves = std.text.split_once(line, "\t") ?? continue
+        let words = halves.before.split(" ").filter({ w => w != "" })
+        let name = halves.after.clone()
+        if words.len() != 4 { continue }
+        let is_picture = name.starts_with("assets/") && engine.is_leaf(name["assets/".len()..])
+        if !is_picture && !engine.is_folder_path(name) { continue }
+        if words[1] != "blob" || !words[0].starts_with("100") {
+            out.found.flaws.push(engine.Flaw { file: name, why: NO_LINK })
+            continue
+        }
+        let blob = Blob { hash: words[2].clone(), size: std.num.parse_u64(words[3]) ?? 0 }
+        if is_picture {
+            let leaf = name["assets/".len()..].clone()
+            out.found.folder.assets.push(leaf.clone())
+            out.pictures.insert(leaf, blob)
+        } else {
+            size += blob.size
+            texts.push((name, blob))
+        }
+    }
+    if size > engine.MOST_FOLDER { fail Trouble { why: "The files in ${p.path} are larger than a design can be." } }
+    if texts.len() + out.found.flaws.len() == 0 { return .None }
+    blobs(p.root, texts.map({ t => t.1.clone() }), mut known)?
+    for (path, blob) in texts {
+        match (try std.text.from_utf8(known.get_cloned(blob.hash) ?? [])) {
+            .Ok(text) => out.found.folder.files.push(engine.FolderFile { path: path.clone(), text })
+            .Err(_) => out.found.flaws.push(engine.Flaw { file: path.clone(), why: "This file cannot be read as text." })
+        }
+    }
+    .Some(out)
+}
+
+/// Reads what is in these files, all from one `git` that is asked for one after the other, and adds it to `known`.
+priv fn blobs(root: str, wanted: Vec<Blob>, mut known: Map<str, Vec<u8>>) needs { std.sys.Process } fails { Trouble } {
+    let missing = wanted.filter({ b => !known.contains(b.hash) })
+    if missing.len() == 0 { return }
+    let command = std.sys.command("git")
+    command.args = ["-C", root.clone(), "cat-file", "--batch"]
+    let child = std.sys.spawn_io(command, std.sys.SpawnOptions { stdin: .Pipe, stdout: .Capture, stderr: .Null, own_group: false, reset_sigpipe: false }) catch { _ => fail Trouble { why: "The program git cannot be started. Install it first." } }
+    let done: Option<()> = try read_blobs(mut child, missing, mut known)
+    std.sys.IoChild.abort(move child)
+    if done is .None { fail Trouble { why: "Git did not give all files of the design." } }
+}
+
+priv fn read_blobs(mut child: std.sys.IoChild, wanted: Vec<Blob>, mut known: Map<str, Vec<u8>>) fails { std.sys.IoError, Trouble } {
+    for b in wanted {
+        if known.contains(b.hash) { continue }
+        std.sys.IoChild.write_all(mut child, std.bytes.of_str("${b.hash}\n"))?
+        // `HASH blob SIZE`, a line end, the bytes and one more line end.
+        let head = "${b.hash} blob ${b.size}\n"
+        let all = std.bytes.Bytes.new()
+        while all.len() < head.len() + b.size + 1 { if std.sys.IoChild.read_stdout_some(mut child, mut all)? == 0 { fail Trouble { why: "" } } }
+        let raw = all.view_of()
+        if raw[0..head.len()] != std.bytes.of_str(head).view_of() { fail Trouble { why: "" } }
+        known.insert(b.hash.clone(), raw[head.len()..head.len() + b.size].to_vec())
+    }
+}

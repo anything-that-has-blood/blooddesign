@@ -1,0 +1,116 @@
+/// `/folder`: what `blooddesign sync` reads and changes to keep a design in step with a folder. The command line writes the
+/// files, never the server, so no request can name a place on a disk. Only a key of a person gets in, or a program on the same
+/// computer with `--local`.
+namespace server
+
+const FOLDER_TAG: str = "folder"
+/// A design with everything in it, taken away and drawn anew.
+const MOST_FOLDER_OPS: u64 = 50_000
+
+@derive(std.Json) priv struct FolderSystem { id: str, name: str }
+@derive(std.Json) priv struct FolderAnswer { name: str, system: Option<FolderSystem>, seq: u64, values: Vec<engine.Token>, asked: str = "" }
+@derive(std.Json) priv struct NewFolderBody { name: str, system: str = "" }
+/// Changes to the design as it was at the number `base`. A name or a system that is not said stays.
+@derive(std.Json) priv struct FolderBody { base: u64, ops: Vec<engine.Op> = [], name: Option<str> = .None, system: Option<str> = .None }
+@derive(std.Json) priv struct FolderChanged { seq: u64, system_known: bool }
+@derive(std.Json) priv struct FolderAsset { name: str = "", data: str, family: str = "", weight: str = "400", italic: bool = false }
+@derive(std.Json) priv struct FolderSource { src: str }
+/// Where the folder is, for the people who have the design open. Without a name nobody is told. `asked` is what it asked them.
+@derive(std.Json) priv struct FolderPlace { name: str = "", branch: str = "", asked: str = "" }
+
+/// Answers in words when something does not work, because a person reads them in a terminal.
+priv fn answer_folder(req: bl.Req) -> bl.Resp needs { Shop } fails { bl.Fail } {
+    let key = req.header("authorization") ?? ""
+    let who = if key == "" && Settings.site().local { try local_caller(req) } else { try folder_caller(if key.starts_with("Bearer ") { key[7..].clone() } else { "" }) }
+    if who is .Err(_) {
+        need_calm("mcp-in", visitor_of(req), 30, 30)?
+        return bl.Resp.text(401, "The key does not work any more.")
+    }
+    let caller = who?
+    if caller.kind != "api" && caller.kind != "git" { return bl.Resp.text(403, "This key is for something else. Make one on the page “MCP and keys”.") }
+    match (try folder_request(req, caller)) {
+        .Ok(resp) => resp.clone()
+        .Err(.Conflict) => bl.Resp.text(409, "The design changed in between.")
+        .Err(.NotFound) => bl.Resp.text(404, "This design is not there, or not in the workspace of your key.")
+        .Err(.TooManyRequests) => bl.Resp.text(429, "That was too much at once. Wait a minute.")
+        .Err(.Validation(all)) => bl.Resp.text(422, std.text.join(all.map({ f => "${if f.field == "plan" { "" } else { "${f.field} " }}${f.message}." }), " "))
+        .Err(e) => bl.Resp.text(422, wrong(e).why.clone())
+    }
+}
+
+/// A key of a person, or that of a job that keeps a design in step with GitHub.
+priv fn folder_caller(secret: str) -> Caller needs { sql.Db, std.sys.Clock } fails { bl.Fail } { caller_of(secret) catch { _ => return git_caller(secret)? } }
+
+priv fn folder_request(req: bl.Req, caller: Caller) -> bl.Resp needs { Shop } fails { bl.Fail } {
+    let m = caller.member
+    need_calm("folder", m.user(), 400, 1200)?
+    let steps = req.path.split("/")
+    if caller.file != "" && steps.get_cloned(2) != .Some(caller.file.clone()) { fail .NotFound }
+    if steps.len() == 2 {
+        if req.method != "POST" { fail .MethodNotAllowed("POST") }
+        let b = req.json<NewFolderBody>()?
+        return bl.Resp.json(201, IdAnswer { id: new_file(m, b.name, if knows_system(m, b.system) { b.system.clone() } else { "" }, "")?.file() })
+    }
+    let p = open_place(m.user(), steps[2])?
+    // A key is for one workspace, whatever else its user may see.
+    if p.member().workspace() != m.workspace() { fail .NotFound }
+    match (req.method.clone(), steps.get_cloned(3) ?? "") {
+        ("GET", "") => {
+            let about = about_folder(p)?
+            with_design(req, p.file()) { seq => std.json.encode(FolderAnswer { seq, ..about.clone() }) }?.with_header("cache-control", "no-store")
+        }
+        ("POST", "") => bl.Resp.json(200, change_from_folder(p, req.json<FolderBody>()?, caller.kind == "git")?)
+        ("POST", "assets") => bl.Resp.json(201, FolderSource { src: "/assets/${keep_from_folder(p, req.json<FolderAsset>()?)?}" })
+        ("POST", "here") => {
+            let b = req.json<FolderPlace>()?
+            if b.name != "" { tell_file(p.file(), "folder", std.json.encode(FolderPlace { name: engine.cut(b.name, 80), branch: engine.cut(b.branch, 80) })) }
+            bl.Resp.json(200, FolderAnswer { asked: state_of_asked(p, b.asked), ..about_folder(p)? })
+        }
+        ("POST", "asked") => bl.Resp.json(200, IdAnswer { id: ask_people(p, req.json<AskBody>()?)? })
+        ("GET", "asked") => bl.Resp.json(200, one_asked(p, steps.get_cloned(4) ?? "")?.conflicts.filter({ c => c.side != "" }).map({ c => Decided { id: c.id.clone(), side: c.side.clone() } }))
+        _ => fail .NotFound
+    }
+}
+
+/// All about a design but what is in it. It is asked for all the time, to see whether anything is new. The values are those of its
+/// design system, and there are none when nobody watches over it.
+priv fn about_folder(p: Place) -> FolderAnswer needs { Shop } fails { bl.Fail } {
+    let card = card_of(p)?
+    let system: Option<FolderSystem> = if card.system == "" { .None } else { .Some(FolderSystem { id: card.system.clone(), name: if (try system_of(p.member(), card.system)) is .Ok(s) { s.name.clone() } else { "" } }) }
+    let (_, seq) = Rooms.arrive(p.file(), FOLDER_TAG, "")?
+    FolderAnswer { name: card.name.clone(), system, seq, values: if watch_of(p)? is .Some(w) { w.tokens.clone() } else { [] } }
+}
+
+priv fn knows_system(m: Member, id: str) -> bool needs { sql.Db } { id == "" || (try system_of(m, id)) is .Ok(_) }
+
+/// Makes all of the changes or none of them.
+priv fn change_from_folder(p: Place, b: FolderBody, is_github: bool) -> FolderChanged needs { Shop } fails { bl.Fail } {
+    p.need_edit()?
+    if b.ops.len() > MOST_FOLDER_OPS { fail bl.invalid("plan", "these are more than $MOST_FOLDER_OPS changes at once") }
+    let (doc, seq) = Rooms.read(p.file())?
+    if b.base != seq { fail .Conflict }
+    for op in b.ops { if (try doc.apply(op)) is .Err(e) { fail bl.invalid("plan", "one of the changes cannot be made: ${e.why}") } }
+    // At GitHub nobody watches what comes, so there is a way back.
+    if is_github && b.ops.len() > 0 { let _ = save_version(p, "Before the changes from GitHub")? }
+    if b.ops.len() > 0 { seq = Rooms.change(p.file(), FOLDER_TAG, p.member().user(), b.ops)? }
+    if b.name is .Some(name) {
+        rename_file(p, name)?
+        tell_card(p)?
+    }
+    let known = knows_system(p.member(), b.system ?? "")
+    if b.system is .Some(id) { if known { use_system(p, id, false)? } }
+    FolderChanged { seq, system_known: known }
+}
+
+/// Keeps a picture or a font, and gives its id. A font that is there already is not kept twice.
+priv fn keep_from_folder(p: Place, f: FolderAsset) -> str needs { Shop } fails { bl.Fail } {
+    p.need_edit()?
+    let m = p.member()
+    if f.family == "" { return keep_picture(m, f.name, f.data)?.id }
+    let cut = engine.clean_weights(f.weight)
+    for o in fonts_in(m)? {
+        if o.family != engine.clean_family(f.family) || o.weight != cut || (o.italic == 1) != f.italic { continue }
+        if (try std.sys.Fs.read("${Settings.site().data}/assets/${o.id}")) is .Ok(here) { if from_base64(f.data, .Standard) == .Some(here.clone()) { return o.id.clone() } }
+    }
+    keep_font(m, f.family, f.weight, f.italic, f.data)?.id
+}

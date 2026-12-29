@@ -41,6 +41,7 @@ import { createMemo, createSignal, For, Match, Show, Switch } from 'solid-js'
 import { keepPicture } from '../api'
 import { accent } from '../brand'
 import { copyText, Icon, menuUnder, Sheet, tellWhy } from '../ui'
+import { CodePart, holderOf } from './CodeLink'
 import { Color } from './color'
 import * as todo from './commands'
 import { crop, imageOf } from './crop'
@@ -1093,6 +1094,13 @@ function ComponentPart(props: { s: Studio; node: Seen }) {
               <Icon of={Component} size={14} /> {shown()?.family || shown()?.name || 'The component is gone'}
             </span>
           </div>
+          <Show when={holderOf(s.about.see().components, of())?.stands_for}>
+            {(code) => (
+              <p class="hint">
+                In code: {code().name} from {code().from}
+              </p>
+            )}
+          </Show>
           <For each={properties(family())} keyed={(p) => p.name}>
             {(p) => (
               <div class="row variant">
@@ -1127,7 +1135,7 @@ function ComponentPart(props: { s: Studio; node: Seen }) {
       </Match>
       <Match when={props.node.node.component && !props.node.inside}>
         <Part title="Component">
-          <div class="row">
+          <div class="row wrap">
             <button type="button" class="btn small" onClick={() => todo.place(s, props.node.node.id)}>
               <Icon of={Plus} size={14} /> Put a copy on the canvas
             </button>
@@ -1160,6 +1168,9 @@ function ComponentPart(props: { s: Studio; node: Seen }) {
             </button>
           </div>
         </Part>
+        <Show when={props.node.node.id} keyed>
+          {(id) => <CodePart s={s} id={id} />}
+        </Show>
       </Match>
     </Switch>
   )

@@ -38,7 +38,8 @@ Or [run it yourself](#run-it): one program on your own computer, or one containe
 
 - **From Figma**: import a `.fig` file, or copy in Figma and paste here. Copies stay linked to their components.
 - **From the web**: open HTML and ZIP exports, also from Claude Design. Each page or slide becomes a frame with layers.
-- **To code**: HTML with `@media` rules for each size, React, or a scene for Godot 4 with real `Control` nodes.
+- **To code**: HTML with `@media` rules for each size, React, or a scene for Godot 4 with real `Control` nodes. A component can
+  [name its code](docs/code.md), such as `Button` of Ant Design or a file of yours, and React uses that one.
 - **To pictures**: PNG, JPG, WebP and PDF, and drawings as SVG.
 - **To PowerPoint**: a slide for each frame, with texts and shapes that people can edit.
 - **To another blooddesign**: one or more designs as a `.blooddesign` file, with their pictures, typefaces and design system.
@@ -64,7 +65,9 @@ It is one program with everything in it: the server, the page and a SQLite datab
 and on Windows in WSL. PNG, PDF and previews need Chrome or Chromium on the computer.
 
 - **Update**: run the first line again. It finds the blooddesign that you have, wherever it is on your `PATH`, and replaces it. Your designs are in `~/.local/share/blooddesign` and stay as they are.
-- **Another port**: `blooddesign local --port 9000`.
+- **Another port or folder**: `blooddesign local --port 9000 --data ~/designs`.
+- **Start it with the computer**: `blooddesign local install --write`. `blooddesign local status` says how it is doing.
+- **Backup**: `blooddesign backup designs.tar.gz --local`, also while it runs.
 - **From your other devices**: [with Tailscale](HOSTING.md#from-your-other-devices-with-tailscale).
 
 ### On a server, for a team
@@ -99,6 +102,32 @@ blooddesign look DESIGN -o page.png
 ```
 
 `blooddesign help` lists all commands.
+
+### Beside your code, in Git
+
+A design can lie in your repository as a folder of text files, one for each screen. It works with any Git, and blooddesign needs no account there:
+
+```sh
+blooddesign link DESIGN design/    # write a design to a folder
+blooddesign sync --watch           # keep both in step while people work
+```
+
+- What somebody draws changes the files, and what somebody changes in the files shows on the canvas. `git switch` shows the design of the other branch.
+- After a clone, `blooddesign link design/` makes a design of your own from the folder. For two branches at the same time, use two worktrees, each with a design of its own.
+- `sync` never guesses. When both sides changed the same, it changes nothing, names it and waits. The page of the design shows both sides with a picture of each: keep ours or take theirs, and `sync` goes on. `--take folder` or `--take design` decides for all at once.
+- It asks before a folder takes more than half of the layers away, and a version of the design stays from before each run of changes from a folder.
+- Typefaces that you uploaded stay out of the folder, because many licences forbid to pass them on. `--fonts` includes them.
+- Without a clone, in the browser: connect a design with a repository at GitHub, work on a branch, and propose it as a pull request. A server needs a GitHub App for this, see [docs/github.md](docs/github.md).
+- To let Git merge designs by layer, each person runs this once in the repository: `git config merge.blooddesign.driver 'blooddesign merge-file %O %A %B %P'`
+
+[docs/folder.md](docs/folder.md) describes the files.
+
+A pull request can show what changes in the design. Both commands need no server, and [a workflow for GitHub](docs/review.md) runs them:
+
+```sh
+blooddesign check design/                              # fails when something is missing or outside of the design system
+blooddesign compare main HEAD design/ -o review.html   # what changed, and each screen before and after
+```
 
 ## The library
 

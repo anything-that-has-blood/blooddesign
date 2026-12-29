@@ -13,8 +13,12 @@ pub enum Op {
     AddPage { page: Page, before: str = "" }
     NamePage { id: str, name: str }
     RemovePage { id: str }
+    /// Puts a page in front of another one, or last.
+    MovePage { id: str, before: str = "" }
     SetToken { token: Token }
     RemoveToken { name: str }
+    /// Puts a token in front of another one, or last.
+    MoveToken { name: str, before: str = "" }
     /// Gives a token another name, also where it is used.
     RenameToken { name: str, to: str }
     /// Gives the design a file of a typeface, in the place of one with the same name, weight and slant.
@@ -35,8 +39,10 @@ pub fn Doc.apply(mut d: Doc, op: Op) -> Vec<Op> fails { Refused } {
         .AddPage { page, before } => d.add_page(page, before)?
         .NamePage { id, name } => d.name_page(id, name)?
         .RemovePage { id } => d.remove_page(id)?
+        .MovePage { id, before } => d.move_page(id, before)?
         .SetToken { token } => d.set_token(token)?
         .RemoveToken { name } => d.remove_token(name)?
+        .MoveToken { name, before } => d.move_token(name, before)?
         .RenameToken { name, to } => d.rename_token(name, to)?
         .SetFace { face } => d.set_face(face)?
         .RemoveFace { face } => d.remove_face(face)?
@@ -87,6 +93,7 @@ priv fn clean_node(n: Node) -> Node {
         option: if is_id(n.option) { n.option.clone() } else { "" }
         family: cut_line(n.family)
         variant: tidy_variant(n.variant)
+        stands_for: clean_code(n.stands_for)
         origin: cut_line(n.origin)
         tag: clean_tag(n.tag)
         text: clean_text(n.kind, n.text)
@@ -134,18 +141,12 @@ priv fn Doc.need_place(d: Doc, id: str) fails { Refused } {
 
 priv fn Doc.insert_kid(mut d: Doc, parent: str, id: str, before: str) {
     let kids = d.kids.remove(parent) ?? []
-    let at = kids.len()
-    for i in 0..kids.len() { if before != "" && kids[i] == before { at = i } }
-    let out: Vec<str> = Vec.with_capacity<str>(kids.len() + 1)
-    for i in 0..kids.len() {
-        if i == at { out.push(id.clone()) }
-        out.push(kids[i].clone())
-    }
-    if at == kids.len() { out.push(id.clone()) }
-    d.kids.insert(parent.clone(), move out)
+    let at = if before == "" { kids.len() } else { place_in(kids, before) ?? kids.len() }
+    let _ = try kids.insert(at, id.clone())
+    d.kids.insert(parent.clone(), move kids)
 }
 
-priv fn Doc.drop_kid(mut d: Doc, parent: str, id: str) {
+pub fn Doc.drop_kid(mut d: Doc, parent: str, id: str) {
     let kids = d.kids.remove(parent) ?? return
     kids.retain { k => k != id }
     if kids.len() > 0 { d.kids.insert(parent.clone(), move kids) }
@@ -184,6 +185,13 @@ priv fn Node.set(mut n: Node, key: str, value: str) -> Vec<(str, str)> fails { R
         return [(key.clone(), old)]
     }
     let old = n.get(key) ?? fail Refused { why: "a node has no \"$key\"" }
+    if key == "stands_for" { let _ = read_code(value)? }
+    n.put(key, value)
+    [(key.clone(), old)]
+}
+
+/// Sets one of the `PLAIN_KEYS`.
+pub fn Node.put(mut n: Node, key: str, value: str) {
     match key {
         "name" => n.name = cut_line(value)
         "tag" => n.tag = clean_tag(value)
@@ -200,11 +208,14 @@ priv fn Node.set(mut n: Node, key: str, value: str) -> Vec<(str, str)> fails { R
         "option" => n.option = if is_id(value) { value.clone() } else { "" }
         "family" => n.family = cut_line(value)
         "variant" => n.variant = tidy_variant(value)
+        "stands_for" => n.stands_for = read_code(value) catch { _ => .None }
         "backdrop" => n.backdrop = value == "true"
         _ => {}
     }
-    [(key.clone(), old)]
 }
+
+/// The keys that `Set` takes, without those of styles and of what an instance changes.
+const PLAIN_KEYS: Vec<str> = ["name", "tag", "text", "src", "link", "motion", "theme", "hidden", "locked", "component", "option", "family", "variant", "stands_for", "of", "size", "backdrop"]
 
 /// One value of a node by its key, as `Set` names it.
 pub fn Node.get(n: Node, key: str) -> Option<str> {
@@ -226,6 +237,7 @@ pub fn Node.get(n: Node, key: str) -> Option<str> {
         "option" => .Some(n.option.clone())
         "family" => .Some(n.family.clone())
         "variant" => .Some(n.variant.clone())
+        "stands_for" => .Some(if n.stands_for is .Some(c) { std.json.encode(c) } else { "" })
         "of" => .Some(n.of.clone())
         "size" => .Some(n.size.clone())
         "backdrop" => .Some(flag(n.backdrop))
@@ -274,6 +286,7 @@ priv fn Doc.move_to(mut d: Doc, id: str, parent: str, before: str) -> Vec<Op> fa
     if !d.has(id) { fail Refused { why: "there is no node $id" } }
     d.need_place(parent)?
     if d.is_in(parent, id) { fail Refused { why: "$id cannot go into itself" } }
+    if d.depth_of(parent) + d.height_of(id) > MOST_DEPTH { fail Refused { why: "frames are nested too deeply" } }
     if d.leads(id, parent) { fail Refused { why: "a component cannot show itself" } }
     let from = d.parent_of(id)
     let next = d.next_of(id)
@@ -284,6 +297,13 @@ priv fn Doc.move_to(mut d: Doc, id: str, parent: str, before: str) -> Vec<Op> fa
     n.parent = parent.clone()
     d.nodes.insert(id.clone(), move n)
     [.Move { id: id.clone(), parent: from, before: next }]
+}
+
+/// How many layers are in each other below a node, with itself.
+priv fn Doc.height_of(d: Doc, id: str) -> u64 {
+    let most: u64 = 0
+    for kid in d.children(id) { most = std.num.max(most, d.height_of(kid)) }
+    most + 1
 }
 
 priv fn Doc.remove(mut d: Doc, id: str) -> Vec<Op> fails { Refused } {
@@ -359,6 +379,31 @@ priv fn Doc.remove_page(mut d: Doc, id: str) -> Vec<Op> fails { Refused } {
     back
 }
 
+priv fn place_in(all: Vec<str>, one: str) -> Option<u64> {
+    for i in 0..all.len() { if all[i] == one { return .Some(i) } }
+    .None
+}
+
+priv fn Doc.move_page(mut d: Doc, id: str, before: str) -> Vec<Op> fails { Refused } {
+    let from = place_in(d.pages.map({ p => p.id.clone() }), id) ?? fail Refused { why: "there is no page $id" }
+    let next = if from + 1 < d.pages.len() { d.pages[from + 1].id.clone() } else { "" }
+    if before == id { return [] }
+    let page = d.pages[from].clone()
+    d.pages.retain { p => p.id != id }
+    let _ = try d.pages.insert(place_in(d.pages.map({ p => p.id.clone() }), before) ?? d.pages.len(), page)
+    [.MovePage { id: id.clone(), before: next }]
+}
+
+priv fn Doc.move_token(mut d: Doc, name: str, before: str) -> Vec<Op> fails { Refused } {
+    let from = place_in(d.tokens.map({ t => t.name.clone() }), name) ?? fail Refused { why: "there is no token $name" }
+    let next = if from + 1 < d.tokens.len() { d.tokens[from + 1].name.clone() } else { "" }
+    if before == name { return [] }
+    let token = d.tokens[from].clone()
+    d.tokens.retain { t => t.name != name }
+    let _ = try d.tokens.insert(place_in(d.tokens.map({ t => t.name.clone() }), before) ?? d.tokens.len(), token)
+    [.MoveToken { name: name.clone(), before: next }]
+}
+
 priv fn Doc.set_token(mut d: Doc, token: Token) -> Vec<Op> fails { Refused } {
     let value = clean_value(token.value) ?? fail Refused { why: "--${token.name} cannot be \"${cut(token.value, 80)}\"" }
     if !is_id(token.name) || value == "" { fail Refused { why: "a token needs a name such as brand-soft, and a value" } }
@@ -383,14 +428,11 @@ priv fn clean_kind(kind: str) -> str {
 }
 
 priv fn Doc.remove_token(mut d: Doc, name: str) -> Vec<Op> fails { Refused } {
-    for t in d.tokens {
-        if t.name == name {
-            let old = t.clone()
-            d.tokens.retain { t => t.name != name }
-            return [.SetToken { token: old }]
-        }
-    }
-    fail Refused { why: "there is no token $name" }
+    let at = place_in(d.tokens.map({ t => t.name.clone() }), name) ?? fail Refused { why: "there is no token $name" }
+    let back: Vec<Op> = [.SetToken { token: d.tokens[at].clone() }]
+    if at + 1 < d.tokens.len() { back.push(.MoveToken { name: name.clone(), before: d.tokens[at + 1].name.clone() }) }
+    d.tokens.retain { t => t.name != name }
+    back
 }
 
 priv fn Doc.rename_token(mut d: Doc, name: str, to: str) -> Vec<Op> fails { Refused } {

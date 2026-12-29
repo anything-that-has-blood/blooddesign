@@ -83,7 +83,12 @@ export function ShareSheet(props: { s: Studio; close: () => void }) {
   )
 }
 
-export function Versions(props: { s: Studio; close: () => void; open: (file: string) => unknown }) {
+export function Versions(props: {
+  s: Studio
+  close: () => void
+  open: (file: string) => unknown
+  compare: (version: string) => unknown
+}) {
   const { s } = props
   const base = `/files/${s.file}/versions`
   const [list, setList] = createSignal<Version[]>()
@@ -141,11 +146,19 @@ export function Versions(props: { s: Studio; close: () => void; open: (file: str
                     {v.author} · {ago(v.at)}
                   </span>
                 </span>
+                <Act
+                  of={work}
+                  what={`compare ${v.id}`}
+                  class="btn small push"
+                  text="Compare with now"
+                  now="Opening"
+                  do={() => props.compare(v.id)}
+                />
                 <Show when={s.may}>
                   <Act
                     of={work}
                     what={v.id}
-                    class="btn small push"
+                    class="btn small"
                     text="Restore…"
                     now="Restoring"
                     sure={`Restore “${v.name}”? Your current design will be saved as a version.`}

@@ -77,7 +77,7 @@ priv fn Session.mark(mut s: Session, op: Op) {
             let _ = s.dirty.insert(id.clone())
             s.tree = true
         }
-        .SetToken { .. } | .RemoveToken { .. } | .SetFace { .. } | .RemoveFace { .. } => s.tokens = true
+        .SetToken { .. } | .RemoveToken { .. } | .MoveToken { .. } | .SetFace { .. } | .RemoveFace { .. } => s.tokens = true
         .RenameToken { .. } => {
             for id in s.doc.nodes.keys_view() { let _ = s.dirty.insert(id.clone()) }
             s.tokens = true

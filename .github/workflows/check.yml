@@ -48,6 +48,11 @@ jobs:
       - run: sh tools/check.sh
       - run: sh tools/build.sh
       - run: node tools/try/money.mjs
+      - run: node tools/try/merge.mjs
+      - run: node tools/try/sync.mjs
+      - run: (cd tools/try && npm ci --no-audit --no-fund) && node tools/try/review.mjs
+      - run: node tools/try/github.mjs
+      - run: (cd tools/try/code && npm ci --no-audit --no-fund) && node tools/try/code.mjs
 
       # GitHub's Ubuntu knows Google Chrome, so it may make its sandbox.
       - name: Try the service without a container
@@ -79,6 +84,7 @@ jobs:
           SERVER=http://localhost:8080 node tools/try/motion.mjs
           SERVER=http://localhost:8080 node tools/try/share.mjs
           SERVER=http://localhost:8080 node tools/try/talk.mjs
+          node tools/try/compare.mjs
 
       - name: Build the demo and try it
         run: |

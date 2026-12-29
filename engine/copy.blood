@@ -69,6 +69,7 @@ priv fn Doc.apart(d: Doc, inst: Node) -> Vec<Node> {
     if nodes.len() == 0 { return nodes }
     nodes[0].style = d.look_of(inst)
     nodes[0].component = false
+    nodes[0].stands_for = .None
     nodes[0].link = inst.link.clone()
     nodes[0].motion = inst.motion.clone()
     nodes[0].hidden = inst.hidden

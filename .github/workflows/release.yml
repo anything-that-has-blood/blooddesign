@@ -5,7 +5,7 @@ on:
   push:
     tags: ['v*']
     branches: ['**']
-    paths: [cli/**, tools/release.sh, tools/install.sh, tools/try/one.sh, tools/try/install.sh, .github/workflows/release.yml]
+    paths: [cli/**, tools/release.sh, tools/install.sh, tools/try/one.sh, tools/try/install.sh, tools/try/service.mjs, .github/workflows/release.yml]
   workflow_dispatch:
 
 permissions:
@@ -68,10 +68,53 @@ jobs:
             docker run --rm -v "$PWD:/here:ro" $system sh /here/tools/try/one.sh "/here/$one"
           done
 
+      - name: Try it as a service of systemd
+        run: |
+          if command -v google-chrome > /dev/null; then export PICTURE=1; fi
+          node tools/try/service.mjs "dist/blooddesign-${{ matrix.name }}"
+
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.name }}
           path: dist/
+
+  # Only a trial: tools/publish.sh makes the programs for macOS that people get. GitHub has few of these computers, so it does not
+  # run for each push.
+  macos:
+    if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      BLOOD_VERSION: 0.0.25
+      INSTALLER_SHA256: 274a4dcb8b763c0f565110f77aa764f26b1d46dd071cbed569ecf195ede8adb3
+      ARCHIVE_SHA256: d480f13c805a11a829297fd5dcc9cb0cef71fbcbbacae87725dd3edaabdbe566
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - name: Install Blood
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSLO --retry 6 --retry-all-errors "https://github.com/anomalyco/blood/raw/v$BLOOD_VERSION/tools/install/install.sh"
+          echo "$INSTALLER_SHA256  install.sh" | shasum -a 256 -c -
+          for again in 1 2 3; do sh install.sh --version "$BLOOD_VERSION" && break || sleep 10; done
+          test "$(cat "$HOME/.blood/toolchains/v$BLOOD_VERSION/.archive-sha256")" = "$ARCHIVE_SHA256"
+
+      # The clang of Xcode writes no WebAssembly.
+      - name: Install clang and the linker for WebAssembly
+        run: |
+          brew install --quiet llvm lld
+          echo "BLOOD_CC=$(brew --prefix llvm)/bin/clang" >> "$GITHUB_ENV"
+          echo "BLOOD_WASM_LD=$(brew --prefix lld)/bin/wasm-ld" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 26.15.1
+
+      - run: sh tools/release.sh
+      - run: PICTURE=1 sh tools/try/one.sh dist/blooddesign-macos-arm64
+
+      - name: Try it as a service of launchd
+        run: PICTURE=1 node tools/try/service.mjs dist/blooddesign-macos-arm64
 
   draft:
     if: github.ref_type == 'tag'
