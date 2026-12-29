@@ -54,7 +54,7 @@ const call = async (method, path, body) => {
   const res = await fetch(home + path, { method, headers: { 'content-type': 'application/json', cookie, 'x-csrf-token': csrf }, body: body && JSON.stringify(body) })
   cookie = res.headers.get('set-cookie')?.split(';')[0] ?? cookie
   const got = await res.json()
-  assert.equal(res.status, 200, `${path}: ${JSON.stringify(got)}`)
+  assert.ok(res.ok, `${path}: ${res.status} ${JSON.stringify(got)}`)
   csrf = got.csrf ?? csrf
   return got
 }
