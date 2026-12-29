@@ -1597,3 +1597,14 @@ test "a mail that is not taken is tried again, and an operator can see it" {
 }
 
 priv fn without_start(text: str, start: str) -> str { if text.starts_with(start) { text[start.len()..].clone() } else { text.clone() } }
+
+test "without accounts the owner of the folder can look and copy, and nothing else" {
+    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Fixed, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(Site { local: true, version: "1.2.3", data: "/data", owner_key: "the key of the owner", ..TEST_SITE.clone() }), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, Pantry.Memory, SqlSessions, bl.otel.Off, App("page") } {
+        let _ = sql.migrate(migrations())?
+        let seen = owner(r#"{"what":"status"}"#).body
+        assert raw_of(seen, "local") == "true" && part(seen, "version") == "1.2.3" && raw_of(seen, "accounts") == "0"
+        assert part(owner(r#"{"what":"copy"}"#).body, "words").starts_with("copy-")
+        for what in ["invite", "reset", "block", "delete"] { assert owner("{\"what\":\"$what\",\"who\":\"you@localhost\"}").status == 404 }
+        assert bl.Web.respond(bl.Req.post("/internal/operate", r#"{"what":"status"}"#)).status == 404
+    }
+}
