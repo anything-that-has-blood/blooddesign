@@ -64,7 +64,7 @@ DESIGN is the address of a design, with or without ?node=, or its id.
 BLOODDESIGN_ADDRESS and BLOODDESIGN_KEY replace the login, for scripts."##
 
 /// The version of a release. Its tag is this with a v before it.
-const VERSION: str = "0.6.0"
+const VERSION: str = "0.6.1"
 
 const TAKES_VALUE: Vec<str> = ["--port", "--host", "--address", "--env", "--data", "--take", "--mail", "--from"]
 
