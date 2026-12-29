@@ -6,6 +6,7 @@ bin/
 data/
 web/public/engine.wasm
 web/public/figma.wasm
+web/public/differ.wasm
 web/public/painter.wasm
 web/public/fonts/
 .env

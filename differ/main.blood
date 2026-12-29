@@ -1,0 +1,101 @@
+/// What the page calls to compare versions of a design, and what a design and its folder have. It has the same doors as the engine of a
+/// design (`engine/web.blood`), and never changes the design that is open: what comes back goes there as changes.
+namespace differ
+
+/// Several forms of one design, by the names that the page gives them. `text` keeps one for the call that says its name.
+priv struct Desk { forms: Map<str, engine.Doc>, text: str = "", answer: str = "" }
+
+@derive(std.Json) priv struct FormArgs { form: str }
+@derive(std.Json) priv struct CompareArgs { from: str, to: str }
+@derive(std.Json) priv struct LayerArgs { form: str, id: str, theme: str = "" }
+@derive(std.Json) priv struct BackArgs { from: str, to: str, what: str, id: str }
+
+/// The changes that bring something back, or why that does not work.
+@derive(std.Json) priv struct Back { ops: Vec<engine.Op> = [], why: str = "" }
+/// The outermost layer around another one, and what both are called. A layer that is not there has no name.
+@derive(std.Json) priv struct Spot { top: str = "", title: str = "", screen: str = "" }
+
+@export("dy_new")
+pub fn dy_new() -> u64 { std.hot.box_new<Desk>(Desk { forms: Map.new<str, engine.Doc>() }) }
+
+@export("dy_call")
+pub fn dy_call(desk: u64, method: [u8], args: [u8]) -> u32 {
+    let name = std.text.from_utf8_lossy(method)
+    let text = std.text.from_utf8_lossy(args)
+    let long = std.hot.try_with_box_mut<Desk, u32>(desk) { mut d =>
+        d.answer = match (try d.call(name, text)) {
+            .Ok(a) => a
+            .Err(e) => "{\"error\":${std.json.encode(e.format())}}"
+        }
+        d.answer.len().to_u32()
+    }
+    long ?? 0
+}
+
+@export("dy_answer")
+pub fn dy_answer(desk: u64, mut out: [u8]) {
+    let answer = std.hot.try_with_box_mut<Desk, str>(desk) { mut d => std.mem.take(mut d.answer) } ?? ""
+    if answer.len() <= out.len() { let _ = std.slice.copy_from(mut out, answer) }
+}
+
+priv fn Desk.form(d: Desk, name: str) -> engine.Doc { d.forms.get_cloned(name) ?? engine.Doc.empty() }
+
+priv fn Desk.call(mut d: Desk, name: str, text: str) -> str fails { std.json.Bad } {
+    match name {
+        "doc" => {
+            d.text = text.clone()
+            "true"
+        }
+        "keep" => {
+            let a = std.json.decode<FormArgs>(text)?
+            d.forms.insert(a.form.clone(), engine.Doc.load(std.mem.take(mut d.text))?)
+            "true"
+        }
+        "compare" => {
+            let a = std.json.decode<CompareArgs>(text)?
+            std.json.encode(d.form(a.from).compare(d.form(a.to)))
+        }
+        "look" => {
+            let a = std.json.decode<LayerArgs>(text)?
+            std.json.encode(d.form(a.form).look_html(a.id, a.theme))
+        }
+        "spot" => {
+            let a = std.json.decode<LayerArgs>(text)?
+            std.json.encode(d.form(a.form).spot_of(a.id))
+        }
+        "back" => {
+            let a = std.json.decode<BackArgs>(text)?
+            std.json.encode(match (try d.form(a.to).bring_back(d.form(a.from), a.what, a.id)) { .Ok(ops) => Back { ops: ops.clone() }, .Err(e) => Back { why: e.why.clone() } })
+        }
+        _ => "null"
+    }
+}
+
+/// A screen or a component as a page without scripts, in which each layer has its id. One that is hidden or gone is an empty text.
+priv fn engine.Doc.look_html(d: engine.Doc, id: str, theme: str) -> str {
+    let n = d.nodes.get_view(id) ?? return ""
+    if n.hidden { return "" }
+    d.with_own_fonts(d.export_html([id.clone()], "", theme, .Marked))
+}
+
+priv fn engine.Doc.spot_of(d: engine.Doc, id: str) -> Spot {
+    if !d.has(id) { return Spot {} }
+    let top = id.clone()
+    while !d.is_page(d.parent_of(top)) && d.has(d.parent_of(top)) { top = d.parent_of(top) }
+    Spot { top: top.clone(), title: d.title_of(id), screen: d.title_of(top) }
+}
+
+test "the page compares two forms and brings something back" {
+    let desk = Desk { forms: Map.new<str, engine.Doc>() }
+    for (form, words) in [("old", "one"), ("now", "two")] {
+        let _ = desk.call("doc", "{\"pages\":[{\"id\":\"page1\",\"name\":\"One\"}],\"nodes\":[{\"id\":\"n1\",\"parent\":\"page1\",\"name\":\"Pay\"},{\"id\":\"n2\",\"parent\":\"n1\",\"kind\":\"text\",\"text\":\"$words\"}]}")?
+        assert desk.call("keep", "{\"form\":\"$form\"}")? == "true"
+    }
+    let pair = r#""from":"old","to":"now""#
+    std.test.assert_eq("compare", desk.call("compare", "{$pair}")?, r#"{"screens":[{"id":"n1","title":"Pay","how":"different","layers":[{"id":"n2","title":"two","how":"different","edits":[{"key":"text","was":"one","now":"two"}]}]}]}"#)
+    std.test.assert_eq("back", desk.call("back", "{$pair,\"what\":\"layer\",\"id\":\"n2\"}")?, r#"{"ops":[{"op":"set","id":"n2","key":"text","value":"one"}],"why":""}"#)
+    assert desk.call("back", "{$pair,\"what\":\"layer\",\"id\":\"n9\"}")?.contains("not there")
+    let html = desk.call("look", r#"{"form":"old","id":"n1"}"#)?
+    assert html.contains("data-id=\\\"n2\\\"") && html.contains("one") && desk.call("look", r#"{"form":"old","id":"n9"}"#)? == "\"\""
+    std.test.assert_eq("spot", desk.call("spot", r#"{"form":"now","id":"n2"}"#)?, r#"{"top":"n1","title":"two","screen":"Pay"}"#)
+}

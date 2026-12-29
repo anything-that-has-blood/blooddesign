@@ -49,11 +49,12 @@ import { DEMO, NAME } from '../brand'
 import { track } from '../insights'
 import { me } from '../me'
 import { Wait } from '../opening'
-import { at, go } from '../route'
+import { at, CODE_MS, go, within } from '../route'
 import { TypefaceSheet } from '../Typefaces'
 import { type Choice, colorOf, download, during, Face, Icon, looks, menuUnder, openMenu, tell, tellWhy } from '../ui'
 import { takeWaiting } from '../waiting'
 import { BuildSheet } from './Build'
+import type { Changes as ChangesView } from './Changes'
 import { Chat } from './Chat'
 import { isUnderTop } from './canvas'
 import * as todo from './commands'
@@ -453,6 +454,17 @@ export function Bench(props: { s: Studio; join?: string; restart?: () => void; c
   const [sheet, setSheet] = createSignal<'share' | 'versions' | 'help' | 'build' | 'export' | 'file' | 'picture' | ''>(
     '',
   )
+  /** What compares versions, once somebody wants that. Its code loads then. */
+  const [changes, setChanges] = createSignal<{ from: string; View: typeof ChangesView }>()
+  const unloaded = () => {
+    throw new Error('This view did not load. Check the connection and try again.')
+  }
+  const compare = async (from: string) => {
+    const { Changes: View } = await within(CODE_MS, import('./Changes')).catch(unloaded)
+    s.tool.set('move')
+    setSheet('')
+    setChanges({ from, View })
+  }
   /** What the sheet for one picture is about. */
   const [alone, setAlone] = createSignal('')
   const [fresh, setFresh] = createSignal<Fresh>()
@@ -1301,12 +1313,25 @@ export function Bench(props: { s: Studio; join?: string; restart?: () => void; c
       <Show when={sheet() === 'versions'}>
         <Versions
           s={s}
+          compare={compare}
           close={() => setSheet('')}
           open={async (id) => {
             await go(`/d/${id}`)
             setSheet('')
           }}
         />
+      </Show>
+      <Show when={changes()} keyed>
+        {({ from, View }) => (
+          <View
+            s={s}
+            from={from}
+            close={() => {
+              setChanges(undefined)
+              s.canvas.stage.focus()
+            }}
+          />
+        )}
       </Show>
       <Show when={sheet() === 'help'}>
         <Help close={() => setSheet('')} />

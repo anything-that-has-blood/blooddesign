@@ -145,7 +145,7 @@ priv fn Doc.insert_kid(mut d: Doc, parent: str, id: str, before: str) {
     d.kids.insert(parent.clone(), move kids)
 }
 
-priv fn Doc.drop_kid(mut d: Doc, parent: str, id: str) {
+pub fn Doc.drop_kid(mut d: Doc, parent: str, id: str) {
     let kids = d.kids.remove(parent) ?? return
     kids.retain { k => k != id }
     if kids.len() > 0 { d.kids.insert(parent.clone(), move kids) }

@@ -309,7 +309,7 @@ priv fn Doc.compare_layers(d: Doc, to: Doc, moved: Set<str>) -> Map<str, Vec<Dif
 }
 
 /// The layers that have another place among the same siblings, as few as explain the new order.
-priv fn Doc.moved_among(d: Doc, to: Doc) -> Set<str> {
+pub fn Doc.moved_among(d: Doc, to: Doc) -> Set<str> {
     let out = Set.new<str>()
     for parent in to.kids.keys_view() {
         let (here, there) = (d.children(parent), to.children(parent))
@@ -366,7 +366,7 @@ priv fn compare_lists(from: Vec<Listed>, to: Vec<Listed>) -> Vec<Difference> {
             if edits.len() > 0 { out.push(Difference { id: n.id.clone(), title: n.title.clone(), how: .Different, edits }) }
         } else { out.push(Difference { id: n.id.clone(), title: n.title.clone(), how: .New, edits: n.values.filter({ v => v.1 != "" }).map({ v => Edit { key: v.0.clone(), now: v.1.clone() } }) }) }
     }
-    for o in from { if !there.contains(o.id) { out.push(Difference { id: o.id.clone(), title: o.title.clone(), how: .Gone }) } }
+    for o in from { if !there.contains(o.id) { out.push(Difference { id: o.id.clone(), title: o.title.clone(), how: .Gone, edits: o.values.filter({ v => v.1 != "" }).map({ v => Edit { key: v.0.clone(), was: v.1.clone() } }) }) } }
     out
 }
 
