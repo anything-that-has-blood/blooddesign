@@ -8,7 +8,7 @@ pub struct Site {
     pub secret: str
     /// What the worker shows to be let in.
     pub worker_key: str
-    /// What the commands of `blooddesign serve` show. Empty: they are not let in.
+    /// What the commands of `blooddesign serve` and `blooddesign local` show. Empty: they are not let in.
     pub owner_key: str = ""
     /// The version of the release that runs.
     pub version: str = ""

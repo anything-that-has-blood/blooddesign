@@ -1,29 +1,37 @@
-/// `blooddesign serve`: the service for several people, on a computer that runs all the time. It starts the same programs as
-/// `blooddesign local`, but people log in, and the settings are in a file that is checked before anything starts.
+/// `blooddesign local` and `blooddesign serve`: the same service with the same options, settings, checks and commands. Only this differs:
 ///
 /// |                          | `blooddesign local`           | `blooddesign serve`                                    |
 /// |--------------------------|-----------------------------|------------------------------------------------------|
+/// | For                      | one person, without a login | several people, who log in                           |
 /// | Who comes in             | whoever reaches it          | who has an account                                   |
 /// | Listens on               | 127.0.0.1 only              | ADDRESS, 127.0.0.1 when it is not set                |
+/// | From other devices       | --host NAME, with Tailscale | ORIGIN, behind a proxy                               |
+/// | Settings, without --env  | local.env, when it is there | serve.env, see `serve init`                          |
 /// | Data, without DATA       | ~/.local/share/blooddesign    | ~/.local/share/blooddesign-serve                       |
-/// | Agents at once           | 2                           | CHAT_WORKERS, 2 when it is not set                   |
 /// | Models on this network   | always                      | with LOCAL_MODELS=1                                  |
-/// | Secrets                  | each program gets only its own, see `SETTINGS`                                     |||
-/// | WORKER_KEY               | new at each start                                                                  |||
-/// | SECRET                   | made once and kept in the data folder                                              |||
+/// | Mail, logins, payments   | none, see `NOT_LOCAL`       | as set                                               |
+///
+/// `local` is a word of the command and no setting, so that no file can open `serve` without a login. In the options it is the flag
+/// `local`, as in `blooddesign backup FILE --local`.
 namespace cli
 
 /// Everything that is known before the start.
-priv struct Ready { settings: Settings, file: str, findings: Vec<Finding>, port: u16, address: str, data: str, origin: str }
+/// `near` is the address on this computer, and `host` the other name that `local` lets in.
+priv struct Ready { local: bool, settings: Settings, file: str, findings: Vec<Finding>, port: u16, address: str, data: str, origin: str, near: str, host: str }
 
-priv fn settings_file(flags: Map<str, str>) -> str needs { std.sys.Env } {
-    if is_root() && !flags.contains("env") { return SYSTEM_FILE.clone() }
-    flags.get_cloned("env") ?? "${std.sys.Env.var_non_empty("XDG_CONFIG_HOME") ?? "${std.sys.Env.var("HOME") ?? "."}/.config"}/blooddesign/serve.env"
+/// The word of the command that these options belong to.
+priv fn mode_of(flags: Map<str, str>) -> str { if flags.contains("local") { "local" } else { "serve" } }
+
+/// The folder with the data, when no setting names one. It is the same one from wherever the command runs.
+priv fn usual_data(local: bool) -> str needs { std.sys.Env } {
+    if !local && is_root() { return SYSTEM_DATA.clone() }
+    "${std.sys.Env.var_non_empty("XDG_DATA_HOME") ?? "${std.sys.Env.var("HOME") ?? "."}/.local/share"}/blooddesign${if local { "" } else { "-serve" }}"
 }
 
-priv fn serve_data() -> str needs { std.sys.Env } {
-    if is_root() { return SYSTEM_DATA.clone() }
-    "${std.sys.Env.var_non_empty("XDG_DATA_HOME") ?? "${std.sys.Env.var("HOME") ?? "."}/.local/share"}/blooddesign-serve"
+priv fn settings_file(flags: Map<str, str>) -> str needs { std.sys.Env } {
+    let local = flags.contains("local")
+    if !local && is_root() && !flags.contains("env") { return SYSTEM_FILE.clone() }
+    flags.get_cloned("env") ?? "${std.sys.Env.var_non_empty("XDG_CONFIG_HOME") ?? "${std.sys.Env.var("HOME") ?? "."}/.config"}/blooddesign/${mode_of(flags)}.env"
 }
 
 /// Reads the settings: first the options of the command, then the environment, then the file.
@@ -39,42 +47,71 @@ priv fn ready_of(flags: Map<str, str>) -> Ready needs { std.sys.Env, std.sys.Fs 
     } else if flags.contains("env") { fail Trouble { why: "There is no file $file." } }
     let options: Vec<(str, str)> = []
     for name in ["port", "address", "data"] { if flags.get_cloned(name) is .Some(v) { options.push((std.text.upper(name), v)) } }
-    let settings = with_files(merge_settings([options, from_environment(), kept]))?
+    let local = flags.contains("local")
+    if local {
+        let idle = kept.filter { s => !is_for_local(s.0) }
+        if idle.len() > 0 { findings.push(Finding { stops: false, why: "blooddesign local does nothing with ${std.text.join(idle.map({ s => s.0.clone() }), ", ")} in $file. These are for blooddesign serve." }) }
+        kept = kept.filter { s => is_for_local(s.0) }.map({ s => (s.0.clone(), s.1.clone()) })
+    }
+    // The environment has settings for other programs too, so what `local` does not use there is no finding.
+    let around = from_environment().filter { s => !local || is_for_local(s.0) }.map({ s => (s.0.clone(), s.1.clone()) })
+    let settings = with_files(merge_settings([options, around, kept]))?
     for f in findings_of(settings) { findings.push(f.clone()) }
     let port = port_of(settings.get("PORT")) ?? 8080
-    let origin = if settings.has("ORIGIN") { settings.get("ORIGIN") } else { "http://localhost:$port" }
+    let data = if settings.has("DATA") { settings.get("DATA") } else { usual_data(local) }
+    let near = "http://localhost:$port"
+    if local {
+        let host = flags.get_cloned("host") ?? ""
+        if flags.contains("host") { check_host(host)? }
+        let origin = if host == "" { near.clone() } else { "https://${if host.contains(":") { host.clone() } else { "$host:$port" }}" }
+        return Ready { local, settings, file, findings, port, address: "127.0.0.1", data, origin, near, host }
+    }
+    let origin = if settings.has("ORIGIN") { settings.get("ORIGIN") } else { near.clone() }
     let address = if settings.has("ADDRESS") { settings.get("ADDRESS") } else { "127.0.0.1" }
-    let data = if settings.has("DATA") { settings.get("DATA") } else { serve_data() }
     if !settings.has("ORIGIN") && address != "127.0.0.1" { findings.push(Finding { stops: false, why: "ORIGIN is not set, so only a browser on this computer can log in. Set it to the address with https:// that people use." }) }
-    Ready { settings, file, findings, port, address, data, origin }
+    Ready { local, settings, file, findings, port, address, data, origin, near, host: "" }
 }
 
-priv fn run_serve(flags: Map<str, str>) needs { Machine } fails { Trouble } {
-    if is_root() && !is_in_container() {
+/// Runs the service until Ctrl-C, or until the server ends.
+priv fn run_service(flags: Map<str, str>) needs { Machine } fails { Trouble } {
+    if !flags.contains("local") && is_root() && !is_in_container() {
         fail Trouble { why: "Do not run this as root: the service needs no rights of its own. systemd starts it as a user without any: blooddesign serve install" }
     }
     let r = ready_of(flags)?
     for f in r.findings { std.sys.Stdio.eprintln(f.why) }
     if r.findings.any({ f => f.stops }) { fail Trouble { why: "Nothing was started. Correct the settings${if is_there(r.file) { " in ${r.file}" } else { "" }} first." } }
-    if is_taken(r.port) { fail Trouble { why: "Port ${r.port} is in use. Choose another one with --port PORT, or PORT in the settings." } }
+    if is_taken(r.port) { fail Trouble { why: "Port ${r.port} is in use. Choose another one, such as with --port ${if r.port < 60_000 { r.port + 10 } else { r.port - 10 }}." } }
     let opened = open_parts()?
     let using = opened.keep()
     defer { if move using is .Some(fd) { std.sys.Fs.close_quiet(move fd) } }
     make_data(r.data) catch { _ => fail Trouble { why: "${r.data} cannot be made." } }
-    let near = "127.0.0.1:${r.port}"
     let values = r.settings.values.clone()
-    values.insert("ORIGIN", r.origin.clone())
+    values.insert("ORIGIN", if r.local { r.near.clone() } else { r.origin.clone() })
     values.insert("DATA", r.data.clone())
+    if r.local { values.insert("LOCAL_MODELS", "1") }
     let all = Settings { values }
     let chrome = chrome_of(r.settings.get("CHROME_BIN")) ?? ""
-    let own: Vec<(str, str)> = [("CHROME_BIN", chrome.clone()), ("CHROME_PROFILE", "${cache_folder()}/chrome-${r.port}"), ("WORKER_KEY", fresh_key()?), ("SERVER", "http://$near"), ("PAGE", opened.parts.page), ("VERSION", VERSION)]
+    let profile = if r.local { "${r.data}/chrome" } else { "${cache_folder()}/chrome-${r.port}" }
+    let own: Vec<(str, str)> = [("CHROME_BIN", chrome.clone()), ("CHROME_PROFILE", profile), ("WORKER_KEY", fresh_key()?), ("SERVER", "http://127.0.0.1:${r.port}"), ("PAGE", opened.parts.page), ("VERSION", VERSION)]
+    let how: Vec<str> = if r.local { ["--local", "${r.port}", r.host.clone()] } else { [r.address.clone(), "${r.port}"] }
     let helpers: Vec<Helper> = Vec.new_linear()
-    helpers.push_linear(helper(opened.parts.server, [r.address.clone(), "${r.port}"], environment_for("s", all, own)))
-    for what in ["quick", "post"] { helpers.push_linear(helper(opened.parts.worker, [what.clone()], environment_for("q", all, own))) }
+    helpers.push_linear(helper(opened.parts.server, how, environment_for("s", all, own)))
+    helpers.push_linear(helper(opened.parts.worker, ["quick"], environment_for("q", all, own)))
+    // Without a login there is no mail.
+    if !r.local { helpers.push_linear(helper(opened.parts.worker, ["post"], environment_for("q", all, own))) }
     for _ in 0..chat_workers(r.settings) { helpers.push_linear(helper(opened.parts.worker, ["chat"], environment_for("c", all, own))) }
     if chrome == "" && !r.settings.has("CHROME") { std.sys.Stdio.eprintln(NO_CHROME) }
-    say("blooddesign serves ${r.origin} from ${r.address}:${r.port}. The data is in ${r.data}.")
+    say(if r.local { greeting(r) } else { "blooddesign serves ${r.origin} from ${r.address}:${r.port}. The data is in ${r.data}." })
     supervise(move helpers)?
+}
+
+/// What `local` says at its start.
+priv fn greeting(r: Ready) -> str {
+    let far = if r.host == "" { "" } else {
+        let parts = r.host.split(":")
+        "Forward it with: tailscale serve --bg --https=${if parts.len() > 1 { parts[1].clone() } else { "${r.port}" }} http://127.0.0.1:${r.port}\nWhoever reaches ${r.origin} can read and change all designs.\n"
+    }
+    "${far}Your designs are in ${r.data}.\nConnect an agent: claude mcp add --transport http blooddesign ${r.near}/mcp\nCtrl-C stops it."
 }
 
 /// A folder for the data that nobody else on this computer can look into. One that is there keeps its rights.
@@ -91,8 +128,8 @@ priv fn fresh_key() -> str needs { std.sys.Random } fails { Trouble } {
     std.text.to_hex(std.sys.Random.bytes(32) catch { _ => fail Trouble { why: "This computer gives no random numbers." } })
 }
 
-/// `serve --check`: what is on and off, and what is wrong. No secret is shown.
-priv fn check_serve(flags: Map<str, str>) needs { Machine } fails { Trouble } {
+/// `--check`: what is on and off, and what is wrong. No secret is shown.
+priv fn check_service(flags: Map<str, str>) needs { Machine } fails { Trouble } {
     let r = ready_of(flags)?
     let chrome = chrome_of(r.settings.get("CHROME_BIN")) ?? ""
     say(overview(r, chrome))
@@ -148,6 +185,11 @@ priv fn check_mail(r: Ready, to: str) needs { Machine } fails { Trouble } {
 
 priv fn overview(r: Ready, chrome: str) -> str {
     let s = r.settings
+    let pictures = if s.has("CHROME") { "Chrome at ${s.get("CHROME")}" } else if chrome == "" { "off, there is no Chrome or Chromium" } else { chrome.clone() }
+    let model = if s.has("HOUSE_MODEL") { s.get("HOUSE_MODEL").split("|").get_cloned(1) ?? "on" } else { "off" }
+    if r.local {
+        return in_columns([("Address", r.origin.clone()), ("Listens on", "${r.address}:${r.port}"), ("Data", r.data.clone()), ("Login", "none: whoever reaches it can read and change all designs"), ("Pictures", pictures), ("Agents at once", "${chat_workers(s)}"), ("Model for all", model)], 16)
+    }
     let mail = if !s.has("MAIL_FROM") { "" } else if s.has("SMTP") { "over ${mail_host(s.get("SMTP"))}" } else if s.has("RESEND_KEY") { "with Resend" } else { "" }
     let lines: Vec<(str, str)> = [
         ("Address", r.origin.clone())
@@ -158,15 +200,17 @@ priv fn overview(r: Ready, chrome: str) -> str {
         ("Proxy", if s.has("PROXY") { s.get("PROXY") } else { "not said" })
         ("Google", on_or_off(s, "GOOGLE_ID", "GOOGLE_SECRET"))
         ("GitHub", on_or_off(s, "GITHUB_ID", "GITHUB_SECRET"))
-        ("Pictures", if s.has("CHROME") { "Chrome at ${s.get("CHROME")}" } else if chrome == "" { "off, there is no Chrome or Chromium" } else { chrome.clone() })
+        ("Pictures", pictures)
         ("Agents at once", "${chat_workers(s)}")
-        ("Model for all", if s.has("HOUSE_MODEL") { s.get("HOUSE_MODEL").split("|").get_cloned(1) ?? "on" } else { "off" })
+        ("Model for all", model)
         ("Models nearby", if s.get("LOCAL_MODELS") == "1" { "allowed" } else { "refused" })
         ("Limits", limits_text(s))
         ("Plans to buy", on_or_off(s, "STRIPE_KEY", "STRIPE_WEBHOOK_SECRET"))
     ]
-    std.text.join(lines.map({ l => "${l.0}${" ".repeat(16 - l.0.len())}${l.1}" }), "\n")
+    in_columns(lines, 16)
 }
+
+priv fn in_columns(lines: Vec<(str, str)>, wide: u64) -> str { std.text.join(lines.map({ l => "${l.0}${" ".repeat(wide - l.0.len())}${l.1}" }), "\n") }
 
 /// One line from the terminal, or from what is piped in.
 priv fn ask_for(question: str) -> str needs { std.sys.Stdio } fails { Trouble } {
@@ -244,16 +288,38 @@ priv fn quoted(value: str) -> str {
     "\"${value.replace("\\", "\\\\").replace("\"", "\\\"")}\""
 }
 
-priv fn serve(what: str, who: str, flags: Map<str, str>) needs { Shell } fails { Trouble } {
+/// The options of both, and those of one alone.
+const OPTIONS: Vec<str> = ["port", "data", "env", "check", "write", "local"]
+const LOCAL_OPTIONS: Vec<str> = ["host"]
+const SERVE_OPTIONS: Vec<str> = ["address", "mail", "from", "off", "yes"]
+
+/// An option that does nothing here is an error, because whoever gives it expects something.
+priv fn check_options(flags: Map<str, str>) fails { Trouble } {
+    let local = flags.contains("local")
+    let wrong: Vec<str> = []
+    flags.for_each() { name, _ => if !OPTIONS.contains(name) && !(if local { LOCAL_OPTIONS } else { SERVE_OPTIONS }).contains(name) { wrong.push(name.clone()) } }
+    if wrong.len() == 0 { return }
+    fail Trouble { why: match wrong[0] {
+        "address" => "blooddesign local listens on this computer only, because it has no login. --host NAME also lets in what Tailscale forwards, and blooddesign serve is for other people."
+        "host" => "--host is for blooddesign local. For blooddesign serve, set ORIGIN to the address that people use."
+        name => "blooddesign ${mode_of(flags)} has no option --$name. See: blooddesign help"
+    } }
+}
+
+/// `blooddesign local WHAT` and `blooddesign serve WHAT`.
+priv fn service(what: str, who: str, flags: Map<str, str>) needs { Shell } fails { Trouble } {
+    check_options(flags)?
+    let local = flags.contains("local")
     match what {
-        "" => if flags.contains("check") { check_serve(flags)? } else { run_serve(flags)? }
-        "init" => init_serve(flags)?
-        "check" => check_serve(flags)?
-        "copy-local" => copy_local(flags)?
+        "" => if flags.contains("check") { check_service(flags)? } else { run_service(flags)? }
+        "check" => check_service(flags)?
         "install" => install(flags)?
         "status" => show_status(flags)?
-        "invite" | "reset" | "operator" | "block" | "unshare" | "delete" => ask_service(flags, what, who)?
-        _ => fail Trouble { why: "There is no \"serve $what\". See: blooddesign help" }
+        "init" if !local => init_serve(flags)?
+        "copy-local" if !local => copy_local(flags)?
+        "invite" | "reset" | "operator" | "block" | "unshare" | "delete" if !local => ask_service(flags, what, who)?
+        "init" | "copy-local" | "invite" | "reset" | "operator" | "block" | "unshare" | "delete" => fail Trouble { why: "\"$what\" is for blooddesign serve. blooddesign local has one user and no login." }
+        _ => fail Trouble { why: "There is no \"${mode_of(flags)} $what\". See: blooddesign help" }
     }
 }
 
@@ -276,7 +342,7 @@ test "options come before the environment, and that before the file" {
         flags.insert("port", "9000")
         let r = ready_of(flags)?
         assert r.port == 9000 && r.settings.get("NAME") == "from the environment" && r.settings.get("CONTACT") == "a@b.test"
-        assert r.data == serve_data() && r.origin == "http://localhost:9000" && r.address == "127.0.0.1"
+        assert r.data == usual_data(false) && r.origin == "http://localhost:9000" && r.address == "127.0.0.1"
         let shown = overview(r, "")
         assert !shown.contains("hidden") && shown.contains("127.0.0.1:9000")
         flags.insert("env", "/none.env")
@@ -293,5 +359,38 @@ test "init asks until an answer can be used, and leaves a file alone that is the
         assert r.origin == "https://design.test" && r.settings.get("GOOGLE_SECRET") == "gs" && r.settings.get("SIGNUP_ALLOW") == "@yard.test"
         assert r.findings == []
         assert (try init_serve(Map.new<str, str>())) is .Err(_)
+    }
+}
+
+test "local takes the same options and settings, but never listens for others" {
+    provide { std.sys.Env.Test, std.sys.MemFs, std.sys.Stdio.Capture } {
+        for (name, folder) in [("HOME", ""), ("XDG_CONFIG_HOME", "/.config"), ("XDG_DATA_HOME", "/.local/share")] { std.sys.Env.Test.set(name, "/home/ada$folder") }
+        // For another program on the same computer.
+        std.sys.Env.Test.set("ORIGIN", "nonsense")
+        std.sys.Env.Test.set("ADDRESS", "0.0.0.0")
+        let flags = Map.new<str, str>()
+        flags.insert("local", "on")
+        let plain = ready_of(flags)?
+        assert plain.data == "/home/ada/.local/share/blooddesign" && plain.origin == "http://localhost:8080" && plain.address == "127.0.0.1" && plain.findings == []
+        std.sys.Fs.make_dir_all("/home/ada/.config/blooddesign")?
+        std.sys.Fs.write("/home/ada/.config/blooddesign/local.env", std.slice.to_vec(std.bytes.of_str("PORT=9002\nCHAT_WORKERS=4\nADDRESS=0.0.0.0\nSMTP_FILE=/none\n")))?
+        flags.insert("data", "/designs")
+        flags.insert("host", "my-mac.net.ts.net")
+        let r = ready_of(flags)?
+        assert r.port == 9002 && r.data == "/designs" && r.address == "127.0.0.1" && chat_workers(r.settings) == 4
+        assert r.origin == "https://my-mac.net.ts.net:9002" && r.near == "http://localhost:9002"
+        assert r.findings.any({ f => !f.stops && f.why.contains("ADDRESS, SMTP_FILE") })
+        assert greeting(r).contains("--https=9002 http://127.0.0.1:9002")
+        flags.insert("host", "0.0.0.0")
+        assert (try ready_of(flags)) is .Err(_)
+    }
+}
+
+test "an option that does nothing is refused" {
+    for (mode, name, good) in [("local", "host", true), ("local", "data", true), ("local", "address", false), ("local", "prot", false), ("serve", "address", true), ("serve", "host", false), ("serve", "from", true)] {
+        let flags = Map.new<str, str>()
+        if mode == "local" { flags.insert("local", "on") }
+        flags.insert(name.clone(), "x")
+        std.test.assert_eq("$mode --$name", (try check_options(flags)) is .Ok(_), good)
     }
 }
