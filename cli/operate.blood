@@ -1,0 +1,89 @@
+/// What `blooddesign serve` does with a service that runs already. It talks to the server, which leaves an address and a key in
+/// the data folder. Only the owner of the folder can read them.
+namespace cli
+
+@derive(std.Json) priv struct Control { address: str = "", key: str = "" }
+@derive(std.Json) priv struct Order { what: str, who: str, on: bool }
+@derive(std.Json) priv struct Outcome { words: str = "", link: str = "" }
+
+@derive(std.Json) priv struct Account { email: str, name: str, created: i64, operator: bool, blocked: bool, workspaces: i64, designs: i64, bytes: i64 }
+@derive(std.Json) priv struct Note { kind: str, words: str, at: i64 }
+@derive(std.Json)
+priv struct Status {
+    version: str, origin: str, accounts: i64, active: i64, workspaces: i64, designs: i64
+    file_bytes: i64, database_bytes: i64, runs: i64, tokens_in: i64, tokens_out: i64, waiting: i64, running: i64
+    mail: bool, people: Vec<Account>, notes: Vec<Note>
+}
+
+priv fn order(flags: Map<str, str>, what: str, who: str) -> str needs { Shell } fails { Trouble } {
+    let data = ready_of(flags)?.data
+    let text = std.sys.Fs.read_text("$data/control") catch { _ => fail Trouble { why: "No service has run with the folder $data, or you may not read it. Give the same options as for its start, such as --env or --data." } }
+    let c = std.json.decode<Control>(text) catch { _ => fail Trouble { why: "$data/control is damaged. Start the service again." } }
+    let req = http.ClientRequest.post("http://${c.address}/internal/operate").with_json(Order { what: what.clone(), who: who.clone(), on: !flags.contains("off") }).with_header("x-owner-key", c.key) catch { _ => fail Trouble { why: "$data/control is damaged. Start the service again." } }
+    // Copying a large database takes its time.
+    let limits = http.ClientTimeout { headers_ms: 3_600_000, total_ms: 3_600_000, idle_ms: 3_600_000 }
+    let r = http.Client.execute(req.with_timeout(limits)) catch { _ => fail Trouble { why: "The service does not run. Start it first: blooddesign serve" } }
+    let body = r.text() catch { _ => fail Trouble { why: "The service gave no answer." } }
+    if r.status == 422 { fail Trouble { why: "$who ${first_reason(body)}." } }
+    if r.status == 404 { fail Trouble { why: if what == "unshare" { "No design has this link." } else { "Another service answers at ${c.address}. Start this one again." } } }
+    if r.status != 200 { fail Trouble { why: "The service could not do that (${r.status}). Its log says more." } }
+    body
+}
+
+/// What the server says about a field that it did not take: `{"error":"validation","fields":[{"field":..,"message":..}]}`.
+priv fn first_reason(body: str) -> str {
+    try { std.json.Cursor.new(body).field("fields")?.index(0)?.field("message")?.as_str()? } catch { _ => "was not taken" }
+}
+
+priv fn ask_service(flags: Map<str, str>, what: str, who: str) needs { Shell } fails { Trouble } {
+    if who == "" { fail Trouble { why: if what == "unshare" { "Say which link: blooddesign serve unshare LINK" } else { "Say who: blooddesign serve $what ADDRESS" } } }
+    if what == "delete" && !flags.contains("yes") {
+        if ask_for("This deletes the account and its designs for good. Type the address once more to go on.")? != who { fail Trouble { why: "That is another address. Nothing was deleted." } }
+    }
+    let done = std.json.decode<Outcome>(order(flags, what, who)?) ?? Outcome {}
+    say(done.words)
+    if done.link != "" { say(done.link) }
+}
+
+priv fn show_status(flags: Map<str, str>) needs { Shell } fails { Trouble } {
+    let text = order(flags, "status", "")?
+    let s = std.json.decode<Status>(text) catch { _ => fail Trouble { why: "The service has another version than this program. Start it again." } }
+    say(status_text(s, VERSION))
+}
+
+priv fn megabytes(bytes: i64) -> str { if bytes < 10_000_000 { "${bytes / 1000} KB" } else { "${bytes / 1_000_000} MB" } }
+
+priv fn day_of(ms: i64) -> str {
+    let d = std.time.utc(std.time.Timestamp { ns: ms * 1_000_000 }).date
+    let two = "0${d.month.to_u64()}"
+    let day = "0${d.day.to_u64()}"
+    "${d.year}-${two[two.len() - 2..]}-${day[day.len() - 2..]}"
+}
+
+priv fn status_text(s: Status, own: str) -> str {
+    let lines: Vec<(str, str)> = [
+        ("Address", s.origin.clone())
+        ("Version", if s.version == own { s.version.clone() } else { "${s.version}, but $own is installed. Start the service again to use it" })
+        ("Accounts", "${s.accounts}, and ${s.active} of them were here in the last 7 days")
+        ("Workspaces", "${s.workspaces} with ${s.designs} designs")
+        ("Storage", "${megabytes(s.file_bytes)} of pictures and typefaces, ${megabytes(s.database_bytes)} of database")
+        ("This month", "${s.runs} runs with the model for all, and ${s.tokens_in + s.tokens_out} tokens with all models")
+        ("At work", "${s.running} jobs run and ${s.waiting} wait")
+        ("Mail", if s.mail { "on" } else { "off" })
+    ]
+    let out = std.text.join(lines.map({ l => "${l.0}${" ".repeat(12 - l.0.len())}${l.1}" }), "\n")
+    if s.people.len() > 0 { out.push("\n\nPeople") }
+    for p in s.people { out.push("\n  ${p.email}  since ${day_of(p.created)}, ${p.designs} designs, ${megabytes(p.bytes)}${if p.operator { ", operator" } else { "" }}${if p.blocked { ", blocked" } else { "" }}") }
+    if s.notes.len() > 0 { out.push("\n\nWhat happened") }
+    for n in s.notes { out.push("\n  ${day_of(n.at)}  ${n.words}") }
+    out
+}
+
+test "status says when another version is installed" {
+    let s = Status { version: "0.2.0", origin: "https://a.test", accounts: 1, active: 1, workspaces: 1, designs: 2, file_bytes: 12_000_000, database_bytes: 5000, runs: 0, tokens_in: 1, tokens_out: 2, waiting: 0, running: 0, mail: false, people: [Account { email: "ada@a.test", name: "Ada", created: 1_798_502_400_000, operator: true, blocked: false, workspaces: 1, designs: 2, bytes: 0 }], notes: [] }
+    let same = status_text(s, "0.2.0")
+    assert !same.contains("installed") && same.contains("12 MB") && same.contains("ada@a.test  since 2026-12-29, 2 designs, 0 KB, operator")
+    assert status_text(s, "0.3.0").contains("0.3.0 is installed")
+}
+
+test "the reason of a refusal is read" { assert first_reason(r#"{"error":"validation","fields":[{"field":"email","message":"has an account already"}]}"#) == "has an account already" }

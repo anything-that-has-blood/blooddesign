@@ -60,7 +60,7 @@ const listed = (sha, deep) => git('ls-tree', '-l', ...(deep ? ['-r', '-t'] : [])
   const [, mode, type, hash, size, path] = line.match(/^(\d+) (\w+) (\w+) +(\S+)\t(.*)$/)
   return { path, mode, type, sha: hash, ...(size === '-' ? {} : { size: Number(size) }) }
 })
-const is_pull_open = (p) => p.state === 'open'
+let is_answer_lost = false
 const routes = [
   ['POST /login/oauth/access_token', ({ form }) => (assert.deepEqual([form.client_id, form.client_secret, form.redirect_uri], ['Iv1.app', 'app-secret', `${home}/with/repositories`]), form.code === 'good' ? { access_token: 'of-ada', token_type: 'bearer' } : { error: 'bad_verification_code' })],
   ['GET /user/installations', ({ headers }) => (right(headers, 'of-ada'), { total_count: 1, installations: [{ id: 7 }] })],
@@ -91,7 +91,13 @@ const routes = [
     return { ref: `refs/heads/${branch}`, object: { sha: body.sha } }
   }],
   ['GET /repos/acme/ferry/compare/(\\w+)\\.\\.\\.(\\w+)', (_, a, b) => ({ behind_by: Number(git('rev-list', '--count', `${b}..${a}`)), files: git('diff', '--name-only', `${a}...${b}`).split('\n').filter(Boolean).map((filename) => ({ filename })) })],
-  ['POST /repos/acme/ferry/pulls', ({ body }) => { const p = { number: pulls.length + 41, state: 'open', merged: false, ...body }; pulls.push(p); return p }],
+  ['GET /repos/acme/ferry/pulls', ({ query }) => pulls.filter((p) => p.state === query.get('state') && `acme:${p.head}` === query.get('head') && p.base === query.get('base'))],
+  ['POST /repos/acme/ferry/pulls', ({ body }) => {
+    if (pulls.some((p) => p.state === 'open' && p.head === body.head)) return 422
+    const p = { number: pulls.length + 41, state: 'open', merged: false, ...body }
+    pulls.push(p)
+    return is_answer_lost ? 502 : p
+  }],
   ['GET /repos/acme/ferry/pulls/(\\d+)', (_, n) => pulls.find((p) => p.number === Number(n)) ?? 404],
   ['PATCH /repos/acme/ferry/pulls/(\\d+)', ({ body }, n) => Object.assign(pulls.find((p) => p.number === Number(n)), body)],
 ]
@@ -271,7 +277,12 @@ try {
   await step('a branch without code takes in the target, and people choose about a conflict', async () => {
     const second = (await call('POST', `/api/files/${main}/github/branch`, { name: 'Second' })).body.id
     await words(second, 't0', 'Pay in the second')
+    is_answer_lost = true
+    assert.equal((await call('POST', `/api/files/${second}/github/propose`, { title: 'Second' })).status, 200)
+    assert.match((await calm(second)).trouble, /502/)
+    is_answer_lost = false
     const first = await propose(second, 'Second')
+    assert.equal(first.pull, pulls.at(-1).number)
     push('main', 'By hand', { 'app/design/screens/map.json': file('main', 'app/design/screens/map.json').replace('Map by hand', 'Map of today') })
     await words(second, 't0', 'Pay in the end')
     const link = await propose(second, 'Second, again')

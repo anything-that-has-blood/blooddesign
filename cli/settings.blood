@@ -2,7 +2,7 @@
 /// The file is only read, never run: `NAME=value` in each line, with quotes around a value that needs them, and # for comments.
 namespace cli
 
-priv enum Kind { Words, Switch, Number, Origin, Model }
+priv enum Kind { Words, Switch, Number, Origin, Model, Proxy, Smtp }
 
 /// `who` are the programs that get it: s the server, q the worker for mail and pictures, c the workers for agents.
 priv struct Setting { name: str, kind: Kind, who: str, secret: bool, about: str }
@@ -12,8 +12,11 @@ const SETTINGS: Vec<Setting> = [
     Setting { name: "SIGNUP_ALLOW", kind: .Words, who: "s", secret: false, about: "Who may make an account without an invitation: * for everyone, or addresses and @domains with commas between them" }
     Setting { name: "ADDRESS", kind: .Words, who: "", secret: false, about: "The address of this computer to listen on. 127.0.0.1 lets in only what a proxy on this computer passes on" }
     Setting { name: "PORT", kind: .Number, who: "", secret: false, about: "The port to listen on" }
+    Setting { name: "PROXY", kind: .Proxy, who: "s", secret: false, about: "What is in front and tells the address of a visitor: cloudflare, forwarded for the last address in x-forwarded-for, or none" }
     Setting { name: "DATA", kind: .Words, who: "s", secret: false, about: "The folder with everything that is kept" }
     Setting { name: "MAIL_FROM", kind: .Words, who: "sq", secret: false, about: "The sender of mail, such as blooddesign <hello@example.com>" }
+    Setting { name: "SMTP", kind: .Smtp, who: "sq", secret: true, about: "A mail server, such as smtps://user:password@mail.example.com, or smtp:// for STARTTLS. A special letter in the password is written with %, such as %40 for @" }
+    Setting { name: "SMTP_CA", kind: .Words, who: "q", secret: false, about: "A file with the certificates to trust for SMTP, when the mail server has one of its own" }
     Setting { name: "RESEND_KEY", kind: .Words, who: "sq", secret: true, about: "A key of Resend, which then sends the mail" }
     Setting { name: "GOOGLE_ID", kind: .Words, who: "sq", secret: false, about: "Lets people log in with Google" }
     Setting { name: "GOOGLE_SECRET", kind: .Words, who: "sq", secret: true, about: "Belongs to GOOGLE_ID" }
@@ -29,11 +32,16 @@ const SETTINGS: Vec<Setting> = [
     Setting { name: "GITHUB_APP_KEY", kind: .Words, who: "q", secret: true, about: "Belongs to GITHUB_APP_ID. The private key of the App, in one line of base64" }
     Setting { name: "HOUSE_MODEL", kind: .Model, who: "s", secret: true, about: "A model for everyone: kind|name|address|key|model|vision" }
     Setting { name: "GUESTS", kind: .Number, who: "s", secret: false, about: "How many visitors without an account may have a design here for their agent" }
+    Setting { name: "LIMIT_DESIGNS", kind: .Number, who: "s", secret: false, about: "How many designs a workspace may have. The limits count where no plans are sold" }
+    Setting { name: "LIMIT_PEOPLE", kind: .Number, who: "s", secret: false, about: "How many people a workspace may have" }
+    Setting { name: "LIMIT_RUNS", kind: .Number, who: "s", secret: false, about: "How many runs with HOUSE_MODEL a workspace has in a month" }
+    Setting { name: "LIMIT_STORAGE_MB", kind: .Number, who: "s", secret: false, about: "How many megabytes of pictures and typefaces a workspace may keep" }
+    Setting { name: "LOG_REQUESTS", kind: .Switch, who: "s", secret: false, about: "0 leaves requests that went well out of the log" }
     Setting { name: "NAME", kind: .Words, who: "s", secret: false, about: "Another name for the app" }
     Setting { name: "BRAND", kind: .Words, who: "s", secret: false, about: "A folder with another icon.svg, cover.jpg and brand.css" }
     Setting { name: "CONTACT", kind: .Words, who: "s", secret: false, about: "A mail address where people reach you" }
     Setting { name: "UMAMI_SITE", kind: .Words, who: "s", secret: false, about: "The id of a website in Umami, which then counts visits" }
-    Setting { name: "CHROME_BIN", kind: .Words, who: "q", secret: false, about: "A Chrome or Chromium that is not found by itself" }
+    Setting { name: "CHROME_BIN", kind: .Words, who: "", secret: false, about: "A Chrome or Chromium that is not found by itself" }
     Setting { name: "CHROME", kind: .Words, who: "q", secret: false, about: "A Chrome that already runs, as host:port of its debugging connection" }
     Setting { name: "CHROME_SANDBOX", kind: .Switch, who: "q", secret: false, about: "0 starts Chrome without its sandbox. Only for a container" }
     Setting { name: "SECRET", kind: .Words, who: "s", secret: true, about: "Seals kept keys of models. Made and kept in the data folder when it is not set" }
@@ -44,7 +52,7 @@ const SETTINGS: Vec<Setting> = [
 ]
 
 /// What this program sets itself, and who gets it.
-const MADE_HERE: Vec<(str, str)> = [("WORKER_KEY", "sqc"), ("SERVER", "qc"), ("PAGE", "s"), ("VERSION", "s"), ("BLOODDESIGN_KEY", ""), ("BLOODDESIGN_ADDRESS", "")]
+const MADE_HERE: Vec<(str, str)> = [("CHROME_BIN", "q"), ("CHROME_PROFILE", "q"), ("WORKER_KEY", "sqc"), ("SERVER", "qc"), ("PAGE", "s"), ("VERSION", "s"), ("BLOODDESIGN_KEY", ""), ("BLOODDESIGN_ADDRESS", "")]
 
 /// Settings that do nothing without each other, and what does not work then.
 const TOGETHER: Vec<(Vec<str>, str)> = [
@@ -228,6 +236,8 @@ priv fn findings_of(s: Settings) -> Vec<Finding> {
             .Switch => if is_switch(value) { "" } else { "is 0 or 1" }
             .Number => if (std.num.parse_u64(value) ?? 1_000_000_000) < 1_000_000_000 { "" } else { "is a number" }
             .Origin => wrong_origin(value)
+            .Proxy => match value { "cloudflare" | "forwarded" | "none" => "", _ => "is cloudflare, forwarded or none" }
+            .Smtp => if (value.starts_with("smtps://") || value.starts_with("smtp://")) && (value.split("://").get_cloned(1) ?? "") != "" { "" } else { "is an address such as smtps://user:password@mail.example.com" }
             .Model => if value.split("|").len() == 6 { "" } else { "has six parts: kind|name|address|key|model|vision" }
         }
         if wrong != "" { out.push(Finding { stops: true, why: "${known.name} $wrong." }) }
@@ -236,14 +246,16 @@ priv fn findings_of(s: Settings) -> Vec<Finding> {
     if s.has("PORT") && (try port_of(s.get("PORT"))) is .Err(_) { out.push(Finding { stops: true, why: "PORT is a number from 1 to 65535." }) }
     if s.has("ADDRESS") && !is_ipv4(s.get("ADDRESS")) { out.push(Finding { stops: true, why: "ADDRESS is four numbers, such as 127.0.0.1 or 0.0.0.0." }) }
     if s.has("MAIL_FROM") && !s.get("MAIL_FROM").contains("@") { out.push(Finding { stops: true, why: "MAIL_FROM is an address, such as blooddesign <hello@example.com>." }) }
-    let sends = s.has("RESEND_KEY")
+    if s.has("SMTP") && s.has("RESEND_KEY") { out.push(Finding { stops: false, why: "SMTP and RESEND_KEY are both set. SMTP sends the mail." }) }
+    let sends = s.has("SMTP") || s.has("RESEND_KEY")
     if sends && !s.has("MAIL_FROM") { out.push(Finding { stops: false, why: "No mail is sent, because MAIL_FROM is not set." }) }
-    if !sends && s.has("MAIL_FROM") { out.push(Finding { stops: false, why: "No mail is sent, because RESEND_KEY is not set." }) }
+    if !sends && s.has("MAIL_FROM") { out.push(Finding { stops: false, why: "No mail is sent, because neither SMTP nor RESEND_KEY is set." }) }
     for (names, what) in TOGETHER {
         let missing = names.filter { n => !s.has(n) }
         if missing.len() == 0 || missing.len() == names.len() { continue }
         out.push(Finding { stops: false, why: "${std.text.upper(what[0..1])}${what[1..]}, because ${std.text.join(missing, " and ")} ${if missing.len() == 1 { "is" } else { "are" }} not set. ${std.text.join(names, ", ")} belong together." })
     }
+    if s.get("ORIGIN").starts_with("https://") && !s.has("PROXY") { out.push(Finding { stops: false, why: "PROXY is not set, so a visitor may choose the address that limits go by, when the proxy lets cf-connecting-ip or x-forwarded-for through. Set it to cloudflare or forwarded." }) }
     let is_checked = (sends && s.has("MAIL_FROM")) || (s.has("GOOGLE_ID") && s.has("GOOGLE_SECRET")) || (s.has("GITHUB_ID") && s.has("GITHUB_SECRET"))
     if !is_checked && s.get("SIGNUP_ALLOW").contains("@") && s.get("SIGNUP_ALLOW").split(",").any({ e => e.trim().starts_with("@") }) {
         out.push(Finding { stops: false, why: "An @domain in SIGNUP_ALLOW lets nobody in, because only mail, Google or GitHub can show that an address is somebody's." })
@@ -290,9 +302,9 @@ test "a wrong line is named, with what was meant" {
 priv fn some(values: Vec<(str, str)>) -> Settings { merge_settings([values.clone()]) }
 
 test "each wrong setting is found before anything starts" {
-    assert findings_of(some([("ORIGIN", "https://a.test"), ("SIGNUP_ALLOW", "*"), ("PORT", "9000"), ("ADDRESS", "0.0.0.0")])) == []
+    assert findings_of(some([("ORIGIN", "https://a.test"), ("PROXY", "forwarded"), ("SIGNUP_ALLOW", "*"), ("PORT", "9000"), ("ADDRESS", "0.0.0.0")])) == []
     assert findings_of(some([("ORIGIN", "http://localhost:8080")])) == []
-    let bad: Vec<(str, str)> = [("ORIGIN", "http://192.168.1.4:8080"), ("ORIGIN", "https://a.test/"), ("ORIGIN", "a.test"), ("GUESTS", "many"), ("LOCAL_MODELS", "yes"), ("HOUSE_MODEL", "x"), ("SECRET", "short"), ("PORT", "0"), ("ADDRESS", "localhost"), ("MAIL_FROM", "me")]
+    let bad: Vec<(str, str)> = [("ORIGIN", "http://192.168.1.4:8080"), ("ORIGIN", "https://a.test/"), ("ORIGIN", "a.test"), ("GUESTS", "many"), ("LOCAL_MODELS", "yes"), ("PROXY", "nginx"), ("SMTP", "mail.example.com"), ("HOUSE_MODEL", "x"), ("SECRET", "short"), ("PORT", "0"), ("ADDRESS", "localhost"), ("MAIL_FROM", "me")]
     for (name, value) in bad {
         let found = findings_of(some([(name.clone(), value.clone())]))
         std.test.assert_eq("$name=$value", found.any({ f => f.stops && f.why.contains(name) }), true)

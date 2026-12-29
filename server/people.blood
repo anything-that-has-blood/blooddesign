@@ -39,7 +39,7 @@ pub fn Member.need(m: Member, least: Role) fails { bl.Fail } { if m.role.rank() 
 
 /// The only way into a workspace. One that a user does not belong to is as good as none.
 pub fn enter(user: str, workspace: str) -> Member needs { sql.Db } fails { bl.Fail } {
-    let r = row<RoleRow>("SELECT role FROM members WHERE workspace = ? AND user = ?", [sql.text(workspace), sql.text(user)])?
+    let r = row<RoleRow>("SELECT m.role FROM members m JOIN users u ON u.id = m.user WHERE m.workspace = ? AND m.user = ? AND u.blocked = 0", [sql.text(workspace), sql.text(user)])?
     Member { workspace: workspace.clone(), user: user.clone(), role: Role.from_word(r.role) ?? fail .Forbidden }
 }
 
@@ -72,7 +72,7 @@ priv fn check_password(password: str) fails { bl.Fail } {
 priv fn tidy_email(text: str) -> str fails { bl.Fail } {
     let e = std.text.lower(text.trim())
     let parts = e.split("@")
-    if parts.len() != 2 || parts[0] == "" || !parts[1].contains(".") || e.len() > 200 || e.contains(" ") || e.contains("<") { fail bl.invalid("email", "is not an email address") }
+    if parts.len() != 2 || parts[0] == "" || !parts[1].contains(".") || e.len() > 200 || e.contains(" ") || e.contains("<") || e.ends_with("@guest.invalid") { fail bl.invalid("email", "is not an email address") }
     e
 }
 
@@ -100,7 +100,7 @@ pub fn sign_up(email: str, name: str, password: str, invitation: str) -> User ne
     if !invited && !is_listed(address, site.signup_allow, false) { fail bl.invalid("email", "needs an invitation: new accounts are not open to everyone here") }
     check_password(password)?
     let user = User { id: new_id(12)?, name: tidy(name, address.split("@")[0]), email: address }
-    let r = try run("INSERT INTO users (id, email, name, password, created, proven) VALUES (?, ?, ?, ?, ?, ?)", [sql.text(user.id), sql.text(user.email), sql.text(user.name), sql.text(hash_password(password)?), sql.int(now_ms()), sql.bool(invited)])
+    let r = try run("INSERT INTO users (id, email, name, password, created, proven) VALUES (?, ?, ?, ?, ?, 0)", [sql.text(user.id), sql.text(user.email), sql.text(user.name), sql.text(hash_password(password)?), sql.int(now_ms())])
     match r {
         .Ok(_) => user
         .Err(.Conflict) => fail bl.invalid("email", "has an account already")
@@ -113,7 +113,7 @@ pub fn sign_up(email: str, name: str, password: str, invitation: str) -> User ne
 pub fn log_in(email: str, password: str) -> User needs { sql.Db, Settings } fails { bl.Fail } {
     if Settings.site().is_passwordless() { fail .NotImplemented }
     let address = tidy_email(email)?
-    let kept = maybe<Kept>("SELECT id, password FROM users WHERE email = ?", [sql.text(address)])?
+    let kept = maybe<Kept>("SELECT id, password FROM users WHERE email = ? AND blocked = 0", [sql.text(address)])?
     // Takes as long for an address without an account, so that nobody can tell which have one.
     let against = if kept is .Some(k) { k.password.clone() } else { "AAAAAAAAAAAAAAAAAAAAAA.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" }
     let good = is_password(password, against)
@@ -148,7 +148,7 @@ pub fn end_lines(id: str) needs { sql.Db, bl.Live } fails { bl.Fail } { for w in
 
 /// A link to choose a new password, or nothing when nobody has that address.
 pub fn begin_reset(email: str) -> Option<(User, str)> needs { sql.Db, std.sys.Random, std.sys.Clock } fails { bl.Fail } {
-    let user = maybe<User>("SELECT id, email, name FROM users WHERE email = ?", [sql.text(tidy_email(email)?)])?
+    let user = maybe<User>("SELECT id, email, name FROM users WHERE email = ? AND blocked = 0", [sql.text(tidy_email(email)?)])?
     let .Some(u) = user else { return .None }
     let secret = new_secret("")?
     let _ = run("INSERT INTO resets (id, user, expires) VALUES (?, ?, ?)", [sql.text(hash_of(secret)), sql.text(u.id), sql.int(now_ms() + 3_600_000)])?
@@ -158,7 +158,7 @@ pub fn begin_reset(email: str) -> Option<(User, str)> needs { sql.Db, std.sys.Ra
 @derive(sql.Row) priv struct Owned { user: str, expires: i64 }
 
 pub fn end_reset(secret: str, password: str) -> User needs { sql.Db, Settings, bl.Live, std.sys.Random, std.sys.Clock } fails { bl.Fail } {
-    let r = row<Owned>("SELECT user, expires FROM resets WHERE id = ?", [sql.text(hash_of(secret))])?
+    let r = row<Owned>("SELECT user, expires FROM resets WHERE id = ? AND user IN (SELECT id FROM users WHERE blocked = 0)", [sql.text(hash_of(secret))])?
     if r.expires < now_ms() { fail .NotFound }
     set_password(r.user, password, "")?
     let _ = run("DELETE FROM resets WHERE user = ?", [sql.text(r.user)])?
@@ -173,6 +173,7 @@ const LINK_MS: i64 = 900_000
 
 /// Whether an address that somebody showed to be theirs may come in: it has an account, is on the list, or was invited.
 priv fn may_enter(address: str) -> bool needs { sql.Db, Settings, std.sys.Clock } fails { bl.Fail } {
+    if count("SELECT count(*) FROM users WHERE email = ? AND blocked = 1", [sql.text(address)])? > 0 { return false }
     if is_listed(address, Settings.site().signup_allow, true) { return true }
     count("SELECT (SELECT count(*) FROM users WHERE email = ?1) + (SELECT count(*) FROM invites WHERE email = ?1 AND expires > ?2)", [sql.text(address), sql.int(now_ms())])? > 0
 }
@@ -225,7 +226,7 @@ pub layer SqlSessions: bl.Sessions needs { sql.Db, std.sys.Random, std.sys.Clock
         bl.Session { id, data: data.clone() }
     }
     fn load(id: str) -> Option<bl.Session> {
-        let r = maybe<Owned>("SELECT user, expires FROM sessions WHERE id = ?", [sql.text(hash_of(id))]) ?? .None
+        let r = maybe<Owned>("SELECT user, expires FROM sessions WHERE id = ? AND user NOT IN (SELECT id FROM users WHERE blocked = 1)", [sql.text(hash_of(id))]) ?? .None
         let .Some(s) = r else { return .None }
         if s.expires < now_ms() { return .None }
         .Some(bl.Session { id: id.clone(), data: s.user.clone() })
@@ -269,6 +270,22 @@ pub fn delete_workspace(m: Member) needs { sql.Db, bl.Live, Settings, std.sys.Fs
     let _ = run("DELETE FROM workspaces WHERE id = ?", [sql.text(m.workspace)])?
     for p in pictures { drop_picture(p.id) }
     for f in covers { drop_cover_file(f.id) }
+}
+
+/// Deletes an account with the workspaces in which nobody else is. What somebody wrote elsewhere stays without their name.
+priv fn delete_person(user: User) needs { sql.Db, bl.Live, Settings, std.sys.Fs } fails { bl.Fail } {
+    let id = sql.text(user.id)
+    let own = "SELECT workspace FROM members WHERE user = ? AND role = 'owner'"
+    if count("SELECT count(*) FROM members WHERE user <> ? AND workspace IN ($own)", [id.clone(), id.clone()])? > 0 { fail bl.invalid("email", "owns a workspace with other people in it. It needs another owner first") }
+    if count("SELECT count(*) FROM workspaces WHERE subscription <> '' AND id IN ($own)", [id.clone()])? > 0 { fail bl.invalid("email", "still pays for a plan, which has to end first") }
+    let _ = run("UPDATE users SET blocked = 0 WHERE id = ?", [id.clone()])?
+    end_lines(user.id)?
+    for w in workspaces_of(user.id)? { if w.role == "owner" { delete_workspace(enter(user.id, w.id)?)? } else { take_out(w.id, user.id)? } }
+    for table in ["comments", "messages", "versions", "changes"] { let _ = run("UPDATE $table SET author = 'Somebody' WHERE author = ?", [id.clone()])? }
+    let _ = run("DELETE FROM jobs WHERE user = ?", [id.clone()])?
+    for table in ["invites", "passes"] { let _ = run("DELETE FROM $table WHERE email = ?", [sql.text(user.email)])? }
+    let _ = run("DELETE FROM notes WHERE instr(words, ?) > 0", [sql.text(user.email)])?
+    let _ = run("DELETE FROM users WHERE id = ?", [id])?
 }
 
 @derive(sql.Row) priv struct Named { id: str }

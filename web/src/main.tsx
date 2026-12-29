@@ -11,7 +11,7 @@ import { AskInsights } from './pages/ask-insights'
 import { Consent } from './pages/consent'
 import { Desk } from './pages/desk'
 import { Landing } from './pages/landing'
-import { ComeBack, ComeBackWithRepos, Enter, Sign } from './pages/sign'
+import { ComeBack, ComeBackWithRepos, Enter, Sign, Start } from './pages/sign'
 import { at as address, CODE_MS, go, loadsLater, path, within } from './route'
 import { Menus, Toasts } from './ui'
 
@@ -101,6 +101,9 @@ function App() {
             </Match>
             <Match when={first() === 'with' && second() === 'repositories' && me()?.user}>
               <ComeBackWithRepos />
+            </Match>
+            <Match when={first() === 'welcome'}>
+              <Start secret={second()} />
             </Match>
             <Match when={first() === 'with'}>
               <ComeBack kind={second()} />
