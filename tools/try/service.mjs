@@ -70,7 +70,7 @@ try {
     service.start()
     await until(answers, 'it does not answer')
     const [, link] = await until(() => service.log().match(/\/welcome\/(\w+)/), 'no link for the first account')
-    await call('POST', `/api/welcome/${link}`, { email: 'ada@yard.test', name: 'Ada', password: '' })
+    await call('POST', `/api/welcome/${link}`, { email: 'ada@yard.test', name: 'Ada', password: 'a ferry at night' })
     assert.match(blooddesign('serve', 'status'), /ada@yard\.test/)
   })
 
