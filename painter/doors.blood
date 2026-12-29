@@ -58,6 +58,21 @@ pub fn pt_build(scene: u64) {
     }
 }
 
+/// Moves an item with all that is in it. 0 if the screen has to be read again instead.
+@export("pt_move")
+pub fn pt_move(scene: u64, screen: u32, item: u32, x: f32, y: f32) -> u32 {
+    std.hot.try_with_box_mut<Scene, u32>(scene) { mut s => if s.move_item(screen.to_u64(), item.to_u64(), x, y) { 1u32 } else { 0u32 } } ?? 0
+}
+
+/// Puts the quads that the card lacks into the list 6, and says which one is the first.
+@export("pt_changed")
+pub fn pt_changed(scene: u64) -> u32 {
+    std.hot.try_with_box_mut<Scene, u32>(scene) { mut s =>
+        s.sent = s.take_changed()
+        s.sent.from.to_u32()
+    } ?? 0
+}
+
 @export("pt_sharpen")
 pub fn pt_sharpen(scene: u64, scale: f32, left: f32, top: f32, right: f32, bottom: f32) -> u32 {
     std.hot.try_with_box_mut<Scene, u32>(scene) { mut s => if s.sharpen(scale, Rect { left, top, right, bottom }) { 1u32 } else { 0u32 } } ?? 0
@@ -79,11 +94,11 @@ pub fn pt_at(scene: u64, x: f32, y: f32) {
     }
 }
 
-/// How long a list is: 0 the quads, 1 stamps to paint, 2 calls of a frame, 3 what is at a place, 4 and 5 the pages of the stamps.
+/// How long a list is: 0 the quads, 1 stamps to paint, 2 calls of a frame, 3 what is at a place, 4 and 5 the pages of the stamps, 6 the quads that the card lacks.
 @export("pt_count")
 pub fn pt_count(scene: u64, list: u32) -> u32 {
     std.hot.try_with_box_mut<Scene, u32>(scene) { mut s =>
-        match list { 0 => s.quads.len().to_u32(), 1 => s.jobs.len().to_u32(), 2 => s.calls.len().to_u32(), 3 => s.hits.len().to_u32(), 4 => s.base.pages.to_u32(), _ => s.sharp.pages.to_u32() }
+        match list { 0 => s.quads.len().to_u32(), 1 => s.jobs.len().to_u32(), 2 => s.calls.len().to_u32(), 3 => s.hits.len().to_u32(), 4 => s.base.pages.to_u32(), 5 => s.sharp.pages.to_u32(), _ => ((s.sent.to - s.sent.from) * ROW).to_u32() }
     } ?? 0
 }
 
@@ -94,6 +109,7 @@ pub fn pt_out(scene: u64, list: u32, mut out: [f32]) {
         0 => if s.quads.len() == out.len() { let _ = std.slice.copy_from(mut out, s.quads) }
         1 => if s.jobs.len() == out.len() { let _ = std.slice.copy_from(mut out, s.jobs) }
         2 => if s.calls.len() == out.len() { let _ = std.slice.copy_from(mut out, s.calls) }
+        6 => if (s.sent.to - s.sent.from) * ROW == out.len() { let _ = std.slice.copy_from(mut out, s.quads[s.sent.from * ROW..s.sent.to * ROW]) }
         _ => if s.hits.len() == out.len() { let _ = std.slice.copy_from(mut out, s.hits) }
     }
     std.hot.box_put(scene, move s)

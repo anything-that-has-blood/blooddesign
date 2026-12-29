@@ -830,6 +830,21 @@ try {
     await own.close()
   })
 
+  await step('a screen reader on a phone, while the graphics card draws', async () => {
+    const phone = watch(await (await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })).newPage())
+    await phone.goto(`${home}/try?sample=ferry&painter=webgl`)
+    const said = () => phone.locator('.read-aloud p').allTextContents()
+    const words = await until(said, (all) => all.includes('Lighthouse pier'), 'the words of the design')
+    // They are there to be read, and take no place.
+    assert.ok((await phone.locator('.stage').ariaSnapshot()).includes('Lighthouse pier'), 'a screen reader does not find them')
+    assert.equal((await phone.locator('.read-aloud').boundingBox()).width, 1)
+    await phone.locator('.stage').focus()
+    await phone.keyboard.press('Control+a')
+    await phone.keyboard.press('Delete')
+    await until(said, (all) => all.length < words.length, 'the words stay after their screen has gone')
+    await phone.context().close()
+  })
+
   await step('two fingers on a phone, and undo in reach of a thumb', async () => {
     const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
     const phone = watch(await context.newPage())

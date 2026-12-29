@@ -121,8 +121,9 @@ what needs one, and links and files of the start page and the editor go through 
   fonts for it, through a client that refuses private addresses.
 - `painter/` draws the canvas with WebGL and is off unless somebody asks for it. The browser still lays out the design: `painter.ts` reads
   where elements and words are and how they look, `scene.blood` turns that into quads, `atlas.blood` finds places for words and
-  drawings on textures, and `shaders.blood` has the programs. The elements stay in the page, cut off, for screen readers and to type in;
-  on touch screens they are hidden, because Safari keeps their pictures in memory. `decode.ts` decodes pictures beside the page.
+  drawings on textures, and `shaders.blood` has the programs. The elements stay in the page for screen readers and to type in, but their
+  world has no height and clips, so the browser paints nothing of them; on touch screens they are hidden as well, because Safari kept their pictures in memory, and `Canvas.say` gives screen readers a copy of the words. A look is read again only inside of what changed (`Kept`), and a drag goes
+  through `Canvas.moved` to `Scene.move_item` without reading. A gesture calls `touched` with its elements; `stale()` reads all. `decode.ts` decodes pictures beside the page.
   What it cannot draw is in `painter.missing`. `VITE_PAINTER=webgl` makes it the default of a build.
 - `trace.ts` keeps the last steps of the painter for each tab. After a crash the page draws without it and shows them.
 - `web/src/pages/desk.tsx` is the home: the panel and what is beside it. `designs.tsx` has the list of designs and the screens of one.

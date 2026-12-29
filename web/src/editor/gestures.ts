@@ -469,12 +469,12 @@ export const takeGestures = (s: Studio, onNote: (at: Point, node: string) => voi
           t.el.style.pointerEvents = 'none'
           t.el.style.zIndex = '9999'
         }
-        canvas.stale(ids)
+        canvas.moved(ids, dx, dy)
         s.draw()
       },
       end: () => {
         for (const t of things) t.el.setAttribute('style', t.css)
-        canvas.stale()
+        canvas.touched(things.map((t) => t.el))
         if (shift.x === 0 && shift.y === 0) return
         const to = target
         const ops: Op[] = []
@@ -511,7 +511,7 @@ export const takeGestures = (s: Studio, onNote: (at: Point, node: string) => voi
       },
       drop: () => {
         for (const t of things) t.el.setAttribute('style', t.css)
-        canvas.stale()
+        canvas.touched(things.map((t) => t.el))
       },
     }
   }
@@ -608,14 +608,14 @@ export const takeGestures = (s: Studio, onNote: (at: Point, node: string) => voi
         for (const [k, v] of Object.entries(set)) el.style.setProperty(k, v)
         if (drawn) el.innerHTML = drawn(w, h)
         s.trial.set(set)
-        canvas.stale()
+        canvas.touched([el])
         s.lines = box.turn ? [] : guides(stops, next)
         s.draw()
       },
       end: () => {
         el.setAttribute('style', kept)
         if (drawn) el.innerHTML = was
-        canvas.stale()
+        canvas.touched([el])
         const { width, height } = set
         const text = (width || height) && drawn?.(width ? px(width) : box.w, height ? px(height) : box.h)
         s.change([

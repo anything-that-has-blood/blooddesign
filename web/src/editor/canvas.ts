@@ -1,6 +1,6 @@
 import { type Choice, fontLink, type Patch, placed, px, type Shown } from './engine'
 import { Runner } from './live'
-import { Painter, wanted } from './painter'
+import { Painter, SMALL, wanted } from './painter'
 import { crashed, report } from './trace'
 
 export type Box = { x: number; y: number; w: number; h: number; turn: number }
@@ -40,6 +40,9 @@ const make = (name: string, into: Element, tag = 'div'): HTMLElement => {
   into.append(el)
   return el
 }
+
+/** Where the elements are while the painter reads them. */
+const OWN_SIZE: View = { x: 0, y: 0, z: 1 }
 
 /** How many live frames go on running when nobody sees them. */
 const AWAKE = 12
@@ -87,7 +90,7 @@ export class Canvas {
   private calm = 0
   view: View = { x: 0, y: 0, z: 1 }
   private drawn: View = { x: 0, y: 0, z: 0 }
-  /** Where the elements of the world are. With the painter they only follow when something of them is seen. */
+  /** Where the elements of the world are. */
   private lies: View = { x: 0, y: 0, z: 0 }
   private painter: Painter | undefined
   private toRead: Set<Element> | 'all' | undefined
@@ -131,7 +134,7 @@ export class Canvas {
     this.stage.classList.add('by-painter')
     document.fonts.addEventListener('loadingdone', this.newLetters)
     this.toRead = 'all'
-    this.repaint()
+    this.repaint(true)
     // For the measurements of the trial.
     Object.assign(window, { painter: this.painter })
   }
@@ -151,13 +154,56 @@ export class Canvas {
     if (this.toRead) {
       this.live = this.world.querySelector('[data-doc]') !== null
       this.mix()
+      // The browser measures best in the design's own size.
+      this.bringWorld(OWN_SIZE)
       painter.read(this.world, this.toRead === 'all' ? undefined : this.toRead, (r) => this.inDesign(r))
+      this.bringWorld()
+      if (SMALL)
+        this.unsaid =
+          this.toRead === 'all' || this.unsaid === 'all' ? 'all' : new Set([...(this.unsaid ?? []), ...this.toRead])
       this.toRead = undefined
       this.takePictures()
     }
-    if (sharp) painter.sharpen(this.drawn, width, height)
+    if (sharp) {
+      painter.sharpen(this.drawn, width, height)
+      this.say()
+    }
     painter.frame(this.drawn, width, height)
   }
+
+  /** On touch screens the elements are hidden, because Safari would keep their pictures in memory. Screen readers get the words of
+   *  each screen from here instead. */
+  private say() {
+    const { painter, unsaid } = this
+    if (!painter || !unsaid) return
+    this.unsaid = undefined
+    const roots = this.tops()
+    const changed =
+      unsaid === 'all' ? undefined : new Set([...unsaid].map((el) => roots.find((root) => root.contains(el))))
+    const old = new Map(this.saidOf)
+    this.saidOf.clear()
+    this.said ??= make('read-aloud', this.stage)
+    const { said } = this
+    said.replaceChildren(
+      ...roots.map((root) => {
+        const had = old.get(root)
+        const part = had && changed && !changed.has(root) ? had : document.createElement('div')
+        if (part !== had)
+          part.append(
+            ...painter.texts(root).map((text) => {
+              const line = document.createElement('p')
+              line.textContent = text
+              return line
+            }),
+          )
+        this.saidOf.set(root, part)
+        return part
+      }),
+    )
+  }
+  private unsaid: Set<Element> | 'all' | undefined
+  private said: HTMLElement | undefined
+  private readonly saidOf = new Map<HTMLElement, HTMLElement>()
 
   /** The middle and the size of something in the world. */
   private inDesign(at: DOMRect): [number, number, number, number] {
@@ -295,6 +341,7 @@ export class Canvas {
   apply(patches: Patch[]) {
     if (patches.length > 0) {
       this.boxes.clear()
+      this.shift = undefined
       this.sharpen()
     }
     for (const p of patches) {
@@ -358,8 +405,42 @@ export class Canvas {
     el.remove()
   }
 
+  /** These have changed, and with them perhaps the place of anything on the same screen. */
+  touched(all: (Element | null)[]) {
+    this.boxes.clear()
+    this.shift = undefined
+    for (const el of all) this.readAgain(el)
+  }
+
+  /** The letters of the page are others now. If those of the design are too, the painter finds that out by itself. */
+  forgetBoxes() {
+    this.boxes.clear()
+  }
+
+  /** A drag has moved these by so much from where they were. */
+  moved(ids: string[], x: number, y: number) {
+    const was = this.shift
+    this.shift = { x, y }
+    for (const id of ids) {
+      const box = this.boxes.get(id)
+      // To measure again would make the browser arrange the page at each step.
+      const turned = this.el(id)?.parentElement?.closest('[style*="rotate"], [style*="transform"]') ?? this.world
+      if (was && box && turned === this.world)
+        this.boxes.set(id, { ...box, x: box.x + x - was.x, y: box.y + y - was.y })
+      else this.boxes.delete(id)
+    }
+    const { painter } = this
+    if (!painter) return
+    const all = ids.map((id) => this.el(id))
+    // The first time, the order of the layers may be another one, so the page is read.
+    if (!was || this.toRead || !all.every((el) => el && painter.move(el, x - was.x, y - was.y)))
+      for (const el of all) this.readAgain(el)
+  }
+  private shift: Point | undefined
+
   /** Measures some nodes again, or all, such as after fonts or pictures have come. */
   stale(ids?: string[]) {
+    this.shift = undefined
     if (!ids) {
       this.boxes.clear()
       this.toRead = 'all'
@@ -484,12 +565,12 @@ export class Canvas {
   }
 
   /** Puts the elements where the view has them. With the painter they follow at once only for what people type into or use,
-   *  and else when the view rests: screen readers and the search of the browser go by them. */
-  bringWorld() {
-    if (this.lies === this.view) return
-    const { x, y, z } = this.view
+   *  and else when the view rests: screen readers go by them, also for what a finger touches. */
+  bringWorld(to = this.view) {
+    if (this.lies === to) return
+    const { x, y, z } = to
     this.world.style.transform = `translate(${x}px, ${y}px) scale(${z})`
-    this.lies = this.view
+    this.lies = to
   }
 
   /** Says what holds something that people type into or use, because the browser itself shows that. */
@@ -646,7 +727,7 @@ export class Canvas {
         this.sharpen(0)
         this.repaint(true)
       }, 180)
-    } else if (this.toRead && this.painter) {
+    } else if ((this.toRead || this.shift) && this.painter) {
       clearTimeout(this.calm)
       this.calm = window.setTimeout(() => this.repaint(true), 180)
     }

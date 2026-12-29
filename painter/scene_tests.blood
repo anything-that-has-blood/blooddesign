@@ -76,8 +76,8 @@ test "a screen that moves leaves the others as they are" {
     s.sharpen(2.0, EVERYWHERE)
     s.set_screen(1, [0.0, -1.0, 0.0, 0.0, 170.0, 5.0, 50.0, 50.0, 1.0, 0.0, 0.0, 1.0, 170.0, 5.0, 30.0, 12.0])
     s.build()
-    // All of it is as if it had been made anew, but for the sharp words of the others.
-    assert s.quads.len() == 6 * ROW && row(s, 2)[0] == 170.0 && row(s, 4)[0] == 200.0 && s.sharpened == [0, 2]
+    // All of it is as if it had been made anew, but for the sharp words, which stay sharp.
+    assert s.quads.len() == 6 * ROW && row(s, 2)[0] == 170.0 && row(s, 4)[0] == 200.0 && s.sharpened == [0, 2, 1]
     let anew = sample()
     for i in 0..3u64 {
         let x = if i == 1 { 170.0 } else { i.to_f32() * 100.0 }
@@ -85,10 +85,48 @@ test "a screen that moves leaves the others as they are" {
         anew.set_screen(i, [0.0, -1.0, 0.0, 0.0, x, y, 50.0, 50.0, 1.0, 0.0, 0.0, i.to_f32(), x, y, 30.0, 12.0])
     }
     anew.build()
-    assert row(s, 2) == row(anew, 2) && row(s, 3)[0] == row(anew, 3)[0]
+    assert row(s, 2) == row(anew, 2) && row(s, 3)[9] == 1.0
     // One more thing in it, and all are placed again.
     s.set_screen(1, [0.0, -1.0, 0.0, 0.0, 170.0, 5.0, 50.0, 50.0, 0.0, 0.0, 0.0, 0.0, 170.0, 5.0, 10.0, 10.0])
     s.keep_screens(2)
     s.build()
     assert s.quads.len() == 4 * ROW && s.marks.len() == 1
+}
+
+/// A frame that cuts off, a box in it with a word, and another box beside it.
+fn cut_off(x: f32, y: f32) -> Vec<f32> { [0.0, -1.0, 1.0, 0.0, 50.0, 50.0, 100.0, 100.0, 0.0, 0.0, 0.0, 0.0, 40.0 + x, 50.0 + y, 60.0, 20.0, 1.0, 1.0, 0.0, 7.0, 40.0 + x, 50.0 + y, 30.0, 12.0, 0.0, 0.0, 0.0, 0.0, 20.0, 20.0, 10.0, 10.0] }
+
+test "an item moves with all that is in it, as if the screen had been read again" {
+    let s = sample()
+    s.set_screen(0, [0.0, -1.0, 0.0, 0.0, 500.0, 0.0, 10.0, 10.0])
+    s.set_screen(1, cut_off(0.0, 0.0))
+    s.build()
+    let _ = s.take_changed()
+    assert s.move_item(1, 1, 5.0, 3.0) && s.move_item(1, 1, 2.0, 1.0)
+    let sent = s.take_changed()
+    // Only the box and its word go to the card.
+    assert sent.from == 2 && sent.to == 4
+    let anew = sample()
+    anew.set_screen(0, [0.0, -1.0, 0.0, 0.0, 500.0, 0.0, 10.0, 10.0])
+    anew.set_screen(1, cut_off(7.0, 4.0))
+    anew.build()
+    assert s.quads == anew.quads
+    s.at(76.0, 50.0)
+    assert s.hits == [1.0, 1.0, 1.0, 0.0]
+    // The whole screen moves too, and what cuts off moves with it.
+    assert s.move_item(1, 0, 100.0, 0.0) && row(s, 2)[26] == 200.0
+    // What is not there has to be read.
+    assert !s.move_item(1, 9, 1.0, 1.0) && !s.move_item(7, 0, 1.0, 1.0)
+}
+
+test "a word stays sharp while its screen changes or moves" {
+    let s = sample()
+    s.set_screen(0, [1.0, -1.0, 0.0, 7.0, 50.0, 10.0, 30.0, 12.0])
+    s.build()
+    let _ = s.sharpen(2.0, EVERYWHERE)
+    let x = row(s, 0)[0]
+    assert s.move_item(0, 0, 10.0, 0.0) && row(s, 0)[9] == 1.0 && row(s, 0)[0] == x + 10.0
+    s.set_screen(0, [1.0, -1.0, 0.0, 7.0, 50.0, 10.0, 30.0, 12.0])
+    s.build()
+    assert row(s, 0)[9] == 1.0 && row(s, 0)[0] == x && s.sharpened == [0]
 }

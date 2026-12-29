@@ -586,14 +586,14 @@
   pointer-events: none;
 }
 
-/* What is cut off costs nothing while the view moves, and screen readers and the search of the browser still find it. */
+/* The world has no height, so nothing of it is seen and the browser paints nothing. Screen readers still find the words. */
 .by-painter .world {
-  clip-path: inset(100%);
+  overflow: clip;
 }
 
 /* What people type into or use is shown, so what holds it cannot be cut off. */
 .by-painter.mixed .world {
-  clip-path: none;
+  overflow: visible;
 }
 
 .by-painter.mixed .world .n:not(.holds, .typing, [data-doc], .typing *) {
@@ -609,8 +609,8 @@
   visibility: visible;
 }
 
-/* Safari keeps pictures of what is only cut off, and a phone ends a page that takes so much memory. The price is that a screen
-   reader on a phone does not find the words of the design. */
+/* Safari kept pictures of what was only cut off, and a phone ends a page that takes so much memory. Screen readers get
+   the words from `.read-aloud`. */
 @media (pointer: coarse) {
   .by-painter .world,
   .by-painter.mixed .holds > .n:not(.holds) {
@@ -621,6 +621,15 @@
   .by-painter .world [data-doc] {
     visibility: visible;
   }
+}
+
+.read-aloud {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  pointer-events: none;
 }
 
 .world .n {

@@ -45,8 +45,12 @@ priv struct Batch { first: u64, count: u64, picture: u32 }
 @derive(Copy)
 priv struct Mark { quad: u64, stamp: Stamp, x: f32, y: f32, screen: u64, turned: bool }
 
-/// Something that lies directly on a page, with all that is in it. It is read again as a whole.
-priv struct Screen { items: Vec<Item> = [], around: Vec<Around> = [], quads: Vec<f32> = [], marks: Vec<Mark> = [], batches: Vec<Batch> = [], reach: Rect = EVERYWHERE, first: u64 = 0, first_mark: u64 = 0, long: u64 = 0, many: u64 = 0, fresh: bool = true }
+/// Something that lies directly on a page, with all that is in it. It is read again as a whole. `starts` says which quad is the first of each item.
+priv struct Screen { items: Vec<Item> = [], around: Vec<Around> = [], quads: Vec<f32> = [], marks: Vec<Mark> = [], batches: Vec<Batch> = [], reach: Rect = EVERYWHERE, first: u64 = 0, first_mark: u64 = 0, long: u64 = 0, many: u64 = 0, fresh: bool = true, starts: Vec<u64> = [] }
+
+/// Some quads: the first one, and the one after the last.
+@derive(Copy)
+pub struct Span { from: u64 = 0, to: u64 = 0 }
 
 pub struct Scene {
     styles: Vec<Style> = []
@@ -65,6 +69,10 @@ pub struct Scene {
     jobs: Vec<f32> = []
     calls: Vec<f32> = []
     hits: Vec<f32> = []
+    /// The quads that the card does not have yet.
+    changed: Span = Span {}
+    /// Those that `pt_out` gives away.
+    sent: Span = Span {}
 }
 
 pub fn Scene.new() -> Scene { Scene { sizes: Map.new<u32, (f32, f32)>() } }
@@ -136,6 +144,80 @@ pub fn Scene.build(mut s: Scene) {
         s.quads.append_cloned(s.screens[i].quads)
     }
     for m in s.marks { s.show_base(m) }
+    s.changed = Span { from: 0, to: s.quads.len() / ROW }
+}
+
+/// Says that the card needs these quads again.
+priv fn Scene.touch(mut s: Scene, from: u64, to: u64) {
+    if from >= to { return }
+    s.changed = if s.changed.from >= s.changed.to { Span { from, to } } else { Span { from: std.num.min(s.changed.from, from), to: std.num.max(s.changed.to, to) } }
+}
+
+/// The quads that the card needs, which then has them.
+pub fn Scene.take_changed(mut s: Scene) -> Span {
+    let all = s.quads.len() / ROW
+    let from = std.num.min(s.changed.from, all)
+    let to = std.num.min(s.changed.to, all)
+    s.changed = Span {}
+    Span { from, to: std.num.max(from, to) }
+}
+
+/// Moves an item with all that is in it, without reading the page again. The way is given in the measure of what holds the item.
+/// False if the item is not there as it was drawn last. Then the screen has to be read.
+pub fn Scene.move_item(mut s: Scene, at: u64, item: u64, x: f32, y: f32) -> bool {
+    if s.placed != s.screens.len() || at >= s.screens.len() { return false }
+    if s.screens[at].fresh || item >= s.screens[at].items.len() || s.screens[at].around.len() != s.screens[at].items.len() { return false }
+    let one = std.mem.replace(mut s.screens[at], Screen {})
+    let holder = one.items[item].parent
+    let turn = if holder < 0 { Turn {} } else { one.around[holder.to_u64()].turn }
+    let (dx, dy) = (x * turn.a + y * turn.c, x * turn.b + y * turn.d)
+    let end = item + 1
+    while end < one.items.len() && one.items[end].parent >= item.to_i64() { end += 1 }
+    for i in item..end {
+        one.items[i].x += dx
+        one.items[i].y += dy
+    }
+    let from = one.starts[item]
+    let to = if end < one.starts.len() { one.starts[end] } else { one.quads.len() / ROW }
+    // Only these are made again, and there are as many as before.
+    let part = Screen { items: std.mem.take(mut one.items), around: std.mem.take(mut one.around), starts: std.mem.take(mut one.starts) }
+    let reach = s.fill_part(mut part, at, item, end)
+    one.items = std.mem.take(mut part.items)
+    one.around = std.mem.take(mut part.around)
+    one.starts = std.mem.take(mut part.starts)
+    for i in item..end { one.starts[i] += from }
+    one.reach = Rect { left: std.num.min(one.reach.left, reach.left), top: std.num.min(one.reach.top, reach.top), right: std.num.max(one.reach.right, reach.right), bottom: std.num.max(one.reach.bottom, reach.bottom) }
+    let fits = part.quads.len() == (to - from) * ROW
+    if fits {
+        let words = Set.new<u64>()
+        for k in 0..one.marks.len() {
+            let m = one.marks[k]
+            if m.quad < from || m.quad >= to { continue }
+            words.insert(m.quad - from)
+            one.marks[k] = Mark { x: m.x + dx, y: m.y + dy, ..m }
+            let all = one.first_mark + k
+            s.marks[all] = Mark { quad: m.quad + one.first, ..one.marks[k] }
+        }
+        for q in 0..(to - from) {
+            let here = (from + q) * ROW
+            let there = (one.first + from + q) * ROW
+            // A word keeps the stamp that it shows.
+            let kept = words.contains(q)
+            for k in 0..ROW {
+                let v = part.quads[q * ROW + k]
+                one.quads[here + k] = v
+                if kept && (k < 4 || k == 8 || k == 9 || (k >= 28 && k < 32)) { continue }
+                s.quads[there + k] = v
+            }
+            if kept {
+                s.quads[there] += dx
+                s.quads[there + 1] += dy
+            }
+        }
+        s.touch(one.first + from, one.first + to)
+    }
+    s.screens[at] = move one
+    fits
 }
 
 /// Puts the quads of one screen where its old ones were.
@@ -148,8 +230,11 @@ priv fn Scene.put(mut s: Scene, i: u64) {
         let m = s.screens[i].marks[k]
         let now = Mark { quad: m.quad + first, ..m }
         s.marks[first_mark + k] = now
-        s.show_base(now)
+        // While the zoom is the same, a word that was sharp stays so.
+        let sharp = s.sharp_place(now)
+        if sharp is .Some(f) && s.show_sharp(now, f) { s.sharpened.push(first_mark + k) } else { s.show_base(now) }
     }
+    s.touch(first, first + s.screens[i].quads.len() / ROW)
 }
 
 priv fn Scene.fill(s: Scene, mut one: Screen, at: u64) {
@@ -158,12 +243,20 @@ priv fn Scene.fill(s: Scene, mut one: Screen, at: u64) {
     one.marks.clear()
     one.batches.clear()
     one.around.clear()
+    one.starts.clear()
+    let end = one.items.len()
+    one.reach = s.fill_part(mut one, at, 0, end)
+}
+
+/// Makes the quads of some items, and says how far they reach. What holds them has been made before.
+priv fn Scene.fill_part(s: Scene, mut one: Screen, at: u64, from: u64, end: u64) -> Rect {
     let reach = Rect { left: 1000000000.0, top: 1000000000.0, right: -1000000000.0, bottom: -1000000000.0 }
-    for i in 0..one.items.len() {
+    for i in from..end {
         let it = one.items[i]
+        one.start(i)
         let out = if it.parent < 0 { Around {} } else { one.around[it.parent.to_u64()] }
         if it.kind == WORD || it.style >= s.styles.len() {
-            one.around.push(out)
+            one.pass_on(i, out)
             if it.style < s.styles.len() && it.w > 0.0 {
                 let stamp = Stamp { kind: WORD, what: it.what, style: it.style.to_u32(), w: it.w, h: it.h }
                 one.mark(stamp, it, out, s.styles[it.style].ink, at)
@@ -197,9 +290,16 @@ priv fn Scene.fill(s: Scene, mut one: Screen, at: u64) {
                 own.bend = std.num.min(bend, std.num.min(inner.right - inner.left, inner.bottom - inner.top) / 2.0)
             }
         }
-        one.around.push(own)
+        one.pass_on(i, own)
     }
-    one.reach = reach
+    reach
+}
+
+priv fn Screen.pass_on(mut s: Screen, i: u64, a: Around) { if i < s.around.len() { s.around[i] = a } else { s.around.push(a) } }
+
+priv fn Screen.start(mut s: Screen, i: u64) {
+    let at = s.quads.len() / ROW
+    if i < s.starts.len() { s.starts[i] = at } else { s.starts.push(at) }
 }
 
 /// Shadows and words reach a little over the item.
@@ -306,6 +406,7 @@ priv fn Screen.mark(mut s: Screen, stamp: Stamp, it: Item, a: Around, ink: Colou
 priv fn Scene.show(mut s: Scene, m: Mark, x: f32, y: f32, w: f32, h: f32, p: Spot, which: f32) {
     let at = m.quad * ROW
     for part in [(0u64, x), (1u64, y), (2u64, w / 2.0), (3u64, h / 2.0), (8u64, p.page.to_f32()), (9u64, which), (28u64, p.x / PAGE), (29u64, p.y / PAGE), (30u64, (p.x + p.w) / PAGE), (31u64, (p.y + p.h) / PAGE)] { s.quads[at + part.0] = part.1 }
+    s.touch(m.quad, m.quad + 1)
 }
 
 priv fn Scene.show_base(mut s: Scene, m: Mark) {
@@ -313,8 +414,29 @@ priv fn Scene.show_base(mut s: Scene, m: Mark) {
     s.show(m, m.x, m.y, p.w / p.scale, p.h / p.scale, p, 0.0)
 }
 
+/// The sharp stamp of a mark at this zoom, with the pixel at which it begins. A letter may stand between pixels in steps of a
+/// quarter, and its line on whole ones.
+priv fn Scene.sharp_place(s: Scene, m: Mark) -> Option<(Stamp, f32, f32)> {
+    let scale = s.sharp_scale
+    if scale <= 1.0 || m.turned || m.stamp.w * scale > PAGE - 80.0 || m.stamp.h * scale > PAGE - 80.0 { return .None }
+    let step = ((m.x - m.stamp.w / 2.0) * scale * 4.0).round()
+    let whole = (step / 4.0).floor()
+    // What counts is where the line of the letters lies, not the top of the word.
+    let rise = if m.stamp.kind == WORD { s.styles[m.stamp.style.to_u64()].rise } else { 0.0 }
+    let top = ((m.y - m.stamp.h / 2.0 + rise) * scale).round() - (rise * scale).round()
+    .Some((Stamp { part: (step - whole * 4.0).to_u32(), ..m.stamp }, whole, top))
+}
+
+/// False if that stamp has not been painted.
+priv fn Scene.show_sharp(mut s: Scene, m: Mark, f: (Stamp, f32, f32)) -> bool {
+    let p = s.sharp.spots.get_cloned(f.0.key(1, f.0.part)) ?? return false
+    let scale = s.sharp_scale
+    s.show(m, (f.1 - PAD + p.w / 2.0) / scale, (f.2 - PAD + p.h / 2.0) / scale, p.w / scale, p.h / scale, p, 1.0)
+    true
+}
+
 /// Sharp stamps for what is in view while nothing moves: drawn for just this zoom, and each on whole pixels of the screen.
-/// Gives the first and the last quad that changed, or nothing.
+/// True if something changed.
 pub fn Scene.sharpen(mut s: Scene, scale: f32, view: Rect) -> bool {
     s.jobs.clear()
     let again = s.sharp_scale != scale || s.sharp.pages > MOST_SHARP
@@ -326,28 +448,27 @@ pub fn Scene.sharpen(mut s: Scene, scale: f32, view: Rect) -> bool {
     }
     if scale <= 1.0 { return again }
     let wanted: Vec<Stamp> = []
-    let found: Vec<(u64, Stamp, f32, f32)> = []
+    let found: Vec<(u64, (Stamp, f32, f32))> = []
     for i in 0..s.marks.len() {
         let m = s.marks[i]
         let half = Rect { left: m.x - m.stamp.w / 2.0, top: m.y - m.stamp.h / 2.0, right: m.x + m.stamp.w / 2.0, bottom: m.y + m.stamp.h / 2.0 }
-        if m.turned || !half.meets(view) || m.stamp.w * scale > PAGE - 80.0 || m.stamp.h * scale > PAGE - 80.0 { continue }
-        let left = half.left * scale
-        // A letter may stand between pixels in steps of a quarter, and its line on whole ones.
-        let step = (left * 4.0).round()
-        let whole = (step / 4.0).floor()
-        let stamp = Stamp { part: (step - whole * 4.0).to_u32(), ..m.stamp }
-        if !s.sharp.has(stamp) { wanted.push(stamp) }
-        // What counts is where the line of the letters lies, not the top of the word.
-        let rise = if stamp.kind == WORD { s.styles[stamp.style.to_u64()].rise } else { 0.0 }
-        found.push((i, stamp, whole, ((half.top + rise) * scale).round() - (rise * scale).round()))
+        if !half.meets(view) { continue }
+        let f = s.sharp_place(m) ?? continue
+        if !s.sharp.has(f.0) { wanted.push(f.0) }
+        found.push((i, f))
     }
     s.sharp.add(wanted, scale, mut s.jobs)
-    s.sharpened.clear()
+    let shown = Set.new<u64>()
+    let now: Vec<u64> = []
     for f in found {
-        let p = s.sharp.spots.get_cloned(f.1.key(1, f.1.part)) ?? continue
-        s.show(s.marks[f.0], (f.2 - PAD + p.w / 2.0) / scale, (f.3 - PAD + p.h / 2.0) / scale, p.w / scale, p.h / scale, p, 1.0)
-        s.sharpened.push(f.0)
+        if s.show_sharp(s.marks[f.0], f.1) {
+            shown.insert(f.0)
+            now.push(f.0)
+        }
     }
+    // What was sharp and is out of view now keeps its stamp.
+    for i in s.sharpened { if !shown.contains(i) { now.push(i) } }
+    s.sharpened = move now
     true
 }
 

@@ -196,7 +196,8 @@ export function Board(props: {
       const img = e.target
       if (img instanceof HTMLImageElement && img.src.includes('?side=') && px(img.style.width) && px(img.style.height))
         return
-      s.canvas.stale()
+      if (img instanceof Element) s.canvas.touched([img])
+      else s.canvas.forgetBoxes()
       s.beat.set(s.beat.now + 1)
       s.draw()
     }

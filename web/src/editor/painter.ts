@@ -18,6 +18,8 @@ type Wasm = {
   pt_forget: (scene: bigint) => void
   pt_picture: (scene: bigint, what: number, w: number, h: number) => void
   pt_build: (scene: bigint) => void
+  pt_move: (scene: bigint, screen: number, item: number, x: number, y: number) => number
+  pt_changed: (scene: bigint) => number
   pt_sharpen: (scene: bigint, scale: number, left: number, top: number, right: number, bottom: number) => number
   pt_frame: (scene: bigint, left: number, top: number, right: number, bottom: number) => void
   pt_at: (scene: bigint, x: number, y: number) => void
@@ -33,6 +35,7 @@ const QUADS = 0
 const JOBS = 1
 const CALLS = 2
 const HITS = 3
+const CHANGED = 6
 const PAGE = 2048
 const ROW = 40
 
@@ -73,6 +76,20 @@ const LOOK = [
 /** `even` is for digits that are all as wide. A canvas cannot do that, so they are placed one by one. */
 type Letters = { font: string; space: string; even: boolean; rise: number }
 
+/** What was read of an element. It holds until the element, or one that holds it, changes. Asking the browser for it takes most of
+ *  the time, and asking where things are takes little. */
+type Kept = { style: number; hidden: boolean; laid: boolean; level: number; turned: boolean; cased: string }
+
+type Reading = {
+  numbers: number[]
+  items: Element[]
+  /** Looks that the painter does not know yet. */
+  fresh: string[]
+  toDesign: (r: DOMRect) => [number, number, number, number]
+  /** Without it, all of the page is read anew. */
+  changed: Set<Element> | undefined
+}
+
 type Arrived = { what: number; src: string; less: number; bits?: ImageBitmap }
 /** A picture: where it lies in the design, its own size, and which copy is asked for and which the card has. `less` says how
  *  often the sides were halved. */
@@ -88,7 +105,7 @@ type Known = {
 type View = { x: number; y: number; z: number }
 
 /** Browsers of phones end a page that takes too much memory. There, only pictures near the view are kept, as large as they show. */
-const SMALL = matchMedia('(pointer: coarse)').matches
+export const SMALL = matchMedia('(pointer: coarse)').matches
 const MOST_BYTES = 64_000_000
 /** How many pictures are decoded or wait for the card at one time. */
 const MOST_FLYING = SMALL ? 6 : Number.POSITIVE_INFINITY
@@ -114,6 +131,7 @@ export class Painter {
   /** The elements of each screen, by the number of the item. */
   private items: Element[][] = []
   private roots: Element[] = []
+  private kept = new WeakMap<Element, Kept>()
   private readonly buffer: WebGLBuffer
   private readonly view: WebGLUniformLocation | null
   private readonly size: WebGLUniformLocation | null
@@ -245,6 +263,7 @@ export class Painter {
     this.rises.clear()
     this.widths.clear()
     this.looks.clear()
+    this.kept = new WeakMap()
     this.letters.length = 0
   }
 
@@ -278,7 +297,9 @@ export class Painter {
       if (which && !which.has(root)) return
       const numbers: number[] = []
       const items: Element[] = []
-      this.readInto(root, getComputedStyle(root), -1, numbers, items, fresh, toDesign)
+      const reading = { numbers, items, fresh, toDesign, changed: which && changed ? new Set(changed) : undefined }
+      const anew = !reading.changed || reading.changed.has(root)
+      this.readInto(root, -1, anew, this.look(root, anew, false, fresh), reading)
       this.items[i] = items
       const at = this.wasm.blood_alloc(numbers.length * 4 || 1, 16) >>> 0
       new Float32Array(this.wasm.memory.buffer, at, numbers.length).set(numbers)
@@ -302,18 +323,21 @@ export class Painter {
     this.wasm.blood_free(at, text.length || 1)
   }
 
-  private readInto(
-    el: Element,
-    look: CSSStyleDeclaration,
-    parent: number,
-    numbers: number[],
-    items: Element[],
-    fresh: string[],
-    toDesign: (r: DOMRect) => [number, number, number, number],
-  ) {
-    if (look.display === 'none' || el instanceof HTMLStyleElement) return
-    const box = el.getBoundingClientRect()
-    const [x, y, w, h] = toDesign(box)
+  /** The look of an element: what was read before, or, when it may be another one now, what the browser says. */
+  private look(el: Element, anew: boolean, laid: boolean, fresh: string[]): Kept {
+    const had = anew ? undefined : this.kept.get(el)
+    if (had) return had
+    const look = getComputedStyle(el)
+    const kept: Kept = {
+      style: 0,
+      hidden: look.display === 'none' || el instanceof HTMLStyleElement,
+      laid: look.display.includes('flex') || look.display.includes('grid'),
+      level: levelOf(look, laid),
+      turned: !/^(none|matrix\(1, 0, 0, 1, .*)$/.test(look.transform) || look.rotate !== 'none',
+      cased: look.textTransform,
+    }
+    this.kept.set(el, kept)
+    if (kept.hidden) return kept
     const font = `${look.fontStyle} ${look.fontWeight} ${look.fontSize} ${look.fontFamily}`
     const even = look.fontVariantNumeric.includes('tabular') || look.fontFeatureSettings.includes('tnum')
     const letters = { font, space: look.letterSpacing, even, rise: this.rise(font) }
@@ -335,38 +359,49 @@ export class Painter {
       this.letters.push(letters)
       fresh.push(`${line}\t${letters.rise}\t${look.fontSize}`)
     }
-    const turned = !/^(none|matrix\(1, 0, 0, 1, .*)$/.test(look.transform) || look.rotate !== 'none'
+    kept.style = style
+    return kept
+  }
+
+  /** `anew` says that the look of what is in it may be another one too. */
+  private readInto(el: Element, parent: number, anew: boolean, kept: Kept, to: Reading) {
+    const { style, turned } = kept
+    if (kept.hidden) return
+    const { numbers, items } = to
+    const [x, y, w, h] = to.toDesign(el.getBoundingClientRect())
     const isSvg = el instanceof SVGSVGElement
+    const look = turned || isSvg ? getComputedStyle(el) : undefined
     // What the browser measures in a small view is not exact, and a drawing of another size is painted again.
-    const size = turned || isSvg ? [Number.parseFloat(look.width), Number.parseFloat(look.height)] : [w, h]
+    const size = look ? [Number.parseFloat(look.width), Number.parseFloat(look.height)] : [w, h]
+    const over = isSvg && look ? overOf(el, look, size) : 0
     const at = items.length
     const isImage = el instanceof HTMLImageElement
-    const what = isSvg ? this.drawing(el, look, size) : isImage ? this.picture(el, [x, y, w, h]) : 0
-    numbers.push(isSvg ? 3 : isImage ? 2 : 0, parent, style, what, x, y, size[0] ?? 0, size[1] ?? 0)
+    const what = isSvg && look ? this.drawing(el, look, size, over) : isImage ? this.picture(el, [x, y, w, h]) : 0
+    numbers.push(
+      isSvg ? 3 : isImage ? 2 : 0,
+      parent,
+      style,
+      what,
+      x,
+      y,
+      (size[0] ?? 0) + 2 * over,
+      (size[1] ?? 0) + 2 * over,
+    )
     items.push(el)
     if (isSvg || isImage || el.classList.contains('typing')) return
-    const laid = look.display.includes('flex') || look.display.includes('grid')
     const all = [...el.childNodes].map((child) => {
-      const own = child instanceof Element ? getComputedStyle(child) : undefined
-      return { child, own, level: own ? levelOf(own, laid) : 0 }
+      const fresh = anew || (child instanceof Element && to.changed?.has(child) === true)
+      const own = child instanceof Element ? this.look(child, fresh, kept.laid, to.fresh) : undefined
+      return { child, fresh, own, level: own?.level ?? 0 }
     })
     if (all.some((one) => one.level !== 0)) all.sort((a, b) => a.level - b.level)
-    for (const { child, own } of all) {
-      if (child instanceof Element && own) this.readInto(child, own, at, numbers, items, fresh, toDesign)
-      else if (child instanceof Text) this.readWords(child, el, look, at, style, numbers, items, toDesign)
+    for (const { child, fresh, own } of all) {
+      if (child instanceof Element && own) this.readInto(child, at, fresh, own, to)
+      else if (child instanceof Text) this.readWords(child, el, kept.cased, at, style, to)
     }
   }
 
-  private readWords(
-    text: Text,
-    el: Element,
-    look: CSSStyleDeclaration,
-    parent: number,
-    style: number,
-    numbers: number[],
-    items: Element[],
-    toDesign: (r: DOMRect) => [number, number, number, number],
-  ) {
+  private readWords(text: Text, el: Element, how: string, parent: number, style: number, to: Reading) {
     const range = document.createRange()
     for (const found of text.data.matchAll(/\S+/g)) {
       range.setStart(text, found.index)
@@ -385,11 +420,39 @@ export class Painter {
         from += part.length
         const box = parts.length > 1 ? range.getBoundingClientRect() : boxes[0]
         if (!box || box.width === 0) continue
-        const [x, y, w, h] = toDesign(box)
-        numbers.push(1, parent, style, this.word(cased(part, look.textTransform)), x, y, w, h)
-        items.push(el)
+        const [x, y, w, h] = to.toDesign(box)
+        to.numbers.push(1, parent, style, this.word(cased(part, how)), x, y, w, h)
+        to.items.push(el)
       }
     }
+  }
+
+  /** The texts that a screen shows, one for each text layer, in the order in which they are painted. */
+  texts(root: Element): string[] {
+    const at = this.roots.indexOf(root)
+    const layers = new Set<Element>()
+    for (const el of this.items[at] ?? []) {
+      const layer = el.closest('[data-id]')
+      if (layer && [...el.childNodes].some((child) => child instanceof Text)) layers.add(layer)
+    }
+    return [...layers].map((el) => (el.textContent ?? '').replace(/\s+/g, ' ').trim()).filter((text) => text !== '')
+  }
+
+  /** Moves an element with all that is in it, as far as a drag took it since the last time, without reading it again.
+   *  False if the painter has to read its screen instead. */
+  move(el: Element, x: number, y: number): boolean {
+    let root = el
+    while (root.parentElement && !this.roots.includes(root)) root = root.parentElement
+    const screen = this.roots.indexOf(root)
+    const item = this.items[screen]?.indexOf(el) ?? -1
+    if (item < 0 || !this.wasm.pt_move(this.scene, screen, item, x, y)) return false
+    if (SMALL)
+      for (const [img, known] of this.pictures) {
+        if (!el.contains(img)) continue
+        known.box[0] += x
+        known.box[1] += y
+      }
+    return true
   }
 
   /** How far the line of the letters lies below the top of a word. Browsers take whole pixels. */
@@ -414,7 +477,7 @@ export class Painter {
     return at
   }
 
-  private drawing(el: SVGSVGElement, look: CSSStyleDeclaration, [w = 0, h = 0]: number[]): number {
+  private drawing(el: SVGSVGElement, look: CSSStyleDeclaration, [w = 0, h = 0]: number[], over: number): number {
     const copy = el.cloneNode(true) as SVGSVGElement
     copy.setAttribute('width', String(w))
     copy.setAttribute('height', String(h))
@@ -424,10 +487,14 @@ export class Painter {
       `color:${look.color};fill:${look.fill};stroke:${look.stroke};stroke-width:${look.strokeWidth};overflow:visible`,
     )
     // Values of the design are only known in the page.
-    const svg = copy.outerHTML.replace(
+    const own = copy.outerHTML.replace(
       /var\((--[\w-]+)(?:,[^)]*)?\)/g,
       (_, name) => look.getPropertyValue(name) || 'none',
     )
+    // A picture ends at its edge, so a line that reaches over that of the drawing needs space around it.
+    const svg = over
+      ? `<svg xmlns="http://www.w3.org/2000/svg" width="${w + 2 * over}" height="${h + 2 * over}">${own.replace('<svg', `<svg x="${over}" y="${over}"`)}</svg>`
+      : own
     let at = this.drawingAt.get(svg)
     if (at === undefined) {
       at = this.drawings.push({ svg }) - 1
@@ -584,14 +651,20 @@ export class Painter {
     this.wasm.pt_build(this.scene)
     this.took.build = performance.now() - from
     void this.stamp(this.base, 4, 0, 1)
-    this.upload()
   }
 
+  /** Gives the card the quads that are new to it. */
   private upload() {
     const { gl } = this
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.buffer)
-    gl.bufferData(gl.ARRAY_BUFFER, this.list(QUADS), gl.DYNAMIC_DRAW)
+    const from = this.wasm.pt_changed(this.scene) >>> 0
+    const all = this.wasm.pt_count(this.scene, QUADS) >>> 0
+    if (all !== this.sent) gl.bufferData(gl.ARRAY_BUFFER, this.list(QUADS), gl.DYNAMIC_DRAW)
+    else if (this.wasm.pt_count(this.scene, CHANGED) > 0)
+      gl.bufferSubData(gl.ARRAY_BUFFER, from * ROW * 4, this.list(CHANGED))
+    this.sent = all
   }
+  /** How many numbers the card has. */
+  private sent = -1
 
   /** Paints the stamps that the painter asks for, and gives their pages to the card. */
   private async stamp(texture: WebGLTexture, pagesOf: number, unit: number, scale: number) {
@@ -715,7 +788,6 @@ export class Painter {
     const [l = 0, t = 0, r = 0, b = 0] = part
     if (!this.wasm.pt_sharpen(this.scene, scale, (l - x) / z, (t - y) / z, (r - x) / z, (b - y) / z)) return
     void this.stamp(this.sharp, 5, 1, scale)
-    this.upload()
   }
 
   frame(view: View, width: number, height: number) {
@@ -738,6 +810,7 @@ export class Painter {
     this.wasm.pt_frame(this.scene, -x / z, -y / z, (width - x) / z, (height - y) / z)
     const calls = this.list(CALLS)
     gl.bindBuffer(gl.ARRAY_BUFFER, this.buffer)
+    this.upload()
     gl.activeTexture(gl.TEXTURE0)
     for (let i = 0; i < calls.length; i += 3) {
       const [first = 0, count = 0, picture = 0] = calls.subarray(i, i + 3)
@@ -760,6 +833,25 @@ export class Painter {
     }
     return out
   }
+}
+
+/** How far a drawing reaches over its edge: its shapes, and the half of a line around them. */
+const overOf = (el: SVGSVGElement, look: CSSStyleDeclaration, [w = 0, h = 0]: number[]) => {
+  if (look.overflowX !== 'visible') return 0
+  const text = el.outerHTML
+  const lines = [...text.matchAll(/stroke-width(?:="|:\s*)([\d.]+)/g)].map((m) => Number(m[1]))
+  const line = lines.length > 0 || text.includes('stroke=') ? Math.max(1, ...lines) / 2 : 0
+  const { x, y, width, height } = el.viewBox.baseVal ?? { x: 0, y: 0, width: w, height: h }
+  const [wide, high] = [width || w, height || h]
+  const shapes = el.getBBox()
+  const out = Math.max(
+    x - shapes.x,
+    y - shapes.y,
+    shapes.x + shapes.width - x - wide,
+    shapes.y + shapes.height - y - high,
+  )
+  const reach = (out + line) * Math.max(w / wide, h / high)
+  return reach > 0.05 ? Math.min(200, Math.ceil(reach) + 1) : 0
 }
 
 /** The page itself cuts off the elements of a design, so what the design says stands in their own style. */
