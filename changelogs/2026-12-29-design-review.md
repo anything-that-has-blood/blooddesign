@@ -12,4 +12,4 @@ When a design lies beside your code, a pull request can now say what changes in 
 - A folder now also has the values of its design system, in `system.json`. `blooddesign sync` keeps them up to date.
 - [A workflow for GitHub](../docs/design-review.yml) runs both for each pull request, ready to copy. It only reads and has no secrets, so it is safe for pull requests from strangers. [How it works](../docs/review.md)
 
-Known limits: live frames show as an empty box with their name. Typefaces that the computer does not have are replaced by others. The workflow needs release 0.3.0, the first one that has these commands.
+Known limits: live frames show as an empty box with their name. Typefaces that the computer does not have are replaced by others. The workflow needs release 0.4.0, the first one that has these commands.

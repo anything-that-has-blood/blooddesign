@@ -53,9 +53,10 @@ const screens = ['components/button.json', 'screens/pay.json', 'screens/map.json
 /** The steps of the workflow that people copy: the name and the commands of each. */
 const workflow = readFileSync(join(import.meta.dirname, '../../docs/design-review.yml'), 'utf8')
 const steps = Object.fromEntries([...workflow.matchAll(/^ {6}- name: (.+)\n {8}run: \|\n((?: {10}.*\n)+)/gm)].map(([, name, run]) => [name, run.replaceAll(/^ {10}/gm, '')]))
+const version = workflow.match(/^ {6}VERSION: (\S+)$/m)?.[1] ?? assert.fail('the workflow names no version')
 const summary = join(temp, 'summary.md')
 const checksum = createHash('sha256').update(readFileSync(program)).digest('hex')
-const step_env = { ...env, RUNNER_TEMP: temp, GITHUB_STEP_SUMMARY: summary, DESIGN: 'design', VERSION: '0.3.0', CHECKSUM: checksum }
+const step_env = { ...env, RUNNER_TEMP: temp, GITHUB_STEP_SUMMARY: summary, DESIGN: 'design', VERSION: version, CHECKSUM: checksum }
 // As GitHub runs it: https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax
 const act = (name, more = {}) => spawnSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', '-c', steps[name] ?? assert.fail(name)], { cwd: repo, env: { ...step_env, ...more }, encoding: 'utf8' })
 
@@ -125,7 +126,7 @@ try {
     assert.notEqual(await run({ CHECKSUM: checksum.replace(/^./, (c) => (c === '0' ? '1' : '0')) }), 0)
     assert.equal(await run({}), 0)
     files.close()
-    assert.deepEqual([...new Set(asked)], ['/anything-that-has-blood/blooddesign/releases/download/v0.3.0/blooddesign-linux-x86_64'])
+    assert.deepEqual([...new Set(asked)], [`/anything-that-has-blood/blooddesign/releases/download/v${version}/blooddesign-linux-x86_64`])
   })
 
   await step('the summary says what changed, and what looks different because of it', () => {
