@@ -20,7 +20,7 @@ what needs one, and links and files of the start page and the editor go through 
 | Review a design in a pull request, with the steps of the workflow | `node tools/try/review.mjs` (takes `bin/`) |
 | Compile the React code of components that stand for Ant Design | `(cd tools/try/code && npm ci)`, then `node tools/try/code.mjs` (takes `bin/`) |
 | `blooddesign serve` from the outside: settings, first account, mail, backup | `node tools/try/serve.mjs` (takes `bin/`, or the program that `BLOODDESIGN` names) |
-| `serve install` with a real systemd or launchd | `node tools/try/service.mjs dist/PROGRAM`, only on a computer of the CI: `release.yml` does it on Linux, and on macOS for a tag or with `gh workflow run release.yml` |
+| `serve install` with a real systemd or launchd | `node tools/try/service.mjs dist/PROGRAM`, only on a computer of the CI: `release.yml` does it on Linux, and on macOS only with `gh workflow run release.yml` |
 | The demo on GitHub Pages | `sh tools/build.sh`, `sh tools/demo.sh`, then `node tools/try/demo.mjs` |
 | Take the pictures of the editor for the start page | `sh tools/demo.sh`, then `node tools/start.mjs` (`CHROME_BIN` names the browser) |
 | Use the page as people do | `(cd tools/try && npm ci)`, then `SERVER=http://localhost:5180 node tools/try/page.mjs` |

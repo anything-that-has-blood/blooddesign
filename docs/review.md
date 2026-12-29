@@ -1,7 +1,7 @@
 # Review a design in a pull request
 
 A pull request that changes a [design in a folder](folder.md) can say what changed, show it, and fail when something is wrong. Two commands
-do this. They need no server, no login and no browser. The first release that has them is **0.4.0**.
+do this. They need no server, no login and no browser. The first release that has them is **0.5.0**.
 
 ```sh
 blooddesign check design
@@ -44,7 +44,7 @@ When a component [stands for a file of the repository](code.md) and changed, but
 
 1. Copy [`design-review.yml`](design-review.yml) to `.github/workflows/` in your repository.
 2. When your design is not in `design/`, change `DESIGN` and `paths`.
-3. Set `VERSION` to a release from 0.4.0 on, and `CHECKSUM` to the line of `blooddesign-linux-x86_64` in `SHA256SUMS` of
+3. Set `VERSION` to a release from 0.5.0 on, and `CHECKSUM` to the line of `blooddesign-linux-x86_64` in `SHA256SUMS` of
    [that release](https://github.com/anything-that-has-blood/blooddesign/releases).
 
 For each pull request that changes the design, it writes the summary to the page of the run, keeps `review.html` there as an artifact, and fails

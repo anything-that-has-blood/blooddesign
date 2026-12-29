@@ -78,10 +78,10 @@ jobs:
           name: ${{ matrix.name }}
           path: dist/
 
-  # Only a trial: tools/publish.sh makes the programs for macOS that people get. GitHub has few of these computers, so it does not
-  # run for each push.
+  # Only a trial: tools/publish.sh makes the programs for macOS that people get. GitHub has few of these computers, so it only
+  # runs when somebody starts it.
   macos:
-    if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch'
     runs-on: macos-15
     timeout-minutes: 60
     env:
