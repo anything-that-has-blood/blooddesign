@@ -1,0 +1,118 @@
+/// The shared values that come with HTML, and words about what a design cannot hold.
+namespace engine
+
+/// What HTML becomes: nodes, the values that they use, and what was left out, each thing once.
+pub struct Imported { pub nodes: Vec<Node>, pub tokens: Vec<Token>, pub left_out: Vec<str> }
+
+/// The changes that draw HTML, and what they leave out.
+pub struct Drawing { pub ops: Vec<Op>, pub left_out: Vec<str> }
+
+/// What a page says about itself on `:root`, by name.
+pub struct Values { light: Map<str, str>, dark: Map<str, str> }
+
+const MOST_NOTES: u64 = 30
+
+/// Properties that change nothing in a design, or that it has without being told.
+const QUIET: str = " box-sizing text-rendering text-size-adjust scroll-behavior user-select pointer-events will-change content contain forced-color-adjust appearance tab-size touch-action overscroll-behavior list-style list-style-type resize color-scheme speak src "
+
+pub fn Importer.note(mut im: Importer, what: str) { im.left.insert(what.clone(), (im.left.get_cloned(what) ?? 0) + 1) }
+
+pub fn Importer.notes(im: Importer) -> Vec<str> {
+    let out: Vec<str> = []
+    for what in im.left.keys_view() {
+        if out.len() == MOST_NOTES {
+            out.push("${im.left.len() - MOST_NOTES} more")
+            break
+        }
+        let n = im.left.get_cloned(what) ?? 1
+        out.push(if n > 1 { "$what ($n times)" } else { what.clone() })
+    }
+    out
+}
+
+/// Names the declarations that a design has no place for.
+pub fn Importer.note_lost(mut im: Importer, css: str) {
+    for d in declarations(css) {
+        let name = std.text.lower(d.0)
+        if name.starts_with("--") || QUIET.contains(" $name ") { continue }
+        if !takes(name) {
+            if !name.starts_with("-") { im.note("the property $name") }
+        } else if clean_value(d.1) is .None { im.note("$name: ${cut(d.1.trim(), 80)}") }
+    }
+}
+
+pub fn Values.read(mut v: Values, css: str, dark: bool) {
+    for d in declarations(css) {
+        if !d.0.starts_with("--") || d.1.trim() == "" { continue }
+        if dark { v.dark.insert(d.0[2..].clone(), d.1.trim().clone()) } else { v.light.insert(d.0[2..].clone(), d.1.trim().clone()) }
+    }
+}
+
+/// The names in the `var(--name)` of a value, and whether each says what to take without it.
+priv fn vars_in(v: str) -> Vec<(str, bool)> {
+    let out: Vec<(str, bool)> = []
+    let b: [u8] = v
+    let at: u64 = 0
+    loop {
+        let i = v.find_from("var(--", at) ?? break
+        let end = i + 6
+        while end < b.len() && is_word(b[end]) { end += 1 }
+        out.push((v[i + 6..end].clone(), v[end..].trim().starts_with(",")))
+        at = end
+    }
+    out
+}
+
+/// The values that layers use, those that others are made of first. A name that nobody defines is noted.
+pub fn Importer.tokens(mut im: Importer, d: Doc) -> Vec<Token> {
+    let uses: Vec<(str, str, bool)> = []
+    for n in im.out {
+        push_uses(n.style, mut uses)
+        push_uses(n.hover, mut uses)
+        push_uses(n.press, mut uses)
+        let rest = if n.kind == .Live { "" } else { n.text.clone() }
+        for v in n.over.values_view() { rest.push(" $v") }
+        for x in vars_in(rest) { uses.push(("", x.0.clone(), x.1)) }
+    }
+    let out: Vec<Token> = []
+    let seen = Set.new<str>()
+    for u in uses {
+        if !seen.insert(u.1.clone()) { continue }
+        if im.values.light.contains(u.1) || im.values.dark.contains(u.1) {
+            im.values.push_token(u.1, u.0, 0, mut out)
+        } else if !u.2 && !d.tokens.any({ t => t.name == u.1 }) { im.note("var(--${u.1}), which nobody defined") }
+    }
+    out
+}
+
+priv fn push_uses(rules: Map<str, str>, mut out: Vec<(str, str, bool)>) {
+    for k in rules.keys_view() { for x in vars_in(rules.get_cloned(k) ?? "") { out.push((k.clone(), x.0.clone(), x.1)) } }
+}
+
+priv fn Values.push_token(v: Values, name: str, property: str, depth: u64, mut out: Vec<Token>) {
+    if depth > 16 || out.any({ t => t.name == name }) { return }
+    let dark = v.dark.get_cloned(name) ?? ""
+    let value = v.light.get_cloned(name) ?? dark
+    if value == "" { return }
+    for x in vars_in("$value $dark") { if x.0 != name { v.push_token(x.0, property, depth + 1, mut out) } }
+    let kind = kind_of(value, property)
+    if value.starts_with("var(--") && vars_in(value).len() == 1 {
+        let of = vars_in(value)[0].0.clone()
+        for t in out { if t.name == of { kind = t.kind.clone() } }
+    }
+    if dark == value { dark = "" }
+    out.push(Token { name: name.clone(), value, dark, kind })
+}
+
+/// What a value is for: it says so itself, or else the property that uses it.
+priv fn kind_of(value: str, property: str) -> str {
+    let low = std.text.lower(value)
+    for f in ["oklab(", "lab(", "lch(", "hwb(", "color(", "color-mix("] { if low.starts_with(f) { return "color" } }
+    if color_of(value).is_some() { return "color" }
+    if (try std.num.parse_f64(value)).is_ok() { return "number" }
+    if words(value).len() == 1 && length_of(value).is_some() { return "size" }
+    if property == "font-family" { return "font" }
+    if property.ends_with("-shadow") { return "shadow" }
+    if property.ends_with("color") || property == "background" || property == "fill" || property == "stroke" { return "color" }
+    "text"
+}

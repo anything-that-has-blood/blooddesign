@@ -172,6 +172,12 @@ pub fn push_rule(mut out: Map<str, str>, name: str, value: str) {
     }
 }
 
+/// What `push_rule` writes out, or keeps under another name.
+const SHORT: str = " padding margin padding-inline padding-block margin-inline margin-block inset border flex flex-flow word-wrap "
+
+/// Whether a design has a place for a property.
+pub fn takes(name: str) -> bool { is_known(name) || (!name.contains(" ") && SHORT.contains(" $name ")) }
+
 priv fn is_plain_name(name: str) -> bool {
     let b: [u8] = name
     for c in b { if !((c >= 'a' && c <= 'z') || c == '-') { return false } }
@@ -287,6 +293,12 @@ pub fn css_text(rules: Map<str, str>) -> str {
 
 /// Declarations from CSS text, one after the other.
 pub fn push_css(mut out: Map<str, str>, text: str) {
+    for d in declarations(text) { if !d.0.starts_with("--") { push_rule(mut out, d.0, d.1) } }
+}
+
+/// The names and the values in CSS text, as they are written.
+priv fn declarations(text: str) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
     let b: [u8] = text
     let depth: u64 = 0
     let quote: u8 = 0
@@ -301,11 +313,9 @@ pub fn push_css(mut out: Map<str, str>, text: str) {
         if c == '(' { depth += 1 }
         if c == ')' && depth > 0 { depth -= 1 }
         if c == ';' && (depth == 0 || i == b.len()) {
-            if (try std.text.split_once(text[from..i], ":")) is .Ok(p) {
-                let name = p.before.trim().clone()
-                if name.starts_with("-webkit-line") || !name.starts_with("--") { push_rule(mut out, name, p.after) }
-            }
+            if (try std.text.split_once(text[from..i], ":")) is .Ok(p) { out.push((p.before.trim().clone(), p.after.clone())) }
             from = i + 1
         }
     }
+    out
 }
