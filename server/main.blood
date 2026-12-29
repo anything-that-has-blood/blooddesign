@@ -3,7 +3,7 @@
 ///   server [ADDRESS] [PORT]      defaults to 127.0.0.1 8080
 ///   server --local [PORT [HOST]] for one person on this computer, without a login: see local.blood
 ///
-/// The rest comes from the environment: see tools/start.sh.
+/// The rest comes from the environment. `blooddesign serve` and `blooddesign local` start it: see cli/settings.blood.
 namespace server
 
 /// A Figma file of 30 MB, in base64.
@@ -141,14 +141,6 @@ priv fn home_of_file(path: str, page: str) -> str needs { Settings, std.sys.Fs }
     if is_ours && brand != "" && (std.sys.Fs.exists("$brand$path") ?? false) { brand } else { page.clone() }
 }
 
-/// Settings that do nothing without each other, and what does not work then.
-const TOGETHER: Vec<(Vec<str>, str)> = [
-    (["RESEND_KEY", "MAIL_FROM"], "no mail is sent")
-    (["GOOGLE_ID", "GOOGLE_SECRET"], "nobody can log in with Google")
-    (["GITHUB_ID", "GITHUB_SECRET"], "nobody can log in with GitHub")
-    (["STRIPE_KEY", "STRIPE_WEBHOOK_SECRET", "STRIPE_PRICE_PRO", "STRIPE_PRICE_TEAM"], "plans cannot be sold as they should")
-]
-
 pub fn main() -> u8 {
     provide { std.sys.Host } {
         let args = std.os.args()
@@ -196,14 +188,8 @@ pub fn main() -> u8 {
             site = Site { origin, secret, worker_key, house_model: site.house_model.clone(), local_models: true, local: true, local_host: host, guests: site.guests, data: site.data.clone(), name: site.name.clone(), brand: site.brand.clone(), contact: site.contact.clone() }
         }
         if !local {
-            for (names, what) in TOGETHER {
-                let missing = names.filter { n => setting(n, "") == "" }
-                if missing.len() == 0 || missing.len() == names.len() { continue }
-                std.sys.Stdio.eprintln("server: $what, because ${std.text.join(missing, " and ")} ${if missing.len() == 1 { "is" } else { "are" }} not set. ${std.text.join(names, ", ")} belong together.")
-            }
-            if site.origin.starts_with("http://") && !is_this_computer(site.origin["http://".len()..]) {
-                std.sys.Stdio.eprintln("server: nobody stays logged in on ${site.origin}, because browsers keep the login only with HTTPS. Put a proxy with TLS in front, and set ORIGIN to its address with https://.")
-            }
+            // `blooddesign serve` looks at the settings before it starts this.
+            if site.secret == "" { site.secret = kept_secret(site.data) catch { _ => "" } }
             // Otherwise people would wait for links to log in that never come.
             if setting("MAIL_FROM", "") == "" { site.mail = false }
         }

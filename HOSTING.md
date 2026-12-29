@@ -13,7 +13,33 @@ docker run -d --name blooddesign --restart unless-stopped \
 Put a [proxy with TLS](#a-proxy-with-tls) in front of port 8080. Each push to `main` also has an image with the hash of the commit as its tag: use
 one of these to stay on a version.
 
+## Without a container
+
+`blooddesign serve` runs the same service from the [one program](#on-your-own-computer) of a release, on macOS or Linux:
+
+```sh
+curl -fsSL https://github.com/anything-that-has-blood/blooddesign/releases/latest/download/install.sh | sh
+blooddesign serve init       # asks for the address, who may come in, mail and logins, and writes the settings
+blooddesign serve --check    # shows what is on and off, and what is wrong
+blooddesign serve
+```
+
+It listens on `127.0.0.1:8080`, so that only a [proxy](#a-proxy-with-tls) on the same computer reaches it. `--address` and `--port`
+change that. It needs no rights of its own and refuses to run as root. Data is in `~/.local/share/blooddesign-serve`, which only its user
+can read, or where `--data` says. Pictures need Chrome or Chromium on the computer. The container runs the same command.
+
 ## Settings
+
+They come from the options of the command, then from the environment, then from the file `~/.config/blooddesign/serve.env`, or the one
+that `--env FILE` names. The first that has a setting counts. A change counts from the next start on.
+
+- **The file** has a `NAME=value` in each line, quotes around a value where they help, and `#` for comments. It is only read, never
+  run, and nothing in it is filled in. A name that does not exist is an error, with the name that you may have meant.
+- **Before the start** all settings are checked. What cannot work stops the start. What only leaves something out is said, such as a
+  `RESEND_KEY` without `MAIL_FROM`. `blooddesign serve --check` does only this. It shows no secrets, and ends with 1 when nothing would start.
+- **Secrets in files**: `SECRET`, `RESEND_KEY`, `GOOGLE_SECRET`, `GITHUB_SECRET`, `HOUSE_MODEL`, `STRIPE_KEY` and `STRIPE_WEBHOOK_SECRET`
+  can be in a file of their own, as Docker secrets are: `STRIPE_KEY_FILE=/run/secrets/stripe`.
+- **Who gets what**: the server and the workers get only the settings that they need, and Chrome gets none.
 
 | Variable | What |
 |---|---|
@@ -28,10 +54,12 @@ one of these to stay on a version.
 | `GITHUB_ID`, `GITHUB_SECRET` | Lets people log in with GitHub, with the same rule for `ORIGIN` |
 | `UMAMI_SITE` | The id of a website in [Umami](https://umami.is), which then counts how people use the app, see below |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | Sends traces, metrics and logs to an OpenTelemetry collector, see [Telemetry](#telemetry). Empty: nothing is sent |
+| `ADDRESS`, `PORT` | Where it listens. `127.0.0.1` and `8080` when they are not set, and `0.0.0.0` in the container. Chrome takes the port after it |
+| `DATA` | The folder with all data |
+| `CHROME_BIN` | A Chrome or Chromium that is not found by itself |
+| `CHROME` | The `host:port` of a Chrome that already runs with a debugging port. Then none is started |
+| `CHROME_SANDBOX=0` | Starts Chrome without its sandbox. The container does, because Chrome cannot make one there |
 | `SECRET` | Seals the kept model keys. Made and kept in the data folder when it is not set |
-
-Some settings belong together, such as `RESEND_KEY` and `MAIL_FROM`. When one of them is missing, the log says at the start which
-one, and what does not work without it.
 
 An entry with an `@domain` in `SIGNUP_ALLOW` works only with a login without a password.
 
