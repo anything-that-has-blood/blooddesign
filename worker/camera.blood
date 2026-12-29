@@ -39,46 +39,96 @@ priv fn found(r: http.ClientResponse) -> Found {
 
 /// One connection to a page. Chrome asks before each request that the page makes, and `answer` decides. What is outside waits until
 /// `fence`, a command without a use, comes back: then all that Chrome asked for together is there, and is fetched together.
-priv linear struct Line { conn: http.WsConn, id: u64 = 0, until: u64, server: str, waiting: Vec<Asked> = [], fence: u64 = 0, closed: bool = false }
+/// Without `conn` it goes over the pipes of `Browser`, which all pages share, so that each message names its `session`.
+priv linear struct Line { conn: Option<http.WsConn> = .None, session: str = "", id: u64 = 0, until: u64, server: str, waiting: Vec<Asked> = [], fence: u64 = 0, closed: bool = false }
 
-pub bundle Web = { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, http.HostLookup, Outside }
+pub bundle Web = { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, http.HostLookup, Outside, Browser }
 
 priv fn Line.open(url: str, until: u64, server: str) -> Line needs { Web } fails { Trouble } {
     let config = http.WsDialConfig { allow_insecure: true, allow_private_ips: true, client: http.WsClientConfig { max_frame_bytes: 128 * MB, max_message_bytes: 128 * MB } }
     let conn = http.WsConn.connect_with_roots(url, [], .None, config, tls.TrustStore.new()) catch { _ => fail Trouble { why: "The camera is not ready. Try again in a moment." } }
-    Line { conn: move conn, until, server: server.clone() }
+    Line { conn: .Some(move conn), until, server: server.clone() }
+}
+
+/// An empty page in the Chrome of this worker.
+priv fn Line.piped(until: u64, server: str) -> Line needs { Web } fails { Trouble } {
+    let l = Line { until, server: server.clone() }
+    let made = try {
+        let target = text(l.cmd("Target.createTarget", "{\"url\":\"about:blank\"}")?, "targetId")
+        text(l.cmd("Target.attachToTarget", "{\"targetId\":${std.json.encode(target)},\"flatten\":true}")?, "sessionId")
+    }
+    l.close()
+    match move made {
+        .Ok(session) => Line { session, until, server: server.clone() }
+        .Err(e) => fail e
+    }
 }
 
 priv fn Line.close(move l: Line) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
-    let Line { conn, id: _, until: _, server: _, waiting: _, fence: _, closed: _ } = move l
-    conn.abort()
+    let Line { conn, .. } = move l
+    if move conn is .Some(c) { c.abort() }
+}
+
+priv fn Line.keep(mut l: Line, move conn: http.WsConn) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let old: Option<http.WsConn> = std.mem.replace(mut l.conn, .Some(move conn))
+    if move old is .Some(c) { c.abort() }
 }
 
 priv fn Line.send(mut l: Line, method: str, params: str) -> u64 needs { Web } fails { Trouble } {
     l.id += 1
-    l.conn.send_text("{\"id\":${l.id},\"method\":\"$method\",\"params\":$params}", l.until) catch { _ => fail Trouble { why: "The camera stopped at $method." } }
+    let head = if l.session == "" { "" } else { "\"sessionId\":\"${l.session}\"," }
+    let message = "{\"id\":${l.id},$head\"method\":\"$method\",\"params\":$params}"
+    let taken: Option<http.WsConn> = std.mem.replace(mut l.conn, .None)
+    let .Some(conn) = move taken else {
+        Browser.send(message)?
+        return l.id
+    }
+    let sent = try conn.send_text(message, l.until)
+    l.keep(move conn)
+    if sent is .Err(_) { fail Trouble { why: "The camera stopped at $method." } }
     l.id
 }
+
+/// The next message of this page, or nothing when the connection ended.
+priv fn Line.next(mut l: Line) -> Option<str> needs { Web } fails { Trouble } {
+    loop {
+        let taken: Option<http.WsConn> = std.mem.replace(mut l.conn, .None)
+        let .Some(conn) = move taken else {
+            let .Some(m) = Browser.next(l.until) else {
+                // What a page of before still says must not reach the next one.
+                Browser.stop()
+                if std.sys.Clock.now() >= l.until { fail Trouble { why: SLOW_PICTURE } }
+                return .None
+            }
+            if text(m, "sessionId") == l.session { return .Some(m) }
+            continue
+        }
+        let got = try conn.next_event(l.until)
+        l.keep(move conn)
+        match move got {
+            .Err(_) => fail Trouble { why: if std.sys.Clock.now() >= l.until { SLOW_PICTURE } else { "The camera did not answer. The picture may be too large." } }
+            .Ok(.None) => return .None
+            .Ok(.Some(.Message(.Text(m)))) => return .Some(m)
+            .Ok(.Some(_)) => {}
+        }
+    }
+}
+
+const SLOW_PICTURE: str = "The picture took too long."
 
 /// Sends a command and waits for its result, a JSON text.
 priv fn Line.cmd(mut l: Line, method: str, params: str) -> str needs { Web } fails { Trouble } {
     let want = l.send(method, params)?
     loop {
-        let event = l.conn.next_event(l.until) catch { _ => fail Trouble { why: if std.sys.Clock.now() >= l.until { "The picture took too long." } else { "The camera did not answer. The picture may be too large." } } }
-        match move event {
-            .None => fail Trouble { why: "The camera stopped at $method." }
-            .Some(.Message(.Text(m))) => {
-                let c = std.json.Cursor.new(m)
-                let id = c.u64_or("id", 0) ?? 0
-                if id == want {
-                    if raw(m, "error") != "" { fail Trouble { why: "The camera refused $method." } }
-                    return raw(m, "result")
-                }
-                if id != 0 && id == l.fence { l.fetch()? }
-                if id == 0 && text(m, "method") == "Fetch.requestPaused" { l.answer(raw(m, "params"))? }
-            }
-            .Some(_) => ()
+        let .Some(m) = l.next()? else { fail Trouble { why: "The camera stopped at $method." } }
+        let c = std.json.Cursor.new(m)
+        let id = c.u64_or("id", 0) ?? 0
+        if id == want {
+            if raw(m, "error") != "" { fail Trouble { why: "The camera refused $method." } }
+            return raw(m, "result")
         }
+        if id != 0 && id == l.fence { l.fetch()? }
+        if id == 0 && text(m, "method") == "Fetch.requestPaused" { l.answer(raw(m, "params"))? }
     }
 }
 
@@ -164,12 +214,14 @@ priv fn scale_for(want: f64, size: Size, way: str) -> f64 {
 priv fn take_picture(input: str, mut done: Done) -> str needs { Home, std.sys.Env, Web } fails { Trouble } {
     let shot = std.json.decode<Shot>(input) catch { _ => fail Trouble { why: "There is nothing to take a picture of." } }
     let chrome = setting("CHROME")
+    if chrome == "" && !Browser.is_ours() { fail Trouble { why: "There is no Chrome or Chromium on the server, so there are no pictures. Whoever runs it can install one." } }
     let until = std.sys.Clock.now() + 45_000_000_000
     let server = setting("SERVER")
-    let page = Line.open("ws://$chrome/devtools/page/${Home.fresh_page()}", until, server)?
+    let page = if chrome == "" { Line.piped(until, server)? } else { Line.open("ws://$chrome/devtools/page/${Home.fresh_page()}", until, server)? }
     let made = try page.expose(shot, server, mut done)
     let _ = try page.send("Page.close", "{}")
     page.close()
+    if chrome == "" { Browser.done() }
     let data = match move made { .Ok(v) => v, .Err(e) => fail e }
     if data.len() > MOST_ANSWER { fail Trouble { why: if shot.format == "pdf" { "This PDF is too large to send." } else { "This picture is too large to send. Choose a smaller size, or JPG or WebP." } } }
     data

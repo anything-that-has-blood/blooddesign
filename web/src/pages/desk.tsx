@@ -8,6 +8,7 @@ import {
   Palette,
   PanelLeft,
   Plus,
+  Server as ServerIcon,
   Settings,
   Trash2,
   Users,
@@ -32,17 +33,19 @@ import {
   Trash,
   useDesigns,
 } from './designs'
+import { Server } from './server'
 import { Agents, Models, Money, Team } from './settings'
 import { Systems } from './systems'
 import './desk.css'
 
-type Tab = 'files' | 'trash' | 'systems' | 'team' | 'models' | 'agents' | 'plan'
-const tabs: Tab[] = ['files', 'trash', 'systems', 'team', 'models', 'agents', 'plan']
+type Tab = 'files' | 'trash' | 'systems' | 'team' | 'models' | 'agents' | 'plan' | 'server'
+const tabs: Tab[] = ['files', 'trash', 'systems', 'team', 'models', 'agents', 'plan', 'server']
 const settings: { id: Tab; text: string; icon: IconNode }[] = [
   { id: 'models', text: 'AI models', icon: Bot },
   { id: 'agents', text: 'MCP and keys', icon: Cable },
   { id: 'team', text: 'People', icon: Users },
   { id: 'plan', text: 'Plan and usage', icon: CreditCard },
+  { id: 'server', text: 'This server', icon: ServerIcon },
 ]
 
 /** On a narrow window the panel is a drawer, with the same things in it. */
@@ -271,7 +274,9 @@ export function Desk(props: { workspace: string; tab: string; file: string }) {
             <h1>Settings</h1>
           </header>
           <nav class="pills" aria-label="Settings">
-            <For each={settings.filter((t) => t.id !== 'team' || !me()?.local)}>
+            <For
+              each={settings.filter((t) => (t.id !== 'team' || !me()?.local) && (t.id !== 'server' || me()?.operator))}
+            >
               {(t) => (
                 <a href={to(t.id)} aria-current={tab() === t.id ? 'page' : undefined}>
                   <Icon of={t.icon} /> {t.id === 'plan' && !me()?.sells ? 'Usage' : t.text}
@@ -300,6 +305,9 @@ export function Desk(props: { workspace: string; tab: string; file: string }) {
               </Match>
               <Match when={tab() === 'plan'}>
                 <Money home={h()} />
+              </Match>
+              <Match when={tab() === 'server'}>
+                <Server />
               </Match>
             </Switch>
           )}

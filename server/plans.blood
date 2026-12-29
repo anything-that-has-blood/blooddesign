@@ -27,11 +27,19 @@ pub fn plan_of(id: str) -> Plan {
 
 @derive(sql.Row) priv struct PlanRow { plan: str }
 
-/// Where nobody can pay, only guests have limits.
+/// Where nobody can pay, only guests have limits, and those that whoever runs the service has set.
 pub fn plan_for(workspace: str) -> Plan needs { sql.Db, Settings } fails { bl.Fail } {
     let plan = row<PlanRow>("SELECT plan FROM workspaces WHERE id = ?", [sql.text(workspace)])?.plan
-    plan_of(if plan != "guest" && Settings.site().stripe_key == "" { "open" } else { plan })
+    if plan == "guest" || Settings.site().stripe_key != "" { return plan_of(plan) }
+    let most = Settings.site().limits
+    let open = plan_of("open")
+    Plan {
+        files: least(most.designs, open.files), people: least(most.people, open.people), runs: least(most.runs, open.runs)
+        asset_bytes: least(most.storage_mb * 1_000_000, open.asset_bytes), ..open
+    }
 }
+
+priv fn least(limit: i64, usual: i64) -> i64 { if limit > 0 { std.num.min(limit, usual) } else { usual } }
 
 @derive(std.Json, sql.Row)
 pub struct Usage { pub files: i64, pub people: i64, pub runs: i64, pub tokens_in: i64, pub tokens_out: i64, pub asset_bytes: i64 }
@@ -54,7 +62,7 @@ coalesce((SELECT tokens_out FROM usage WHERE workspace = ?1 AND month = ?2), 0) 
 coalesce((SELECT sum(size) FROM assets WHERE workspace = ?1), 0) AS asset_bytes"#, [w, m])?
 }
 
-priv fn over(what: str, plan: Plan) -> bl.Fail { bl.invalid("plan", "the ${plan.name} plan has no more $what") }
+priv fn over(what: str, plan: Plan) -> bl.Fail { bl.invalid("plan", if plan.id == "open" { "whoever runs this server allows no more $what" } else { "the ${plan.name} plan has no more $what" }) }
 
 priv fn need_file(m: Member) needs { sql.Db, Settings } fails { bl.Fail } {
     let plan = plan_for(m.workspace())?

@@ -1,0 +1,333 @@
+/// The settings of `blooddesign serve`. They come from the options of the command, then from the environment, then from a file.
+/// The file is only read, never run: `NAME=value` in each line, with quotes around a value that needs them, and # for comments.
+namespace cli
+
+priv enum Kind { Words, Switch, Number, Origin, Model, Proxy, Smtp }
+
+/// `who` are the programs that get it: s the server, q the worker for mail and pictures, c the workers for agents.
+priv struct Setting { name: str, kind: Kind, who: str, secret: bool, about: str }
+
+const SETTINGS: Vec<Setting> = [
+    Setting { name: "ORIGIN", kind: .Origin, who: "sqc", secret: false, about: "Where people reach it, such as https://design.example.com" }
+    Setting { name: "SIGNUP_ALLOW", kind: .Words, who: "s", secret: false, about: "Who may make an account without an invitation: * for everyone, or addresses and @domains with commas between them" }
+    Setting { name: "ADDRESS", kind: .Words, who: "", secret: false, about: "The address of this computer to listen on. 127.0.0.1 lets in only what a proxy on this computer passes on" }
+    Setting { name: "PORT", kind: .Number, who: "", secret: false, about: "The port to listen on" }
+    Setting { name: "PROXY", kind: .Proxy, who: "s", secret: false, about: "What is in front and tells the address of a visitor: cloudflare, forwarded for the last address in x-forwarded-for, or none" }
+    Setting { name: "DATA", kind: .Words, who: "s", secret: false, about: "The folder with everything that is kept" }
+    Setting { name: "MAIL_FROM", kind: .Words, who: "sq", secret: false, about: "The sender of mail, such as blooddesign <hello@example.com>" }
+    Setting { name: "SMTP", kind: .Smtp, who: "sq", secret: true, about: "A mail server, such as smtps://user:password@mail.example.com, or smtp:// for STARTTLS. A special letter in the password is written with %, such as %40 for @" }
+    Setting { name: "SMTP_CA", kind: .Words, who: "q", secret: false, about: "A file with the certificates to trust for SMTP, when the mail server has one of its own" }
+    Setting { name: "RESEND_KEY", kind: .Words, who: "sq", secret: true, about: "A key of Resend, which then sends the mail" }
+    Setting { name: "GOOGLE_ID", kind: .Words, who: "sq", secret: false, about: "Lets people log in with Google" }
+    Setting { name: "GOOGLE_SECRET", kind: .Words, who: "sq", secret: true, about: "Belongs to GOOGLE_ID" }
+    Setting { name: "GITHUB_ID", kind: .Words, who: "sq", secret: false, about: "Lets people log in with GitHub" }
+    Setting { name: "GITHUB_SECRET", kind: .Words, who: "sq", secret: true, about: "Belongs to GITHUB_ID" }
+    Setting { name: "CHAT_WORKERS", kind: .Number, who: "", secret: false, about: "How many agents work at once" }
+    Setting { name: "LOCAL_MODELS", kind: .Switch, who: "sqc", secret: false, about: "1 lets workspaces use models on private addresses, such as Ollama" }
+    Setting { name: "HOUSE_MODEL", kind: .Model, who: "s", secret: true, about: "A model for everyone: kind|name|address|key|model|vision" }
+    Setting { name: "GUESTS", kind: .Number, who: "s", secret: false, about: "How many visitors without an account may have a design here for their agent" }
+    Setting { name: "LIMIT_DESIGNS", kind: .Number, who: "s", secret: false, about: "How many designs a workspace may have. The limits count where no plans are sold" }
+    Setting { name: "LIMIT_PEOPLE", kind: .Number, who: "s", secret: false, about: "How many people a workspace may have" }
+    Setting { name: "LIMIT_RUNS", kind: .Number, who: "s", secret: false, about: "How many runs with HOUSE_MODEL a workspace has in a month" }
+    Setting { name: "LIMIT_STORAGE_MB", kind: .Number, who: "s", secret: false, about: "How many megabytes of pictures and typefaces a workspace may keep" }
+    Setting { name: "LOG_REQUESTS", kind: .Switch, who: "s", secret: false, about: "0 leaves requests that went well out of the log" }
+    Setting { name: "NAME", kind: .Words, who: "s", secret: false, about: "Another name for the app" }
+    Setting { name: "BRAND", kind: .Words, who: "s", secret: false, about: "A folder with another icon.svg, cover.jpg and brand.css" }
+    Setting { name: "CONTACT", kind: .Words, who: "s", secret: false, about: "A mail address where people reach you" }
+    Setting { name: "UMAMI_SITE", kind: .Words, who: "s", secret: false, about: "The id of a website in Umami, which then counts visits" }
+    Setting { name: "CHROME_BIN", kind: .Words, who: "", secret: false, about: "A Chrome or Chromium that is not found by itself" }
+    Setting { name: "CHROME", kind: .Words, who: "q", secret: false, about: "A Chrome that already runs, as host:port of its debugging connection" }
+    Setting { name: "CHROME_SANDBOX", kind: .Switch, who: "q", secret: false, about: "0 starts Chrome without its sandbox. Only for a container" }
+    Setting { name: "SECRET", kind: .Words, who: "s", secret: true, about: "Seals kept keys of models. Made and kept in the data folder when it is not set" }
+    Setting { name: "STRIPE_KEY", kind: .Words, who: "sq", secret: true, about: "Sells plans, with the three others of Stripe" }
+    Setting { name: "STRIPE_WEBHOOK_SECRET", kind: .Words, who: "s", secret: true, about: "Belongs to STRIPE_KEY" }
+    Setting { name: "STRIPE_PRICE_PRO", kind: .Words, who: "s", secret: false, about: "Belongs to STRIPE_KEY" }
+    Setting { name: "STRIPE_PRICE_TEAM", kind: .Words, who: "s", secret: false, about: "Belongs to STRIPE_KEY" }
+]
+
+/// What this program sets itself, and who gets it.
+const OWN: Vec<(str, str)> = [("CHROME_BIN", "q"), ("CHROME_PROFILE", "q"), ("WORKER_KEY", "sqc"), ("SERVER", "qc"), ("PAGE", "s"), ("VERSION", "s"), ("BLOODDESIGN_KEY", ""), ("BLOODDESIGN_ADDRESS", "")]
+
+/// Settings that do nothing without each other, and what does not work then.
+const TOGETHER: Vec<(Vec<str>, str)> = [
+    (["GOOGLE_ID", "GOOGLE_SECRET"], "nobody can log in with Google")
+    (["GITHUB_ID", "GITHUB_SECRET"], "nobody can log in with GitHub")
+    (["STRIPE_KEY", "STRIPE_WEBHOOK_SECRET", "STRIPE_PRICE_PRO", "STRIPE_PRICE_TEAM"], "plans cannot be sold as they should")
+]
+
+/// Settings by name. An empty one is as good as none.
+pub struct Settings { priv values: Map<str, str> }
+
+pub fn Settings.get(s: Settings, name: str) -> str { s.values.get_cloned(name) ?? "" }
+pub fn Settings.has(s: Settings, name: str) -> bool { s.get(name) != "" }
+
+priv fn setting_of(name: str) -> Option<Setting> {
+    for s in SETTINGS { if s.name == name { return .Some(s.clone()) } }
+    .None
+}
+
+/// A name that means something here. A secret may also be in a file of its own, which NAME_FILE names.
+priv fn is_known(name: str) -> bool {
+    if name.starts_with("OTEL_") || setting_of(name).is_some() { return true }
+    if name.ends_with("_FILE") && setting_of(name[0..name.len() - "_FILE".len()].clone()) is .Some(s) { s.secret } else { false }
+}
+
+/// Reads the text of a settings file. `file` is its name, for the words of a failure.
+priv fn read_settings(text: str, file: str) -> Vec<(str, str)> fails { Trouble } {
+    let out: Vec<(str, str)> = []
+    let lines = text.split("\n")
+    for i in 0..lines.len() {
+        let line = lines[i].trim().clone()
+        let at = "$file, line ${i + 1}"
+        if line == "" || line.starts_with("#") { continue }
+        if line.starts_with("export ") { line = line["export ".len()..].trim().clone() }
+        let cut = line.find("=") catch { _ => fail Trouble { why: "$at: a setting is NAME=value." } }
+        let name = line[0..cut].trim().clone()
+        if !is_known(name) {
+            let near = nearest(name)
+            let said = if near == "" { "" } else { " Do you mean $near?" }
+            fail Trouble { why: if OWN.any({ o => o.0 == name }) { "$at: $name is made by blooddesign itself. Take the line out." } else { "$at: there is no setting \"${short(name)}\".$said" } }
+        }
+        if out.any({ o => o.0 == name }) { fail Trouble { why: "$at: $name is there twice." } }
+        out.push((name.clone(), value_of(line[cut + 1..].trim(), at)?))
+    }
+    out
+}
+
+/// Names in messages stay short, because a wrong line may be anything, also a secret.
+priv fn short(name: str) -> str { if name.len() > 40 { "${name[0..name.floor_char_boundary(40)]}…" } else { name.clone() } }
+
+/// A value with its quotes and a comment behind it taken off. Nothing in it is run or filled in.
+priv fn value_of(text: str, at: str) -> str fails { Trouble } {
+    if text == "" { return "" }
+    let quote = text.byte(0)
+    if quote != '"' && quote != '\'' {
+        let end = text.find(" #") ?? text.len()
+        return text[0..end].trim().clone()
+    }
+    let out = std.bytes.Bytes.new()
+    let i: u64 = 1
+    while i < text.len() {
+        let c = text.byte(i)
+        if c == quote {
+            let rest = text[i + 1..].trim()
+            if rest != "" && !rest.starts_with("#") { fail Trouble { why: "$at: there is something behind the last quote." } }
+            return out.to_str() catch { _ => fail Trouble { why: "$at is not text." } }
+        }
+        if c == '\\' && quote == '"' && i + 1 < text.len() && (text.byte(i + 1) == '"' || text.byte(i + 1) == '\\') { i += 1 }
+        out.push_byte(text.byte(i))
+        i += 1
+    }
+    fail Trouble { why: "$at: the last quote is missing." }
+}
+
+/// How many letters have to change to make one word out of the other.
+priv fn distance(a: str, b: str) -> u64 {
+    let row: Vec<u64> = []
+    for j in 0..=b.len() { row.push(j) }
+    for i in 0..a.len() {
+        let corner = row[0]
+        row[0] = i + 1
+        for j in 0..b.len() {
+            let above = row[j + 1]
+            let same = corner + (if a.byte(i) == b.byte(j) { 0 } else { 1 })
+            row[j + 1] = std.num.min(same, std.num.min(above, row[j]) + 1)
+            corner = above
+        }
+    }
+    row[b.len()]
+}
+
+priv fn nearest(name: str) -> str {
+    let best = ""
+    let least: u64 = 4
+    if name.len() > 40 { return "" }
+    for s in SETTINGS {
+        let d = distance(std.text.upper(name), s.name)
+        if d < least {
+            least = d
+            best = s.name.clone()
+        }
+    }
+    best
+}
+
+/// Puts the sources together: the first one that has a name counts.
+priv fn merge_settings(sources: Vec<Vec<(str, str)>>) -> Settings {
+    let values = Map.new<str, str>()
+    for source in sources {
+        for (name, value) in source { if !values.contains(name) { values.insert(name.clone(), value.clone()) } }
+    }
+    Settings { values }
+}
+
+/// Reads the secrets that are in files of their own, as Docker and systemd give them.
+priv fn with_files(s: Settings) -> Settings needs { std.sys.Fs } fails { Trouble } {
+    let values = s.values.clone()
+    for known in SETTINGS {
+        let file = s.get("${known.name}_FILE")
+        if file == "" { continue }
+        let _ = values.remove("${known.name}_FILE")
+        if s.has(known.name) { continue }
+        let text = std.sys.Fs.read_text(file) catch { _ => fail Trouble { why: "${known.name}_FILE: $file cannot be read." } }
+        values.insert(known.name.clone(), text.trim().clone())
+    }
+    Settings { values }
+}
+
+/// Names in the environment that look like a setting and are none. There they cannot be an error, because it has names of others too.
+priv fn misspelled() -> Vec<Finding> needs { std.sys.Env } {
+    let out: Vec<Finding> = []
+    for (name, _) in std.sys.Env.vars() {
+        if name.len() < 8 || is_known(name) || OWN.any({ o => o.0 == name }) { continue }
+        let near = nearest(name)
+        if near != "" && distance(name, near) <= 2 && near.len() >= 8 { out.push(Finding { stops: false, why: "$name in the environment does nothing. Do you mean $near?" }) }
+    }
+    out
+}
+
+/// The settings of the environment, and those of OpenTelemetry, which go to the server as they are.
+priv fn from_environment() -> Vec<(str, str)> needs { std.sys.Env } {
+    let out: Vec<(str, str)> = []
+    for (name, value) in std.sys.Env.vars() { if value != "" && is_known(name) { out.push((name.clone(), value.clone())) } }
+    out
+}
+
+/// The environment of one program: what the system set, and only those settings that are for it.
+priv fn environment_for(who: str, s: Settings, own: Vec<(str, str)>) -> Vec<str> needs { std.sys.Env } {
+    let out: Vec<str> = []
+    for (name, value) in std.sys.Env.vars() {
+        if is_known(name) || OWN.any({ o => o.0 == name }) { continue }
+        out.push("$name=$value")
+    }
+    s.values.for_each() { name, value =>
+        let gets = if name.starts_with("OTEL_") { "s" } else if setting_of(name) is .Some(known) { known.who } else { "" }
+        if gets.contains(who) { out.push("$name=$value") }
+    }
+    for (name, value) in own {
+        for (known, gets) in OWN { if known == name && gets.contains(who) { out.push("$name=$value") } }
+    }
+    out
+}
+
+/// Something that is wrong. With `stops`, nothing should start.
+@derive(Eq, Show)
+priv struct Finding { stops: bool, why: str }
+
+priv fn is_switch(value: str) -> bool { value == "" || value == "0" || value == "1" }
+
+priv fn host_in(origin: str) -> str { (origin.split("://").get_cloned(1) ?? "").split("/")[0].clone() }
+
+/// Looks at each setting, and at those that belong together.
+priv fn findings_of(s: Settings) -> Vec<Finding> {
+    let out: Vec<Finding> = []
+    for known in SETTINGS {
+        let value = s.get(known.name)
+        if value == "" { continue }
+        let wrong = match known.kind {
+            .Words => ""
+            .Switch => if is_switch(value) { "" } else { "is 0 or 1" }
+            .Number => if (std.num.parse_u64(value) ?? 1_000_000_000) < 1_000_000_000 { "" } else { "is a number" }
+            .Origin => wrong_origin(value)
+            .Proxy => match value { "cloudflare" | "forwarded" | "none" => "", _ => "is cloudflare, forwarded or none" }
+            .Smtp => if (value.starts_with("smtps://") || value.starts_with("smtp://")) && (value.split("://").get_cloned(1) ?? "") != "" { "" } else { "is an address such as smtps://user:password@mail.example.com" }
+            .Model => if value.split("|").len() == 6 { "" } else { "has six parts: kind|name|address|key|model|vision" }
+        }
+        if wrong != "" { out.push(Finding { stops: true, why: "${known.name} $wrong." }) }
+    }
+    if s.has("SECRET") && s.get("SECRET").len() < 32 { out.push(Finding { stops: true, why: "SECRET needs at least 32 characters." }) }
+    if s.has("PORT") && (try port_of(s.get("PORT"))) is .Err(_) { out.push(Finding { stops: true, why: "PORT is a number from 1 to 65535." }) }
+    if s.has("ADDRESS") && !is_ipv4(s.get("ADDRESS")) { out.push(Finding { stops: true, why: "ADDRESS is four numbers, such as 127.0.0.1 or 0.0.0.0." }) }
+    if s.has("MAIL_FROM") && !s.get("MAIL_FROM").contains("@") { out.push(Finding { stops: true, why: "MAIL_FROM is an address, such as blooddesign <hello@example.com>." }) }
+    if s.has("SMTP") && s.has("RESEND_KEY") { out.push(Finding { stops: false, why: "SMTP and RESEND_KEY are both set. SMTP sends the mail." }) }
+    let sends = s.has("SMTP") || s.has("RESEND_KEY")
+    if sends && !s.has("MAIL_FROM") { out.push(Finding { stops: false, why: "No mail is sent, because MAIL_FROM is not set." }) }
+    if !sends && s.has("MAIL_FROM") { out.push(Finding { stops: false, why: "No mail is sent, because neither SMTP nor RESEND_KEY is set." }) }
+    for (names, what) in TOGETHER {
+        let missing = names.filter { n => !s.has(n) }
+        if missing.len() == 0 || missing.len() == names.len() { continue }
+        out.push(Finding { stops: false, why: "${std.text.upper(what[0..1])}${what[1..]}, because ${std.text.join(missing, " and ")} ${if missing.len() == 1 { "is" } else { "are" }} not set. ${std.text.join(names, ", ")} belong together." })
+    }
+    if s.get("ORIGIN").starts_with("https://") && !s.has("PROXY") { out.push(Finding { stops: false, why: "PROXY is not set, so a visitor may choose the address that limits go by, when the proxy lets cf-connecting-ip or x-forwarded-for through. Set it to cloudflare or forwarded." }) }
+    let is_checked = (sends && s.has("MAIL_FROM")) || (s.has("GOOGLE_ID") && s.has("GOOGLE_SECRET")) || (s.has("GITHUB_ID") && s.has("GITHUB_SECRET"))
+    if !is_checked && s.get("SIGNUP_ALLOW").contains("@") && s.get("SIGNUP_ALLOW").split(",").any({ e => e.trim().starts_with("@") }) {
+        out.push(Finding { stops: false, why: "An @domain in SIGNUP_ALLOW lets nobody in, because only mail, Google or GitHub can show that an address is somebody's." })
+    }
+    out
+}
+
+priv fn wrong_origin(value: str) -> str {
+    let is_plain = value.starts_with("http://")
+    if !is_plain && !value.starts_with("https://") { return "begins with https://" }
+    let rest = value.split("://")[1].clone()
+    if rest == "" || rest.contains("/") || rest.contains(" ") || rest.contains("@") { return "has only a host behind https://, and no slash at the end" }
+    let host = rest.split(":")[0]
+    if is_plain && host != "localhost" && host != "127.0.0.1" { return "needs https://, because browsers keep nobody logged in without it. Put a proxy with TLS in front of blooddesign, see HOSTING.md" }
+    ""
+}
+
+priv fn is_ipv4(text: str) -> bool {
+    let parts = text.split(".")
+    parts.len() == 4 && !parts.any({ p => p.len() == 0 || p.len() > 3 || (std.num.parse_u64(p) ?? 999) > 255 })
+}
+
+test "a settings file is read and never run" {
+    let read = read_settings("# mine\nORIGIN=https://a.test\n\nexport NAME = \"Our \\\"studio\\\" # 1\" # the name\nCONTACT='x $$HOME `id`'\nGUESTS=5 # few\nOTEL_SERVICE_NAME=yard\nBRAND=\r\n", "f")?
+    assert read == [("ORIGIN", "https://a.test"), ("NAME", "Our \"studio\" # 1"), ("CONTACT", "x $$HOME `id`"), ("GUESTS", "5"), ("OTEL_SERVICE_NAME", "yard"), ("BRAND", "")]
+}
+
+test "a wrong line is named, with what was meant" {
+    for (text, words) in [
+        ("SIGNUP_ALOW=*", "line 1: there is no setting \"SIGNUP_ALOW\". Do you mean SIGNUP_ALLOW?")
+        ("\nresend_key=1", "line 2: there is no setting \"resend_key\". Do you mean RESEND_KEY?")
+        ("BANANA=1", "there is no setting \"BANANA\".")
+        ("NAME", "NAME=value")
+        ("NAME=a\nNAME=b", "line 2: NAME is there twice")
+        ("NAME=\"a", "the last quote is missing")
+        ("NAME=\"a\" b", "behind the last quote")
+        ("WORKER_KEY=1", "made by blooddesign itself")
+    ] {
+        let said = match (try read_settings(text, "f")) { .Ok(_) => "it was read", .Err(e) => e.why.clone() }
+        assert said.contains(words)
+    }
+}
+
+priv fn some(values: Vec<(str, str)>) -> Settings { merge_settings([values.clone()]) }
+
+test "each wrong setting is found before anything starts" {
+    assert findings_of(some([("ORIGIN", "https://a.test"), ("PROXY", "forwarded"), ("SIGNUP_ALLOW", "*"), ("PORT", "9000"), ("ADDRESS", "0.0.0.0")])) == []
+    assert findings_of(some([("ORIGIN", "http://localhost:8080")])) == []
+    let bad: Vec<(str, str)> = [("ORIGIN", "http://192.168.1.4:8080"), ("ORIGIN", "https://a.test/"), ("ORIGIN", "a.test"), ("GUESTS", "many"), ("LOCAL_MODELS", "yes"), ("PROXY", "nginx"), ("SMTP", "mail.example.com"), ("HOUSE_MODEL", "x"), ("SECRET", "short"), ("PORT", "0"), ("ADDRESS", "localhost"), ("MAIL_FROM", "me")]
+    for (name, value) in bad {
+        let found = findings_of(some([(name.clone(), value.clone())]))
+        std.test.assert_eq("$name=$value", found.any({ f => f.stops && f.why.contains(name) }), true)
+    }
+}
+
+test "settings that belong together are asked for together" {
+    let why = std.text.join(findings_of(some([("RESEND_KEY", "k"), ("GOOGLE_ID", "g"), ("SIGNUP_ALLOW", "@a.test")])).map({ f => f.why.clone() }), "\n")
+    for words in ["MAIL_FROM is not set", "GOOGLE_SECRET is not set", "@domain"] { assert why.contains(words) }
+    assert findings_of(some([("RESEND_KEY", "k"), ("MAIL_FROM", "a@b.test"), ("SIGNUP_ALLOW", "@a.test")])) == []
+}
+
+test "a secret can be in a file of its own" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/run")?
+        std.sys.Fs.write("/run/key", std.slice.to_vec(std.bytes.of_str("k1\n")))?
+        let s = with_files(some(read_settings("RESEND_KEY_FILE=/run/key", "f")?))?
+        assert s.get("RESEND_KEY") == "k1" && !s.has("RESEND_KEY_FILE")
+        assert (try with_files(some([("SECRET_FILE", "/run/none")]))) is .Err(_)
+        assert (try read_settings("NAME_FILE=/run/key", "f")) is .Err(_)
+    }
+}
+
+test "each program gets only the settings that are for it" {
+    provide { std.sys.Env.Test } {
+        for (name, value) in [("PATH", "/bin"), ("SECRET", "s"), ("BLOODDESIGN_KEY", "b"), ("OTEL_X", "o")] { std.sys.Env.Test.set(name, value) }
+        let all = merge_settings([[("NAME", "Ours")], from_environment(), [("NAME", "Theirs"), ("RESEND_KEY", "r"), ("LOCAL_MODELS", "1")]])
+        let own: Vec<(str, str)> = [("WORKER_KEY", "w"), ("SERVER", "h"), ("PAGE", "p")]
+        assert environment_for("s", all, own) == ["PATH=/bin", "NAME=Ours", "SECRET=s", "OTEL_X=o", "RESEND_KEY=r", "LOCAL_MODELS=1", "WORKER_KEY=w", "PAGE=p"]
+        assert environment_for("q", all, own) == ["PATH=/bin", "RESEND_KEY=r", "LOCAL_MODELS=1", "WORKER_KEY=w", "SERVER=h"]
+        assert environment_for("c", all, own) == ["PATH=/bin", "LOCAL_MODELS=1", "WORKER_KEY=w", "SERVER=h"]
+    }
+}

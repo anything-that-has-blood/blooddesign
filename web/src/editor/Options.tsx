@@ -210,6 +210,8 @@ export function Compare(props: { s: Studio; id: string; more: () => void; close:
   const [only, setOnly] = createSignal('')
   const shown = () => all().filter((l) => only() === '' || l.id === only())
   const votes = (id: string) => s.votes.see().filter((v) => v.node === id)
+  const others = (id: string) => votes(id).reduce((all, v) => all + v.others, 0)
+  const named = (id: string) => votes(id).filter((v) => v.user !== '')
   const mine = (id: string) => votes(id).some((v) => v.user === s.opened.me.id)
   const choose = (id: string) => {
     if (!s.engine('choose', { id })) return
@@ -261,19 +263,22 @@ export function Compare(props: { s: Studio; id: string; more: () => void; close:
               </header>
               <Shown s={s} id={l().id} close={props.close} />
               <footer>
-                <Show when={s.stays}>
+                <Show when={s.stays || s.link}>
                   <button
                     type="button"
                     class={['btn plain small', { on: mine(l().id) }]}
                     aria-pressed={mine(l().id) ? 'true' : 'false'}
                     onClick={() => s.vote(l().id, !mine(l().id))}
                   >
-                    <Icon of={ThumbsUp} /> {votes(l().id).length || 'Vote'}
+                    <Icon of={ThumbsUp} /> {named(l().id).length + others(l().id) || 'Vote'}
                   </button>
                   <span class="voters">
-                    <For each={votes(l().id)} keyed={(v) => v.user}>
+                    <For each={named(l().id)} keyed={(v) => v.user}>
                       {(v) => <Face name={v().name} />}
                     </For>
+                    <Show when={s.stays && others(l().id) > 0}>
+                      <span class="by-link">{others(l().id)} by link</span>
+                    </Show>
                   </span>
                 </Show>
                 <Show when={s.may}>
