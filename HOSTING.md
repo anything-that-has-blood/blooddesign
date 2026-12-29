@@ -1,14 +1,20 @@
 # Run your own server
 
-The image has everything in one container: the server, the page, the workers and Chromium. It is for Linux on x86-64.
+There are two ways: the image, which has everything in one container, or the [one program](#without-a-container) without one. Both run
+the same service with the same settings. Read [what protects it](SECURITY.md) before you open it to the internet.
+
+The image has the server, the page, the workers and Chromium. It is for Linux on x86-64.
 
 ```sh
 docker run -d --name blooddesign --restart unless-stopped \
   -p 8080:8080 -v blooddesign:/app/data \
   -e ORIGIN=https://design.example.com \
-  -e SIGNUP_ALLOW=you@example.com \
+  -e PROXY=forwarded \
   ghcr.io/anything-that-has-blood/blooddesign:latest
 ```
+
+`docker logs blooddesign` shows a link for [the first account](#the-first-account). Commands go into the container:
+`docker exec blooddesign ./blooddesign serve status`.
 
 Put a [proxy with TLS](#a-proxy-with-tls) in front of port 8080. Each push to `main` also has an image with the hash of the commit as its tag: use
 one of these to stay on a version.
@@ -26,7 +32,68 @@ blooddesign serve
 
 It listens on `127.0.0.1:8080`, so that only a [proxy](#a-proxy-with-tls) on the same computer reaches it. `--address` and `--port`
 change that. It needs no rights of its own and refuses to run as root. Data is in `~/.local/share/blooddesign-serve`, which only its user
-can read, or where `--data` says. Pictures need Chrome or Chromium on the computer. The container runs the same command.
+can read, or where `--data` says. Pictures need [Chrome or Chromium](#pictures) on the computer.
+
+### Start it with the computer
+
+`blooddesign serve install` shows the file for systemd, or on a Mac for launchd. With `--write` it puts the file where it belongs, and starts nothing.
+
+**Linux with systemd**: put the program where every user can run it. As root, the commands of `serve` are about this service of the system:
+its settings are in `/etc/blooddesign/serve.env`, and its data is in `/var/lib/blooddesign`.
+
+```sh
+sudo install -m 755 ~/.local/bin/blooddesign /usr/local/bin/blooddesign
+sudo blooddesign serve init
+sudo blooddesign serve install --write
+sudo systemctl daemon-reload && sudo systemctl enable --now blooddesign
+journalctl -u blooddesign     # has the link for the first account
+```
+
+systemd gives it a user of its own without a login and without a home, which reaches only these data and `/var/cache/blooddesign`. It gets the
+settings as a credential, so that only root can read the file, which needs systemd 247 or later. After a failure it starts again. `systemd-analyze security blooddesign` shows what it may not do.
+
+**macOS**: `blooddesign serve install --write` makes a LaunchAgent, which runs while you are logged in. The log is `~/Library/Logs/blooddesign.log`.
+
+### Update it
+
+1. Make a [backup](#backups).
+2. Replace the program: run `install.sh` again, or pull the image. With systemd, copy it to `/usr/local/bin` as above.
+3. Start the service again. `blooddesign serve status` says when an older version still runs.
+
+A stop takes some seconds. All changes are written by then, because each one is kept before anybody else sees it. An agent that works is cut
+off: its chat says so after the start, and it goes on when somebody asks it.
+
+### Take the designs of `blooddesign local` along
+
+```sh
+blooddesign serve copy-local     # stop blooddesign local first
+blooddesign serve
+```
+
+This copies the designs, versions, comments and model keys of `blooddesign local` on the same computer into the empty data folder of `serve`. The
+first account then owns them. `--from FOLDER` names another folder, such as `--from ~/.local/share/blooddesign` with `sudo`. The original stays,
+so the way back is to run `blooddesign local` again, without what was done since. Agents need a key now, from "MCP and keys".
+
+## The first account
+
+As long as nobody has an account, the server shows a link in its log at each start. It works once, for a day, and makes the first account. That
+one is an operator: it runs the service. When there are accounts already, such as from an earlier version, name one with
+`blooddesign serve operator ADDRESS`.
+
+Operators have the tab "This server" in their settings. The same commands work in a terminal of the computer, while the service runs:
+
+| Command | What |
+|---|---|
+| `blooddesign serve status` | Accounts, storage, runs, jobs, and what happened: mails that did not arrive, and what operators did |
+| `blooddesign serve invite ADDRESS` | Makes a link for a new account, for two weeks. It works without mail |
+| `blooddesign serve reset ADDRESS` | Makes a link for somebody who cannot log in. Only here, not on the page |
+| `blooddesign serve operator ADDRESS` | Makes somebody an operator. `--off` ends that |
+| `blooddesign serve block ADDRESS` | Logs somebody out everywhere, ends the keys of their agents, and keeps them out. `--off` lets them in again |
+| `blooddesign serve unshare LINK` | Takes down a shared link. The design stays |
+| `blooddesign serve delete ADDRESS` | Deletes an account with its data, see [Data of a person](#data-of-a-person). Only here, not on the page |
+
+They need the same `--env` or `--data` as the start. Operators see names, addresses and numbers. They see no names and no contents of designs, unless
+they are members of the workspace. Whoever controls the computer can read everything on it: nothing in the database is sealed but the keys of models.
 
 ## Settings
 
@@ -37,7 +104,7 @@ that `--env FILE` names. The first that has a setting counts. A change counts fr
   run, and nothing in it is filled in. A name that does not exist is an error, with the name that you may have meant.
 - **Before the start** all settings are checked. What cannot work stops the start. What only leaves something out is said, such as a
   `RESEND_KEY` without `MAIL_FROM`. `blooddesign serve --check` does only this. It shows no secrets, and ends with 1 when nothing would start.
-- **Secrets in files**: `SECRET`, `RESEND_KEY`, `GOOGLE_SECRET`, `GITHUB_SECRET`, `HOUSE_MODEL`, `STRIPE_KEY` and `STRIPE_WEBHOOK_SECRET`
+- **Secrets in files**: `SECRET`, `SMTP`, `RESEND_KEY`, `GOOGLE_SECRET`, `GITHUB_SECRET`, `HOUSE_MODEL`, `STRIPE_KEY` and `STRIPE_WEBHOOK_SECRET`
   can be in a file of their own, as Docker secrets are: `STRIPE_KEY_FILE=/run/secrets/stripe`.
 - **Who gets what**: the server and the workers get only the settings that they need, and Chrome gets none.
 
@@ -49,14 +116,21 @@ that `--env FILE` names. The first that has a setting counts. A change counts fr
 | `HOUSE_MODEL` | A model for everyone: `kind\|name\|address\|key\|model\|vision`. Without it, each workspace adds its own |
 | `LOCAL_MODELS=1` | Lets workspaces use models on private addresses, such as Ollama |
 | `CHAT_WORKERS` | How many agents work at once. 2 when it is not set |
-| `RESEND_KEY`, `MAIL_FROM` | Sends mail with [Resend](https://resend.com): links to log in, and invitations |
+| `PROXY` | What is in front: `cloudflare`, `forwarded` for all others, or `none`. See [A proxy with TLS](#a-proxy-with-tls) |
+| `MAIL_FROM` | The sender of links to log in and of invitations, such as `blooddesign <hello@example.com>` |
+| `SMTP` | A [mail server](#mail), such as `smtps://user:password@mail.example.com` |
+| `SMTP_CA` | A file with the certificate of your own authority, when that signed the one of the mail server. One that signed itself is refused |
+| `RESEND_KEY` | Sends mail with [Resend](https://resend.com) instead |
 | `GOOGLE_ID`, `GOOGLE_SECRET` | Lets people log in with Google. `ORIGIN` must start with `https://`, or be on `http://localhost` |
 | `GITHUB_ID`, `GITHUB_SECRET` | Lets people log in with GitHub, with the same rule for `ORIGIN` |
 | `GITHUB_APP_ID`, `GITHUB_APP_SLUG`, `GITHUB_APP_CLIENT`, `GITHUB_APP_SECRET`, `GITHUB_APP_HOOK`, `GITHUB_APP_KEY` | Lets designs live in repositories at GitHub, see [Designs in repositories](#designs-in-repositories) |
 | `UMAMI_SITE` | The id of a website in [Umami](https://umami.is), which then counts how people use the app, see below |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | Sends traces, metrics and logs to an OpenTelemetry collector, see [Telemetry](#telemetry). Empty: nothing is sent |
-| `ADDRESS`, `PORT` | Where it listens. `127.0.0.1` and `8080` when they are not set, and `0.0.0.0` in the container. Chrome takes the port after it |
+| `ADDRESS`, `PORT` | Where it listens. `127.0.0.1` and `8080` when they are not set, and `0.0.0.0` in the container |
 | `DATA` | The folder with all data |
+| `LIMIT_DESIGNS`, `LIMIT_PEOPLE`, `LIMIT_STORAGE_MB` | What each workspace may have, when you sell no plans. Empty: no limit |
+| `LIMIT_RUNS` | How many runs with `HOUSE_MODEL` each workspace has in a month |
+| `LOG_REQUESTS=0` | Leaves requests that went well out of the log |
 | `CHROME_BIN` | A Chrome or Chromium that is not found by itself |
 | `CHROME` | The `host:port` of a Chrome that already runs with a debugging port. Then none is started |
 | `CHROME_SANDBOX=0` | Starts Chrome without its sandbox. The container does, because Chrome cannot make one there |
@@ -85,21 +159,23 @@ repository when it needs one, and ends it right after. Tokens are never kept, an
 The server speaks HTTP only, and browsers keep a login only with HTTPS, except on `localhost`. Let the proxy reach port 8080, and
 nobody else: in the command above, `-p 127.0.0.1:8080:8080` opens it for this computer only.
 
-The limits for each visitor go by `cf-connecting-ip`, or without it by the last address in `x-forwarded-for`. So the proxy has to
-set `x-forwarded-for`, and to remove a `cf-connecting-ip` that does not come from Cloudflare. Otherwise a visitor can choose an address.
+There is no HTTPS of its own, and none is planned: nobody audited the cryptography of Blood, and a proxy also renews certificates and
+holds the ports 80 and 443, for which the service has no rights.
+
+The limits for each visitor need their address, which only the proxy knows. `PROXY` says where to look: with `cloudflare` in `cf-connecting-ip`, and with
+`forwarded` at the last address in `x-forwarded-for`, which the proxy has to set itself. With `none`, all visitors count as one. When `PROXY` is not
+set, both are read, so a visitor can choose an address that the proxy lets through.
 Changes come as a stream, which the proxy must not hold back, and a Figma file can have 41 MB on its way.
 
-**Caddy** gets the certificate by itself:
+**Caddy** gets the certificate by itself. With `PROXY=forwarded`:
 
 ```
 design.example.com {
-  reverse_proxy 127.0.0.1:8080 {
-    header_up -CF-Connecting-IP
-  }
+  reverse_proxy 127.0.0.1:8080
 }
 ```
 
-**nginx**, with a certificate that you have:
+**nginx**, with a certificate that you have and `PROXY=forwarded`:
 
 ```nginx
 server {
@@ -113,17 +189,53 @@ server {
     proxy_http_version 1.1;
     proxy_set_header Host $host;
     proxy_set_header X-Forwarded-For $remote_addr;
-    proxy_set_header CF-Connecting-IP "";
     proxy_buffering off;
     proxy_read_timeout 1h;
   }
 }
 ```
 
-**Cloudflare Tunnel** needs no open port, and sets `cf-connecting-ip` itself: make a tunnel with the service `http://127.0.0.1:8080`.
+**Cloudflare Tunnel** needs no open port: make a tunnel with the service `http://127.0.0.1:8080`, and set `PROXY=cloudflare`.
 
 **Tailscale** is for people in your tailnet: `tailscale serve --bg --https=443 http://127.0.0.1:8080`, with
-`ORIGIN=https://my-computer.my-tailnet.ts.net`.
+`ORIGIN=https://my-computer.my-tailnet.ts.net` and `PROXY=forwarded`.
+
+## Mail
+
+Links to log in and invitations go out over a mail server of yours, or with Resend. Without either, people have passwords, and you pass
+invitations on by hand.
+
+```sh
+SMTP=smtps://user:password@mail.example.com
+MAIL_FROM="blooddesign <hello@example.com>"
+```
+
+- `smtps://` is encrypted from the start, on port 465. `smtp://` begins on port 587 and needs `STARTTLS` there. Another port goes behind the name.
+- A character such as `@`, `:` or `/` in the user or the password is written as `%40`, `%3A` or `%2F`.
+- The mail server has to know **TLS 1.3**, which is all that Blood speaks. A mail server may be without encryption only when `SMTP` names it
+  `localhost`, or by the numbers of an address in your own network. The password then goes only to `localhost`.
+- `blooddesign serve --check --mail you@example.com` sends one mail and says what went wrong.
+- A mail that is not taken is tried again after 1, 5 and 30 minutes and after 2 hours. `serve status` and the page "This server" show it.
+
+## Pictures
+
+Chrome or Chromium takes pictures of designs. The service starts it when somebody needs the first one, with its sandbox, and begins a new one after 500
+pictures. It takes 130 MB or more. The service speaks to it over pipes, so no port is open for other users of the computer.
+
+Without Chrome, everything else works. These are missing:
+
+- Export as PNG, JPG, WebP and PDF. PowerPoint, HTML, React, Godot, SVG and `.blooddesign` files still work, because the browser of the person or the server makes them.
+- `look`, with which an agent sees what it drew.
+- The picture of a shared link where somebody pastes it.
+
+`blooddesign serve --check` opens a page in Chrome and says when that does not work. Nothing is downloaded without you:
+
+- **Debian**: `sudo apt install chromium fonts-noto`. The other fonts are for scripts that a design has no typeface for.
+- **Fedora**: `sudo dnf install chromium google-noto-fonts-all`
+- **Ubuntu**: its `chromium` is a snap, which a service cannot start. Install [Google Chrome](https://www.google.com/chrome/) as a `.deb`. Ubuntu lets only
+  programs that it knows make a sandbox, and that one is among them.
+- **Elsewhere**: `CHROME_BIN` names the program. `CHROME=host:port` uses a Chrome on another computer, whose port only this service may reach.
+- **In a container** Chrome cannot make a sandbox, so the image turns it off with `CHROME_SANDBOX=0`. The container is the wall there. Do not set it elsewhere.
 
 ## Telemetry
 
@@ -148,7 +260,7 @@ blooddesign local
 
 `blooddesign local` starts the server, the workers and Chrome without a container, and Ctrl-C stops them. The program is one
 file for macOS or Linux, on ARM or x86-64. You can also take it from the [releases](https://github.com/anything-that-has-blood/blooddesign/releases)
-yourself, or build it with `sh tools/build.sh`, which makes `bin/blooddesign`. `--port` takes another port than `8080`, and Chrome takes the one after it.
+yourself, or build it with `sh tools/build.sh`, which makes `bin/blooddesign`. `--port` takes another port than `8080`.
 
 - **No login**: every request belongs to one user, who has a workspace from the start. The API and `/mcp` need no key.
 - **Only this computer**: the server listens on `127.0.0.1`. It refuses a request with another `Host`, and one that another
@@ -186,7 +298,7 @@ in, in whatever way. Only who is in `SIGNUP_ALLOW`, was invited, or has an accou
 - **Google**: in the [Google Cloud console](https://console.cloud.google.com/auth/clients), make a client of the type
   "Web application" with the redirect address `ORIGIN/with/google`, and publish the app under "Audience".
 - **GitHub**: make an [OAuth app](https://github.com/settings/applications/new) with the callback address `ORIGIN/with/github`.
-- **Mail**: prove your domain at Resend. `MAIL_FROM` is a sender of it, such as `blooddesign <hello@example.com>`.
+- **Mail**: over your [mail server](#mail), or with Resend, where you prove your domain first. `MAIL_FROM` is the sender.
 
 Without any of them people have passwords, and a link for a new password goes to the log.
 
@@ -200,7 +312,7 @@ server, with a key that opens only this design. Strangers write to your server t
 - It keeps no uploaded pictures, versions, comments or design systems, and it has no model of yours.
 - Pictures of it load nothing from other sites but Google Fonts, and those of your users go first.
 
-Put a [proxy](#a-proxy-with-tls) in front that sets `cf-connecting-ip` or `x-forwarded-for` itself. Without one, all visitors count as one.
+Put a [proxy](#a-proxy-with-tls) in front, and set `PROXY`. Without them, all visitors count as one.
 
 ## Your own name, logo and colours
 
@@ -254,6 +366,52 @@ All data is in the volume `/app/data`: the database, the uploaded pictures and `
 
 The container begins as root only to give the volume to the user `app`. Then it goes on as `app`. `GET /health` answers `ok`.
 
+### Backups
+
+`blooddesign backup FILE.tar.gz` copies the database, the pictures and the typefaces, also while people work. `blooddesign restore FILE.tar.gz` puts
+them into an empty data folder and never over data that is there. Both take `--env` and `--data` like the start.
+
+- **The secret is not in it**, because it opens the keys of models of all workspaces. Keep a copy of `secret` from the data folder in another place, or
+  use `--with-secret` and keep the file as safe as a password. Without the secret, only these keys are lost.
+- **Each night**, with systemd: a file `/etc/cron.daily/blooddesign-backup` that root can run:
+
+  ```sh
+  #!/bin/sh
+  set -eu
+  to=/var/backups/blooddesign
+  mkdir -p -m 700 "$to"
+  /usr/local/bin/blooddesign backup "$to/$(date +%F).tar.gz"
+  find "$to" -name '*.tar.gz' -mtime +14 -delete
+  ```
+
+- **From the container**: `docker exec blooddesign ./blooddesign backup /app/data/backups/today.tar.gz`, then `docker cp`. Delete it in the volume after that.
+- **While it copies the database**, everybody waits for as long as that takes. A copy of the database is in `backups/` for that time.
+- **Copy it to another computer**, and restore one now and then: `blooddesign restore FILE --data /tmp/try`, then `blooddesign serve --data /tmp/try --port 8090`.
+- `blooddesign backup FILE --local` does the same for `blooddesign local`, which must not run then.
+
+### Data of a person
+
+- **Give**: people export their designs themselves, as `.blooddesign` files or one by one. What else there is: the address, the name, comments, chats with
+  agents, votes, and which agent has a key. It is in the tables `users`, `comments`, `messages`, `votes` and `keys` of a backup, which any SQLite program opens.
+- **Delete**: `blooddesign serve delete ADDRESS` deletes the account, its workspaces and all in them, its keys, invitations and entries in
+  "What happened". In workspaces of others, comments and changes stay under the name "Somebody". Who owns a workspace with other people gives it to one of them first.
+- **What is left**: backups, the copies in `backups/` that an update makes, and the log, which has the addresses of mails that were not
+  taken, and whole mails when no mail is set up. Delete them after a time that you name in `privacy.html`.
+
+## Before strangers may sign up
+
+With `SIGNUP_ALLOW=*` anybody gets an account. Have this first:
+
+1. Mail, Google or GitHub, so that an address belongs to who uses it.
+2. `PROXY`, so that limits count for each visitor.
+3. Limits: `LIMIT_DESIGNS`, `LIMIT_STORAGE_MB`, `LIMIT_PEOPLE`, and `LIMIT_RUNS` when there is a `HOUSE_MODEL`. Or [plans](#sell-plans), whose limits are fixed in the code.
+4. `LOCAL_MODELS` not set, so that nobody reaches your own network through a model address.
+5. A backup each night, and one that you restored to try it.
+6. `CONTACT`, `privacy.html` and `imprint.html`.
+7. The list of open points in [SECURITY.md](SECURITY.md#open-points).
+
+What can wait: names and prices of plans as settings, and blocking a whole workspace. Until then, block its members.
+
 ## How large a computer
 
 One process of the server holds all open designs, and does one thing after the other. So a fast processor helps more than many slow ones.
@@ -292,7 +450,7 @@ This is how long a change takes to reach the others, in the best of several runs
 
 ## Sell plans
 
-This is optional and off until all four variables are set. Without `STRIPE_KEY` the page shows no plans, and workspaces have no limits, also for the runs of `HOUSE_MODEL`.
+This is optional and off until all four variables are set. Without `STRIPE_KEY` the page shows no plans, and workspaces have only the limits of `LIMIT_DESIGNS`, `LIMIT_PEOPLE`, `LIMIT_STORAGE_MB` and `LIMIT_RUNS`.
 
 1. In Stripe, make two products with a monthly price, Pro and Team. Their ids are `STRIPE_PRICE_PRO` and `STRIPE_PRICE_TEAM`.
 2. Turn on the customer portal, and let people switch between the two prices and cancel there.

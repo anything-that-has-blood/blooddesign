@@ -1,10 +1,10 @@
 import { createSignal, onSettled, type Element as Piece, Show } from 'solid-js'
-import { type Me, post, why } from '../api'
+import { get, type Me, post, why } from '../api'
 import { NAME } from '../brand'
 import { me, welcome } from '../me'
 import { go } from '../route'
 import { comeBack, comeBackWithRepos, isKind, type Kind, leave, leftDesign, nameOf } from '../social'
-import { Doing, Way as Link } from '../ui'
+import { Act, Doing, Way as Link, Trouble as Refused, useWork } from '../ui'
 import { Papers } from './papers'
 import './sign.css'
 
@@ -72,6 +72,83 @@ export function Enter(props: { secret: string }) {
         <button class="btn main large" type="button" disabled={busy()} onClick={enter}>
           Log in
         </button>
+      </Show>
+    </Card>
+  )
+}
+
+/** Where a link leads that makes one account: the first one of a service, or one that its operator invited. */
+export function Start(props: { secret: string }) {
+  const [pass, setPass] = createSignal<{ kind: string; email: string }>()
+  const [ended, setEnded] = createSignal(false)
+  const work = useWork()
+  onSettled(() => {
+    get<{ kind: string; email: string }>(`/welcome/${props.secret}`).then(setPass, () => setEnded(true))
+  })
+  const quick = () => Boolean(me()?.mail || me()?.google || me()?.github)
+  const send = (e: SubmitEvent & { currentTarget: HTMLFormElement }) => {
+    e.preventDefault()
+    const form = new FormData(e.currentTarget)
+    const field = (name: string) => String(form.get(name) ?? '')
+    work.run(async () => {
+      welcome(
+        await post<Me>(`/welcome/${props.secret}`, {
+          email: field('email'),
+          name: field('name'),
+          password: field('password'),
+        }),
+      )
+      await go('/', true)
+    })
+  }
+  return (
+    <Card title={pass()?.kind === 'first' ? 'Make the first account' : 'Make an account'}>
+      <Show when={ended()}>
+        <Trouble text="This link has ended, or it was used already. Ask whoever runs this server for a new one." />
+      </Show>
+      <Show when={pass()}>
+        {(p) => (
+          <form class="stack" onSubmit={send}>
+            <Show when={p().kind === 'first'}>
+              <p>It runs this server: it can invite and block people, but it sees no designs of others.</p>
+            </Show>
+            <label class="label">
+              Email
+              <input
+                class="input"
+                name="email"
+                type="email"
+                autocomplete="email"
+                required
+                readonly={p().email !== ''}
+                value={p().email}
+              />
+              <Show when={quick() && p().email === ''}>
+                <span class="hint">You log in with this address from now on, so look at it twice.</span>
+              </Show>
+            </label>
+            <label class="label">
+              Name
+              <input class="input" name="name" autocomplete="name" required maxlength="80" />
+            </label>
+            <Show when={!quick()}>
+              <label class="label">
+                Password
+                <input
+                  class="input"
+                  name="password"
+                  type="password"
+                  required
+                  minlength={10}
+                  autocomplete="new-password"
+                />
+                <span class="hint">At least 10 characters</span>
+              </label>
+            </Show>
+            <Refused of={work} />
+            <Act of={work} class="btn main large" text="Make an account" now="Making it" />
+          </form>
+        )}
       </Show>
     </Card>
   )

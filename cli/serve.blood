@@ -17,10 +17,12 @@ namespace cli
 priv struct Ready { settings: Settings, file: str, findings: Vec<Finding>, port: u16, address: str, data: str, origin: str }
 
 priv fn settings_file(flags: Map<str, str>) -> str needs { std.sys.Env } {
+    if is_root() && !flags.contains("env") && std.sys.Env.var_non_empty("XDG_CONFIG_HOME") is .None { return SYSTEM_FILE.clone() }
     flags.get_cloned("env") ?? "${std.sys.Env.var_non_empty("XDG_CONFIG_HOME") ?? "${std.sys.Env.var("HOME") ?? "."}/.config"}/blooddesign/serve.env"
 }
 
 priv fn serve_data() -> str needs { std.sys.Env } {
+    if is_root() && std.sys.Env.var_non_empty("XDG_DATA_HOME") is .None { return SYSTEM_DATA.clone() }
     "${std.sys.Env.var_non_empty("XDG_DATA_HOME") ?? "${std.sys.Env.var("HOME") ?? "."}/.local/share"}/blooddesign-serve"
 }
 
@@ -31,8 +33,9 @@ priv fn ready_of(flags: Map<str, str>) -> Ready needs { std.sys.Env, std.sys.Fs 
     let findings = misspelled()
     if is_there(file) {
         kept = read_settings(std.sys.Fs.read_text(file) catch { _ => fail Trouble { why: "$file cannot be read." } }, file)?
-        // Permission bits for the group and for all others.
-        if (try std.sys.Fs.stat(file)) is .Ok(s) { if s.mode & 0o077 != 0 { findings.push(Finding { stops: false, why: "Others on this computer can read $file, and it has secrets. Run: chmod 600 $file" }) } }
+        // Permission bits for the group and for all others. What systemd hands over, it guards itself.
+        let guarded = std.sys.Env.var_non_empty("CREDENTIALS_DIRECTORY") ?? ""
+        if (try std.sys.Fs.stat(file)) is .Ok(s) { if s.mode & 0o077 != 0 && (guarded == "" || !file.starts_with(guarded)) { findings.push(Finding { stops: false, why: "Others on this computer can read $file, and it has secrets. Run: chmod 600 $file" }) } }
     } else if flags.contains("env") { fail Trouble { why: "There is no file $file." } }
     let options: Vec<(str, str)> = []
     for name in ["port", "address", "data"] { if flags.get_cloned(name) is .Some(v) { options.push((std.text.upper(name), v)) } }
@@ -47,8 +50,8 @@ priv fn ready_of(flags: Map<str, str>) -> Ready needs { std.sys.Env, std.sys.Fs 
 }
 
 priv fn run_serve(flags: Map<str, str>) needs { Machine } fails { Trouble } {
-    if std.os.current_euid() == .Some(0) && !is_there("/.dockerenv") && !is_there("/run/.containerenv") {
-        fail Trouble { why: "Do not run this as root: the service needs no rights of its own. Make a user for it, or let systemd do that." }
+    if is_root() && !is_in_container() {
+        fail Trouble { why: "Do not run this as root: the service needs no rights of its own. systemd starts it as a user without any: blooddesign serve install" }
     }
     let r = ready_of(flags)?
     for f in r.findings { std.sys.Stdio.eprintln(f.why) }
@@ -59,26 +62,17 @@ priv fn run_serve(flags: Map<str, str>) needs { Machine } fails { Trouble } {
     defer { if move using is .Some(fd) { std.sys.Fs.close_quiet(move fd) } }
     make_data(r.data) catch { _ => fail Trouble { why: "${r.data} cannot be made." } }
     let near = "127.0.0.1:${r.port}"
-    let eye = r.port + 1
     let values = r.settings.values.clone()
     values.insert("ORIGIN", r.origin.clone())
     values.insert("DATA", r.data.clone())
-    let given = r.settings.get("CHROME")
-    if given == "" { values.insert("CHROME", "127.0.0.1:$eye") }
     let all = Settings { values }
-    let own: Vec<(str, str)> = [("WORKER_KEY", fresh_key()?), ("SERVER", "http://$near"), ("PAGE", opened.parts.page)]
+    let chrome = chrome_of(r.settings.get("CHROME_BIN")) ?? ""
+    let own: Vec<(str, str)> = [("CHROME_BIN", chrome.clone()), ("CHROME_PROFILE", "${cache_folder()}/chrome-${r.port}"), ("WORKER_KEY", fresh_key()?), ("SERVER", "http://$near"), ("PAGE", opened.parts.page), ("VERSION", VERSION)]
     let helpers: Vec<Helper> = Vec.new_linear()
-    helpers.push_linear(helper(opened.parts.server, [r.address.clone(), "${r.port}"], environment_for("s", all, own), false))
-    helpers.push_linear(helper(opened.parts.worker, ["quick"], environment_for("q", all, own), false))
-    for _ in 0..chat_workers(r.settings) { helpers.push_linear(helper(opened.parts.worker, ["chat"], environment_for("c", all, own), false)) }
-    if given == "" {
-        let profile = "${cache_folder()}/chrome-${r.port}"
-        // One that was killed leaves a mark there that stops the next one.
-        std.sys.Fs.remove_tree(profile) ?? ()
-        if chrome_of(r.settings.get("CHROME_BIN")) is .Some(chrome) {
-            helpers.push_linear(helper(chrome, chrome_args(eye, profile, r.settings.get("CHROME_SANDBOX") != "0"), environment_for("", all, []), true))
-        } else { std.sys.Stdio.eprintln(NO_CHROME) }
-    }
+    helpers.push_linear(helper(opened.parts.server, [r.address.clone(), "${r.port}"], environment_for("s", all, own)))
+    for what in ["quick", "post"] { helpers.push_linear(helper(opened.parts.worker, [what.clone()], environment_for("q", all, own))) }
+    for _ in 0..chat_workers(r.settings) { helpers.push_linear(helper(opened.parts.worker, ["chat"], environment_for("c", all, own))) }
+    if chrome == "" && !r.settings.has("CHROME") { std.sys.Stdio.eprintln(NO_CHROME) }
     say("blooddesign serves ${r.origin} from ${r.address}:${r.port}. The data is in ${r.data}.")
     supervise(move helpers)?
 }
@@ -98,26 +92,71 @@ priv fn fresh_key() -> str needs { std.sys.Random } fails { Trouble } {
 }
 
 /// `serve --check`: what is on and off, and what is wrong. No secret is shown.
-priv fn check_serve(flags: Map<str, str>) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Trouble } {
+priv fn check_serve(flags: Map<str, str>) needs { Machine } fails { Trouble } {
     let r = ready_of(flags)?
-    say(overview(r, chrome_of(r.settings.get("CHROME_BIN")) ?? ""))
-    if r.findings.len() == 0 { return say("\nAll settings fit together.") }
-    say("")
+    let chrome = chrome_of(r.settings.get("CHROME_BIN")) ?? ""
+    say(overview(r, chrome))
+    if chrome != "" && !r.settings.has("CHROME") && !is_root() { if !see(r, chrome)? { r.findings.push(Finding { stops: false, why: NO_SANDBOX }) } }
+    say(if r.findings.len() == 0 { "\nAll settings fit together." } else { "" })
     for f in r.findings { say("${if f.stops { "Wrong: " } else { "Look at this: " }}${f.why}") }
     if r.findings.any({ f => f.stops }) { fail Trouble { why: "With these settings nothing starts." } }
+    if flags.get_cloned("mail") is .Some(to) { check_mail(r, to)? }
 }
 
 priv fn on_or_off(s: Settings, a: str, b: str) -> str { if s.has(a) && s.has(b) { "on" } else { "off" } }
 
+/// The host of a mail server, without the user and the password in front of it.
+priv fn mail_host(address: str) -> str {
+    let place = address.split("@")
+    without_scheme(place[place.len() - 1])
+}
+
+priv fn without_scheme(text: str) -> str { if (try text.find("://")) is .Ok(at) { text[at + 3..].clone() } else { text.clone() } }
+
+priv fn limits_text(s: Settings) -> str {
+    let out: Vec<str> = []
+    for (name, what) in [("LIMIT_DESIGNS", "designs"), ("LIMIT_PEOPLE", "people"), ("LIMIT_RUNS", "runs a month"), ("LIMIT_STORAGE_MB", "MB of files")] { if s.has(name) { out.push("${s.get(name)} $what") } }
+    if out.len() == 0 { "none" } else { "${std.text.join(out, ", ")} for each workspace" }
+}
+
+/// Runs a program once, and tells whether it did what it should.
+priv fn works(move h: Helper) -> bool needs { std.sys.Process } {
+    let Helper { command, child, .. } = move h
+    if move child is .Some(c) { std.sys.IoChild.abort(move c) }
+    let options = std.sys.SpawnOptions { stdin: .Null, stdout: .Inherit, stderr: .Inherit, own_group: false, reset_sigpipe: true }
+    let exit: Option<std.sys.Exit> = try { std.sys.IoChild.wait(std.sys.spawn_io(command, options)?)? }
+    exit == .Some(.Code { code: 0 })
+}
+
+const NO_SANDBOX: str = "Chrome is there but does not start, so designs have no pictures and no PNG or PDF. Some Linux systems do not let it make its sandbox: see \"Pictures\" in HOSTING.md."
+
+/// Opens a page in the Chrome that was found.
+priv fn see(r: Ready, chrome: str) -> bool needs { Machine } fails { Trouble } {
+    let opened = open_parts()?
+    let own: Vec<(str, str)> = [("CHROME_BIN", chrome.clone()), ("CHROME_PROFILE", "${cache_folder()}/chrome-check")]
+    works(helper(opened.parts.worker, ["see"], environment_for("q", r.settings, own)))
+}
+
+/// `serve --check --mail ADDRESS`: sends one mail, in the way that the service would.
+priv fn check_mail(r: Ready, to: str) needs { Machine } fails { Trouble } {
+    if !r.settings.has("MAIL_FROM") || !(r.settings.has("SMTP") || r.settings.has("RESEND_KEY")) { fail Trouble { why: "No mail is set up. It needs MAIL_FROM, and SMTP or RESEND_KEY." } }
+    let opened = open_parts()?
+    let values = r.settings.values.clone()
+    values.insert("ORIGIN", r.origin.clone())
+    if !works(helper(opened.parts.worker, ["mail", to.clone()], environment_for("q", Settings { values }, []))) { fail Trouble { why: "The mail was not sent." } }
+    say("The mail server took a mail for $to. Look whether it arrived, also among the spam.")
+}
+
 priv fn overview(r: Ready, chrome: str) -> str {
     let s = r.settings
-    let mail = s.has("RESEND_KEY") && s.has("MAIL_FROM")
+    let mail = if !s.has("MAIL_FROM") { "" } else if s.has("SMTP") { "over ${mail_host(s.get("SMTP"))}" } else if s.has("RESEND_KEY") { "with Resend" } else { "" }
     let lines: Vec<(str, str)> = [
         ("Address", r.origin.clone())
         ("Listens on", "${r.address}:${r.port}")
         ("Data", r.data.clone())
         ("New accounts", match s.get("SIGNUP_ALLOW") { "" => "only with an invitation", "*" => "for everyone", list => "$list, or with an invitation" })
-        ("Mail", if mail { "with Resend, from ${s.get("MAIL_FROM")}" } else { "off, so links for a new password go to the log" })
+        ("Mail", if mail != "" { "$mail, from ${s.get("MAIL_FROM")}" } else { "off, so links for a new password go to the log" })
+        ("Proxy", if s.has("PROXY") { s.get("PROXY") } else { "not said" })
         ("Google", on_or_off(s, "GOOGLE_ID", "GOOGLE_SECRET"))
         ("GitHub", on_or_off(s, "GITHUB_ID", "GITHUB_SECRET"))
         ("Repositories", on_or_off(s, "GITHUB_APP_ID", "GITHUB_APP_KEY"))
@@ -125,6 +164,7 @@ priv fn overview(r: Ready, chrome: str) -> str {
         ("Agents at once", "${chat_workers(s)}")
         ("Model for all", if s.has("HOUSE_MODEL") { s.get("HOUSE_MODEL").split("|").get_cloned(1) ?? "on" } else { "off" })
         ("Models nearby", if s.get("LOCAL_MODELS") == "1" { "allowed" } else { "refused" })
+        ("Limits", limits_text(s))
         ("Plans to buy", on_or_off(s, "STRIPE_KEY", "STRIPE_WEBHOOK_SECRET"))
     ]
     std.text.join(lines.map({ l => "${l.0}${" ".repeat(16 - l.0.len())}${l.1}" }), "\n")
@@ -155,6 +195,8 @@ priv fn init_serve(flags: Map<str, str>) needs { std.sys.Env, std.sys.Fs, std.sy
     for (name, question) in [
         ("ORIGIN", "Where do people reach it? Such as https://design.example.com. Leave it empty to try it on this computer.")
         ("SIGNUP_ALLOW", "Who may make an account without an invitation? * for everyone, or addresses and @domains with commas between them. Leave it empty to invite each one.")
+        ("PROXY", "Which proxy will be in front? cloudflare, or forwarded for Caddy, nginx, Tailscale and most others.")
+        ("SMTP", "A mail server, such as smtps://user:password@mail.example.com. Leave it empty for none, or for Resend.")
         ("RESEND_KEY", "A key of Resend to send mail with. Leave it empty for no mail.")
         ("MAIL_FROM", "From which address does the mail come? Such as blooddesign <hello@example.com>.")
         ("GOOGLE_ID", "The client id for a login with Google. Leave it empty for none.")
@@ -162,11 +204,14 @@ priv fn init_serve(flags: Map<str, str>) needs { std.sys.Env, std.sys.Fs, std.sy
         ("GITHUB_ID", "The client id for a login with GitHub. Leave it empty for none.")
         ("GITHUB_SECRET", "The client secret of GitHub.")
     ] {
-        let before = match name { "MAIL_FROM" => "RESEND_KEY", "GOOGLE_SECRET" => "GOOGLE_ID", "GITHUB_SECRET" => "GITHUB_ID", _ => "" }
-        if before != "" && !given.any({ g => g.0 == before }) { continue }
+        let so_far = merge_settings([given.clone()])
+        if name == "RESEND_KEY" && so_far.has("SMTP") { continue }
+        let belongs = match name { "PROXY" => so_far.get("ORIGIN").starts_with("https://"), "MAIL_FROM" => so_far.has("SMTP") || so_far.has("RESEND_KEY"), "GOOGLE_SECRET" => so_far.has("GOOGLE_ID"), "GITHUB_SECRET" => so_far.has("GITHUB_ID"), _ => false }
+        let is_part = name == "PROXY" || name == "MAIL_FROM" || name.ends_with("_SECRET")
+        if is_part && !belongs { continue }
         loop {
             let value = ask_for(question)?
-            if value == "" && before == "" { break }
+            if value == "" && !belongs { break }
             let wrong = if value == "" { "This one is needed too." } else { std.text.join(findings_of(merge_settings([[(name.clone(), value.clone())]])).filter { f => f.stops }.map({ f => f.why.clone() }), " ") }
             if wrong == "" {
                 given.push((name.clone(), value))
@@ -201,11 +246,15 @@ priv fn quoted(value: str) -> str {
     "\"${value.replace("\\", "\\\\").replace("\"", "\\\"")}\""
 }
 
-priv fn serve(what: str, flags: Map<str, str>) needs { Machine } fails { Trouble } {
+priv fn serve(what: str, who: str, flags: Map<str, str>) needs { Shell } fails { Trouble } {
     match what {
         "" => if flags.contains("check") { check_serve(flags)? } else { run_serve(flags)? }
         "init" => init_serve(flags)?
         "check" => check_serve(flags)?
+        "copy-local" => copy_local(flags)?
+        "install" => install(flags)?
+        "status" => show_status(flags)?
+        "invite" | "reset" | "operator" | "block" | "unshare" | "delete" => ask_service(flags, what, who)?
         _ => fail Trouble { why: "There is no \"serve $what\". See: blooddesign help" }
     }
 }
@@ -219,7 +268,7 @@ test "what init writes is what serve reads" {
 
 test "options come before the environment, and that before the file" {
     provide { std.sys.Env.Test, std.sys.MemFs, std.sys.Stdio.Capture } {
-        std.sys.Env.Test.set("HOME", "/home/ada")
+        for (name, folder) in [("HOME", ""), ("XDG_CONFIG_HOME", "/.config"), ("XDG_DATA_HOME", "/.local/share")] { std.sys.Env.Test.set(name, "/home/ada$folder") }
         std.sys.Env.Test.set("NAME", "from the environment")
         std.sys.Env.Test.set("PORT", "9001")
         std.sys.Fs.make_dir_all("/home/ada/.config/blooddesign")?
@@ -238,8 +287,8 @@ test "options come before the environment, and that before the file" {
 
 test "init asks until an answer can be used, and leaves a file alone that is there" {
     provide { std.sys.Env.Test, std.sys.MemFs, std.sys.Stdio.Capture } {
-        std.sys.Env.Test.set("HOME", "/home/ada")
-        std.sys.Stdio.Capture.feed_text("design.test\nhttps://design.test\n@yard.test\n\ng1\n\ngs\n\n")
+        for (name, folder) in [("HOME", ""), ("XDG_CONFIG_HOME", "/.config"), ("XDG_DATA_HOME", "/.local/share")] { std.sys.Env.Test.set(name, "/home/ada$folder") }
+        std.sys.Stdio.Capture.feed_text("design.test\nhttps://design.test\n@yard.test\nforwarded\n\n\ng1\n\ngs\n\n")
         init_serve(Map.new<str, str>())?
         let r = ready_of(Map.new<str, str>())?
         assert r.origin == "https://design.test" && r.settings.get("GOOGLE_SECRET") == "gs" && r.settings.get("SIGNUP_ALLOW") == "@yard.test"
