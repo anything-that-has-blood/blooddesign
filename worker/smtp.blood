@@ -199,10 +199,14 @@ pub fn Talk.protect(mut t: Talk, move roots: tls.TrustStore) needs { std.sys.Net
     }
 }
 
-/// An address on this computer or in its own network, which a mail may reach without encryption.
-priv fn is_near(ip: str) -> bool {
-    let p = ip.split(".")
-    if p.len() != 4 { return ip == "::1" || ip.starts_with("fd") }
+priv fn is_here(host: str) -> bool { host == "localhost" || (host.starts_with("127.") && is_near(host)) }
+
+/// Whether a mail may go there without encryption: only when the settings name this computer, or an address of its own network by
+/// its numbers. What a name leads to is what a stranger may have answered.
+priv fn is_near(host: str) -> bool {
+    if host == "localhost" { return true }
+    let p = host.split(".")
+    if p.len() != 4 || p.any({ n => n == "" || n.len() > 3 || (std.num.parse_u64(n) ?? 999) > 255 }) { return false }
     let second = std.num.parse_u64(p[1]) ?? 0
     p[0] == "127" || p[0] == "10" || (p[0] == "192" && p[1] == "168") || (p[0] == "172" && second >= 16 && second < 32)
 }
@@ -269,14 +273,14 @@ priv fn letter(from: str, m: Mail, id: str, at: std.time.Timestamp) -> str {
 
 pub bundle Post = { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Fs, http.HostLookup }
 
-/// Connects to the first address that answers, and tells whether that is nearby.
-priv fn reach(server: MailServer) -> (std.os.Fd, bool) needs { std.sys.Net, http.HostLookup } fails { Trouble } {
+/// Connects to the first address that answers.
+priv fn reach(server: MailServer) -> std.os.Fd needs { std.sys.Net, http.HostLookup } fails { Trouble } {
     let ips = http.HostLookup.resolve(server.host) catch { _ => fail Trouble { why: "The mail server ${server.host} was not found." } }
     for ip in ips {
         let to = std.sys.SocketAddr.parse_ip(ip, server.port) catch { _ => continue }
         let fd = std.sys.Net.connect(to, .Some(std.os.Timespec { sec: 8, nsec: 0 })) catch { _ => continue }
         std.sys.Net.set_nonblocking(fd, true) ?? ()
-        return (move fd, is_near(ip))
+        return move fd
     }
     fail Trouble { why: "Nobody answers at ${server.host}:${server.port}." }
 }
@@ -289,9 +293,9 @@ priv fn post_mail(address: str, own: str, from: str, m: Mail) needs { Post } fai
     if !is_address(m.to) { fail Trouble { why: "The address of this mail has letters that cannot be sent." } }
     let until = std.sys.Clock.now() + MAIL_TIME_MS * 1_000_000
     let trusted = trusted_roots(own)?
-    let (open, near) = reach(server)?
+    let open = reach(server)?
     let t = Talk { way: .Some(.Open { wire: tls.io.Wire.new(move open) }), heard: std.bytes.Bytes.new(), until, host: server.host.clone() }
-    let done = try deliver(mut t, server, trusted, near, sender, from, m)
+    let done = try deliver(mut t, server, trusted, sender, from, m)
     t.close()
     if done is .Err(e) { fail Trouble { why: e.why.clone() } }
 }
@@ -302,7 +306,7 @@ priv fn trusted_roots(own: str) -> tls.TrustStore needs { std.sys.TlsRoots, std.
     tls.TrustStore.from_pem(pem) catch { _ => fail Trouble { why: "SMTP_CA: $own has no certificates." } }
 }
 
-priv fn deliver(mut t: Talk, server: MailServer, trusted: tls.TrustStore, near: bool, sender: str, from: str, m: Mail) needs { Post } fails { Trouble } {
+priv fn deliver(mut t: Talk, server: MailServer, trusted: tls.TrustStore, sender: str, from: str, m: Mail) needs { Post } fails { Trouble } {
     let me = "EHLO ${sender.split("@")[1]}"
     let safe = server.secure
     if safe { t.protect(trusted.clone())? }
@@ -317,8 +321,9 @@ priv fn deliver(mut t: Talk, server: MailServer, trusted: tls.TrustStore, near: 
         safe = true
         can = std.text.upper(t.ask(me, 2, "the greeting")?)
     }
-    if !safe && !near { fail Trouble { why: "The mail server offers no encryption, and mails have links that let people in." } }
+    if !safe && !is_near(server.host) { fail Trouble { why: "The mail server offers no encryption, and mails have links that let people in." } }
     if server.user != "" {
+        if !safe && !is_here(server.host) { fail Trouble { why: "The mail server offers no encryption, so it does not get the password." } }
         if can.contains("PLAIN") {
             let _ = t.ask("AUTH PLAIN ${std.enc.base64_str("\u{0}${server.user}\u{0}${server.password}", .Standard)}", 2, "the user and password")?
         } else {
@@ -357,6 +362,7 @@ test "nobody writes a line of their own into a mail" {
 }
 
 test "mail goes without encryption only to a server nearby" {
-    for near in ["127.0.0.1", "10.1.2.3", "192.168.1.1", "172.16.0.1", "::1"] { assert is_near(near) }
-    for far in ["8.8.8.8", "172.32.0.1", "192.169.1.1", "2a00::1"] { assert !is_near(far) }
+    for near in ["localhost", "127.0.0.1", "10.1.2.3", "192.168.1.1", "172.16.0.1"] { assert is_near(near) }
+    for far in ["8.8.8.8", "172.32.0.1", "192.169.1.1", "2a00::1", "mail.b.test", "10.mail.b.test", "127.0.0.b"] { assert !is_near(far) }
+    assert is_here("127.0.0.1") && !is_here("192.168.1.1")
 }

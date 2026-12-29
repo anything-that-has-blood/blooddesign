@@ -1211,6 +1211,10 @@ test "the first account runs the service, and lets others in without opening the
         assert again.status == 200
         bob = as_visitor(again)
 
+        // Nobody hides among the guests of /try.
+        assert owner(r#"{"what":"invite","who":"x@guest.invalid"}"#).status == 422
+        let early = without_start(part(owner(r#"{"what":"reset","who":"bob@any.test"}"#).body, "link"), "https://yard.test/reset/")
+
         // Who is blocked is out at once, with their agents, and does not come back.
         let home = home_of(bob)
         let key = part(bob.send("POST", "/api/workspaces/$home/keys", r#"{"name":"x"}"#).body, "link")
@@ -1219,6 +1223,8 @@ test "the first account runs the service, and lets others in without opening the
         assert owner(r#"{"what":"block","who":"bob@any.test"}"#).status == 200
         assert bob.send("GET", "/api/workspaces", "").status == 401 && agent(key, "list_designs", "{}").status == 401
         assert nobody.send("POST", "/api/login", r#"{"email":"bob@any.test","password":"another long one"}"#).status == 401
+        assert owner(r#"{"what":"operator","who":"bob@any.test"}"#).status == 422
+        assert nobody.send("POST", "/api/reset", "{\"secret\":\"$early\",\"password\":\"another long one\"}").status == 404
         assert owner(r#"{"what":"block","who":"bob@any.test","on":false}"#).status == 200
         assert nobody.send("POST", "/api/login", r#"{"email":"bob@any.test","password":"another long one"}"#).status == 200
 
@@ -1256,6 +1262,13 @@ test "the first account takes over what somebody made alone on their own compute
         let made = Visitor { cookie: "", csrf: "" }.send("POST", way_in(first_link()? ?? ""), r#"{"email":"ada@any.test","name":"Ada"}"#)
         assert made.status == 200 && home_of(as_visitor(made)) == home
         assert count("SELECT count(*) FROM users", [])? == 1
+
+        // Whoever opens a link for somebody else is out as soon as the owner of the address comes.
+        let ada = as_visitor(made)
+        let taken = as_visitor(Visitor { cookie: "", csrf: "" }.send("POST", way_in(part(ada.send("POST", "/api/server", r#"{"what":"invite","who":"eve@any.test"}"#).body, "link")), "{}"))
+        assert taken.send("GET", "/api/workspaces", "").status == 200
+        let eve = Visitor { cookie: "", csrf: "" }.send("POST", "/api/enter", "{\"secret\":\"${begin_enter("eve@any.test", "Eve")? ?? ""}\"}")
+        assert eve.status == 200 && taken.send("GET", "/api/workspaces", "").status == 401
     }
 }
 
@@ -1290,6 +1303,12 @@ test "a mail that is not taken is tried again, and an operator can see it" {
         assert count("SELECT count(*) FROM jobs", [])? == 0
         let notes = rows<Note>("SELECT kind, words, at FROM notes ORDER BY rowid", [])?
         assert notes.len() == 2 && notes[1].words.contains("given up: No room.") && !notes[0].words.contains("secret")
+
+        // One whose link would be over by then is given up at once.
+        let _ = new_job("mail", "", "", "", std.json.encode(Mail { to: "ada@any.test", subject: "Hello", text: "", until: now_ms() + 30_000 }))?
+        let id = part(worker("/internal/claim", r#"{"kinds":["mail"]}"#).body, "id")
+        assert worker("/internal/done", "{\"job\":\"$id\",\"trouble\":\"No room.\"}").status == 204
+        assert count("SELECT count(*) FROM jobs", [])? == 0
     }
 }
 

@@ -19,6 +19,7 @@ priv struct Kept { at: str, name: str }
 /// Everything that belongs to the data. `database` is where the copy of the database is.
 priv fn kept_files(data: str, database: str, secret: bool) -> Vec<Kept> needs { std.sys.Fs } fails { std.sys.IoError } {
     let out: Vec<Kept> = []
+    if !std.sys.Fs.exists(database)? { fail std.sys.io_of(std.os.ENOENT, database) }
     for end in ["", "-wal"] { if std.sys.Fs.exists("$database$end")? { out.push(Kept { at: "$database$end", name: "designyard.db$end" }) } }
     if secret && std.sys.Fs.exists("$data/secret")? { out.push(Kept { at: "$data/secret", name: "secret" }) }
     for folder in FOLDERS {
@@ -57,7 +58,7 @@ priv fn backup(file: str, flags: Map<str, str>) needs { Shell } fails { Trouble 
     let held = hold_data(data)?
     defer { if move held is .Some(l) { std.sys.Fs.Lock.release(move l) } }
     if held is .None && flags.contains("local") { fail Trouble { why: "blooddesign local runs. Stop it first." } }
-    let copy = if held is .None { (std.json.decode<Outcome>(order(flags, "copy", "")?) ?? Outcome {}).words } else { "" }
+    let copy = if held is .None { "$data/backups/${copied(order(flags, "copy", "")?)?}" } else { "" }
     let count: Option<u64> = try { write_backup(kept_files(data, if copy == "" { "$data/designyard.db" } else { copy }, secret)?, file, secret)? }
     if copy != "" { for end in ["", "-wal"] { let _ = try std.sys.Fs.remove("$copy$end") } }
     let .Some(n) = count else {
@@ -65,6 +66,13 @@ priv fn backup(file: str, flags: Map<str, str>) needs { Shell } fails { Trouble 
         fail Trouble { why: "$file could not be written. Look whether there is room." }
     }
     say("$n files of $data are in $file.${if secret { " It has the secret that opens the keys of models, so keep it where nobody else gets at it." } else { " The secret that opens the kept keys of models is not in it: keep $data/secret apart, or use --with-secret." }}")
+}
+
+/// The name of the copy that a server made.
+priv fn copied(answer: str) -> str fails { Trouble } {
+    let name = (std.json.decode<Outcome>(answer) ?? Outcome {}).words
+    if !name.starts_with("copy-") || name.contains("/") { fail Trouble { why: "The service made no copy of its database. Start it again with this version." } }
+    name
 }
 
 /// Packs what was gathered and writes it behind the rest.
@@ -84,7 +92,10 @@ priv fn write_backup(files: Vec<Kept>, to: str, secret: bool) -> u64 needs { std
     let count: u64 = 0
     for f in files {
         // Somebody may delete a picture while this runs.
-        let from = std.sys.Fs.open(f.at, .Read) catch { _ => continue }
+        let from = std.sys.Fs.open(f.at, .Read) catch { e => {
+            if f.name.contains("/") { continue }
+            fail e
+        } }
         defer std.sys.Fs.close_quiet(move from)
         let size = std.sys.Fs.size(from)?
         out.begin_entry(tar.Header { mode: 0o600, ..tar.Header.file(f.name, size) }, mut raw)?
@@ -205,6 +216,7 @@ priv fn read_backup(file: str, data: str) -> About needs { std.sys.Fs } fails { 
             }
         }
     }
+    if !is_there("$data/designyard.db") { fail Trouble { why: "$file has no database, so it is no whole backup." } }
     about ?? fail Trouble { why: "$file is no backup of blooddesign." }
 }
 

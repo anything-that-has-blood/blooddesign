@@ -195,7 +195,8 @@ MAIL_FROM="blooddesign <hello@example.com>"
 
 - `smtps://` is encrypted from the start, on port 465. `smtp://` begins on port 587 and needs `STARTTLS` there. Another port goes behind the name.
 - A character such as `@`, `:` or `/` in the user or the password is written as `%40`, `%3A` or `%2F`.
-- The mail server has to know **TLS 1.3**, which is all that Blood speaks. Only a mail server on this computer or in its own network may be without encryption.
+- The mail server has to know **TLS 1.3**, which is all that Blood speaks. A mail server may be without encryption only when `SMTP` names it
+  `localhost`, or by the numbers of an address in your own network. The password then goes only to `localhost`.
 - `blooddesign serve --check --mail you@example.com` sends one mail and says what went wrong.
 - A mail that is not taken is tried again after 1, 5 and 30 minutes and after 2 hours. `serve status` and the page "This server" show it.
 
@@ -209,7 +210,6 @@ Without Chrome, everything else works. These are missing:
 - Export as PNG, JPG, WebP and PDF. PowerPoint, HTML, React, Godot, SVG and `.blooddesign` files still work, because the browser of the person or the server makes them.
 - `look`, with which an agent sees what it drew.
 - The picture of a shared link where somebody pastes it.
-- Smaller copies of large uploaded pictures, so that designs with many of them load slower.
 
 `blooddesign serve --check` opens a page in Chrome and says when that does not work. Nothing is downloaded without you:
 
@@ -368,6 +368,7 @@ them into an empty data folder and never over data that is there. Both take `--e
   ```
 
 - **From the container**: `docker exec blooddesign ./blooddesign backup /app/data/backups/today.tar.gz`, then `docker cp`. Delete it in the volume after that.
+- **While it copies the database**, everybody waits for as long as that takes. A copy of the database is in `backups/` for that time.
 - **Copy it to another computer**, and restore one now and then: `blooddesign restore FILE --data /tmp/try`, then `blooddesign serve --data /tmp/try --port 8090`.
 - `blooddesign backup FILE --local` does the same for `blooddesign local`, which must not run then.
 
@@ -377,8 +378,8 @@ them into an empty data folder and never over data that is there. Both take `--e
   agents, votes, and which agent has a key. It is in the tables `users`, `comments`, `messages`, `votes` and `keys` of a backup, which any SQLite program opens.
 - **Delete**: `blooddesign serve delete ADDRESS` deletes the account, its workspaces and all in them, its keys, invitations and entries in
   "What happened". In workspaces of others, comments and changes stay under the name "Somebody". Who owns a workspace with other people gives it to one of them first.
-- **What is left**: backups, the copies in `backups/` that an update makes, and the log, which has no addresses of people but those of mails that were written to it because
-  no mail is set up. Delete them after a time that you name in `privacy.html`.
+- **What is left**: backups, the copies in `backups/` that an update makes, and the log, which has the addresses of mails that were not
+  taken, and whole mails when no mail is set up. Delete them after a time that you name in `privacy.html`.
 
 ## Before strangers may sign up
 

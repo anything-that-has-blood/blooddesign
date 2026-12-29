@@ -106,6 +106,8 @@ priv fn install(flags: Map<str, str>) needs { std.sys.Env, std.sys.Fs, std.sys.P
     if !writes { return say("$text\nThis belongs into $UNIT. To write it: sudo blooddesign serve install --write") }
     if program.starts_with("/home/") || program.starts_with("/root/") { fail Trouble { why: "The service has a user of its own, who cannot reach $program. Put it where everybody can run it, and use that one: sudo install -m 755 $program /usr/local/bin/blooddesign" } }
     need_settings(file, "sudo blooddesign serve init")?
+    let settings = std.sys.Fs.read_text(file) catch { _ => fail Trouble { why: "Only root may read $file: sudo blooddesign serve install --write" } }
+    if read_settings(settings, file)?.any({ s => s.0 == "DATA" && s.1 != SYSTEM_DATA }) { fail Trouble { why: "Take DATA out of $file: this service keeps its data in $SYSTEM_DATA, and the commands look there too." } }
     write_service(UNIT, text, "Only root may do that: sudo blooddesign serve install --write")?
     say("$UNIT is there. Start it, now and with the computer: sudo systemctl daemon-reload && sudo systemctl enable --now blooddesign\nIts log: journalctl -u blooddesign. Its data is in $SYSTEM_DATA, and sudo blooddesign serve status shows how it is doing.")
 }

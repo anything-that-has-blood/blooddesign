@@ -20,7 +20,9 @@ priv fn order(flags: Map<str, str>, what: str, who: str) -> str needs { Shell } 
     let text = std.sys.Fs.read_text("$data/control") catch { _ => fail Trouble { why: "No service has run with the folder $data, or you may not read it. Give the same options as for its start, such as --env or --data." } }
     let c = std.json.decode<Control>(text) catch { _ => fail Trouble { why: "$data/control is damaged. Start the service again." } }
     let req = http.ClientRequest.post("http://${c.address}/internal/operate").with_json(Order { what: what.clone(), who: who.clone(), on: !flags.contains("off") }).with_header("x-owner-key", c.key) catch { _ => fail Trouble { why: "$data/control is damaged. Start the service again." } }
-    let r = http.Client.execute(req) catch { _ => fail Trouble { why: "The service does not run. Start it first: blooddesign serve" } }
+    // Copying a large database takes its time.
+    let limits = http.ClientTimeout { headers_ms: 3_600_000, total_ms: 3_600_000, idle_ms: 3_600_000 }
+    let r = http.Client.execute(req.with_timeout(limits)) catch { _ => fail Trouble { why: "The service does not run. Start it first: blooddesign serve" } }
     let body = r.text() catch { _ => fail Trouble { why: "The service gave no answer." } }
     if r.status == 422 { fail Trouble { why: "$who ${first_reason(body)}." } }
     if r.status == 404 { fail Trouble { why: if what == "unshare" { "No design has this link." } else { "Another service answers at ${c.address}. Start this one again." } } }

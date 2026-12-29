@@ -56,7 +56,8 @@ priv fn pass_of(secret: str) -> Pass needs { sql.Db, std.sys.Clock } fails { bl.
     p
 }
 
-/// Makes the account that a link is for. The first one also gets what the user of `blooddesign local` had, when the data came from there.
+/// Makes the account that a link is for. Whoever made the link has seen it, so nobody has shown yet that the address is theirs: see
+/// `prove`. The first one also gets what the user of `blooddesign local` had, when the data came from there.
 priv fn use_pass(secret: str, email: str, name: str, password: str) -> User needs { sql.Db, Settings, std.sys.Random, std.sys.Clock } fails { bl.Fail } {
     let p = pass_of(secret)?
     let address = if p.email == "" { tidy_email(email)? } else { p.email }
@@ -71,9 +72,9 @@ priv fn use_pass(secret: str, email: str, name: str, password: str) -> User need
     let before: Option<User> = if is_first { maybe<User>("SELECT id, email, name FROM users WHERE email = ?", [sql.text(LOCAL_EMAIL)])? } else { .None }
     if before is .Some(b) {
         user.id = b.id.clone()
-        let _ = run("UPDATE users SET email = ?, name = ?, password = ?, proven = 1 WHERE id = ?", [sql.text(user.email), sql.text(user.name), sql.text(hash), sql.text(user.id)])?
+        let _ = run("UPDATE users SET email = ?, name = ?, password = ?, proven = 0 WHERE id = ?", [sql.text(user.email), sql.text(user.name), sql.text(hash), sql.text(user.id)])?
     } else {
-        let _ = run("INSERT INTO users (id, email, name, password, created, proven) VALUES (?, ?, ?, ?, ?, 1)", [sql.text(user.id), sql.text(user.email), sql.text(user.name), sql.text(hash), sql.int(now_ms())])?
+        let _ = run("INSERT INTO users (id, email, name, password, created, proven) VALUES (?, ?, ?, ?, ?, 0)", [sql.text(user.id), sql.text(user.email), sql.text(user.name), sql.text(hash), sql.int(now_ms())])?
         let _ = new_workspace(user.id, "${user.name}'s workspace")?
     }
     if is_first { let _ = run("UPDATE users SET operator = 1 WHERE id = ?", [sql.text(user.id)])? }
@@ -106,7 +107,8 @@ priv fn operate(o: Order, by: str) -> Outcome needs { Shop } fails { bl.Fail } {
         }
         "operator" => {
             let user = person(o.who)?
-            if !o.on && count("SELECT count(*) FROM users WHERE operator = 1 AND id <> ?", [sql.text(user.id)])? == 0 { fail bl.invalid("email", "is the only operator. Name another one first") }
+            if o.on && count("SELECT count(*) FROM users WHERE id = ? AND blocked = 1", [sql.text(user.id)])? > 0 { fail bl.invalid("email", "is blocked. Let them in again first") }
+            if !o.on && count("SELECT count(*) FROM users WHERE operator = 1 AND blocked = 0 AND id <> ?", [sql.text(user.id)])? == 0 { fail bl.invalid("email", "is the only operator. Name another one first") }
             let _ = run("UPDATE users SET operator = ? WHERE id = ?", [sql.bool(o.on), sql.text(user.id)])?
             write_down("operator", "$by ${if o.on { "made ${user.email} an operator" } else { "took the role of operator from ${user.email}" }}.")?
             Outcome { words: "${user.email} is ${if o.on { "an operator now" } else { "no operator any more" }}." }
@@ -116,8 +118,8 @@ priv fn operate(o: Order, by: str) -> Outcome needs { Shop } fails { bl.Fail } {
             if o.on && is_operator(user.id)? { fail bl.invalid("email", "is an operator. Take that role away first") }
             let _ = run("UPDATE users SET blocked = ? WHERE id = ?", [sql.bool(o.on), sql.text(user.id)])?
             if o.on {
-                let _ = run("DELETE FROM sessions WHERE user = ?", [sql.text(user.id)])?
-                let _ = run("DELETE FROM keys WHERE user = ?", [sql.text(user.id)])?
+                for table in ["sessions", "keys", "grants", "resets"] { let _ = run("DELETE FROM $table WHERE user = ?", [sql.text(user.id)])? }
+                let _ = run("DELETE FROM links WHERE email = ?", [sql.text(user.email)])?
                 end_lines(user.id)?
             }
             write_down("operator", "$by ${if o.on { "blocked" } else { "let in again" }} ${user.email}.")?
@@ -135,22 +137,38 @@ priv fn operate(o: Order, by: str) -> Outcome needs { Shop } fails { bl.Fail } {
             let parts = o.who.split("?")[0].split("/")
             let s = shared(parts[parts.len() - 1])?
             let _ = run("UPDATE files SET share = '', stale = 0 WHERE id = ?", [sql.text(s.id)])?
+            drop_guest_votes(s.id)?
             drop_cover(s.id)?
             write_down("operator", "$by took down the shared link of the design ${s.id}.")?
             Outcome { words: "The link shows nothing any more. The design itself stays with its workspace." }
         }
         "copy" => {
-            // Nothing else is written while this runs, so the database and what it has not taken in yet belong together.
             let folder = "${Settings.site().data}/backups"
-            let to = "$folder/copy-${new_id(8)?}"
+            drop_old_copies(folder)
+            let name = "copy-${new_id(8)?}"
+            // Nothing else is written while this runs, so the database and what it has not taken in yet belong together.
             let made = try {
                 std.sys.Fs.make_dir_all(folder)?
-                for end in ["", "-wal"] { if std.sys.Fs.exists("${Settings.site().data}/designyard.db$end")? { let _ = std.sys.Fs.copy_file("${Settings.site().data}/designyard.db$end", "$to$end")? } }
+                for end in ["", "-wal"] { if std.sys.Fs.exists("${Settings.site().data}/designyard.db$end")? { let _ = std.sys.Fs.copy_file("${Settings.site().data}/designyard.db$end", "$folder/$name$end")? } }
             }
-            if made is .Err(_) { fail bl.invalid("copy", "could not be written to $folder. Look whether there is room") }
-            Outcome { words: to }
+            if made is .Err(_) {
+                for end in ["", "-wal"] { let _ = try std.sys.Fs.remove("$folder/$name$end") }
+                fail bl.invalid("copy", "could not be written to $folder. Look whether there is room")
+            }
+            // Only the name: whoever asks may see the folder under another path, such as the volume of a container.
+            Outcome { words: name }
         }
         _ => fail .NotFound
+    }
+}
+
+/// Copies whose backup did not come to its end.
+priv fn drop_old_copies(folder: str) needs { std.sys.Fs, std.sys.Clock } {
+    let all = std.sys.Fs.list(folder) catch { _ => return }
+    for e in all {
+        if !e.name.starts_with("copy-") { continue }
+        let s = std.sys.Fs.stat("$folder/${e.name}") catch { _ => continue }
+        if s.modified.ns / 1_000_000 < now_ms() - 6 * HOUR { let _ = try std.sys.Fs.remove("$folder/${e.name}") }
     }
 }
 

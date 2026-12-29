@@ -158,15 +158,17 @@ priv fn done(d: Done) -> bl.Resp needs { Shop } fails { bl.Fail } {
 /// How long a mail waits after each time that it was not taken. After the last one it is given up.
 const MAIL_WAITS: Vec<i64> = [60_000, 300_000, 1_800_000, 7_200_000]
 
-@derive(std.Json) priv struct MailHead { to: str, subject: str }
+@derive(std.Json) priv struct MailHead { to: str, subject: str, until: i64 = 0 }
 
 priv fn try_mail_again(j: Job, trouble: str) -> bl.Resp needs { sql.Db, std.sys.Clock } fails { bl.Fail } {
     let tries = count("SELECT tries FROM jobs WHERE id = ?", [sql.text(j.id)])?
-    if tries.to_u64() < MAIL_WAITS.len() {
-        let _ = run("UPDATE jobs SET state = 'waiting', tries = tries + 1, since = ?, beat = ? WHERE id = ?", [sql.int(now_ms() + MAIL_WAITS[tries.to_u64()]), sql.int(now_ms()), sql.text(j.id)])?
-    } else { let _ = run("DELETE FROM jobs WHERE id = ?", [sql.text(j.id)])? }
-    // The text has a link that lets somebody in, so it stays out.
+    // The text has a link that lets somebody in, so it stays out of the note.
     let head = std.json.decode<MailHead>(j.input) catch { _ => fail .Internal }
-    if tries == 0 || tries.to_u64() == MAIL_WAITS.len() { write_down("mail", "\"${head.subject}\" to ${head.to} ${if tries == 0 { "waits, and is tried again" } else { "was given up" }}: $trouble")? }
+    let next = if tries.to_u64() < MAIL_WAITS.len() { now_ms() + MAIL_WAITS[tries.to_u64()] } else { 0 }
+    let again = next > 0 && (head.until == 0 || next < head.until)
+    if again {
+        let _ = run("UPDATE jobs SET state = 'waiting', tries = tries + 1, since = ?, beat = ? WHERE id = ?", [sql.int(next), sql.int(now_ms()), sql.text(j.id)])?
+    } else { let _ = run("DELETE FROM jobs WHERE id = ?", [sql.text(j.id)])? }
+    if tries == 0 || !again { write_down("mail", "\"${head.subject}\" to ${head.to} ${if again { "waits, and is tried again" } else { "was given up" }}: $trouble")? }
     bl.Resp.empty(204)
 }

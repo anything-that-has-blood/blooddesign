@@ -72,7 +72,7 @@ priv fn check_password(password: str) fails { bl.Fail } {
 priv fn tidy_email(text: str) -> str fails { bl.Fail } {
     let e = std.text.lower(text.trim())
     let parts = e.split("@")
-    if parts.len() != 2 || parts[0] == "" || !parts[1].contains(".") || e.len() > 200 || e.contains(" ") || e.contains("<") { fail bl.invalid("email", "is not an email address") }
+    if parts.len() != 2 || parts[0] == "" || !parts[1].contains(".") || e.len() > 200 || e.contains(" ") || e.contains("<") || e.ends_with("@guest.invalid") { fail bl.invalid("email", "is not an email address") }
     e
 }
 
@@ -100,7 +100,7 @@ pub fn sign_up(email: str, name: str, password: str, invitation: str) -> User ne
     if !invited && !is_listed(address, site.signup_allow, false) { fail bl.invalid("email", "needs an invitation: new accounts are not open to everyone here") }
     check_password(password)?
     let user = User { id: new_id(12)?, name: tidy(name, address.split("@")[0]), email: address }
-    let r = try run("INSERT INTO users (id, email, name, password, created, proven) VALUES (?, ?, ?, ?, ?, ?)", [sql.text(user.id), sql.text(user.email), sql.text(user.name), sql.text(hash_password(password)?), sql.int(now_ms()), sql.bool(invited)])
+    let r = try run("INSERT INTO users (id, email, name, password, created, proven) VALUES (?, ?, ?, ?, ?, 0)", [sql.text(user.id), sql.text(user.email), sql.text(user.name), sql.text(hash_password(password)?), sql.int(now_ms())])
     match r {
         .Ok(_) => user
         .Err(.Conflict) => fail bl.invalid("email", "has an account already")
@@ -158,7 +158,7 @@ pub fn begin_reset(email: str) -> Option<(User, str)> needs { sql.Db, std.sys.Ra
 @derive(sql.Row) priv struct Owned { user: str, expires: i64 }
 
 pub fn end_reset(secret: str, password: str) -> User needs { sql.Db, Settings, bl.Live, std.sys.Random, std.sys.Clock } fails { bl.Fail } {
-    let r = row<Owned>("SELECT user, expires FROM resets WHERE id = ?", [sql.text(hash_of(secret))])?
+    let r = row<Owned>("SELECT user, expires FROM resets WHERE id = ? AND user IN (SELECT id FROM users WHERE blocked = 0)", [sql.text(hash_of(secret))])?
     if r.expires < now_ms() { fail .NotFound }
     set_password(r.user, password, "")?
     let _ = run("DELETE FROM resets WHERE user = ?", [sql.text(r.user)])?
@@ -226,7 +226,7 @@ pub layer SqlSessions: bl.Sessions needs { sql.Db, std.sys.Random, std.sys.Clock
         bl.Session { id, data: data.clone() }
     }
     fn load(id: str) -> Option<bl.Session> {
-        let r = maybe<Owned>("SELECT user, expires FROM sessions WHERE id = ?", [sql.text(hash_of(id))]) ?? .None
+        let r = maybe<Owned>("SELECT user, expires FROM sessions WHERE id = ? AND user NOT IN (SELECT id FROM users WHERE blocked = 1)", [sql.text(hash_of(id))]) ?? .None
         let .Some(s) = r else { return .None }
         if s.expires < now_ms() { return .None }
         .Some(bl.Session { id: id.clone(), data: s.user.clone() })

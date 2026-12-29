@@ -19,6 +19,7 @@ trap 'kill 0' INT TERM EXIT
 "$chrome" --headless=new --no-sandbox --disable-features=IsolateSandboxedIframes --host-resolver-rules="MAP * ~NOTFOUND, EXCLUDE 127.0.0.1" --remote-debugging-port=9322 --user-data-dir=.data/chrome --no-first-run about:blank >/dev/null 2>&1 &
 ./bin/server 127.0.0.1 8080 &
 ./bin/worker quick &
+./bin/worker post &
 ./bin/worker chat &
 ./bin/worker chat &
 if [ "${1:-}" = "--no-page" ]; then wait; else (cd web && npx vite --port "$PAGE_PORT" --strictPort); fi

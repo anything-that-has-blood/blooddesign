@@ -181,8 +181,9 @@ priv fn api(req: bl.Req) -> bl.Resp needs { Shop, bl.Sessions } fails { bl.Fail 
             return with_design(req, s.id, { _ => std.json.encode(SharedAnswer { name: s.name.clone() }) })?
         }
         .SharedVote => {
-            need_calm("guest-vote", visitor_of(req), 30, 30)?
-            return bl.Resp.json(200, guest_vote(req.param("link") ?? "", req.json<GuestVote>()?)?).with_header("cache-control", "no-store")
+            let b = req.json<GuestVote>()?
+            if b.node == "" { need_calm("guest-votes", visitor_of(req), 30, 60)? } else { need_calm("guest-vote", visitor_of(req), 20, 4)? }
+            return bl.Resp.json(200, guest_vote(req.param("link") ?? "", b)?).with_header("cache-control", "no-store")
         }
         .NewGuest => {
             need_calm("guest", visitor_of(req), 5, 1)?
@@ -250,14 +251,15 @@ priv fn welcome(user: User) -> bl.Resp needs { sql.Db, Settings, bl.Sessions, st
     resp.with_session(s)
 }
 
-@derive(std.Json) priv struct Mail { to: str, subject: str, text: str }
+/// After `until`, the link in it works no more, and the mail is not worth sending.
+@derive(std.Json) priv struct Mail { to: str, subject: str, text: str, until: i64 = 0 }
 
 /// A link to choose a password. It goes to the log, where only whoever runs the service can read it.
 priv fn send_link(user: User, secret: str, subject: str, what: str) needs { Shop } fails { bl.Fail } {
     let link = "${Settings.site().origin}/reset/$secret"
     let home = workspaces_of(user.id)?
     if home.len() == 0 { return }
-    let mail = Mail { to: user.email.clone(), subject: subject.clone(), text: "Hello ${user.name},\n\n$what here within the next hour:\n$link\n\nIf you did not ask for this, you can forget this mail." }
+    let mail = Mail { to: user.email.clone(), subject: subject.clone(), text: "Hello ${user.name},\n\n$what here within the next hour:\n$link\n\nIf you did not ask for this, you can forget this mail.", until: now_ms() + HOUR }
     let _ = new_job("mail", home[0].id, "", "", std.json.encode(mail))?
 }
 
@@ -268,7 +270,7 @@ priv fn send_entry(email: str, secret: str, next: str) needs { Shop } fails { bl
         link.push("?next=")
         std.enc.push_percent(mut link, next, .Component)
     }
-    let mail = Mail { to: tidy_email(email)?, subject: "Log in to ${Settings.site().name}", text: "Hello,\n\nOpen this link within 15 minutes to log in. It works once:\n$link\n\nIf you did not ask for this, you can forget this mail." }
+    let mail = Mail { to: tidy_email(email)?, subject: "Log in to ${Settings.site().name}", text: "Hello,\n\nOpen this link within 15 minutes to log in. It works once:\n$link\n\nIf you did not ask for this, you can forget this mail.", until: now_ms() + LINK_MS }
     let _ = new_job("mail", "", "", "", std.json.encode(mail))?
 }
 

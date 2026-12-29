@@ -7,6 +7,8 @@ namespace worker
 const PIPES: str = "exec \"$0\" \"$@\" 3<&0 4>&1 0</dev/null 1>/dev/null"
 /// It begins anew after so many pictures, because its memory grows.
 const MOST_PICTURES: u64 = 500
+/// How long it may take to read a message.
+const SEND_NS: u64 = 20_000_000_000
 /// All that Chrome gets of the environment.
 const CHROME_ENV: Vec<str> = ["PATH", "HOME", "USER", "LANG", "LC_ALL", "TMPDIR", "TZ", "LD_LIBRARY_PATH", "FONTCONFIG_FILE", "FONTCONFIG_PATH", "XDG_RUNTIME_DIR", "XDG_CACHE_HOME", "XDG_CONFIG_HOME"]
 
@@ -59,13 +61,10 @@ pub layer Browser.Piped(move program: str, move profile: str, sandbox: bool): Br
             let held: Option<Started> = std.mem.replace(mut k, .None)
             let ready: Option<Started> = match move held { .Some(s) => .Some(move s), .None => start(program, profile, sandbox) }
             if move ready is .Some(s) {
-                let sent: Option<bool> = try {
-                    std.sys.IoChild.write_all(mut s.child, std.bytes.of_str(text))?
-                    std.sys.IoChild.write_all(mut s.child, [0])?
-                    true
-                }
+                let until = std.sys.Clock.now() + SEND_NS
+                let sent = write(mut s, std.bytes.of_str(text), until) && write(mut s, [0], until)
                 put_back(mut k, move s)
-                sent ?? false
+                sent
             } else { false }
         })
         if !done {
@@ -120,6 +119,21 @@ priv fn start(program: str, profile: str, sandbox: bool) -> Option<Started> need
     let options = std.sys.SpawnOptions { stdin: .Pipe, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: true }
     let child = std.sys.spawn_io(command, options) catch { _ => return .None }
     .Some(Started { child: move child, heard: std.bytes.Bytes.new(), seen: 0, pictures: 0 })
+}
+
+/// Writes all of it, or gives up when Chrome does not read.
+priv fn write(mut s: Started, bytes: [u8], until: u64) -> bool needs { std.sys.Clock } {
+    let at: u64 = 0
+    while at < bytes.len() {
+        match (try std.sys.IoChild.write_some(mut s.child, bytes[at..])) {
+            .Ok(n) => at += n
+            .Err(e) => {
+                if e.kind != .WouldBlock || std.sys.Clock.now() > until { return false }
+                std.sys.Clock.sleep(std.time.millis(2))
+            }
+        }
+    }
+    true
 }
 
 /// Reads until a zero, and keeps what comes behind it.

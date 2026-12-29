@@ -70,7 +70,7 @@ priv fn run_serve(flags: Map<str, str>) needs { Machine } fails { Trouble } {
     let own: Vec<(str, str)> = [("CHROME_BIN", chrome.clone()), ("CHROME_PROFILE", "${cache_folder()}/chrome-${r.port}"), ("WORKER_KEY", fresh_key()?), ("SERVER", "http://$near"), ("PAGE", opened.parts.page), ("VERSION", VERSION)]
     let helpers: Vec<Helper> = Vec.new_linear()
     helpers.push_linear(helper(opened.parts.server, [r.address.clone(), "${r.port}"], environment_for("s", all, own)))
-    helpers.push_linear(helper(opened.parts.worker, ["quick"], environment_for("q", all, own)))
+    for what in ["quick", "post"] { helpers.push_linear(helper(opened.parts.worker, [what.clone()], environment_for("q", all, own))) }
     for _ in 0..chat_workers(r.settings) { helpers.push_linear(helper(opened.parts.worker, ["chat"], environment_for("c", all, own))) }
     if chrome == "" && !r.settings.has("CHROME") { std.sys.Stdio.eprintln(NO_CHROME) }
     say("blooddesign serves ${r.origin} from ${r.address}:${r.port}. The data is in ${r.data}.")
