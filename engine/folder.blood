@@ -99,6 +99,7 @@ priv struct FiledLayer {
     @std.Json(omit_empty: true) component: Option<bool> = .None
     @std.Json(omit_empty: true) family: str = ""
     @std.Json(omit_empty: true) variant: str = ""
+    @std.Json(omit_empty: true) stands_for: Option<StandsFor> = .None
     @std.Json(omit_empty: true) origin: str = ""
     @std.Json(omit_empty: true) of: str = ""
     @std.Json(omit_empty: true) size: str = ""
@@ -190,7 +191,7 @@ priv fn FiledValue.token(v: FiledValue) -> Token {
 priv fn filed_node(n: Node) -> FiledLayer {
     let is_live = n.kind == .Live
     FiledLayer {
-        id: n.id.clone(), kind: if n.kind == .Frame { .None } else { .Some(n.kind) }, name: n.name.clone(), component: only_yes(n.component), family: n.family.clone(), variant: n.variant.clone(), origin: n.origin.clone()
+        id: n.id.clone(), kind: if n.kind == .Frame { .None } else { .Some(n.kind) }, name: n.name.clone(), component: only_yes(n.component), family: n.family.clone(), variant: n.variant.clone(), stands_for: n.stands_for.clone(), origin: n.origin.clone()
         of: n.of.clone(), size: n.size.clone(), option: n.option.clone(), tag: n.tag.clone(), text: if is_live { "" } else { n.text.clone() }, code: if is_live { n.text.clone() } else { "" }
         src: n.src.clone(), link: n.link.clone(), motion: n.motion.clone(), theme: n.theme.clone(), hidden: only_yes(n.hidden), locked: only_yes(n.locked), backdrop: only_yes(n.backdrop)
         style: n.style.clone(), hover: n.hover.clone(), press: n.press.clone(), over: n.over.clone()
@@ -203,7 +204,7 @@ priv fn FiledLayer.node(l: FiledLayer, parent: str) -> Node {
     Node {
         id: l.id.clone(), kind, name: l.name.clone(), parent: parent.clone(), tag: l.tag.clone(), text: if kind == .Live { l.code.clone() } else { l.text.clone() }, src: l.src.clone()
         link: l.link.clone(), motion: l.motion.clone(), of: l.of.clone(), size: l.size.clone(), style: l.style.clone(), hover: l.hover.clone(), press: l.press.clone(), over: l.over.clone()
-        family: l.family.clone(), variant: l.variant.clone(), origin: l.origin.clone(), option: l.option.clone(), theme: l.theme.clone()
+        family: l.family.clone(), variant: l.variant.clone(), stands_for: l.stands_for.clone(), origin: l.origin.clone(), option: l.option.clone(), theme: l.theme.clone()
         hidden: l.hidden ?? false, locked: l.locked ?? false, component: l.component ?? false, backdrop: l.backdrop ?? false
     }
 }
@@ -558,7 +559,9 @@ priv fn take_layer(mut r: Unfolder, l: FiledLayer, parent: str, path: str) {
     if n.kind == .Live && l.text != "" || n.kind != .Live && l.code != "" { r.flaw(path, l.id, "Only a live frame has \"code\", and it has no \"text\".") }
     if (try r.doc.apply(.Add { node: n.clone(), before: "" })) is .Err(e) { return r.flaw(path, l.id, "The layer $id cannot be taken: ${e.why}.") }
     r.from.insert(l.id.clone(), path.clone())
-    for key in r.doc.lost_of(n) { r.flaw(path, l.id, "\"${cut(key, 120)}\" of the layer $id cannot be \"${cut(n.get(key) ?? "", 80)}\".") }
+    let trouble = code_trouble(n)
+    if trouble != "" { r.flaw(path, l.id, "The code of the layer $id cannot be taken: $trouble.") }
+    for key in r.doc.lost_of(n) { if key != "stands_for" { r.flaw(path, l.id, "\"${cut(key, 120)}\" of the layer $id cannot be \"${cut(n.get(key) ?? "", 80)}\".") } }
     for kid in l.layers { take_layer(mut r, kid, l.id, path) }
 }
 

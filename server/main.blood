@@ -99,6 +99,10 @@ priv fn answer(req: bl.Req, page: str) -> bl.Resp needs { Shop, bl.Sessions } fa
         hear_stripe(req)?
         return bl.Resp.empty(200)
     }
+    if path == "/hooks/github" && req.method == "POST" {
+        hear_github(req)?
+        return bl.Resp.empty(204)
+    }
     if req.method != "GET" && req.method != "HEAD" { fail .MethodNotAllowed("GET, HEAD") }
     if path.starts_with("/.well-known/") { return well_known(path) ?? fail .NotFound }
     if path.starts_with("/assets/") { return picture(req)? }
@@ -162,7 +166,8 @@ pub fn main() -> u8 {
             price_pro: setting("STRIPE_PRICE_PRO", ""), price_team: setting("STRIPE_PRICE_TEAM", "")
             mail: setting("RESEND_KEY", "") != "" || setting("SMTP", "") != "", proxy: setting("PROXY", ""), log_requests: setting("LOG_REQUESTS", "1") != "0"
             limits: Limits { designs: number("LIMIT_DESIGNS"), people: number("LIMIT_PEOPLE"), runs: number("LIMIT_RUNS"), storage_mb: number("LIMIT_STORAGE_MB") }
-            google: setting("GOOGLE_ID", ""), google_secret: setting("GOOGLE_SECRET", ""), github: setting("GITHUB_ID", ""), github_secret: setting("GITHUB_SECRET", ""), house_model: setting("HOUSE_MODEL", ""), local_models: setting("LOCAL_MODELS", "") == "1"
+            google: setting("GOOGLE_ID", ""), google_secret: setting("GOOGLE_SECRET", ""), github: setting("GITHUB_ID", ""), github_secret: setting("GITHUB_SECRET", "")
+            app_client: setting("GITHUB_APP_CLIENT", ""), app_slug: setting("GITHUB_APP_SLUG", ""), app_hook: setting("GITHUB_APP_HOOK", ""), house_model: setting("HOUSE_MODEL", ""), local_models: setting("LOCAL_MODELS", "") == "1"
             signup_allow: setting("SIGNUP_ALLOW", ""), guests: (std.num.parse_u64(setting("GUESTS", "0")) ?? 0).to_i64(), data: setting("DATA", "data")
             name: setting("NAME", "blooddesign"), brand: setting("BRAND", ""), contact: setting("CONTACT", ""), umami: setting("UMAMI_SITE", "")
         }

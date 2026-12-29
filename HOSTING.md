@@ -123,6 +123,7 @@ that `--env FILE` names. The first that has a setting counts. A change counts fr
 | `RESEND_KEY` | Sends mail with [Resend](https://resend.com) instead |
 | `GOOGLE_ID`, `GOOGLE_SECRET` | Lets people log in with Google. `ORIGIN` must start with `https://`, or be on `http://localhost` |
 | `GITHUB_ID`, `GITHUB_SECRET` | Lets people log in with GitHub, with the same rule for `ORIGIN` |
+| `GITHUB_APP_ID`, `GITHUB_APP_SLUG`, `GITHUB_APP_CLIENT`, `GITHUB_APP_SECRET`, `GITHUB_APP_HOOK`, `GITHUB_APP_KEY` | Lets designs live in repositories at GitHub, see [Designs in repositories](#designs-in-repositories) |
 | `UMAMI_SITE` | The id of a website in [Umami](https://umami.is), which then counts how people use the app, see below |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | Sends traces, metrics and logs to an OpenTelemetry collector, see [Telemetry](#telemetry). Empty: nothing is sent |
 | `ADDRESS`, `PORT` | Where it listens. `127.0.0.1` and `8080` when they are not set, and `0.0.0.0` in the container |
@@ -136,6 +137,22 @@ that `--env FILE` names. The first that has a setting counts. A change counts fr
 | `SECRET` | Seals the kept model keys. Made and kept in the data folder when it is not set |
 
 An entry with an `@domain` in `SIGNUP_ALLOW` works only with a login without a password.
+
+## Designs in repositories
+
+People can connect a design with a folder in a repository at GitHub, work on a branch in the browser and propose it as a pull request. For this
+your server needs a GitHub App of its own. A script makes it, on your computer with Node:
+
+```sh
+ORIGIN=https://design.example.com node tools/github-app.mjs --org your-organization
+```
+
+It opens a page that leads to GitHub, and writes the six settings into `github-app.env`. That file has the private key of the App: keep it out
+of Git. Put its lines into the settings file of `blooddesign serve`, or give it to the container with `--env-file github-app.env`. Without `--org` the App belongs to your own account.
+
+The App can read and write files and pull requests, only in repositories that somebody chose for it. The worker makes a token for one
+repository when it needs one, and ends it right after. Tokens are never kept, and the ones of people only answer which repositories are theirs.
+[How it works for people](docs/github.md)
 
 ## A proxy with TLS
 

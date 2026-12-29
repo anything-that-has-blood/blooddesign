@@ -1,0 +1,61 @@
+/// A folder that is only in memory, as the worker uses it for GitHub.
+namespace cli
+
+priv fn afar(base: engine.Folder, now: engine.Folder, known: Map<str, str>) -> Afar {
+    let pictures = Map.new<str, Vec<u8>>()
+    for name in now.assets { pictures.insert(name.clone(), []) }
+    Afar { place: "ferry/design", branch: "new-checkout", address: AT.clone(), design: "d1", base: base.clone(), texts: now.files.clone(), pictures, known: known.clone() }
+}
+
+priv fn with_text(f: engine.Folder, was: str, now: str) -> engine.Folder {
+    engine.Folder { files: f.files.map({ x => engine.FolderFile { path: x.path.clone(), text: x.text.replace(was, now) } }), assets: f.assets.clone() }
+}
+
+priv fn holds(f: engine.Folder, text: str) -> bool { f.files.any({ x => x.text.contains(text) }) }
+
+test "a folder in memory gets the design, and gives it what others changed" {
+    provide { std.sys.Clock.Test, Shelf.Memory(), Far.Near } {
+        Shelf.draw(at_first())
+        let none = engine.Folder {}
+        let first = afar(none, none, Map.new<str, str>()).settle()?
+        assert first.folder.files.any({ f => f.path == "design.json" }) && first.folder.files.any({ f => f.path == ".gitattributes" }) && Shelf.pushes() == 0
+
+        assert holds(Afar { name: "Harbour", ..afar(none, none, Map.new<str, str>()) }.settle()?.folder, "\"Harbour\"") && Shelf.name() != "Harbour"
+
+        // Both sides change something else.
+        let base = engine.Folder { files: first.folder.files.filter({ f => f.path != ".gitattributes" }), assets: first.folder.assets.clone() }
+        let word = Shelf.doc().nodes.get_cloned("b") ?? fail Trouble { why: "no text" }
+        Shelf.draw([setting("b", "text", "Sum")])
+        Shelf.rename("A copy")
+        let title = Shelf.doc().title_of("a")
+        let second = afar(base, with_text(base, "\"$title\"", "\"Paid\""), first.known).settle()?
+        assert word.text != "Sum" && holds(second.folder, "\"Sum\"") && holds(second.folder, "\"Paid\"") && !holds(second.folder, "A copy")
+        assert Shelf.doc().title_of("a") == "Paid" && Shelf.name() == "A copy"
+
+        // The folder came into the branch while somebody drew on, and there was no design before.
+        Shelf.draw([text_layer("z", "m", "Pier")])
+        let later = afar(none, second.folder, second.known).settle()?
+        assert holds(later.folder, "\"Pier\"") && Shelf.doc().title_of("a") == "Paid" && Shelf.doc().has("n")
+
+        // A folder that came from a copy, while the design went on: what the design was before tells who changed what.
+        Shelf.rename("A copy")
+        let was = Shelf.doc().save()
+        let brought = with_text(later.folder, "\"Pier\"", "\"Dock\"")
+        Shelf.draw([setting("b", "text", "Total")])
+        assert afar(none, brought, later.known).settle()?.waits != ""
+        let both = Afar { name: "Ferry", start: was, ..afar(none, brought, later.known) }.settle()?
+        assert holds(both.folder, "\"Total\"") && holds(both.folder, "\"Dock\"") && Shelf.name() == "A copy"
+        Shelf.draw([setting("b", "text", "Sum")])
+
+        // Both change the same.
+        Shelf.draw([setting("b", "text", "Total")])
+        let theirs = with_text(second.folder, "\"Sum\"", "\"Amount\"")
+        let waits = afar(second.folder, theirs, second.known).settle()?
+        assert waits.waits != "" && waits.asked != "" && waits.folder.files == theirs.files && Shelf.open() == 1
+        Shelf.decide("folder")
+        let chosen = Afar { asked: waits.asked.clone(), ..afar(second.folder, theirs, second.known) }.settle()?
+        assert chosen.waits == "" && chosen.asked == "" && holds(chosen.folder, "\"Amount\"") && !holds(chosen.folder, "\"Total\"")
+        let told = told_of("design", base, second.folder, second.known)
+        assert told.screens.len() == 1 && told.words.contains("Paid") && told.screens[0].before != told.screens[0].after
+    }
+}

@@ -31,6 +31,9 @@ and typefaces. A changed value lists the screens that look different because of 
 
 `-o review.html` also makes a page with each screen before and after. It is one file with the pictures inside, and the browser of the reader draws it.
 
+When a component [stands for a file of the repository](code.md) and changed, but the file did not, it says so: "Button changed in the design, and
+`src/components/Button.tsx` did not." This is only a hint. It also says when there is no such file.
+
 - It compares exactly these two commits. When `main` went on in between, take the commit where your branch began:
   `blooddesign compare "$(git merge-base main HEAD)" HEAD design`
 - Live frames do not run in the page. They show as an empty box with their name.

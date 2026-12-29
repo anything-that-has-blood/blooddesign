@@ -23,6 +23,11 @@ pub struct Site {
     pub google_secret: str = ""
     pub github: str = ""
     pub github_secret: str = ""
+    /// The GitHub App that reads and writes designs in repositories: its client id, its name in addresses, and the secret of its messages. The
+    /// worker has the rest. Without any of them nobody can connect a repository.
+    pub app_client: str = ""
+    pub app_slug: str = ""
+    pub app_hook: str = ""
     /// A model that the service pays for, as `kind|name|address|key|model|vision`.
     pub house_model: str = ""
     /// Whether workspaces may use models on private addresses, such as Ollama on the same computer.

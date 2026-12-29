@@ -391,6 +391,17 @@ test "an agent draws, edits and reads, and a person sees it" {
         assert ada.get("/api/files/$file").contains("Big card")
         assert words_of(agent(key, "get_code", "{\"design\":\"$file\",\"node\":\"$id\",\"format\":\"react\"}")).contains("BigCard")
 
+        // A component can stand for code, and only for a name in a package or a file.
+        let _ = agent(key, "make_component", "{\"design\":\"$file\",\"id\":\"$id\"}")
+        let card = std.json.encode(r#"{"from":"antd","name":"Card","text":"title"}"#)
+        let call = std.json.encode(r#"{"from":"antd","name":"Card()"}"#)
+        std.test.assert_eq("link", words_of(agent(key, "edit_nodes", "{\"design\":\"$file\",\"edits\":[{\"id\":\"$id\",\"set\":{\"stands_for\":$card}}]}")), "Done.")
+        assert words_of(agent(key, "edit_nodes", "{\"design\":\"$file\",\"edits\":[{\"id\":\"$id\",\"set\":{\"stands_for\":$call}}]}")).contains("is no name of a component in code")
+        assert words_of(agent(key, "read_design", "{\"design\":\"$file\"}")).contains("in code <Card> from antd")
+        let copy = words_of(agent(key, "draw", "{\"design\":\"$file\",\"html\":\"<div data-name='Home' style='width:300px;height:200px'><instance of='$id'></instance></div>\"}"))["Done. New: ".len()..].clone()
+        assert words_of(agent(key, "get_code", "{\"design\":\"$file\",\"node\":\"$copy\",\"format\":\"react\"}")).contains("<Card title=\"Hello\" />")
+        let _ = agent(key, "delete_nodes", "{\"design\":\"$file\",\"ids\":[\"$copy\"]}")
+
         // Frames never lie on each other, also when the agent says that all go to the same place.
         let screen = "<div style='position:absolute;left:0;top:0;width:390px;height:844px'></div>"
         let _ = agent(key, "draw", "{\"design\":\"$file\",\"html\":${std.json.encode("$screen$screen")}}")
@@ -1500,6 +1511,163 @@ test "a folder asks, people decide, and a key only asks" {
         for i in 0..501 { many.push("c$i") }
         assert by_folder("POST", "/$file/asked", key, question(doc, "", many)).status == 422
         assert by_folder("POST", "/$file/asked", key, r#"{"base":"{","conflicts":[{"id":"a","what":"layer","node":"b","key":"text"}]}"#).status == 422
+    }
+}
+
+priv fn hub_site() -> Site { Site { app_client: "Iv1.app", app_slug: "yard", app_hook: "hook-secret", ..TEST_SITE.clone() } }
+
+priv fn from_hub(id: str, event: str, secret: str, body: str) -> u16 needs { bl.Web } {
+    let sign = std.text.to_hex(std.slice.to_vec(std.crypto.hmac_sha256(secret, body)))
+    bl.Web.respond(bl.Req.post("/hooks/github", body.clone()).with_header("x-github-event", event).with_header("x-github-delivery", id).with_header("x-hub-signature-256", "sha256=$sign")).status
+}
+
+/// Takes the next job for GitHub, and gives what it says and its number.
+priv fn hub_job() -> (GitCall, str) needs { bl.Web } {
+    let job = worker("/internal/claim", r#"{"kinds":["github"]}"#).body
+    (std.json.decode<GitCall>(part(job, "input")) ?? GitCall { way: "none" }, part(job, "id"))
+}
+
+priv fn end_hub_job(id: str, a: GitAnswer) needs { bl.Web } {
+    let _ = worker("/internal/done", std.json.encode(Done { job: id.clone(), answer: std.json.encode(a) }))
+}
+
+/// Connects a design of somebody with a repository, with the worker played here.
+priv fn connected(v: Visitor, file: str) needs { bl.Web } {
+    let url = part(v.send("POST", "/api/files/$file/github/leave", "").body, "link")
+    let state = url.split("&state=")[1].clone()
+    let _ = v.send("POST", "/api/github/repos", "{\"state\":\"$state\",\"code\":\"good\"}")
+    let (_, who) = hub_job()
+    end_hub_job(who, GitAnswer { repos: [Offered { installation: 7, id: 70, name: "acme/ferry", branch: "main" }] })
+    let _ = v.send("POST", "/api/files/$file/github", r#"{"installation":7,"repo":70}"#)
+    let (_, job) = hub_job()
+    end_hub_job(job, GitAnswer { name: "acme/ferry", seen: "c1", trunk: "c1" })
+}
+
+test "a design lives in a repository, and only GitHub and its people move it" {
+    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Test, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(hub_site()), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, Pantry.Memory, SqlSessions, bl.otel.Off, App("page") } {
+        let _ = sql.migrate(migrations())?
+        let ada = joined("ada")
+        let eve = joined("eve")
+        let home = home_of(ada)
+        let file = part(ada.send("POST", "/api/workspaces/$home/files", r#"{"name":"Ferry"}"#).body, "id")
+        let other = part(ada.send("POST", "/api/workspaces/$home/files", r#"{"name":"Two"}"#).body, "id")
+        for (method, path) in [("GET", ""), ("POST", ""), ("DELETE", ""), ("POST", "/leave"), ("POST", "/branch"), ("POST", "/propose"), ("POST", "/look")] {
+            assert eve.send(method, "/api/files/$file/github$path", r#"{"name":"x","title":"x","installation":7,"repo":70}"#).status == 404
+        }
+        assert ada.send("POST", "/api/files/$file/github", r#"{"installation":7,"repo":70}"#).status == 404
+
+        // What somebody began, nobody else ends.
+        let state = part(ada.send("POST", "/api/files/$file/github/leave", "").body, "link").split("&state=")[1].clone()
+        assert eve.send("POST", "/api/github/repos", "{\"state\":\"$state\",\"code\":\"good\"}").status == 404
+        connected(ada, file)
+        assert ada.get("/api/files/$file/github").contains("acme/ferry")
+        connected(ada, other)
+        assert !ada.get("/api/files/$other/github").contains("\"link\":{")
+
+        // The key of a job opens the folder of its design, until the job ends.
+        assert ada.send("POST", "/api/files/$file/github/look", "").status == 200
+        let (call, job) = hub_job()
+        assert call.way == "step" && call.seen == "c1" && call.empty
+        assert by_folder("GET", "/$file", call.key, "").status == 200
+        assert by_folder("GET", "/$other", call.key, "").status != 200
+        assert by_folder("POST", "", call.key, r#"{"name":"Mine","system":""}"#).status != 200
+        assert agent(call.key, "list_designs", "{}").status == 401
+
+        // A message that comes during the work is looked at after it, and once.
+        let push = r#"{"ref":"refs/heads/main","installation":{"id":7},"repository":{"id":70}}"#
+        assert from_hub("d1", "push", "made up", push) == 401 && from_hub("d1", "push", "hook-secret", push) == 204
+        end_hub_job(job, GitAnswer { name: "acme/ferry", seen: "c2", trunk: "c2" })
+        assert by_folder("GET", "/$file", call.key, "").status == 401
+        let (after, again) = hub_job()
+        assert after.way == "step" && after.seen == "c2"
+        end_hub_job(again, GitAnswer { name: "acme/ferry", seen: "c2", trunk: "c2" })
+        assert from_hub("d1", "push", "hook-secret", push) == 204
+        assert from_hub("d2", "push", "hook-secret", push.replace("main", "else")) == 204
+        assert from_hub("d3", "push", "hook-secret", push.replace("\"id\":7}", "\"id\":8}")) == 204
+        assert hub_job().0.way == "none"
+        assert from_hub("d4", "push", "hook-secret", push) == 204
+        let (_, silent) = hub_job()
+        assert silent != ""
+
+        // A worker that ended leaves the design to the next one.
+        std.sys.Clock.Test.advance(std.time.seconds(1_000))
+        assert hub_job().0.way == "none" && ada.get("/api/files/$file/github").contains("too long")
+
+        // A branch is a copy, and says whose name goes along only when they want that.
+        assert ada.send("POST", "/api/files/$file/github/propose", r#"{"title":"No"}"#).status == 409
+        let copy = part(ada.send("POST", "/api/files/$file/github/branch", r#"{"name":"New Pay!"}"#).body, "id")
+        assert ada.send("POST", "/api/files/$file/github/branch", r#"{"name":"new pay"}"#).status == 422
+        assert ada.send("POST", "/api/files/$copy/github/propose", r#"{"title":"Pay","named":false}"#).status == 200
+        let (first, proposing) = hub_job()
+        assert first.way == "propose" && first.head == "design/new-pay" && first.by == "" && first.title == "Pay"
+        assert first.name == "Ferry" && !first.bare && first.start == ""
+        end_hub_job(proposing, GitAnswer { name: "acme/ferry", seen: "c3", trunk: "c2", pull: 41, state: "open" })
+        assert ada.send("POST", "/api/files/$copy/github/propose", r#"{"title":"Pay","named":true}"#).status == 200
+        let (second, more) = hub_job()
+        assert second.by == "ada <ada@yard.test>"
+        end_hub_job(more, GitAnswer { name: "acme/ferry", seen: "c3", trunk: "c2", pull: 41, state: "merged" })
+        let (follows, merged) = hub_job()
+        assert follows.file == file && follows.way == "step"
+        end_hub_job(merged, GitAnswer { gone: true })
+        assert !ada.get("/api/files/$file/github").contains("\"link\":{") && !ada.get("/api/files/$copy/github").contains("\"link\":{")
+        assert ada.get("/api/files/$copy").contains("page1")
+    }
+}
+
+test "a branch from before the folder keeps where it began" {
+    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Test, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(hub_site()), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, Pantry.Memory, SqlSessions, bl.otel.Off, App("page") } {
+        let _ = sql.migrate(migrations())?
+        let ada = joined("ada")
+        let home = home_of(ada)
+        let file = part(ada.send("POST", "/api/workspaces/$home/files", r#"{"name":"Ferry"}"#).body, "id")
+        connected(ada, file)
+        let _ = run("UPDATE gits SET bare = 1", [])?
+        let copies: Vec<str> = []
+        for name in ["one", "two"] {
+            std.sys.Clock.Test.advance(std.time.seconds(5))
+            copies.push(part(ada.send("POST", "/api/files/$file/github/branch", "{\"name\":\"$name\"}").body, "id"))
+            assert ada.send("POST", "/api/files/$file/changes", "{\"tag\":\"t\",\"ops\":[{\"op\":\"add\",\"node\":{\"id\":\"after-$name\",\"parent\":\"page1\"}}]}").status == 200
+        }
+
+        // The second one is merged first, and brings the folder.
+        assert ada.send("POST", "/api/files/${copies[1]}/github/propose", r#"{"title":"Two"}"#).status == 200
+        let (second, job) = hub_job()
+        assert second.bare && second.start.contains("after-one") && !second.start.contains("after-two")
+        end_hub_job(job, GitAnswer { name: "acme/ferry", seen: "c3", trunk: "c1", pull: 41, state: "merged", bare: true })
+        let (main, follows) = hub_job()
+        assert main.file == file && main.start == second.start
+        end_hub_job(follows, GitAnswer { name: "acme/ferry", seen: "c4", trunk: "c4" })
+        assert ada.send("POST", "/api/files/${copies[0]}/github/propose", r#"{"title":"One"}"#).status == 200
+        let (first, _) = hub_job()
+        assert first.bare && first.start != "" && !first.start.contains("after-one")
+        assert ada.send("POST", "/api/files/$file/github/look", "").status == 200 && !hub_job().0.bare
+    }
+}
+
+test "who leaves a workspace takes their connection along" {
+    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Fixed, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(hub_site()), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, Pantry.Memory, SqlSessions, bl.otel.Off, App("page") } {
+        let _ = sql.migrate(migrations())?
+        let ada = joined("ada")
+        let bob = joined("bob")
+        let home = home_of(ada)
+        let file = part(ada.send("POST", "/api/workspaces/$home/files", r#"{"name":"Ferry"}"#).body, "id")
+        let id = part(raw_of(bob.get("/api/me"), "user"), "id")
+        let _ = run("INSERT INTO members (workspace, user, role) VALUES (?, ?, 'admin')", [sql.text(home), sql.text(id)])?
+        connected(bob, file)
+        assert ada.get("/api/files/$file/github").contains("acme/ferry")
+        assert ada.send("POST", "/api/workspaces/$home/members", "{\"user\":\"$id\",\"role\":\"\"}").status == 200
+        assert !ada.get("/api/files/$file/github").contains("acme/ferry")
+    }
+}
+
+test "a server without the App says so" {
+    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Fixed, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(TEST_SITE.clone()), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, Pantry.Memory, SqlSessions, bl.otel.Off, App("page") } {
+        let _ = sql.migrate(migrations())?
+        let ada = joined("ada")
+        let file = part(ada.send("POST", "/api/workspaces/${home_of(ada)}/files", r#"{"name":"Ferry"}"#).body, "id")
+        assert ada.get("/api/files/$file/github").contains("\"ready\":false")
+        assert ada.send("POST", "/api/files/$file/github/leave", "").status == 501
+        assert from_hub("d1", "push", "", "{}") == 401
     }
 }
 

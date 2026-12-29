@@ -106,6 +106,7 @@ a server. `system` is the `id` of the system in `design.json`. A copy of another
 - `layers` has what is in the layer, from back to front.
 - `style`, `hover`, `press` and `over` keep their order, because with `overflow` and `overflow-x` the later one counts.
 - `code` names the file with the code of a live frame.
+- `stands_for` in a component says [which code it is](code.md): `from`, `name`, `props` and `text`.
 
 A picture is `/assets/3f9a0c.png` in a layer, which is the file `assets/3f9a0c.png` in the folder.
 

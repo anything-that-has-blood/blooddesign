@@ -3080,6 +3080,11 @@
   align-items: center;
 }
 
+.row.variant > textarea {
+  min-height: 32px;
+  field-sizing: content;
+}
+
 .row.variant > span {
   overflow: hidden;
   color: var(--ink-2);
@@ -3491,4 +3496,10 @@
   padding: 0 14px;
   border: 1px solid #ccc;
   border-radius: 6px;
+}
+
+.repo-place .name,
+.version-list .name {
+  display: grid;
+  min-width: 0;
 }

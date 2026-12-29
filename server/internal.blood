@@ -52,6 +52,7 @@ priv fn claim(c: Claim) -> bl.Resp needs { Shop } fails { bl.Fail } {
         order_cover()?
         end_guests()?
     }
+    if c.kinds.contains("github") { end_silent_git()? }
     let marks = std.text.join(c.kinds.map({ _ => "?" }), ",")
     let kinds = c.kinds.map({ k => sql.text(k) })
     kinds.push(sql.int(now_ms()))
@@ -62,6 +63,16 @@ priv fn claim(c: Claim) -> bl.Resp needs { Shop } fails { bl.Fail } {
             .Ok(r) => return bl.Resp.json(200, Job { input: std.json.encode(r), ..j })
             .Err(_) => {
                 finish_run(j, "This model cannot be used any more. Choose another one.")?
+                return bl.Resp.empty(204)
+            }
+        }
+    }
+    if j.kind == "github" {
+        match (try git_call(j)) {
+            .Ok(call) => return bl.Resp.json(200, Job { input: std.json.encode(call), ..j })
+            .Err(_) => {
+                let _ = run("DELETE FROM jobs WHERE id = ?", [sql.text(j.id)])?
+                end_git(j, "", "This design cannot be changed any more by whoever connected it.")?
                 return bl.Resp.empty(204)
             }
         }
@@ -139,6 +150,7 @@ priv fn done(d: Done) -> bl.Resp needs { Shop } fails { bl.Fail } {
             let _ = bl.Later.keep(j.user, if d.trouble != "" { "{\"error\":$trouble}" } else { d.answer.clone() })
         }
         "social" => { let _ = bl.Later.keep(j.user, social_answer(d)?) }
+        "github" => end_git(j, d.answer, d.trouble)?
         "shrink" => keep_copies(j.input, d.answer)?
         "look" => {
             let shot = std.json.decode<Shot>(j.input) catch { _ => fail .Internal }

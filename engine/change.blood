@@ -93,6 +93,7 @@ priv fn clean_node(n: Node) -> Node {
         option: if is_id(n.option) { n.option.clone() } else { "" }
         family: cut_line(n.family)
         variant: tidy_variant(n.variant)
+        stands_for: clean_code(n.stands_for)
         origin: cut_line(n.origin)
         tag: clean_tag(n.tag)
         text: clean_text(n.kind, n.text)
@@ -184,6 +185,7 @@ priv fn Node.set(mut n: Node, key: str, value: str) -> Vec<(str, str)> fails { R
         return [(key.clone(), old)]
     }
     let old = n.get(key) ?? fail Refused { why: "a node has no \"$key\"" }
+    if key == "stands_for" { let _ = read_code(value)? }
     n.put(key, value)
     [(key.clone(), old)]
 }
@@ -206,13 +208,14 @@ pub fn Node.put(mut n: Node, key: str, value: str) {
         "option" => n.option = if is_id(value) { value.clone() } else { "" }
         "family" => n.family = cut_line(value)
         "variant" => n.variant = tidy_variant(value)
+        "stands_for" => n.stands_for = read_code(value) catch { _ => .None }
         "backdrop" => n.backdrop = value == "true"
         _ => {}
     }
 }
 
 /// The keys that `Set` takes, without those of styles and of what an instance changes.
-const PLAIN_KEYS: Vec<str> = ["name", "tag", "text", "src", "link", "motion", "theme", "hidden", "locked", "component", "option", "family", "variant", "of", "size", "backdrop"]
+const PLAIN_KEYS: Vec<str> = ["name", "tag", "text", "src", "link", "motion", "theme", "hidden", "locked", "component", "option", "family", "variant", "stands_for", "of", "size", "backdrop"]
 
 /// One value of a node by its key, as `Set` names it.
 pub fn Node.get(n: Node, key: str) -> Option<str> {
@@ -234,6 +237,7 @@ pub fn Node.get(n: Node, key: str) -> Option<str> {
         "option" => .Some(n.option.clone())
         "family" => .Some(n.family.clone())
         "variant" => .Some(n.variant.clone())
+        "stands_for" => .Some(if n.stands_for is .Some(c) { std.json.encode(c) } else { "" })
         "of" => .Some(n.of.clone())
         "size" => .Some(n.size.clone())
         "backdrop" => .Some(flag(n.backdrop))

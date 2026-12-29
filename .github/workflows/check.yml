@@ -51,6 +51,8 @@ jobs:
       - run: node tools/try/merge.mjs
       - run: node tools/try/sync.mjs
       - run: (cd tools/try && npm ci --no-audit --no-fund) && node tools/try/review.mjs
+      - run: node tools/try/github.mjs
+      - run: (cd tools/try/code && npm ci --no-audit --no-fund) && node tools/try/code.mjs
 
       # GitHub's Ubuntu knows Google Chrome, so it may make its sandbox.
       - name: Try the service without a container

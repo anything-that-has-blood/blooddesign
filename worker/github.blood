@@ -1,0 +1,430 @@
+/// Designs in repositories at GitHub. The worker reads the folder of a design there, lets `cli.Afar` bring it and the design in step, and
+/// proposes what changed as a pull request. A token is for one repository, and ends with the job.
+namespace worker
+
+const MOST_FILES: u64 = 4000
+const MOST_PAIRS: u64 = 6
+const MOST_RETRIES: u64 = 4
+const PICTURES: str = "blooddesign-pictures"
+
+/// `way` is `who`, `connect`, `step` or `propose`. `seen` is the commit on `head`, or on `branch` while there is no `head`, that both sides had, and `trunk`
+/// the one on `branch`.
+@derive(std.Json)
+priv struct GitCall {
+    way: str
+    code: str = ""
+    back: str = ""
+    installation: i64 = 0
+    repo: i64 = 0
+    folder: str = ""
+    branch: str = ""
+    head: str = ""
+    seen: str = ""
+    trunk: str = ""
+    file: str = ""
+    key: str = ""
+    known: Map<str, str> = Map.new<str, str>()
+    title: str = ""
+    /// The name of the design that the branch follows.
+    name: str = ""
+    text: str = ""
+    by: str = ""
+    pull: i64 = 0
+    /// Whether there is nothing in the design yet.
+    empty: bool = false
+    /// Whether the branch that it follows had no design the last time, and how this one was when its path parted from the others.
+    bare: bool = false
+    start: str = ""
+    /// The question about what both sides changed, when people were asked.
+    asked: str = ""
+}
+
+/// `gone` means that the App may not reach the repository any more.
+@derive(std.Json)
+priv struct GitAnswer {
+    repos: Vec<Offered> = []
+    gone: bool = false
+    name: str = ""
+    seen: str = ""
+    trunk: str = ""
+    known: Map<str, str> = Map.new<str, str>()
+    pull: i64 = 0
+    state: str = ""
+    trouble: str = ""
+    /// Whether the branch that the design follows has none in the folder.
+    bare: bool = false
+    asked: str = ""
+}
+
+/// A repository in which the person may write, and to which the App was let in.
+@derive(std.Json) priv struct Offered { installation: i64, id: i64, name: str, branch: str }
+
+@derive(std.Json) priv struct HubToken { access_token: str = "", token: str = "" }
+@derive(std.Json) priv struct HubInstallation { id: i64 }
+@derive(std.Json) priv struct HubInstallations { installations: Vec<HubInstallation> }
+@derive(std.Json) priv struct HubRights { push: bool = false }
+@derive(std.Json) priv struct HubRepo { id: i64, full_name: str, default_branch: str = "main", permissions: Option<HubRights> = .None }
+@derive(std.Json) priv struct HubRepos { repositories: Vec<HubRepo> }
+@derive(std.Json) priv struct HubSha { sha: str }
+@derive(std.Json) priv struct HubRef { object: HubSha }
+@derive(std.Json) priv struct HubCommit { sha: str, tree: HubSha }
+@derive(std.Json) priv struct HubEntry { path: str, mode: str, @std.Json(rename: "type") kind: str, sha: str, size: u64 = 0 }
+@derive(std.Json) priv struct HubTree { sha: str, tree: Vec<HubEntry>, truncated: bool = false }
+@derive(std.Json) priv struct HubPull { number: i64, state: str, merged: bool = false }
+@derive(std.Json) priv struct HubFile { filename: str }
+@derive(std.Json) priv struct HubCompared { behind_by: i64, files: Vec<HubFile> = [] }
+
+/// One repository, with a token that opens nothing else.
+priv struct Hub { api: str, token: str, name: str }
+
+priv fn hub_send(method: http.Method, url: str, body: str, token: str, accept: str) -> http.ClientResponse needs { http.Client } fails { Trouble } {
+    let req = http.ClientRequest.new(method, url).with_max_response_bytes(64 * MB)
+    if body != "" { req = req.with_json_body(body) }
+    let ready = req.with_header("accept", accept)?.with_header("user-agent", "blooddesign")?.with_header("x-github-api-version", "2022-11-28")? catch { _ => fail Trouble { why: "GitHub could not be asked." } }
+    send(ready, token)?
+}
+
+priv fn Hub.ask(h: Hub, method: http.Method, path: str, body: str) -> http.ClientResponse needs { http.Client } fails { Trouble } {
+    hub_send(method, "${h.api}/repos/${h.name}/$path", body, h.token, "application/vnd.github+json")?
+}
+
+/// What GitHub gives for something that has to be there.
+priv fn Hub.read<T: std.Json>(h: Hub, method: http.Method, path: str, body: str) -> T needs { http.Client } fails { Trouble } {
+    let r = h.ask(method, path, body)?
+    if !r.is_ok() { fail Trouble { why: "GitHub said no (${r.status})." } }
+    r.json<T>() catch { _ => fail Trouble { why: "The answer of GitHub could not be read." } }
+}
+
+priv fn in_url(text: str) -> str {
+    let out = ""
+    std.enc.push_percent(mut out, text, .Component)
+    out.replace("%2F", "/")
+}
+
+/// The commit at the end of a branch, or nothing when there is no such branch.
+priv fn Hub.tip(h: Hub, branch: str) -> str needs { http.Client } fails { Trouble } {
+    let r = h.ask(.Get, "git/ref/heads/${in_url(branch)}", "")?
+    if r.status == 404 { return "" }
+    if !r.is_ok() { fail Trouble { why: "GitHub said no (${r.status})." } }
+    (r.json<HubRef>() catch { _ => fail Trouble { why: "The branch $branch could not be read." } }).object.sha
+}
+
+// ── Who ──
+
+/// Asks which repositories somebody may connect, with a token of theirs that ends here.
+priv fn who_may(c: GitCall) -> GitAnswer needs { http.Client, std.sys.Env } fails { Trouble } {
+    let api = address_of("GITHUB_API", GITHUB_API)
+    let (id, secret) = (setting("GITHUB_APP_CLIENT"), setting("GITHUB_APP_SECRET"))
+    let form = as_form([Entry { k: "client_id", v: id.clone() }, Entry { k: "client_secret", v: secret.clone() }, Entry { k: "code", v: c.code.clone() }, Entry { k: "redirect_uri", v: c.back.clone() }])
+    let req = http.ClientRequest.post("${address_of("GITHUB_LOGIN", GITHUB)}/login/oauth/access_token").with_text_body(form).with_header("content-type", "application/x-www-form-urlencoded")?.with_header("accept", "application/json")? catch { _ => fail Trouble { why: "GitHub could not be asked." } }
+    let r = http.Client.execute(req) catch { _ => fail Trouble { why: "GitHub did not answer. Try again." } }
+    let token = (r.json<HubToken>() ?? HubToken {}).access_token
+    if token == "" { fail Trouble { why: "GitHub did not accept this login. Try again." } }
+    let found = try repos_with(api, token)
+    // Nothing of the person stays, whatever came of it.
+    end_token(api, id, secret, token)
+    match move found { .Ok(repos) => GitAnswer { repos }, .Err(e) => fail e }
+}
+
+priv fn end_token(api: str, id: str, secret: str, token: str) needs { http.Client } {
+    let basic = "Basic ${std.enc.base64_str("$id:$secret", .Standard)}"
+    let _: Option<http.ClientResponse> = try {
+        let req = http.ClientRequest.new(.Delete, "$api/applications/$id/token").with_json_body(std.json.encode(HubToken { access_token: token.clone() }))
+        http.Client.execute(req.with_header("authorization", basic)?.with_header("user-agent", "blooddesign")?)?
+    }
+}
+
+priv fn repos_with(api: str, token: str) -> Vec<Offered> needs { http.Client } fails { Trouble } {
+    let out: Vec<Offered> = []
+    let all = hub_send(.Get, "$api/user/installations?per_page=100", "", token, "application/vnd.github+json")?
+    for i in (all.json<HubInstallations>() catch { _ => fail Trouble { why: "GitHub did not say where the App is." } }).installations {
+        for page in 1..11 {
+            let r = hub_send(.Get, "$api/user/installations/${i.id}/repositories?per_page=100&page=$page", "", token, "application/vnd.github+json")?
+            let repos = (r.json<HubRepos>() ?? HubRepos { repositories: [] }).repositories
+            for one in repos { if one.permissions is .Some(may) { if may.push { out.push(Offered { installation: i.id, id: one.id, name: one.full_name.clone(), branch: one.default_branch.clone() }) } } }
+            if repos.len() < 100 { break }
+        }
+    }
+    out
+}
+
+/// A token for one repository, or nothing when the App was taken away or shut out.
+priv fn hub_of(c: GitCall) -> Option<Hub> needs { http.Client, std.sys.Env, std.sys.Clock, std.sys.Random } fails { Trouble } {
+    let api = address_of("GITHUB_API", GITHUB_API)
+    let pass = app_pass(setting("GITHUB_APP_ID"), setting("GITHUB_APP_KEY"), std.sys.Clock.wall().ns / 1_000_000_000)?
+    let r = hub_send(.Post, "$api/app/installations/${c.installation}/access_tokens", "{\"repository_ids\":[${c.repo}],\"permissions\":{\"contents\":\"write\",\"pull_requests\":\"write\"}}", pass, "application/vnd.github+json")?
+    if r.status == 403 || r.status == 404 || r.status == 422 { return .None }
+    if !r.is_ok() { fail Trouble { why: "GitHub did not let the App in (${r.status})." } }
+    let token = (r.json<HubToken>() ?? HubToken {}).token
+    // The name can change, and the number stays.
+    let names = hub_send(.Get, "$api/installation/repositories", "", token, "application/vnd.github+json")?
+    let repo = (names.json<HubRepos>() ?? HubRepos { repositories: [] }).repositories.find({ x => x.id == c.repo }) ?? return .None
+    .Some(Hub { api, token, name: repo.full_name.clone() })
+}
+
+// ── Reading ──
+
+/// A design in a commit. `top` is the tree of the commit, `at` that of the folder, and `pictures` has the blobs of its pictures.
+priv struct Stand { commit: str, top: str = "", at: str = "", folder: engine.Folder = engine.Folder {}, pictures: Map<str, str> = Map.new<str, str>() }
+
+priv fn Hub.stand(h: Hub, commit: str, folder: str, mut known: Map<str, str>) -> Stand needs { http.Client } fails { Trouble } {
+    let out = Stand { commit: commit.clone() }
+    if commit == "" { return out }
+    out.top = h.read<HubCommit>(.Get, "git/commits/$commit", "")?.tree.sha
+    let at = out.top.clone()
+    for step in folder.split("/") {
+        let next = h.read<HubTree>(.Get, "git/trees/$at", "")?.tree.find({ e => e.path == step }) ?? return out
+        if next.kind != "tree" { fail Trouble { why: "$folder is no folder in the repository." } }
+        at = next.sha.clone()
+    }
+    out.at = at.clone()
+    let all = h.read<HubTree>(.Get, "git/trees/$at?recursive=1", "")?
+    let texts: Vec<HubEntry> = []
+    let size: u64 = 0
+    for e in all.tree {
+        let is_picture = e.path.starts_with("assets/") && engine.is_leaf(e.path["assets/".len()..])
+        if e.kind == "tree" || (!is_picture && !engine.is_folder_path(e.path)) { continue }
+        if e.kind != "blob" || !e.mode.starts_with("100") { fail Trouble { why: "$folder/${e.path} is a link. A design has only files and folders of its own." } }
+        if is_picture {
+            out.folder.assets.push(e.path["assets/".len()..].clone())
+            out.pictures.insert(e.path["assets/".len()..].clone(), e.sha.clone())
+        } else {
+            size += e.size
+            texts.push(e.clone())
+        }
+    }
+    if all.truncated || texts.len() > MOST_FILES || size > engine.MOST_FOLDER { fail Trouble { why: "$folder has more files than a design can have." } }
+    let missing = texts.filter({ e => !known.contains(e.sha) }).map({ e => e.sha.clone() })
+    let raws = h.blobs(missing)?
+    for i in 0..missing.len() { known.insert(missing[i].clone(), std.text.from_utf8(raws[i]) catch { _ => fail Trouble { why: "A file in $folder cannot be read as text." } }) }
+    for e in texts { out.folder.files.push(engine.FolderFile { path: e.path.clone(), text: known.get_cloned(e.sha) ?? "" }) }
+    out
+}
+
+priv fn Hub.blobs(h: Hub, shas: Vec<str>) -> Vec<Vec<u8>> needs { http.Client } fails { Trouble } {
+    let reqs: Vec<http.ClientRequest> = []
+    for sha in shas {
+        reqs.push(http.ClientRequest.get("${h.api}/repos/${h.name}/git/blobs/$sha").with_max_response_bytes(64 * MB).with_bearer(h.token)?.with_header("accept", "application/vnd.github.raw+json")?.with_header("user-agent", "blooddesign")? catch { _ => fail Trouble { why: "GitHub could not be asked." } })
+    }
+    let out: Vec<Vec<u8>> = []
+    for r in http.Client.execute_all(reqs, 8) {
+        match r {
+            .Ok(a) => {
+                if a.status != 200 { fail Trouble { why: "GitHub did not give all files (${a.status})." } }
+                out.push(a.body.clone())
+            }
+            .Err(_) => fail Trouble { why: "GitHub did not give all files." }
+        }
+    }
+    out
+}
+
+// ── In step ──
+
+/// The design on our server, for this job alone.
+priv layer Desk(address: str, key: str): cli.Far needs { Home } {
+    fn ask(method: str, path: str, body: str) -> (u16, Vec<u8>) { Home.folder(method, path, body, key) }
+}
+
+/// Puts the design and a branch together. When both changed the same it fails, and the answer has the question.
+priv fn Hub.settle(h: Hub, c: GitCall, branch: str, base: Stand, now: Stand, mut out: GitAnswer) -> cli.AfarDone needs { Tools } fails { Trouble } {
+    let pictures = Map.new<str, Vec<u8>>()
+    let known = out.known.clone()
+    let names = known.values()
+    let missing: Vec<str> = []
+    for name in now.folder.assets { if names.contains(name) { pictures.insert(name.clone(), []) } else { missing.push(name.clone()) } }
+    let raws = h.blobs(missing.map({ n => now.pictures.get_cloned(n) ?? "" }))?
+    for i in 0..missing.len() { pictures.insert(missing[i].clone(), raws[i].clone()) }
+    let a = cli.Afar { place: "${h.name.replace("/", "-")}/${c.folder}", branch: branch.clone(), address: std.sys.Env.var("ORIGIN") ?? "", design: c.file.clone(), base: base.folder.clone(), texts: now.folder.files.clone(), pictures, known, name: c.name.clone(), start: c.start.clone(), asked: out.asked.clone() }
+    let done = provide { Desk(setting("SERVER"), c.key) } { a.settle() catch { e => fail Trouble { why: e.why.clone() } } }
+    out.known = done.known.clone()
+    out.asked = done.asked.clone()
+    if done.waits != "" { fail Trouble { why: done.waits.clone() } }
+    done
+}
+
+/// Brings the design and its branch in step, and proposes the difference when somebody asked for that.
+priv fn ask_github(input: str) -> str needs { Tools } fails { Trouble } {
+    let c = std.json.decode<GitCall>(input) catch { _ => fail Trouble { why: "This is no work for GitHub." } }
+    if c.way == "who" { return std.json.encode(who_may(c)?) }
+    let .Some(h) = hub_of(c)? else { return std.json.encode(GitAnswer { gone: true }) }
+    let out = GitAnswer { name: h.name.clone(), seen: c.seen.clone(), trunk: c.trunk.clone(), known: c.known.clone(), pull: c.pull, bare: c.bare, asked: c.asked.clone() }
+    if c.pull != 0 {
+        let p = h.read<HubPull>(.Get, "pulls/${c.pull}", "")?
+        out.state = if p.merged { "merged" } else { p.state.clone() }
+    }
+    // A change that came into the branch is over, and the main design has it.
+    if out.state != "merged" { if (try h.keep_in_step(c, mut out)) is .Err(e) { out.trouble = e.why.clone() } }
+    std.json.encode(out)
+}
+
+priv fn Hub.keep_in_step(h: Hub, c: GitCall, mut out: GitAnswer) needs { Tools } fails { Trouble } {
+    let texts = Map.new<str, str>()
+    for _ in 0..MOST_RETRIES {
+        let target = h.tip(c.branch)?
+        if target == "" { fail Trouble { why: "There is no branch ${c.branch} in ${h.name}." } }
+        let head = if c.head == "" { "" } else { h.tip(c.head)? }
+        let there = h.stand(target, c.folder, mut texts)?
+        let last = h.stand(out.trunk, c.folder, mut texts)?
+        let has_design = there.folder.files.len() > 0
+        if c.way == "connect" && has_design && !c.empty { fail Trouble { why: "The folder ${c.folder} has a design already, and this one is not empty. Connect the folder with a new design." } }
+        if head == "" && !has_design && c.way != "propose" {
+            // The first pull request brings the folder.
+            out.seen = target.clone()
+            out.trunk = target.clone()
+            out.bare = true
+            return
+        }
+        if head == "" {
+            let done = h.settle(c, c.branch, last, there, mut out)?
+            out.seen = target.clone()
+            out.trunk = target.clone()
+            out.bare = !has_design
+            if c.way != "propose" { return }
+            if h.push(c, there, "", there, done)? is .Some(commit) { return h.propose(c, there, done, commit, mut out)? }
+            continue
+        }
+        let ours = h.stand(head, c.folder, mut texts)?
+        let before = h.stand(out.seen, c.folder, mut texts)?
+        // What others brought into the branch in the meantime comes first, so that the pull request has it.
+        if out.trunk != target && there.at != last.at { let _ = h.settle(c, c.branch, last, there, mut out)? }
+        out.trunk = target
+        out.bare = !has_design
+        let done = h.settle(c, c.head, before, ours, mut out)?
+        out.seen = head.clone()
+        if c.way != "propose" { return }
+        if h.push(c, there, head, ours, done)? is .Some(commit) { return h.propose(c, there, done, commit, mut out)? }
+    }
+    fail Trouble { why: "The branch goes on changing. Try again in a moment." }
+}
+
+// ── Writing ──
+
+@derive(std.Json) priv struct NewBlob { content: str, encoding: str }
+@derive(std.Json) priv struct NewCommit { message: str, tree: str, parents: Vec<str> }
+@derive(std.Json) priv struct NewRef { @std.Json(rename: "ref") name: str, sha: str }
+@derive(std.Json) priv struct NewPull { title: str, head: str, base: str, body: str }
+@derive(std.Json) priv struct NewBody { body: str }
+@derive(std.Json) priv struct HubBody { body: Option<str> = .None }
+
+priv fn text_entry(path: str, text: str) -> str { "{\"path\":${std.json.encode(path)},\"mode\":\"100644\",\"type\":\"blob\",\"content\":${std.json.encode(text)}}" }
+priv fn blob_entry(path: str, sha: str) -> str { "{\"path\":${std.json.encode(path)},\"mode\":\"100644\",\"type\":\"blob\",\"sha\":\"$sha\"}" }
+priv fn gone_entry(path: str) -> str { "{\"path\":${std.json.encode(path)},\"mode\":\"100644\",\"type\":\"blob\",\"sha\":null}" }
+priv fn tree_entry(path: str, sha: str) -> str { "{\"path\":${std.json.encode(path)},\"mode\":\"040000\",\"type\":\"tree\",\"sha\":\"$sha\"}" }
+
+priv fn Hub.tree(h: Hub, base: str, entries: Vec<str>) -> str needs { http.Client } fails { Trouble } {
+    let on = if base == "" { "" } else { "\"base_tree\":\"$base\"," }
+    h.read<HubSha>(.Post, "git/trees", "{$on\"tree\":[${std.text.join(entries, ",")}]}")?.sha
+}
+
+priv fn Hub.blob(h: Hub, base64: str) -> str needs { http.Client } fails { Trouble } {
+    h.read<HubSha>(.Post, "git/blobs", std.json.encode(NewBlob { content: base64.clone(), encoding: "base64" }))?.sha
+}
+
+/// Puts a commit at the end of a branch, which begins with it when `is_new`. False means that somebody was faster: a branch is never forced.
+priv fn Hub.move_branch(h: Hub, branch: str, commit: str, is_new: bool) -> bool needs { http.Client } fails { Trouble } {
+    let r = if is_new { h.ask(.Post, "git/refs", std.json.encode(NewRef { name: "refs/heads/$branch", sha: commit.clone() }))? } else { h.ask(.Patch, "git/refs/heads/${in_url(branch)}", "{\"sha\":\"$commit\",\"force\":false}")? }
+    if r.status == 409 || r.status == 422 { return false }
+    if !r.is_ok() { fail Trouble { why: "GitHub does not let the App write to the branch $branch (${r.status})." } }
+    true
+}
+
+/// Makes a commit of what changed in the folder and gives it. Nothing means that the branch moved meanwhile.
+priv fn Hub.push(h: Hub, c: GitCall, target: Stand, head: str, ours: Stand, done: cli.AfarDone) -> Option<str> needs { http.Client } fails { Trouble } {
+    let was = Map.new<str, str>()
+    for f in ours.folder.files { was.insert(f.path.clone(), f.text.clone()) }
+    let entries: Vec<str> = []
+    for f in done.folder.files { if was.remove(f.path) != .Some(f.text.clone()) { entries.push(text_entry(f.path, f.text)) } }
+    for path in was.keys() { entries.push(gone_entry(path)) }
+    for name in done.added.keys() { entries.push(blob_entry("assets/$name", h.blob(std.enc.base64_str(done.added.get_cloned(name) ?? [], .Standard))?)) }
+    for name in ours.folder.assets { if !done.folder.assets.contains(name) { entries.push(gone_entry("assets/$name")) } }
+    if entries.len() == 0 {
+        if head == "" { fail Trouble { why: "There is nothing to propose: ${c.branch} has the same design." } }
+        return .Some(head.clone())
+    }
+    let folder = h.tree(ours.at, entries)?
+    let first: Vec<str> = [target.commit.clone()]
+    let (base, parents) = if head == "" { (target.top.clone(), first) } else { h.ground(c, target, head, ours)? }
+    let tree = h.tree(base, [tree_entry(c.folder, folder)])?
+    let message = "${c.title}${if c.by == "" { "" } else { "\n\nCo-authored-by: ${c.by}" }}"
+    let commit = h.read<HubSha>(.Post, "git/commits", std.json.encode(NewCommit { message, tree, parents }))?.sha
+    if h.move_branch(c.head, commit, head == "")? { .Some(commit) } else { .None }
+}
+
+/// On which tree a commit stands, and what comes before it. When the branch has nothing but the design, it takes in the target at once.
+/// Otherwise GitHub, or somebody with Git, merges the code.
+priv fn Hub.ground(h: Hub, c: GitCall, target: Stand, head: str, ours: Stand) -> (str, Vec<str>) needs { http.Client } fails { Trouble } {
+    let r = h.read<HubCompared>(.Get, "compare/${target.commit}...$head", "")?
+    let is_alone = r.behind_by > 0 && r.files.len() < 300 && r.files.all({ f => f.filename.starts_with("${c.folder}/") })
+    if is_alone { (target.top.clone(), [head.clone(), target.commit.clone()]) } else { (ours.top.clone(), [head.clone()]) }
+}
+
+const BEGIN: str = "<!-- blooddesign: what follows is written anew with each change -->"
+const END: str = "<!-- blooddesign ends -->"
+
+/// The pull request that a branch has already, such as from a job whose answer was lost: GitHub takes no second one.
+priv fn Hub.find_pull(h: Hub, c: GitCall, mut out: GitAnswer) needs { http.Client } fails { Trouble } {
+    let from = in_url("${h.name.split("/")[0]}:${c.head}")
+    for p in h.read<Vec<HubPull>>(.Get, "pulls?state=open&head=$from&base=${in_url(c.branch)}", "")? {
+        out.pull = p.number
+        out.state = "open"
+    }
+}
+
+priv fn Hub.propose(h: Hub, c: GitCall, target: Stand, done: cli.AfarDone, commit: str, mut out: GitAnswer) needs { Tools } fails { Trouble } {
+    out.seen = commit.clone()
+    let told = cli.told_of(c.folder, target.folder, done.folder, done.known)
+    // The words are worth more than the pictures, so these never stop a proposal.
+    let pictures = h.pictures(c, commit, told.screens) catch { e => "\n_The pictures are missing: ${e.why}_\n" }
+    let part = "$BEGIN\n${engine.cut(told.words, 40_000)}\n$pictures\n$END"
+    if out.state != "open" { h.find_pull(c, mut out)? }
+    if out.state == "open" {
+        let had = h.read<HubBody>(.Get, "pulls/${out.pull}", "")?.body ?? ""
+        // What people wrote around it stays.
+        let from = std.text.split_once(had, BEGIN) ?? return
+        let to = std.text.split_once(from.after, END) ?? return
+        let _ = h.read<HubPull>(.Patch, "pulls/${out.pull}", std.json.encode(NewBody { body: "${from.before}$part${to.after}" }))?
+        return
+    }
+    let body = if c.text == "" { part } else { "${c.text}\n\n$part" }
+    let p = h.read<HubPull>(.Post, "pulls", std.json.encode(NewPull { title: c.title.clone(), head: c.head.clone(), base: c.branch.clone(), body }))?
+    out.pull = p.number
+    out.state = "open"
+}
+
+/// Takes the changed screens and keeps the pictures on a branch of their own, where whoever can read the repository sees them.
+priv fn Hub.pictures(h: Hub, c: GitCall, commit: str, screens: Vec<cli.LookedAt>) -> str needs { Tools } fails { Trouble } {
+    if screens.len() == 0 { return "" }
+    let some = screens[0..std.num.min(screens.len(), MOST_PAIRS)].to_vec()
+    let place = "${c.head}/${commit[0..12]}"
+    let entries: Vec<str> = []
+    let rows: Vec<(str, str, str)> = []
+    for i in 0..some.len() {
+        let names: Vec<str> = []
+        for (html, word) in [(some[i].before.clone(), "before"), (some[i].after.clone(), "after")] {
+            let path = "$place/${i + 1}-$word.png"
+            if html != "" {
+                entries.push(blob_entry(path, h.blob(take_picture(std.json.encode(Shot { html: html.clone(), scale: 1.0, format: "png", way: "mcp" }), mut Done { job: "" })?)?))
+                names.push(path)
+            } else { names.push("") }
+        }
+        rows.push((some[i].title.clone(), names[0].clone(), names[1].clone()))
+    }
+    for _ in 0..MOST_RETRIES {
+        let tip = h.tip(PICTURES)?
+        let base = if tip == "" { "" } else { h.read<HubCommit>(.Get, "git/commits/$tip", "")?.tree.sha }
+        let tree = h.tree(base, entries)?
+        let made = h.read<HubSha>(.Post, "git/commits", std.json.encode(NewCommit { message: "Pictures for ${c.head}", tree, parents: if tip == "" { [] } else { [tip.clone()] } }))?.sha
+        if !h.move_branch(PICTURES, made, tip == "")? { continue }
+        let at = "${address_of("GITHUB_LOGIN", GITHUB)}/${h.name}/blob/$made"
+        let cell = ""
+        for (title, before, after) in rows {
+            let one = if before == "" { "_New_" } else { "![Before]($at/${in_url(before)}?raw=true)" }
+            let two = if after == "" { "_Gone_" } else { "![After]($at/${in_url(after)}?raw=true)" }
+            cell.push("\n#### $title\n\n| Before | After |\n|---|---|\n| $one | $two |\n")
+        }
+        if screens.len() > some.len() { cell.push("\nand ${screens.len() - some.len()} more screens\n") }
+        return cell
+    }
+    fail Trouble { why: "The branch $PICTURES goes on changing." }
+}

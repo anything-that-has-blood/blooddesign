@@ -1,0 +1,354 @@
+/// Designs that live in a repository at GitHub, for people who work in the browser. The server knows where, and the worker talks to GitHub.
+/// Nothing here is secret: a token of GitHub never comes to the server.
+namespace server
+
+const OFFER_TIME: i64 = 600_000
+const GIT_TIME: i64 = 1_800_000
+/// A worker that is silent for so long has ended.
+const GIT_SILENCE: i64 = 900_000
+const MOST_BRANCHES: i64 = 100
+const PICTURES: str = "blooddesign-pictures"
+
+/// `head` is the branch of a copy that somebody works on, and `main` the design that it is a copy of. Both are empty for the design that follows
+/// `branch`. `seen` and `trunk` are the commits that both sides had, on `head` and on `branch`. While `branch` has no design in the folder it is `bare`, and a copy keeps in
+/// `start` how the design was when it began: whoever gets the folder later compares with that.
+@derive(sql.Row)
+priv struct Link {
+    file: str, workspace: str, user: str, installation: i64, repo: i64, name: str, folder: str, branch: str, head: str, main: str
+    seen: str, trunk: str, known: str, pull: i64, state: str, trouble: str, job: str, again: i64, bare: i64, asked: str
+}
+
+const LINK: str = "SELECT file, workspace, user, installation, repo, name, folder, branch, head, main, seen, trunk, known, pull, state, trouble, job, again, bare, asked FROM gits"
+
+/// A repository in which somebody may write, and to which they let the App in.
+@derive(std.Json) priv struct Offered { installation: i64, id: i64, name: str, branch: str }
+
+@derive(std.Json) priv struct GitWork { way: str, code: str = "", offer: str = "", title: str = "", text: str = "", by: str = "", link: Option<GitPlace> = .None }
+@derive(std.Json) priv struct GitPlace { installation: i64, repo: i64, name: str, folder: str, branch: str }
+
+/// What the worker gets, see `GitCall` there.
+@derive(std.Json)
+priv struct GitCall {
+    way: str, code: str = "", back: str = "", installation: i64 = 0, repo: i64 = 0, folder: str = "", branch: str = "", head: str = "", seen: str = "", trunk: str = ""
+    file: str = "", key: str = "", known: Map<str, str> = Map.new<str, str>(), title: str = "", text: str = "", by: str = "", pull: i64 = 0, empty: bool = false, name: str = "", bare: bool = false, start: str = "", asked: str = ""
+}
+
+@derive(std.Json)
+priv struct GitAnswer { repos: Vec<Offered> = [], gone: bool = false, name: str = "", seen: str = "", trunk: str = "", known: Map<str, str> = Map.new<str, str>(), pull: i64 = 0, state: str = "", trouble: str = "", bare: bool = false, asked: str = "" }
+
+@derive(std.Json) priv struct RepoAnswer { name: str, folder: str, branch: str, head: str, main: str, pull: i64, state: str, trouble: str, busy: bool, url: str }
+@derive(std.Json, sql.Row) priv struct BranchAnswer { file: str, title: str, head: str, pull: i64, state: str }
+@derive(std.Json) priv struct GithubAnswer { ready: bool, link: Option<RepoAnswer> = .None, branches: Vec<BranchAnswer> = [], repos: Vec<Offered> = [], install: str = "" }
+
+pub fn Site.has_github_app(s: Site) -> bool { s.app_client != "" && s.app_slug != "" && s.app_hook != "" }
+
+priv fn need_app() needs { Settings } fails { bl.Fail } { if !Settings.site().has_github_app() { fail .NotImplemented } }
+
+priv fn link_of(file: str) -> Option<Link> needs { sql.Db } fails { bl.Fail } { maybe<Link>("$LINK WHERE file = ?", [sql.text(file)])? }
+
+// ── Who may connect what ──
+
+/// Where somebody logs in at GitHub, only to show which repositories are theirs to connect.
+pub fn leave_for_repos(p: Place) -> str needs { sql.Db, Settings, std.sys.Random, std.sys.Clock } fails { bl.Fail } {
+    p.need(.Admin)?
+    need_app()?
+    let secret = new_secret("")?
+    let now = now_ms()
+    let _ = run("DELETE FROM git_offers WHERE until < ? OR (user = ? AND file = ?)", [sql.int(now), sql.text(p.member().user()), sql.text(p.file())])?
+    let _ = run("INSERT INTO git_offers (id, user, file, repos, until) VALUES (?, ?, ?, '[]', ?)", [sql.text(hash_of(secret)), sql.text(p.member().user()), sql.text(p.file()), sql.int(now + OFFER_TIME)])?
+    let site = Settings.site()
+    let url = "https://github.com/login/oauth/authorize?client_id="
+    std.enc.push_percent(mut url, site.app_client, .Component)
+    url.push("&redirect_uri=")
+    std.enc.push_percent(mut url, "${site.origin}/with/repositories", .Component)
+    url.push("&state=$secret")
+    url
+}
+
+@derive(sql.Row) priv struct OfferRow { file: str }
+
+/// Goes on when GitHub sent somebody back. The state shows that it began here, by the same person.
+pub fn take_repos(user: str, state: str, code: str) -> str needs { Shop } fails { bl.Fail } {
+    need_app()?
+    let id = hash_of(state)
+    let o = maybe<OfferRow>("SELECT file FROM git_offers WHERE id = ? AND user = ? AND until > ?", [sql.text(id), sql.text(user), sql.int(now_ms())])? ?? fail .NotFound
+    let p = open_place(user, o.file)?
+    p.need(.Admin)?
+    let promise = promised()?
+    let _ = new_job("github", p.member().workspace(), p.file(), promise, std.json.encode(GitWork { way: "who", code: code.clone(), offer: id }))?
+    promise
+}
+
+@derive(sql.Row) priv struct ReposRow { repos: str }
+
+priv fn repos_for(p: Place) -> Vec<Offered> needs { sql.Db, std.sys.Clock } fails { bl.Fail } {
+    let row = maybe<ReposRow>("SELECT repos FROM git_offers WHERE user = ? AND file = ? AND until > ?", [sql.text(p.member().user()), sql.text(p.file()), sql.int(now_ms())])? ?? return []
+    std.json.decode<Vec<Offered>>(row.repos) ?? []
+}
+
+/// A name that Git takes for a branch and that means nothing else to it.
+priv fn is_branch(name: str) -> bool {
+    let b: [u8] = name
+    for c in b { if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' || c == '/' || c == '+' || c == '#') { return false } }
+    name != "" && name.len() <= 120 && name.split("/").all({ s => s != "" && !s.starts_with(".") && !s.starts_with("-") && !s.ends_with(".") && !s.ends_with(".lock") && !s.contains("..") })
+}
+
+/// A folder in a repository. The root is none, and what GitHub or Git run is none either.
+priv fn tidy_folder(path: str) -> str fails { bl.Fail } {
+    let steps = path.trim().split("/").filter({ s => s != "" }).map({ s => s.clone() })
+    if steps.len() == 0 || steps.len() > 8 || !steps.all({ s => engine.is_leaf(s) }) { fail bl.invalid("folder", "has to be a folder in the repository, such as design") }
+    std.text.join(steps, "/")
+}
+
+@derive(std.Json) priv struct ConnectBody { installation: i64, repo: i64, folder: str = "design", branch: str = "" }
+
+/// Connects a design with a folder. Only a repository from the list that GitHub gave can be meant. The promise says when it is done.
+pub fn connect_repo(p: Place, b: ConnectBody) -> str needs { Shop } fails { bl.Fail } {
+    p.need(.Admin)?
+    p.need_edit()?
+    need_app()?
+    if link_of(p.file())?.is_some() { fail .Conflict }
+    let repo = repos_for(p)?.find({ r => r.id == b.repo && r.installation == b.installation }) ?? fail .NotFound
+    let branch = if b.branch.trim() == "" { repo.branch.clone() } else { b.branch.trim().clone() }
+    if !is_branch(branch) { fail bl.invalid("branch", "is no name of a branch") }
+    let place = GitPlace { installation: repo.installation, repo: repo.id, name: repo.name.clone(), folder: tidy_folder(b.folder)?, branch }
+    let others = count("SELECT count(*) FROM gits g JOIN files f ON f.id = g.file WHERE g.repo = ? AND g.folder = ? AND g.branch = ? AND g.main = '' AND f.trashed = 0", [sql.int(place.repo), sql.text(place.folder), sql.text(place.branch)])?
+    if others > 0 { fail bl.invalid("folder", "belongs to another design already") }
+    let promise = promised()?
+    let _ = new_job("github", p.member().workspace(), p.file(), promise, std.json.encode(GitWork { way: "connect", by: p.member().user(), link: .Some(place) }))?
+    promise
+}
+
+/// Ends the connection of a design and of its branches. Nothing changes in the repository.
+pub fn disconnect(p: Place) needs { sql.Db, bl.Live } fails { bl.Fail } {
+    p.need(.Admin)?
+    end_links("(file = ?1 OR main = ?1)", [sql.text(p.file())])?
+}
+
+/// Ends the connections of somebody who left a workspace.
+pub fn end_links_of(workspace: str, user: str) needs { sql.Db, bl.Live } fails { bl.Fail } { end_links("workspace = ? AND user = ?", [sql.text(workspace), sql.text(user)])? }
+
+@derive(sql.Row) priv struct FileRow { file: str }
+@derive(sql.Row) priv struct TitleRow { name: str }
+
+priv fn end_links(which: str, values: [sql.Val]) needs { sql.Db, bl.Live } fails { bl.Fail } {
+    let all = rows<FileRow>("SELECT file FROM gits WHERE $which", values)?
+    let _ = run("DELETE FROM asked WHERE id IN (SELECT asked FROM gits WHERE $which)", values)?
+    let _ = run("DELETE FROM gits WHERE $which", values)?
+    for f in all { for what in ["github", "asked"] { tell_file(f.file, what, "{}") } }
+}
+
+// ── Working on it ──
+
+pub fn about_github(p: Place) -> GithubAnswer needs { sql.Db, Settings, std.sys.Clock } fails { bl.Fail } {
+    let site = Settings.site()
+    if !site.has_github_app() { return GithubAnswer { ready: false } }
+    let out = GithubAnswer { ready: true, install: "https://github.com/apps/${site.app_slug}/installations/new" }
+    let .Some(l) = link_of(p.file())? else {
+        if (try p.need(.Admin)) is .Ok(_) { out.repos = repos_for(p)? }
+        return out
+    }
+    let at = "https://github.com/${l.name}"
+    out.link = .Some(RepoAnswer {
+        name: l.name.clone(), folder: l.folder.clone(), branch: l.branch.clone(), head: l.head.clone(), main: l.main.clone(), pull: l.pull, state: l.state.clone(), trouble: l.trouble.clone(), busy: l.job != ""
+        url: if l.pull > 0 { "$at/pull/${l.pull}" } else { "$at/tree/${l.branch}/${l.folder}" }
+    })
+    let main = if l.main == "" { l.file.clone() } else { l.main.clone() }
+    out.branches = rows<BranchAnswer>("SELECT g.file, f.name AS title, g.head, g.pull, g.state FROM gits g JOIN files f ON f.id = g.file WHERE g.main = ? AND f.trashed = 0 ORDER BY g.at DESC", [sql.text(main)])?
+    out
+}
+
+/// `New checkout!` becomes `design/new-checkout`.
+priv fn branch_for(title: str) -> str {
+    let out = ""
+    let b: [u8] = std.text.lower(title)
+    for c in b { if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') { std.text.push_byte(mut out, c) } else if out != "" && !out.ends_with("-") { out.push("-") } }
+    if out.len() > 60 { out = out[0..60].clone() }
+    if out.ends_with("-") { out = out[0..out.len() - 1].clone() }
+    if out == "" { "" } else { "design/$out" }
+}
+
+/// Makes a copy of the design to work on, with a branch of its own. GitHub gets the branch when something is proposed.
+pub fn new_branch(p: Place, title: str) -> str needs { Shop } fails { bl.Fail } {
+    p.need_edit()?
+    need_app()?
+    let l = link_of(p.file())? ?? fail .NotFound
+    if l.main != "" { fail .Conflict }
+    let head = branch_for(title)
+    if head == "" { fail bl.invalid("name", "needs letters or digits") }
+    if count("SELECT count(*) FROM gits WHERE main = ?", [sql.text(l.file)])? >= MOST_BRANCHES { fail .Conflict }
+    if count("SELECT count(*) FROM gits WHERE repo = ? AND head = ?", [sql.int(l.repo), sql.text(head)])? > 0 { fail bl.invalid("name", "is taken by another branch") }
+    let start = if l.bare > 0 { Rooms.read(l.file)?.0.save() } else { "" }
+    let copy = new_file(p.member(), title, "", p.file())?
+    let _ = run("INSERT INTO gits (file, workspace, user, installation, repo, name, folder, branch, head, main, seen, trunk, known, bare, at, start) SELECT ?1, workspace, user, installation, repo, name, folder, branch, ?2, file, seen, trunk, known, bare, ?3, ?5 FROM gits WHERE file = ?4", [sql.text(copy.file()), sql.text(head), sql.int(now_ms()), sql.text(l.file), sql.text(start)])?
+    tell_file(p.file(), "github", "{}")
+    copy.file()
+}
+
+@derive(std.Json) priv struct ProposeBody { title: str, text: str = "", named: bool = false }
+
+/// Proposes what changed in a copy. `named` is the word of the person that their name and address may be in the commit.
+pub fn propose(p: Place, b: ProposeBody) needs { Shop } fails { bl.Fail } {
+    p.need_edit()?
+    need_app()?
+    let l = link_of(p.file())? ?? fail .NotFound
+    if l.head == "" || l.state == "merged" || l.job != "" { fail .Conflict }
+    let me = user_of(p.member().user())?
+    let by = if b.named { "${me.name.replace("<", "").replace(">", "")} <${me.email}>" } else { "" }
+    begin_git(l, GitWork { way: "propose", title: tidy(b.title, "Change the design"), text: engine.cut(b.text.trim(), 10_000), by }, p.member().user())?
+}
+
+/// Looks whether there is something new at GitHub.
+pub fn look_at_github(p: Place) needs { Shop } fails { bl.Fail } {
+    p.need_edit()?
+    need_app()?
+    follow_git(link_of(p.file())? ?? fail .NotFound)?
+}
+
+/// Goes on after people chose about everything that both sides changed.
+priv fn go_on_after(p: Place, a: Asked) needs { Shop } fails { bl.Fail } {
+    if a.conflicts.any({ c => c.side == "" }) { return }
+    if link_of(p.file())? is .Some(l) { if l.asked == a.id { follow_git(l)? } }
+}
+
+priv fn begin_git(l: Link, w: GitWork, user: str) needs { sql.Db, bl.Live, std.sys.Random, std.sys.Clock } fails { bl.Fail } {
+    let id = new_job("github", l.workspace, l.file, user, std.json.encode(w))?
+    let _ = run("UPDATE gits SET job = ?, again = 0, trouble = '' WHERE file = ?", [sql.text(id), sql.text(l.file)])?
+    tell_file(l.file, "github", "{}")
+}
+
+/// Brings a design in step, now or after what is going on.
+priv fn follow_git(l: Link) needs { sql.Db, bl.Live, std.sys.Random, std.sys.Clock } fails { bl.Fail } {
+    if l.state == "merged" { return }
+    if l.job != "" {
+        let _ = run("UPDATE gits SET again = 1 WHERE file = ?", [sql.text(l.file)])?
+        return
+    }
+    begin_git(l, GitWork { way: "step" }, l.user)?
+}
+
+// ── The worker ──
+
+@derive(sql.Row) priv struct StartRow { start: str }
+
+/// How the design was when the paths of this one and of whoever brought the folder parted. The first of both to begin says it.
+priv fn start_of(l: Link) -> str needs { sql.Db } fails { bl.Fail } {
+    if l.bare == 0 { return "" }
+    let main = if l.main == "" { l.file.clone() } else { l.main.clone() }
+    let first = maybe<StartRow>("SELECT start FROM gits WHERE start <> '' AND (file = ?1 OR (main = ?2 AND state = 'merged')) ORDER BY at LIMIT 1", [sql.text(l.file), sql.text(main)])?
+    if first is .Some(r) { r.start.clone() } else { "" }
+}
+
+/// What the worker needs for a job. The key opens this design alone, and ends with the job.
+priv fn git_call(j: Job) -> GitCall needs { sql.Db, Rooms, Settings, std.sys.Random, std.sys.Clock } fails { bl.Fail } {
+    let w = std.json.decode<GitWork>(j.input) catch { _ => fail .Internal }
+    if w.way == "who" { return GitCall { way: w.way.clone(), code: w.code.clone(), back: "${Settings.site().origin}/with/repositories" } }
+    let l = if w.link is .Some(at) {
+        Link { file: j.file.clone(), workspace: j.workspace.clone(), user: "", installation: at.installation, repo: at.repo, name: at.name.clone(), folder: at.folder.clone(), branch: at.branch.clone(), head: "", main: "", seen: "", trunk: "", known: "{}", pull: 0, state: "", trouble: "", job: "", again: 0, bare: 0, asked: "" }
+    } else { link_of(j.file)? ?? fail .NotFound }
+    // For a connection, `user` holds the promise, and whoever asked is an admin.
+    let user = if w.way == "connect" { w.by.clone() } else { j.user.clone() }
+    let p = open_place(user, j.file)?
+    p.need_edit()?
+    let key = new_key(p.member(), "git", "GitHub", j.file, j.id, GIT_TIME)?
+    let (doc, _) = Rooms.read(j.file)?
+    GitCall {
+        way: w.way.clone(), installation: l.installation, repo: l.repo, folder: l.folder.clone(), branch: l.branch.clone(), head: l.head.clone(), seen: l.seen.clone(), trunk: l.trunk.clone()
+        file: j.file.clone(), key, known: std.json.decode<Map<str, str>>(l.known) ?? Map.new<str, str>(), title: w.title.clone(), text: w.text.clone(), by: w.by.clone(), pull: l.pull, empty: doc.nodes.len() == 0, name: if l.main == "" { "" } else { row<TitleRow>("SELECT name FROM files WHERE id = ?", [sql.text(l.main)])?.name }
+        bare: l.bare > 0, start: start_of(l)?, asked: l.asked.clone()
+    }
+}
+
+/// Who shows the key of such a job. It opens nothing but `/folder` of its design.
+priv fn git_caller(secret: str) -> Caller needs { sql.Db, std.sys.Clock } fails { bl.Fail } {
+    let k = maybe<KeyRow>("SELECT id, workspace, user, kind, name, file, used, expires FROM keys WHERE secret = ? AND kind = 'git' AND expires >= ?", [sql.text(hash_of(secret)), sql.int(now_ms())])? ?? fail .Unauthorized
+    let member = enter(k.user, k.workspace) catch { _ => fail .Unauthorized }
+    Caller { member, file: k.file.clone(), name: k.name.clone(), kind: k.kind.clone(), visit: visit_of(k.kind, k.name) }
+}
+
+/// Keeps what came of a job. `trouble` is what stopped the worker itself.
+priv fn end_git(j: Job, answer: str, trouble: str) needs { Shop } fails { bl.Fail } {
+    let _ = run("DELETE FROM keys WHERE kind = 'git' AND (client = ? OR expires < ?)", [sql.text(j.id), sql.int(now_ms())])?
+    let w = std.json.decode<GitWork>(j.input) catch { _ => fail .Internal }
+    let a = std.json.decode<GitAnswer>(answer) ?? GitAnswer {}
+    if trouble != "" { a.trouble = trouble.clone() }
+    if a.gone { a.trouble = "GitHub does not let ${Settings.site().name} into this repository any more." }
+    match w.way {
+        "who" => {
+            if a.trouble == "" { let _ = run("UPDATE git_offers SET repos = ? WHERE id = ?", [sql.text(std.json.encode(a.repos)), sql.text(w.offer)])? }
+            let _ = bl.Later.keep(j.user, if a.trouble != "" { "{\"error\":${std.json.encode(a.trouble)}}" } else { "{\"file\":${std.json.encode(j.file)}}" })
+        }
+        "connect" => {
+            if a.trouble == "" && w.link is .Some(at) {
+                let _ = run("INSERT INTO gits (file, workspace, user, installation, repo, name, folder, branch, seen, trunk, known, bare, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (file) DO NOTHING", [
+                    sql.text(j.file), sql.text(j.workspace), sql.text(w.by), sql.int(at.installation), sql.int(at.repo), sql.text(a.name), sql.text(at.folder), sql.text(at.branch), sql.text(a.seen), sql.text(a.trunk), sql.text(std.json.encode(a.known)), sql.int(if a.bare { 1 } else { 0 }), sql.int(now_ms())
+                ])?
+                let _ = run("DELETE FROM git_offers WHERE file = ?", [sql.text(j.file)])?
+                tell_file(j.file, "github", "{}")
+            }
+            let _ = bl.Later.keep(j.user, if a.trouble != "" { "{\"error\":${std.json.encode(a.trouble)}}" } else { "{}" })
+        }
+        _ => {
+            let l = link_of(j.file)? ?? return
+            if l.job != j.id { return }
+            if a.gone {
+                bl.Log.line("the connection of the design ${j.file} with GitHub ended")
+                let main = if l.main == "" { l.file.clone() } else { l.main.clone() }
+                return end_links("(file = ?1 OR main = ?1)", [sql.text(main)])?
+            }
+            // A job that failed whole says nothing about where both sides are.
+            if trouble != "" { let _ = run("UPDATE gits SET job = '', trouble = ? WHERE file = ?", [sql.text(trouble), sql.text(j.file)])? } else {
+                let _ = run("UPDATE gits SET job = '', trouble = ?, name = ?, seen = ?, trunk = ?, known = ?, pull = ?, state = ?, bare = ?, asked = ? WHERE file = ?", [sql.text(a.trouble), sql.text(a.name), sql.text(a.seen), sql.text(a.trunk), sql.text(std.json.encode(a.known)), sql.int(a.pull), sql.text(a.state), sql.int(if a.bare { 1 } else { 0 }), sql.text(a.asked), sql.text(j.file)])?
+            }
+            tell_file(j.file, "github", "{}")
+            if l.main != "" && a.state != l.state {
+                tell_file(l.main, "github", "{}")
+                if a.state == "merged" { if link_of(l.main)? is .Some(main) { follow_git(main)? } }
+            }
+            if l.again > 0 { if link_of(j.file)? is .Some(now) { follow_git(now)? } }
+        }
+    }
+}
+
+/// Ends the jobs of a worker that is gone.
+priv fn end_silent_git() needs { Shop } fails { bl.Fail } {
+    for j in rows<Job>("$JOB WHERE kind = 'github' AND state = 'running' AND beat < ?", [sql.int(now_ms() - GIT_SILENCE)])? {
+        let _ = run("DELETE FROM jobs WHERE id = ?", [sql.text(j.id)])?
+        end_git(j, "", "This took too long. Try again.")?
+    }
+}
+
+// ── What GitHub tells ──
+
+priv fn is_from_github(body: str, header: str, secret: str) -> bool {
+    if secret == "" || !header.starts_with("sha256=") { return false }
+    std.crypto.ct_eq(header["sha256=".len()..], std.text.to_hex(std.slice.to_vec(std.crypto.hmac_sha256(secret, body))))
+}
+
+@derive(std.Json) priv struct HookId { id: i64 = 0 }
+@derive(std.Json) priv struct HookPull { number: i64 = 0 }
+@derive(std.Json) priv struct Hook { @std.Json(rename: "ref") at: str = "", installation: Option<HookId> = .None, repository: Option<HookId> = .None, pull_request: Option<HookPull> = .None }
+
+/// A message is only a reason to look at GitHub, and says where. What happened is read from there.
+pub fn hear_github(req: bl.Req) needs { Shop } fails { bl.Fail } {
+    let site = Settings.site()
+    if !is_from_github(req.body, req.header("x-hub-signature-256") ?? "", site.app_hook) { fail .Unauthorized }
+    let delivery = req.header("x-github-delivery") ?? ""
+    if delivery == "" || delivery.len() > 80 { fail .BadRequest }
+    let _ = run("DELETE FROM git_heard WHERE at < ?", [sql.int(now_ms() - 30 * DAY)])?
+    if count("SELECT count(*) FROM git_heard WHERE id = ?", [sql.text(delivery)])? > 0 { return }
+    let _ = run("INSERT INTO git_heard (id, at) VALUES (?, ?)", [sql.text(delivery), sql.int(now_ms())])?
+    let h = std.json.decode<Hook>(req.body) catch { _ => fail .BadRequest }
+    let installation = if h.installation is .Some(i) { i.id } else { 0 }
+    let repo = if h.repository is .Some(r) { r.id } else { 0 }
+    let all: Vec<Link> = match req.header("x-github-event") ?? "" {
+        "push" => {
+            let branch = if h.at.starts_with("refs/heads/") { h.at["refs/heads/".len()..].clone() } else { return }
+            rows<Link>("$LINK WHERE installation = ?1 AND repo = ?2 AND ((main = '' AND branch = ?3) OR (main <> '' AND head = ?3 AND pull > 0))", [sql.int(installation), sql.int(repo), sql.text(branch)])?
+        }
+        "pull_request" => rows<Link>("$LINK WHERE installation = ? AND repo = ? AND pull = ? AND pull > 0", [sql.int(installation), sql.int(repo), sql.int(if h.pull_request is .Some(p) { p.number } else { 0 })])?
+        "installation" | "installation_repositories" => rows<Link>("$LINK WHERE installation = ? AND main = ''", [sql.int(installation)])?
+        _ => []
+    }
+    for l in all { follow_git(l)? }
+}

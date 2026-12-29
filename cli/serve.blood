@@ -201,6 +201,7 @@ priv fn overview(r: Ready, chrome: str) -> str {
         ("Proxy", if s.has("PROXY") { s.get("PROXY") } else { "not said" })
         ("Google", on_or_off(s, "GOOGLE_ID", "GOOGLE_SECRET"))
         ("GitHub", on_or_off(s, "GITHUB_ID", "GITHUB_SECRET"))
+        ("Repositories", on_or_off(s, "GITHUB_APP_ID", "GITHUB_APP_KEY"))
         ("Pictures", pictures)
         ("Agents at once", "${chat_workers(s)}")
         ("Model for all", model)

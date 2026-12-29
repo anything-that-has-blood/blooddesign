@@ -88,7 +88,7 @@ priv fn Book.answer(mut b: Book, method: str, path: str, body: str) -> (u16, Vec
     }
 }
 
-priv layer Shelf.Memory(): Shelf {
+pub layer Shelf.Memory(): Shelf {
     let book: std.sync.Mutex<Book> = std.sync.Mutex.new(Book { doc: engine.Doc.empty() })
     fn answer(method: str, path: str, body: str) -> (u16, Vec<u8>) {
         book.with({ mut b => {
@@ -132,7 +132,7 @@ priv layer Shelf.Memory(): Shelf {
     }
 }
 
-priv layer Far.Near: Far needs { Shelf } { fn ask(method: str, path: str, body: str) -> (u16, Vec<u8>) { Shelf.answer(method, path, body) } }
+pub layer Far.Near: Far needs { Shelf } { fn ask(method: str, path: str, body: str) -> (u16, Vec<u8>) { Shelf.answer(method, path, body) } }
 
 priv layer Silent: std.sys.Stdio {
     fn read_in(mut into: std.bytes.Bytes) -> u64 { 0 }

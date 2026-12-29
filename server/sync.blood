@@ -21,13 +21,13 @@ const MOST_FOLDER_OPS: u64 = 50_000
 /// Answers in words when something does not work, because a person reads them in a terminal.
 priv fn answer_folder(req: bl.Req) -> bl.Resp needs { Shop } fails { bl.Fail } {
     let key = req.header("authorization") ?? ""
-    let who = if key == "" && Settings.site().local { try local_caller(req) } else { try caller_of(if key.starts_with("Bearer ") { key[7..] } else { "" }) }
+    let who = if key == "" && Settings.site().local { try local_caller(req) } else { try folder_caller(if key.starts_with("Bearer ") { key[7..].clone() } else { "" }) }
     if who is .Err(_) {
         need_calm("mcp-in", visitor_of(req), 30, 30)?
         return bl.Resp.text(401, "The key does not work any more.")
     }
     let caller = who?
-    if caller.kind != "api" { return bl.Resp.text(403, "This key is for something else. Make one on the page “MCP and keys”.") }
+    if caller.kind != "api" && caller.kind != "git" { return bl.Resp.text(403, "This key is for something else. Make one on the page “MCP and keys”.") }
     match (try folder_request(req, caller)) {
         .Ok(resp) => resp.clone()
         .Err(.Conflict) => bl.Resp.text(409, "The design changed in between.")
@@ -38,10 +38,14 @@ priv fn answer_folder(req: bl.Req) -> bl.Resp needs { Shop } fails { bl.Fail } {
     }
 }
 
+/// A key of a person, or that of a job that keeps a design in step with GitHub.
+priv fn folder_caller(secret: str) -> Caller needs { sql.Db, std.sys.Clock } fails { bl.Fail } { caller_of(secret) catch { _ => return git_caller(secret)? } }
+
 priv fn folder_request(req: bl.Req, caller: Caller) -> bl.Resp needs { Shop } fails { bl.Fail } {
     let m = caller.member
     need_calm("folder", m.user(), 400, 1200)?
     let steps = req.path.split("/")
+    if caller.file != "" && steps.get_cloned(2) != .Some(caller.file.clone()) { fail .NotFound }
     if steps.len() == 2 {
         if req.method != "POST" { fail .MethodNotAllowed("POST") }
         let b = req.json<NewFolderBody>()?
@@ -55,7 +59,7 @@ priv fn folder_request(req: bl.Req, caller: Caller) -> bl.Resp needs { Shop } fa
             let about = about_folder(p)?
             with_design(req, p.file()) { seq => std.json.encode(FolderAnswer { seq, ..about.clone() }) }?.with_header("cache-control", "no-store")
         }
-        ("POST", "") => bl.Resp.json(200, change_from_folder(p, req.json<FolderBody>()?)?)
+        ("POST", "") => bl.Resp.json(200, change_from_folder(p, req.json<FolderBody>()?, caller.kind == "git")?)
         ("POST", "assets") => bl.Resp.json(201, FolderSource { src: "/assets/${keep_from_folder(p, req.json<FolderAsset>()?)?}" })
         ("POST", "here") => {
             let b = req.json<FolderPlace>()?
@@ -80,12 +84,14 @@ priv fn about_folder(p: Place) -> FolderAnswer needs { Shop } fails { bl.Fail } 
 priv fn knows_system(m: Member, id: str) -> bool needs { sql.Db } { id == "" || (try system_of(m, id)) is .Ok(_) }
 
 /// Makes all of the changes or none of them.
-priv fn change_from_folder(p: Place, b: FolderBody) -> FolderChanged needs { Shop } fails { bl.Fail } {
+priv fn change_from_folder(p: Place, b: FolderBody, is_github: bool) -> FolderChanged needs { Shop } fails { bl.Fail } {
     p.need_edit()?
     if b.ops.len() > MOST_FOLDER_OPS { fail bl.invalid("plan", "these are more than $MOST_FOLDER_OPS changes at once") }
     let (doc, seq) = Rooms.read(p.file())?
     if b.base != seq { fail .Conflict }
     for op in b.ops { if (try doc.apply(op)) is .Err(e) { fail bl.invalid("plan", "one of the changes cannot be made: ${e.why}") } }
+    // At GitHub nobody watches what comes, so there is a way back.
+    if is_github && b.ops.len() > 0 { let _ = save_version(p, "Before the changes from GitHub")? }
     if b.ops.len() > 0 { seq = Rooms.change(p.file(), FOLDER_TAG, p.member().user(), b.ops)? }
     if b.name is .Some(name) {
         rename_file(p, name)?

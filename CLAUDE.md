@@ -15,7 +15,10 @@ what needs one, and links and files of the start page and the editor go through 
 | Logins, payments and mail, with stand-ins | `node tools/try/money.mjs` (takes `bin/`) |
 | Merge two branches with a design | `node tools/try/merge.mjs` (takes `bin/`) |
 | A day with a design in Git, with a server and a clone of its own | `node tools/try/sync.mjs` (takes `bin/`) |
+| A design in a repository, with a stand-in for GitHub | `node tools/try/github.mjs` (takes `bin/` and `web/dist`) |
+| Make the GitHub App of a server | `ORIGIN=https://... node tools/github-app.mjs` |
 | Review a design in a pull request, with the steps of the workflow | `node tools/try/review.mjs` (takes `bin/`) |
+| Compile the React code of components that stand for Ant Design | `(cd tools/try/code && npm ci)`, then `node tools/try/code.mjs` (takes `bin/`) |
 | `blooddesign serve` from the outside: settings, first account, mail, backup | `node tools/try/serve.mjs` (takes `bin/`, or the program that `BLOODDESIGN` names) |
 | `serve install` with a real systemd or launchd | `node tools/try/service.mjs dist/PROGRAM`, only on a computer of the CI: `release.yml` does it on Linux, and on macOS for a tag or with `gh workflow run release.yml` |
 | The demo on GitHub Pages | `sh tools/build.sh`, `sh tools/demo.sh`, then `node tools/try/demo.mjs` |
@@ -42,6 +45,9 @@ what needs one, and links and files of the start page and the editor go through 
   into its component: `inner/dot/text`.
 - `engine/sizes.blood`: the phone or tablet version of a frame is an instance with a `size`. It shows the frame's own layers, and
   `over` keeps what is different there. `export.blood` turns the versions into `@media` rules of one page.
+- `engine/codelink.blood`: `stands_for` of a component says which code it is, and the variants of a family share it (`code_of`). `export.blood` then
+  writes that component in place of the layers, with the rest in a comment. Links come from strangers and become code: each field goes through
+  `checked`, and `code_tests.blood` has the attacks. `CodeLink.tsx` sets it, agents use `edit_nodes`, and `compare.blood` names files that stayed behind.
 - Figma files: `figopen.blood` opens a `.fig` or what Figma copies, `kiwi.blood` and `figfile.blood` read its records,
   `figma.blood` turns instances into layers, and `figlook.blood` and `fignet.blood` give them styles and drawings.
   `figlink.blood` then compares each copy with its component: one that has the same layers becomes an instance with its
@@ -66,6 +72,11 @@ what needs one, and links and files of the start page and the editor go through 
   and `Choose.tsx` lie over the canvas and load it when somebody opens them. `Sides.tsx` draws only what is picked, as a page without scripts in
   which each layer has its id (`Use.Marked` in `export.blood`), and puts lines around the layers. `engine/bring.blood` finds the `Op`s that bring
   something back, with what it needs. Whatever a design begins to keep has to come back there too.
+- `server/github.blood` knows which design lives in which repository, and never sees a token or the private key. `worker/github.blood` signs as the
+  App, reads and writes the repository, and merges with a key of the kind `git`, which opens `/folder` of one design until its job ends.
+  `cli/afar.blood` is the code of `sync` on files in memory, so both ways merge alike. Nothing is pushed to the branch that a design follows, and
+  no branch is forced. A message of GitHub is only a reason to look there. The first pull request brings the folder, so a copy keeps in `start` how
+  the design was when the branch began. What both sides changed goes through `asked`, and `go_on_after` starts the next look.
 - `reader/` reads Figma files and is WebAssembly of its own, `figma.wasm`: everybody loads the engine, so keep it small.
 - The page opens a design before it hears of changes. `here` answers the number of the last change, and `catchUp` in `studio.ts` loads
   the design again if one was missed. The engine is built with `--opt z`, and `tools/pack.mjs` puts a `.br` beside each file of the page.

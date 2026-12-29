@@ -34,7 +34,12 @@ pub struct Review {
     house: Vec<engine.Difference>
     seen: Vec<Seen>
     notes: Vec<str> = []
+    /// Components that changed, and whose code did not or is not there.
+    behind: Vec<Behind> = []
 }
+
+/// A component and the file of the repository that it stands for.
+pub struct Behind { title: str, path: str, is_gone: bool = false }
 
 // ── What looks different ──
 
@@ -236,6 +241,40 @@ pub fn Seen.edits(s: Seen) -> Vec<engine.Edit> {
     []
 }
 
+/// The changed components that stand for a file of the repository, each file once.
+pub fn Review.with_files(r: Review) -> Vec<Behind> {
+    let out: Vec<Behind> = []
+    let d = r.now.opened.doc.clone()
+    for s in r.seen {
+        if !s.is_component || s.how != .Different { continue }
+        let layers = if s.change is .Some(c) { c.layers.len() } else { 0 }
+        if layers == 0 && s.edits().all({ e => " name stands_for family variant locked ".contains(" ${e.key} ") }) { continue }
+        let code = d.code_of(s.id) ?? continue
+        if !code.is_file() || out.any({ b => b.path == code.from }) { continue }
+        let family = if d.nodes.get_view(s.id) is .Some(n) { n.family.clone() } else { "" }
+        out.push(Behind { title: if family == "" { s.title.clone() } else { family }, path: code.from.clone() })
+    }
+    out
+}
+
+/// Those of the files that are the same in both commits, or gone in the later one.
+priv fn left_behind(root: str, from: str, to: str, all: Vec<Behind>) -> Vec<Behind> needs { std.sys.Process } fails { Trouble } {
+    if all.len() == 0 { return [] }
+    let paths = all.map({ b => b.path.clone() })
+    let changed = named_by(root, ["--literal-pathspecs", "diff-tree", "-r", "-z", "--name-only", "--no-renames", from.clone(), to.clone(), "--"], paths)?
+    let there = named_by(root, ["--literal-pathspecs", "ls-tree", "-z", "--name-only", "--full-tree", to.clone(), "--"], paths)?
+    all.filter({ b => !there.contains(b.path) || !changed.contains(b.path) }).map({ b => Behind { is_gone: !there.contains(b.path), ..b.clone() } })
+}
+
+/// The files that `git` names when it is asked about these.
+priv fn named_by(root: str, ask: Vec<str>, paths: Vec<str>) -> Set<str> needs { std.sys.Process } fails { Trouble } {
+    let args = ask.clone()
+    for p in paths { args.push(p.clone()) }
+    let out = Set.new<str>()
+    for name in std.text.from_utf8_lossy(git(root, args)? ?? []).split("\0") { let _ = out.insert(name.clone()) }
+    out
+}
+
 // ── Markdown ──
 
 /// Text of strangers in Markdown. Everything that Markdown gives a meaning is told not to have one, also what would become a link.
@@ -354,6 +393,10 @@ pub fn Review.markdown(r: Review) -> str {
         for s in all[0..std.num.min(all.len(), 100)].to_vec() { r.md_seen(s, mut out) }
         if all.len() > 100 { out.push("- and ${all.len() - 100} more\n") }
     }
+    if r.behind.len() > 0 {
+        out.push("\n### Code\n\n")
+        for b in r.behind { out.push(if b.is_gone { "- ${md(b.title)} stands for ${md_code(b.path)}, which is not in the repository.\n" } else { "- ${md(b.title)} changed in the design, and ${md_code(b.path)} did not.\n" }) }
+    }
     for (title, all) in [("Pages", r.changes.pages.clone()), ("Typefaces", r.changes.typefaces.clone())] {
         if all.len() == 0 { continue }
         out.push("\n### $title\n\n")
@@ -401,6 +444,7 @@ priv fn run_compare(words: Vec<str>, out: str) needs { std.sys.Fs, std.sys.Proce
     let (before, after) = (p.snapshot(from, mut known)?, p.snapshot(to, mut known)?)
     if before.is_none() && after.is_none() { fail Trouble { why: "There is no design in ${if p.path == "" { p.root } else { p.path }} in these commits." } }
     let r = reviewed(p.path, if before is .Some(s) { .Some(checked(s.found)) } else { .None }, if after is .Some(s) { .Some(checked(s.found)) } else { .None })
+    r.behind = left_behind(p.root, from, to, r.with_files())?
     if out != "" {
         let page = r.page(p, before, after, mut known)?
         std.sys.Fs.write(out, bytes_of(page)) catch { _ => fail Trouble { why: "$out could not be written." } }

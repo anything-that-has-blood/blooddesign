@@ -444,6 +444,13 @@ priv fn letter_defaults(tag: str, mut s: Map<str, str>) {
 }
 
 priv fn Importer.element(mut im: Importer, i: u64, parent: str, on_page: bool, laid: bool) {
+    let id = im.made(i, parent, on_page, laid)
+    if id != "" { im.kids(i, id, false) }
+}
+
+/// Makes the layer of an element, and gives its id when its children become layers too. They come after it has let go of
+/// all that it needed, because pages can be thousands of elements deep.
+priv fn Importer.made(mut im: Importer, i: u64, parent: str, on_page: bool, laid: bool) -> str {
     let e = im.els[i].clone()
     let style = im.style_of(i)
     letter_defaults(e.tag, mut style)
@@ -463,6 +470,7 @@ priv fn Importer.element(mut im: Importer, i: u64, parent: str, on_page: bool, l
         component: e.attr("data-component") == "true"
         family: e.attr("data-family")
         variant: e.attr("data-variant")
+        stands_for: read_code(e.attr("data-stands-for")) catch { _ => .None }
         backdrop: e.attr("data-backdrop") == "true"
         style
     }
@@ -526,10 +534,11 @@ priv fn Importer.element(mut im: Importer, i: u64, parent: str, on_page: bool, l
                 im.lay_out(i, mut n)
                 let id = n.id.clone()
                 im.out.push(move n)
-                im.kids(i, id, false)
+                return id
             }
         }
     }
+    ""
 }
 
 /// An outermost frame needs a place on the page and a width. Drawings, pictures and live frames have a size of their own.
