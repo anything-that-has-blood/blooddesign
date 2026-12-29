@@ -117,7 +117,10 @@ pub fn share(p: Place, open: bool) -> str needs { sql.Db, Settings, std.sys.Rand
     let had = card_of(p)?.share
     let link = if !open { "" } else if had != "" { had } else { new_id(20)? }
     let _ = run("UPDATE files SET share = ?1, stale = (?1 <> '') WHERE id = ?2", [sql.text(link), sql.text(p.file)])?
-    if !open { drop_cover(p.file)? }
+    if !open {
+        drop_cover(p.file)?
+        drop_guest_votes(p.file)?
+    }
     link
 }
 
@@ -201,12 +204,18 @@ pub fn delete_comment(p: Place, id: str) needs { sql.Db, bl.Live } fails { bl.Fa
 
 // ── Votes ──
 
+/// The vote of one person, or how many votes there are of people who are not named.
 @derive(std.Json, sql.Row)
-pub struct Vote { pub node: str, pub user: str, pub name: str }
+pub struct Vote { pub node: str, pub user: str, pub name: str, pub others: i64 }
 
 const MOST_VOTES: i64 = 40
+const MOST_GUEST_VOTES: i64 = 5000
 
-pub fn votes_of(p: Place) -> Vec<Vote> needs { sql.Db } fails { bl.Fail } { rows<Vote>("SELECT v.node, v.user, u.name FROM votes v JOIN users u ON u.id = v.user WHERE v.file = ? ORDER BY u.name LIMIT 5000", [sql.text(p.file)])? }
+pub fn votes_of(p: Place) -> Vec<Vote> needs { sql.Db } fails { bl.Fail } {
+    let named = rows<Vote>("SELECT v.node, v.user, u.name, 0 AS others FROM votes v JOIN users u ON u.id = v.user WHERE v.file = ? ORDER BY u.name LIMIT 5000", [sql.text(p.file)])?
+    for v in rows<Vote>("SELECT node, '' AS user, '' AS name, count(*) AS others FROM guest_votes WHERE file = ? GROUP BY node", [sql.text(p.file)])? { named.push(v.clone()) }
+    named
+}
 
 /// Says that somebody likes an option, or takes it back. Whoever can see a design can vote.
 pub fn vote(p: Place, node: str, on: bool) needs { sql.Db, bl.Live } fails { bl.Fail } {
@@ -215,6 +224,37 @@ pub fn vote(p: Place, node: str, on: bool) needs { sql.Db, bl.Live } fails { bl.
         let _ = run("INSERT INTO votes (file, node, user) SELECT ?1, ?2, ?3 WHERE (SELECT count(*) FROM votes WHERE file = ?1 AND user = ?3) < $MOST_VOTES ON CONFLICT DO NOTHING", its)?
     } else { let _ = run("DELETE FROM votes WHERE file = ? AND node = ? AND user = ?", its)? }
     tell_file(p.file, "votes", "{}")
+}
+
+/// Whoever has the link of a design votes once in each browser, which makes up a secret for that. In another design it is
+/// somebody else, so nobody can be followed from one to the next.
+@derive(std.Json) pub struct GuestVote { pub voter: str, pub node: str = "", pub on: bool = false }
+
+priv fn drop_guest_votes(file: str) needs { sql.Db } fails { bl.Fail } { let _ = run("DELETE FROM guest_votes WHERE file = ?", [sql.text(file)])? }
+
+/// Whether a frame is an option, or has some.
+priv fn is_choice(doc: engine.Doc, id: str) -> bool {
+    let .Some(n) = doc.nodes.get_view(id) else { return false }
+    n.option != "" || doc.nodes.values().any({ o => o.option == id })
+}
+
+/// The votes as a guest sees them: their own, and how many others there are.
+pub fn guest_vote(link: str, v: GuestVote) -> Vec<Vote> needs { sql.Db, bl.Live, Rooms } fails { bl.Fail } {
+    let file = shared(link)?.id
+    if v.voter.len() < 20 || v.voter.len() > 80 { fail .BadRequest }
+    let who = hash_of("$file ${v.voter}")
+    let its = [sql.text(file), sql.text(v.node), sql.text(who)]
+    if v.node != "" {
+        if v.on {
+            if !is_choice(Rooms.read(file)?.0, v.node) { fail .NotFound }
+            if count("SELECT count(*) FROM guest_votes WHERE file = ?1 AND (voter = ?2 OR (SELECT count(*) FROM guest_votes WHERE file = ?1) >= $MOST_GUEST_VOTES)", [sql.text(file), sql.text(who)])? >= MOST_VOTES { fail bl.invalid("node", "takes no more votes") }
+            let _ = run("INSERT INTO guest_votes (file, node, voter) VALUES (?, ?, ?) ON CONFLICT DO NOTHING", its)?
+        } else { let _ = run("DELETE FROM guest_votes WHERE file = ? AND node = ? AND voter = ?", its)? }
+        tell_file(file, "votes", "{}")
+    }
+    let seen = rows<Vote>("SELECT node, 'you' AS user, 'You' AS name, 0 AS others FROM guest_votes WHERE file = ? AND voter = ?", [sql.text(file), sql.text(who)])?
+    for v in rows<Vote>("SELECT node, '' AS user, '' AS name, count(*) AS others FROM (SELECT node FROM votes WHERE file = ?1 UNION ALL SELECT node FROM guest_votes WHERE file = ?1 AND voter <> ?2) GROUP BY node", [sql.text(file), sql.text(who)])? { seen.push(v.clone()) }
+    seen
 }
 
 // ── Pictures ──

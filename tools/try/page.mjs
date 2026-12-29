@@ -514,6 +514,24 @@ try {
     assert.deepEqual(await page.locator('.options header strong').allInnerTexts(), ['Now', 'A', 'B', 'C'])
     await page.locator('.options section').nth(2).getByText('Vote').click()
     await page.locator('.options .voters .face').waitFor()
+    // Somebody without an account votes with the link of the design.
+    const link = await page.evaluate(async (file) => {
+      const { csrf } = await (await fetch('/api/me')).json()
+      const headers = { 'content-type': 'application/json', 'x-csrf-token': csrf }
+      return (await (await fetch(`/api/files/${file}/share`, { method: 'POST', headers, body: '{"on":true}' })).json()).link
+    }, page.url().split('/d/')[1].split('?')[0])
+    const guest = await (await browser.newContext()).newPage()
+    await guest.goto(`${home}/s/${link}`)
+    await guest.click('text=Compare options')
+    const second = guest.locator('.options section').nth(2)
+    await second.getByRole('button', { name: '1' }).click()
+    await second.getByRole('button', { name: '2', pressed: true }).waitFor()
+    await shoot(guest, 'compare-by-link')
+    await guest.reload()
+    await guest.click('text=Compare options')
+    await second.getByRole('button', { name: '2', pressed: true }).waitFor()
+    await guest.context().close()
+    await page.locator('.options .voters').getByText('1 by link').waitFor()
     await shoot(page, 'compare')
     await page.locator('.options section').nth(2).getByText('Use this one').click()
     await until(() => drawn(page), (n) => n === 3, 'the one that won')
@@ -617,7 +635,7 @@ try {
     await source.click('.left .tabs >> text=Library')
     await source.locator('.component-list >> text=6 variants').first().waitFor()
     const picture = source.locator('.component-picture iframe').first()
-    await until(() => picture.evaluate((frame) => [frame.style.opacity, frame.contentDocument.body.innerText.trim()].join(' ')), (now) => now === '1 Save changes', 'the picture of the button')
+    await until(() => picture.evaluate((frame) => [frame.style.opacity, frame.contentDocument?.body?.innerText.trim()].join(' ')), (now) => now === '1 Save changes', 'the picture of the button')
     await shoot(source, 'source')
 
     await page.keyboard.press('Escape')

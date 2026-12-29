@@ -63,7 +63,9 @@ It is one program with everything in it: the server, the page and a SQLite datab
 and on Windows in WSL. PNG, PDF and previews need Chrome or Chromium on the computer.
 
 - **Update**: run the first line again. It finds the blooddesign that you have, wherever it is on your `PATH`, and replaces it. Your designs are in `~/.local/share/blooddesign` and stay as they are.
-- **Another port**: `blooddesign local --port 9000`.
+- **Another port or folder**: `blooddesign local --port 9000 --data ~/designs`.
+- **Start it with the computer**: `blooddesign local install --write`. `blooddesign local status` says how it is doing.
+- **Backup**: `blooddesign backup designs.tar.gz --local`, also while it runs.
 - **From your other devices**: [with Tailscale](HOSTING.md#from-your-other-devices-with-tailscale).
 
 ### On a server, for a team
@@ -75,6 +77,15 @@ docker run -d --name blooddesign -p 8080:8080 -v blooddesign:/app/data \
 ```
 
 Open http://localhost:8080 and make an account, or try the editor without one at http://localhost:8080/try. All data is in one folder.
+
+The one program does the same without a container:
+
+```sh
+blooddesign serve init      # asks for the address, who may come in, mail and logins
+blooddesign serve           # shows a link for the first account
+```
+
+[HOSTING.md](HOSTING.md#without-a-container) says how it starts with the computer, and how to back it up and take the designs of `blooddesign local` along.
 [HOSTING.md](HOSTING.md) has the settings for a server on the internet, and for [your own name, logo and colours](HOSTING.md#your-own-name-logo-and-colours).
 
 ### From a terminal
@@ -120,6 +131,7 @@ It is written in [Blood](https://blood-lang.org) on [Bloodline](https://github.c
 ## Status
 
 Blood and Bloodline are early versions, and nobody audited their cryptography. Keep this in mind before you put secrets of other people on your server.
+[SECURITY.md](SECURITY.md) lists what could go wrong, what stands against it, and what is still open.
 
 ## Licence
 

@@ -1,6 +1,6 @@
 # Roadmap
 
-As of 28 December 2026. The order is a proposal; real use decides.
+As of 29 December 2026. The order is a proposal; real use decides.
 
 ## Next features
 
@@ -8,7 +8,6 @@ As of 28 December 2026. The order is a proposal; real use decides.
 
 ## Smaller improvements
 
-- Votes on options for guests with a link. Today only members of the workspace can vote.
 - Export for Unity UI Toolkit, next to Godot.
 - The program for Windows without WSL.
 - WebGL as the default of the canvas. Today it is a trial.
@@ -18,12 +17,14 @@ As of 28 December 2026. The order is a proposal; real use decides.
 - Tests with real keys of the AI providers. The tests use a stand-in model.
 - Tests with real mail and Stripe accounts. The tests use stand-in servers.
 - A faster start with a large database. The server checks all of it each time, which takes 11 to 26 seconds with 10 GB.
-- A security review from outside. Blood and Bloodline are early versions, and nobody audited their cryptography.
+- A security review from outside. Blood and Bloodline are early versions, and nobody audited their cryptography. [SECURITY.md](SECURITY.md#open-points) has all open points.
+- A trial of `blooddesign serve install --write` on a Mac. `tools/try/serve.mjs` passes there, and the unit for systemd was tried on Debian.
 
 ## Done
 
 - Editor with layers, auto layout, values, live frames, comments, versions and work together in real time
 - One program for macOS and Linux that runs everything on your own computer, without a login
+- `blooddesign serve`: the service for a team without a container, with settings that are checked before the start, operators, backups, mail over SMTP, and a service for systemd and launchd
 - Phone, tablet and desktop versions of one frame
 - Any AI model, MCP for coding agents, CLI, library of skills, looks and rules
 - Workspaces, roles, plans, payments (optional), demo at `/try`
@@ -34,7 +35,7 @@ As of 28 December 2026. The order is a proposal; real use decides.
 - Whole designs as a file, for another blooddesign, by hand and for agents
 - Export as PNG, JPG, WebP, PDF, PowerPoint, HTML, React and Godot, and drawings as SVG
 - Guide from a design to a build
-- Options of a page: draw, compare, vote, choose
+- Options of a page: draw, compare, vote, choose. Whoever has the link of a design votes too, without an account
 - Design systems with components, variants and editions, and a picture of each component in the Library
 - Automatic versions, each 15 minutes while people work
 - Shared links show a title and a picture of the design where they are pasted

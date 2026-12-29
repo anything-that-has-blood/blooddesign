@@ -221,6 +221,7 @@ try {
     await sheet.getByText('This is not a Figma file').waitFor()
     await page.keyboard.press('Escape')
     await page.goto(`${home}/w/${space}/files`)
+    await page.locator('.designs li').first().waitFor()
     const designs = await page.locator('.designs li').count()
     await page.getByLabel('Figma file').setInputFiles({ name: 'notes.fig', mimeType: 'application/zip', buffer: Buffer.from('nothing') })
     await page.getByRole('alert').getByText('This is not a Figma file').waitFor()

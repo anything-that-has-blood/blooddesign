@@ -8,6 +8,10 @@ pub struct Site {
     pub secret: str
     /// What the worker shows to be let in.
     pub worker_key: str
+    /// What the commands of `blooddesign serve` and `blooddesign local` show. Empty: they are not let in.
+    pub owner_key: str = ""
+    /// The version of the release that runs.
+    pub version: str = ""
     pub stripe_key: str = ""
     pub stripe_hook: str = ""
     pub price_pro: str = ""
@@ -31,6 +35,12 @@ pub struct Site {
     pub local: bool = false
     /// Another name for this computer that local mode lets in, such as the one that `tailscale serve` forwards. Empty: none.
     pub local_host: str = ""
+    /// Which header names a visitor: `cloudflare`, `forwarded` or `none`. Empty: the first, and without it the second.
+    pub proxy: str = ""
+    /// What a workspace may have where no plans are sold. Without one there is no limit.
+    pub limits: Limits = Limits {}
+    /// Whether the log has a line for each request.
+    pub log_requests: bool = true
     /// The folder with the database and the pictures.
     pub data: str = "data"
     /// What the app is called, for people and agents.
@@ -42,6 +52,9 @@ pub struct Site {
     /// The id of the website in Umami that counts the visits of people who agree. Empty: nothing is counted.
     pub umami: str = ""
 }
+
+/// 0: no limit.
+pub struct Limits { pub designs: i64 = 0, pub people: i64 = 0, pub runs: i64 = 0, pub storage_mb: i64 = 0 }
 
 /// Whether people show with a mail, Google or GitHub who they are. Then nobody gets a password.
 pub fn Site.is_passwordless(s: Site) -> bool { s.mail || s.google != "" || s.github != "" }
