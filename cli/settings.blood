@@ -1,4 +1,4 @@
-/// The settings of `blooddesign serve`. They come from the options of the command, then from the environment, then from a file.
+/// The settings of `blooddesign serve` and `blooddesign local`. They come from the options of the command, then from the environment, then from a file.
 /// The file is only read, never run: `NAME=value` in each line, with quotes around a value that needs them, and # for comments.
 namespace cli
 
@@ -50,6 +50,11 @@ const SETTINGS: Vec<Setting> = [
     Setting { name: "STRIPE_PRICE_PRO", kind: .Words, who: "s", secret: false, about: "Belongs to STRIPE_KEY" }
     Setting { name: "STRIPE_PRICE_TEAM", kind: .Words, who: "s", secret: false, about: "Belongs to STRIPE_KEY" }
 ]
+
+/// What `blooddesign local` does nothing with: it listens on this computer only, nobody logs in or pays, and there is no mail.
+const NOT_LOCAL: Vec<str> = ["ORIGIN", "SIGNUP_ALLOW", "ADDRESS", "PROXY", "MAIL_FROM", "SMTP", "SMTP_CA", "RESEND_KEY", "GOOGLE_ID", "GOOGLE_SECRET", "GITHUB_ID", "GITHUB_SECRET", "GITHUB_APP_ID", "GITHUB_APP_SLUG", "GITHUB_APP_CLIENT", "GITHUB_APP_SECRET", "GITHUB_APP_HOOK", "GITHUB_APP_KEY", "LOCAL_MODELS", "LIMIT_DESIGNS", "LIMIT_PEOPLE", "LIMIT_RUNS", "LIMIT_STORAGE_MB", "UMAMI_SITE", "STRIPE_KEY", "STRIPE_WEBHOOK_SECRET", "STRIPE_PRICE_PRO", "STRIPE_PRICE_TEAM"]
+
+priv fn is_for_local(name: str) -> bool { !NOT_LOCAL.contains(name) && !(name.ends_with("_FILE") && NOT_LOCAL.contains(name[0..name.len() - "_FILE".len()])) }
 
 /// What this program sets itself, and who gets it.
 const MADE_HERE: Vec<(str, str)> = [("CHROME_BIN", "q"), ("CHROME_PROFILE", "q"), ("WORKER_KEY", "sqc"), ("SERVER", "qc"), ("PAGE", "s"), ("VERSION", "s"), ("BLOODDESIGN_KEY", ""), ("BLOODDESIGN_ADDRESS", "")]

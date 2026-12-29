@@ -63,7 +63,9 @@ It is one program with everything in it: the server, the page and a SQLite datab
 and on Windows in WSL. PNG, PDF and previews need Chrome or Chromium on the computer.
 
 - **Update**: run the first line again. It finds the blooddesign that you have, wherever it is on your `PATH`, and replaces it. Your designs are in `~/.local/share/blooddesign` and stay as they are.
-- **Another port**: `blooddesign local --port 9000`.
+- **Another port or folder**: `blooddesign local --port 9000 --data ~/designs`.
+- **Start it with the computer**: `blooddesign local install --write`. `blooddesign local status` says how it is doing.
+- **Backup**: `blooddesign backup designs.tar.gz --local`, also while it runs.
 - **From your other devices**: [with Tailscale](HOSTING.md#from-your-other-devices-with-tailscale).
 
 ### On a server, for a team
