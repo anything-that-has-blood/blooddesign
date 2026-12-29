@@ -2,6 +2,8 @@
 
 Each release has a file of its own, the latest first. They go by date. Programs to install have version numbers, in the [releases](https://github.com/anything-that-has-blood/blooddesign/releases).
 
+- 29 December 2026: [Who is here](2026-12-29-who-is-here.md)
+- 29 December 2026: [Comments in a design file](2026-12-29-comments-in-a-file.md)
 - 29 December 2026: [Who resolved a comment](2026-12-29-resolved-by.md)
 - 29 December 2026: [Icons of our own](2026-12-29-icons.md)
 - 29 December 2026: [Names for what repeats](2026-12-29-names-for-what-repeats.md)

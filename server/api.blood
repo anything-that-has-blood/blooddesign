@@ -345,7 +345,7 @@ priv fn in_workspace(route: Route, req: bl.Req, m: Member) -> bl.Resp needs { Sh
         }
         .ExportDesigns => {
             need_calm("bundle", m.user(), 10, 20)?
-            export_designs(m, (req.query("ids") ?? "").split(",").map({ x => x.clone() }))?
+            export_designs(m, (req.query("ids") ?? "").split(",").map({ x => x.clone() }), (req.query("comments") ?? "") == "1")?
         }
         .ImportDesigns => {
             need_calm("bundle", m.user(), 10, 20)?

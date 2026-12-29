@@ -5,8 +5,10 @@ import { download, tell } from './ui'
 const count = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`
 
 /** Saves whole designs as one file, to open in another blooddesign. */
-export const saveDesigns = async (workspace: string, ids: string[]) => {
-  const { name, data, missing } = await getFile(`/workspaces/${workspace}/bundle?ids=${ids.join(',')}`)
+export const saveDesigns = async (workspace: string, ids: string[], comments = false) => {
+  const { name, data, missing } = await getFile(
+    `/workspaces/${workspace}/bundle?ids=${ids.join(',')}${comments ? '&comments=1' : ''}`,
+  )
   download(name, data)
   track('export', { format: 'design', frames: ids.length })
   tell(

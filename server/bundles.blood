@@ -5,6 +5,8 @@ const BUNDLE_KIND: str = "application/gzip"
 /// How many bytes of pictures and fonts go into one file. With the designs it then still fits into a request.
 const MOST_BUNDLED_FILES: i64 = 36_000_000
 const BUNDLE_TIME: i64 = 15 * 60_000
+/// Before the ids that a key exports. No id has a space.
+const WITH_COMMENTS: str = "with comments"
 
 /// Why it did not work, in words for people. The page leaves out the name of this field.
 priv fn no_bundle(why: str) -> bl.Fail { bl.invalid("plan", without_end(why, ".")) }
@@ -13,8 +15,8 @@ priv fn no_bundle(why: str) -> bl.Fail { bl.invalid("plan", without_end(why, "."
 
 // ── Out ──
 
-/// The designs with these ids as one file. The header `x-missing` says how many pictures or fonts are gone already.
-pub fn export_designs(m: Member, ids: Vec<str>) -> bl.Resp needs { sql.Db, Rooms, std.sys.Fs, Settings } fails { bl.Fail } {
+/// The designs with these ids as one file, with their comments when `talk` says so. The header `x-missing` says how many pictures or fonts are gone already.
+pub fn export_designs(m: Member, ids: Vec<str>, talk: bool) -> bl.Resp needs { sql.Db, Rooms, std.sys.Fs, Settings } fails { bl.Fail } {
     let wanted: Vec<str> = []
     for id in ids { if id != "" && !wanted.contains(id) { wanted.push(id.clone()) } }
     if wanted.len() == 0 { fail no_bundle("Choose at least one design") }
@@ -34,7 +36,9 @@ pub fn export_designs(m: Member, ids: Vec<str>) -> bl.Resp needs { sql.Db, Rooms
         if card.system != "" && !systems.contains(card.system) { systems.push(card.system.clone()) }
         let text = doc.save()
         named.push(text.clone())
-        b.designs.push(engine.BundledDesign { name: card.name.clone(), doc: text, system: card.system.clone(), source: card.source != "" && card.source == card.system, rules: shelf_rules(card.rules), guard: card.guard.clone() })
+        let comments: Vec<engine.BundledComment> = []
+        if talk { for c in comments_of(p)? { comments.push(engine.BundledComment { id: c.id.clone(), thread: c.thread.clone(), node: c.node.clone(), page: c.page.clone(), x: c.x, y: c.y, author: c.author.clone(), body: c.body.clone(), at: c.at, resolved: c.resolved, resolved_by: c.resolved_by.clone(), resolved_at: c.resolved_at }) } }
+        b.designs.push(engine.BundledDesign { name: card.name.clone(), doc: text, system: card.system.clone(), source: card.source != "" && card.source == card.system, rules: shelf_rules(card.rules), guard: card.guard.clone(), comments })
     }
     for id in systems {
         // Every blooddesign has the looks of the library. One that was deleted lives on in what the designs took from it.
@@ -127,9 +131,7 @@ priv fn bring_in(m: Member, b: engine.Bundle, mut made: Made) -> Imported needs 
     let own = faces_of(m.workspace())?
     let out = Imported {}
     for d in b.designs {
-        let text = engine.with_assets(d.doc, names)
-        // Components keep the id of their system in theirs.
-        for old in systems.keys_view() { if systems.get_cloned(old) is .Some(new) { if new != old { text = text.replace("\"$old-", "\"$new-").replace("/$old-", "/$new-").replace("\"$old/", "\"$new/") } } }
+        let text = with_systems(engine.with_assets(d.doc, names), systems)
         let (doc, lost) = engine.BundledDesign { doc: text, ..d.clone() }.open() catch { e => fail no_bundle(e.why) }
         let _ = doc.apply_all(doc.missing_faces(own))
         out.lost += lost
@@ -140,8 +142,48 @@ priv fn bring_in(m: Member, b: engine.Bundle, mut made: Made) -> Imported needs 
         made.files.push(p.file())
         // It is the source of its design system here too, unless that one was here before.
         if d.source && made.systems.contains(system) { make_source(p, system)? }
+        bring_comments(p, d.comments, systems)?
         out.designs.push(card_of(p)?)
     }
+    out
+}
+
+/// The JSON of a design with the ids that its systems have here. Components keep the id of their system in theirs.
+priv fn with_systems(json: str, systems: Map<str, str>) -> str {
+    let out = json.clone()
+    for old in systems.keys_view() { if systems.get_cloned(old) is .Some(new) { if new != old { out = out.replace("\"$old-", "\"$new-").replace("/$old-", "/$new-").replace("\"$old/", "\"$new/") } } }
+    out
+}
+
+/// Writes down the comments of a file. The names in it are only texts.
+priv fn bring_comments(p: Place, all: Vec<engine.BundledComment>, systems: Map<str, str>) needs { sql.Db, std.sys.Random, std.sys.Clock } fails { bl.Fail } {
+    let now = now_ms()
+    let threads = Map.new<str, str>()
+    let names = Map.new<str, str>()
+    // An answer needs the comment that it answers.
+    for c in all { if c.id == c.thread && c.body.trim() != "" && threads.len() < engine.MOST_COMMENTS { threads.insert(c.id.clone(), new_id(12)?) } }
+    let done: u64 = 0
+    for c in all {
+        let .Some(thread) = threads.get_cloned(c.thread) else { continue }
+        let words = engine.cut(c.body.trim(), 5000)
+        if words == "" || done >= engine.MOST_COMMENTS { continue }
+        done += 1
+        let id = if c.id == c.thread { thread.clone() } else { new_id(12)? }
+        let node = std.json.decode<str>(with_systems(std.json.encode(engine.cut(c.node, 80)), systems)) ?? ""
+        let by = if c.resolved && c.resolved_by != "" { name_only(c.resolved_by, mut names)? } else { "" }
+        let _ = run("INSERT INTO comments (id, file, thread, node, x, y, author, body, resolved, at, page, resolver, resolved_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", [
+            sql.text(id), sql.text(p.file()), sql.text(thread), sql.text(node), sql.real(std.num.clamp(c.x, -1000000.0, 1000000.0)), sql.real(std.num.clamp(c.y, -1000000.0, 1000000.0))
+            sql.text(name_only(c.author, mut names)?), sql.text(words), sql.bool(c.resolved), sql.int(std.num.clamp(c.at, 0, now)), sql.text(engine.cut(c.page, 80)), sql.text(by), sql.int(if by == "" { 0 } else { std.num.clamp(c.resolved_at, 0, now) })
+        ])?
+    }
+}
+
+/// A name from a file, as a text. The id of a user would show the name of that user, who never wrote it.
+priv fn name_only(name: str, mut known: Map<str, str>) -> str needs { sql.Db } fails { bl.Fail } {
+    if known.get_cloned(name) is .Some(n) { return n }
+    let one = engine.cut(tidy(name, "Somebody"), 80)
+    let out = if one.starts_with("agent:") || count("SELECT count(*) FROM users WHERE id = ?", [sql.text(one)])? > 0 { "Somebody" } else { one }
+    known.insert(name.clone(), out.clone())
     out
 }
 
@@ -185,7 +227,7 @@ priv fn free_name(name: str, taken: Vec<str>) -> str {
 // ── Agents ──
 
 /// The command with which an agent saves a file with these designs.
-priv fn export_command(caller: Caller, ids: Vec<str>) -> str needs { sql.Db, Settings, std.sys.Random, std.sys.Clock } fails { bl.Fail } {
+priv fn export_command(caller: Caller, ids: Vec<str>, talk: bool) -> str needs { sql.Db, Settings, std.sys.Random, std.sys.Clock } fails { bl.Fail } {
     let m = caller.member
     if ids.len() == 0 { fail say_no("give the ids of the designs. Call list_designs for them.") }
     if ids.len() > engine.MOST_BUNDLED { fail say_no("one file holds at most ${engine.MOST_BUNDLED} designs.") }
@@ -195,7 +237,7 @@ priv fn export_command(caller: Caller, ids: Vec<str>) -> str needs { sql.Db, Set
         if p.member().workspace() != m.workspace() { fail .NotFound }
         if first == "" { first = card_of(p)?.name }
     }
-    let key = bundle_key(caller, "export", std.text.join(ids, ","))?
+    let key = bundle_key(caller, "export", "${if talk { "$WITH_COMMENTS," } else { "" }}${std.text.join(ids, ",")}")?
     "Run this. It saves the file in the folder where you are, and works once, within 15 minutes. If curl reports an error, the file has the reason in words.\n\ncurl -sS --fail-with-body -H \"Authorization: Bearer $key\" -o \"${file_title(first)}.blooddesign\" \"${Settings.site().origin}/bundle\"\n\nWhoever gets the file chooses Import in the list of designs, or drops it there."
 }
 
@@ -233,7 +275,7 @@ priv fn bundle_by_key(req: bl.Req) -> bl.Resp needs { Shop } fails { bl.Fail } {
     let k = maybe<BundleKey>("SELECT id, workspace, user, client FROM keys WHERE secret = ? AND kind = ? AND expires >= ?", [sql.text(hash_of(secret)), sql.text(kind), sql.int(now_ms())])? ?? fail .Unauthorized
     let m = enter(k.user, k.workspace) catch { _ => fail .Unauthorized }
     need_calm("bundle", k.user, 10, 20)?
-    let resp = if kind == "export" { export_designs(m, k.client.split(",").map({ x => x.clone() }))? } else {
+    let resp = if kind == "export" { export_designs(m, k.client.split(",").filter({ x => x != WITH_COMMENTS }).map({ x => x.clone() }), k.client.starts_with(WITH_COMMENTS))? } else {
         let got = import_designs(m, req.bytes())?
         let lines = got.designs.map({ c => "${c.id}  ${c.name}  ${Settings.site().origin}/d/${c.id}" })
         bl.Resp.text(200, "Imported.\n${std.text.join(lines, "\n")}\n${if got.lost == 0 { "" } else { "${got.lost} layers in the file were damaged and are left out.\n" }}")

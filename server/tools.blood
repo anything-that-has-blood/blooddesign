@@ -51,7 +51,7 @@ priv fn tools() -> Vec<Tool> {
         Tool { name: "comment", reads: false, args: "$DESIGN,${r#""body":{"type":"string"},"thread":{"type":"string","description":"Answer in this thread"},"node":{"type":"string","description":"Start a thread on this node"},"resolve":{"type":"boolean","description":"Mark the thread as done"}|design"#}", about: "Starts a comment thread, answers in one, or marks one as done." }
         Tool { name: "add_image", reads: false, args: r#""data":{"type":"string","description":"PNG, JPEG, WebP or GIF as base64"},"name":{"type":"string"}|data"#, about: "Keeps a picture and gives the address to use in <img src>." }
         Tool { name: "import_figma", reads: false, args: "$DESIGN,${r#""pages":{"type":"array","items":{"type":"string"},"description":"The names of the pages. Without it: all"},"google_fonts":{"type":"boolean","description":"Browsers may ask Google for fonts that the workspace does not have. Only when the person agrees"}|design"#}", about: "Brings a Figma file (.fig, from File > Save local copy) into a design, with layers, components, values and pictures. Gives a command for your shell that sends the file. Its answer has the ids of what came in." }
-        Tool { name: "export_designs", reads: true, args: r#""ids":{"type":"array","items":{"type":"string"},"description":"The ids of the designs"}|ids"#, about: "Puts whole designs into one file, to open in another blooddesign: with their pictures, typefaces and design systems, and without comments, versions and names of people. Gives a command for your shell that saves the file." }
+        Tool { name: "export_designs", reads: true, args: r#""ids":{"type":"array","items":{"type":"string"},"description":"The ids of the designs"},"comments":{"type":"boolean","description":"Put the comments in too, with the names of who wrote them. Only when the person wants that"}|ids"#, about: "Puts whole designs into one file, to open in another blooddesign: with their pictures, typefaces and design systems, and without versions. Comments and names of people are not in it either, unless you ask for comments. Gives a command for your shell that saves the file." }
         Tool { name: "import_designs", reads: false, args: "", about: "Brings designs from a .blooddesign file into the workspace, as new ones. Gives a command for your shell that sends the file. Its answer has the ids of the designs." }
         Tool { name: "list_design_systems", reads: true, args: "", about: "Lists the design systems of the workspace and the looks of the library." }
         Tool { name: "get_design_system", reads: true, args: r#""id":{"type":"string"}|id"#, about: "Gives the values, the components and the rules of a design system." }
@@ -179,7 +179,7 @@ priv fn wrong(e: bl.Fail) -> Wrong {
     parent: str = "", before: str = "", replace: str = "", option_of: str = "", id: str = "", ids: Vec<str> = [], text: str = "", scale: f64 = 1.0, size: str = ""
     edits: Vec<Edit> = [], moves: Vec<Shift> = [], values: Vec<engine.Token> = [], add: str = "", rename: Option<engine.Page> = .None
     on: bool = true, body: str = "", thread: str = "", resolve: bool = false, data: str = "", guide: str = "", from: str = ""
-    pages: Vec<str> = [], google_fonts: bool = false
+    pages: Vec<str> = [], google_fonts: bool = false, comments: bool = false
     width: f64 = 390.0, height: f64 = 600.0, changes: Vec<Swap> = [], kind: str = "", about: str = ""
 }
 @derive(std.Json) priv struct Swap { old: str, new: str }
@@ -213,7 +213,7 @@ priv fn work(caller: Caller, name: str, a: Args, args: str) -> Got needs { Shop 
             let p = new_file(m, a.name, a.system, "")?
             .Words("{\"design\":\"${p.file()}\",\"page\":\"page1\",\"address\":\"${Settings.site().origin}/d/${p.file()}\"}")
         }
-        "export_designs" => .Words(export_command(caller, a.ids)?)
+        "export_designs" => .Words(export_command(caller, a.ids, a.comments)?)
         "import_designs" => .Words(import_command(caller)?)
         "add_image" => {
             let kept = keep_picture(m, a.name, a.data)?

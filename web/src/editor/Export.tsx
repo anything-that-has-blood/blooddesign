@@ -106,12 +106,14 @@ export function ExportSheet(props: { s: Studio; only?: string; whole?: boolean; 
   const [format, setFormat] = createSignal(props.whole ? whole.id : (options[0]?.id ?? ''))
   const [size, setSize] = createSignal(one ? '2' : '1')
   const [done, setDone] = createSignal(-1)
+  const [talk, setTalk] = createSignal(false)
   const isWhole = () => format() === whole.id
+  const comments = () => s.remarks.see().length
   const save = async () => {
     if (isWhole()) {
       setDone(0)
       await s.settled()
-      await saveDesigns(s.card.now.workspace, [s.card.now.id])
+      await saveDesigns(s.card.now.workspace, [s.card.now.id], talk())
       return props.close()
     }
     const picked = all.filter((l) => chosen().includes(l.id))
@@ -175,8 +177,22 @@ export function ExportSheet(props: { s: Studio; only?: string; whole?: boolean; 
           <Show when={isWhole()}>
             <p class="hint">
               Everything in this design, with its pictures, typefaces and design system. Somebody else can import the
-              file in their own blooddesign and edit it. Comments and versions are not in it.
+              file in their own blooddesign and edit it. Versions are not in it.
             </p>
+            <Show when={comments() > 0}>
+              <label class="check">
+                <input
+                  type="checkbox"
+                  checked={talk()}
+                  disabled={done() >= 0}
+                  onChange={(e) => setTalk(e.currentTarget.checked)}
+                />
+                <span>{comments() === 1 ? 'Include the comment' : `Include ${comments()} comments`}</span>
+              </label>
+              <Show when={talk()}>
+                <p class="hint">Whoever gets the file sees the names of the people who wrote and resolved them.</p>
+              </Show>
+            </Show>
           </Show>
           <Show when={format() === 'jpg'}>
             <p class="hint">JPG has no transparency. What is see-through gets white.</p>

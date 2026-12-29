@@ -1,5 +1,6 @@
 /// A file with whole designs, for another blooddesign: gzip with JSON in it. It holds the designs as they are kept, the
-/// pictures and font files that they show, and the design systems that they use. Nothing in it says who made them or where.
+/// pictures and font files that they show, and the design systems that they use. Nothing in it says who made them or where, but
+/// for the names in comments, which are only in it when somebody asks for them.
 namespace engine
 
 const BUNDLE: str = "blooddesign"
@@ -7,6 +8,8 @@ const BUNDLE_VERSION: u64 = 1
 /// How many bytes such a file has at most once it is unpacked. Nothing else is answered while it is read.
 pub const MOST_BUNDLE: u64 = 120_000_000
 pub const MOST_BUNDLED: u64 = 50
+/// How many comments of one design are read. A design shows as many.
+pub const MOST_COMMENTS: u64 = 2000
 const NOT_BUNDLE: str = "This is not a blooddesign file. Export a design to get one."
 
 @derive(std.Json)
@@ -21,7 +24,14 @@ pub struct Bundle {
 /// `system` is the id of the design system that it follows, and `source` says that this one is made in it. `guard` says how agents
 /// have to keep to it: `off`, `tell` or `keep`.
 @derive(std.Json)
-pub struct BundledDesign { pub name: str, pub doc: str, pub system: str = "", pub source: bool = false, pub rules: str = "", pub guard: str = "" }
+pub struct BundledDesign { pub name: str, pub doc: str, pub system: str = "", pub source: bool = false, pub rules: str = "", pub guard: str = "", pub comments: Vec<BundledComment> = [] }
+
+/// `author` and `resolved_by` are names, never ids: whoever opens the file has other people. `thread` is the `id` of the first one.
+@derive(std.Json)
+pub struct BundledComment {
+    pub id: str, pub thread: str, pub node: str = "", pub page: str = "", pub x: f64 = 0.0, pub y: f64 = 0.0, pub author: str = "", pub body: str = "", pub at: i64 = 0
+    pub resolved: bool = false, pub resolved_by: str = "", pub resolved_at: i64 = 0
+}
 
 @derive(std.Json)
 pub struct BundledSystem { pub id: str, pub name: str, pub tokens: Vec<Token> = [], pub guide: str = "", pub edition: i64 = 0, pub parts: Vec<Node> = [] }

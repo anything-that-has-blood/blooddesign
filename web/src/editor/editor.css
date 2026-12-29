@@ -26,7 +26,8 @@
   align-items: center;
   gap: 12px;
   padding: 0 10px;
-  border-bottom: 1px solid var(--line);
+  /* A border would take a pixel of the height, and nothing could be in the middle. */
+  box-shadow: inset 0 -1px var(--line);
 }
 
 .top .end {
@@ -105,17 +106,109 @@
   background: var(--line);
 }
 
-.faces {
-  display: flex;
+.here {
+  flex: none;
 }
 
-.faces button {
-  margin-left: -6px;
-  padding: 0;
-  border: 2px solid var(--panel);
-  border-radius: 50%;
+.btn.faces {
+  padding: 0 4px;
+}
+
+.faces .some,
+.faces .brief {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.faces .brief {
+  display: none;
+}
+
+.faces .face {
+  box-shadow: 0 0 0 2px var(--panel);
+}
+
+.faces .face + .face {
+  margin-left: -10px;
+}
+
+.faces .count {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.people-behind {
+  position: fixed;
+  z-index: 59;
+  inset: 0;
+  border: 0;
   background: none;
-  cursor: pointer;
+}
+
+.menu.people {
+  padding: 8px;
+}
+
+.people h2 {
+  margin: 0;
+  padding: 4px 8px 8px;
+  color: var(--ink-2);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.people ul {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.people .one {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 4px 8px;
+}
+
+.people button:disabled {
+  background: none;
+  opacity: 1;
+  cursor: default;
+}
+
+.people .who {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
+
+.people .who > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.people b {
+  font-weight: 500;
+}
+
+.people small {
+  color: var(--ink-2);
+  font-size: 12px;
+}
+
+.people .deed {
+  flex: none;
+  color: var(--mat-text);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.people button:disabled .deed {
+  color: var(--ink-2);
 }
 
 .zoom {
@@ -194,7 +287,7 @@
   height: 38px;
   padding: 0 8px;
   overflow-x: auto;
-  border-bottom: 1px solid var(--line);
+  box-shadow: inset 0 -1px var(--line);
   scrollbar-width: none;
 }
 
@@ -825,10 +918,6 @@
 
 .deciding .wrong {
   display: block;
-}
-
-.faces button[aria-pressed="true"] {
-  border-color: var(--mat);
 }
 
 .rim.soft {
@@ -1658,7 +1747,12 @@
 .check {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
+}
+
+/* The box begins where everything else does. */
+.check input {
+  margin: 0;
 }
 
 .who-is {
@@ -3228,7 +3322,6 @@
   }
 
   .top .state,
-  .faces,
   .tabs button:not(.push) svg {
     display: none;
   }
@@ -3262,6 +3355,19 @@
 
   .remark-bar .all {
     display: inline-flex;
+  }
+
+  .faces .some {
+    display: none;
+  }
+
+  .faces .brief {
+    display: flex;
+  }
+
+  .following button {
+    min-height: 32px;
+    padding: 0 12px;
   }
 
   .drawer {

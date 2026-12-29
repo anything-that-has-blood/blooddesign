@@ -27,7 +27,8 @@
   --mono: "Geist Mono Variable", ui-monospace, monospace;
   font-family: "Geist Variable", system-ui, sans-serif;
   font-size: 13px;
-  line-height: 1.45;
+  /* 19 pixels for letters of 13, so that nothing below a text stands between two pixels. */
+  line-height: 1.4615385;
   color: var(--ink);
   background: var(--ground);
   -webkit-font-smoothing: antialiased;
@@ -95,6 +96,19 @@ select,
 textarea {
   font: inherit;
   color: inherit;
+}
+
+/* Lines of whole pixels: 19 for letters of 13, 18 for 12, 16 for 11. Browsers round where letters stand, and with a part of a
+   pixel in the line they stand too high in their button. */
+button,
+input,
+select,
+.btn {
+  line-height: round(1.4615385em, 1px);
+}
+
+:where(h1, h2, h3) {
+  line-height: round(1.4615385em, 1px);
 }
 
 :focus-visible {

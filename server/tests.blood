@@ -1083,6 +1083,23 @@ test "designs go to another blooddesign as a file, with all that they show" {
         assert cards[0].system == mine[0].id && mine[0].file == cards[1].id
         assert !new.save().contains(system.id) && (new.nodes.get_cloned("inst") ?? return assert false).of == engine.adopted(mine[0].id, head) && new.has(engine.adopted(mine[0].id, head))
 
+        // Comments only come along when somebody asks for them, as texts with names.
+        assert bob.get("/api/files/${cards[0].id}/comments") == "[]"
+        let head = part(ada.send("POST", "/api/files/$file/comments", r#"{"body":"Too large","node":"front","x":3,"y":4}"#).body, "id")
+        assert ada.send("POST", "/api/files/$file/comments", "{\"body\":\"Smaller now\",\"thread\":\"$head\"}").status == 201
+        assert ada.send("POST", "/api/files/$file/comments/$head/resolve", r#"{"on":true}"#).status == 200
+        let talked = ada.send("GET", "/api/workspaces/$home/bundle?ids=$file&comments=1", "")
+        let inside = std.text.from_utf8_lossy(std.compress.gzip.decompress(talked.data, 10_000_000)?)
+        for secret in ["ada@yard", home.clone(), file.clone(), m.user()] { std.test.assert_eq(secret, if inside.contains(secret) { "leaks" } else { "" }, "") }
+        let theirs = std.json.decode<Vec<Card>>(raw_of(bob.bundle(there, talked.data).body, "designs"))?[0].id
+        let said = std.json.decode<Vec<Comment>>(bob.get("/api/files/$theirs/comments"))?
+        assert said.len() == 3 && said[0].body == "Secret remark" && said[0].author == "ada" && !said[0].resolved
+        let first = said.filter({ c => c.body == "Too large" })[0].clone()
+        let answer = said.filter({ c => c.body == "Smaller now" })[0].clone()
+        assert first.id != head && first.id == first.thread && answer.thread == first.id && first.node == "front" && first.x == 3.0
+        assert first.resolved && first.resolved_by == "ada"
+        assert bob.send("POST", "/api/files/$theirs/comments/${first.id}/resolve", r#"{"on":false}"#).status == 200
+
         // The same file again makes new designs, and nothing that is there changes or is kept twice.
         let again = std.json.decode<Vec<Card>>(raw_of(ada.bundle(home, sent.data).body, "designs"))?
         assert again[0].name == "Shop / front (2)" && again[0].id != file && again[0].system == system.id
@@ -1124,6 +1141,13 @@ test "only who may see a design exports it, and a bad file leaves nothing behind
         assert bob.bundle(there, engine.Bundle { designs: [good.clone()], files: [engine.BundledFile { id: "x.png", data: "QUJDQUJDQUJDQUJDQUJD" }, picture.clone()] }.pack()?).status == 415
         assert bob.bundle(there, std.slice.to_vec(b"not a file of ours, but long")).status == 422
         assert count("SELECT count(*) FROM files WHERE workspace = ?", [sql.text(there)])? == 1 && count("SELECT count(*) FROM assets WHERE workspace = ?", [sql.text(there)])? == 0 && count("SELECT count(*) FROM systems", [])? == 0
+        // A comment in a file cannot speak for somebody who is here, and an answer to nothing stays out.
+        let ada_id = (maybe<User>("SELECT id, email, name FROM users WHERE email = 'ada@yard.test'", [])? ?? return assert false).id
+        let said: Vec<engine.BundledComment> = [engine.BundledComment { id: "a", thread: "a", author: ada_id.clone(), body: "I agree", at: 9_000_000_000_000_000, resolved: true, resolved_by: ada_id.clone() }, engine.BundledComment { id: "b", thread: "gone", author: "x", body: "Lost" }, engine.BundledComment { id: "c", thread: "c", author: "", body: "  " }]
+        let forged = std.json.decode<Vec<Card>>(raw_of(bob.bundle(there, engine.Bundle { designs: [engine.BundledDesign { comments: said, ..good.clone() }] }.pack()?).body, "designs"))?[0].id
+        let got = std.json.decode<Vec<Comment>>(bob.get("/api/files/$forged/comments"))?
+        assert got.len() == 1 && got[0].author == "Somebody" && got[0].author_id == "Somebody" && got[0].resolved_by == "Somebody" && got[0].at < 9_000_000_000_000_000
+        let _ = run("DELETE FROM files WHERE id = ?", [sql.text(forged)])?
         // JSON is for the other routes, and this kind for this one only.
         assert bob.send("POST", "/api/workspaces/$there/bundle", "{}").status == 415
         assert bl.Web.respond(bl.Req.new("POST", "/api/workspaces/$there/files").with_header("content-type", BUNDLE_KIND).with_header("cookie", bob.cookie).with_header("x-csrf-token", bob.csrf)).status == 415
@@ -1147,6 +1171,11 @@ test "an agent saves designs as a file and brings them in again" {
         let file = part(words_of(agent(key, "create_design", r#"{"name":"My \"$(app)\""}"#)), "design")
         let said = words_of(agent(key, "export_designs", "{\"ids\":[\"$file\"]}"))
         assert said.contains("-o \"My app.blooddesign\" \"https://yard.test/bundle\"")
+        let _ = ada.send("POST", "/api/files/$file/comments", r#"{"body":"Look here"}"#)
+        for (args, has) in [("{\"ids\":[\"$file\"]}", false), ("{\"ids\":[\"$file\"],\"comments\":true}", true)] {
+            let sent = by_key("GET", words_of(agent(key, "export_designs", args)).split("Bearer ")[1].split("\"")[0].clone(), [])
+            assert sent.status == 200 && std.text.from_utf8_lossy(std.compress.gzip.decompress(sent.data, 1_000_000)?).contains("Look here") == has
+        }
         let out = said.split("Bearer ")[1].split("\"")[0].clone()
         let into = words_of(agent(key, "import_designs", "{}")).split("Bearer ")[1].split("\"")[0].clone()
         // Each key is good for its own command only.

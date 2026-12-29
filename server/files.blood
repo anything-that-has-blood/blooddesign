@@ -181,7 +181,7 @@ pub struct Comment {
 
 const COMMENT: str = "SELECT c.id, c.thread, c.node, c.x, c.y, coalesce(u.name, c.author) AS author, c.author AS author_id, c.body, c.resolved, c.at, c.page, CASE WHEN c.resolver LIKE 'agent:%' THEN substr(c.resolver, 7) ELSE coalesce(r.name, c.resolver) END AS resolved_by, c.resolved_at FROM comments c LEFT JOIN users u ON u.id = c.author LEFT JOIN users r ON r.id = c.resolver"
 
-pub fn comments_of(p: Place) -> Vec<Comment> needs { sql.Db } fails { bl.Fail } { rows<Comment>("$COMMENT WHERE c.file = ? ORDER BY c.at LIMIT 2000", [sql.text(p.file)])? }
+pub fn comments_of(p: Place) -> Vec<Comment> needs { sql.Db } fails { bl.Fail } { rows<Comment>("$COMMENT WHERE c.file = ? ORDER BY c.at LIMIT ${engine.MOST_COMMENTS}", [sql.text(p.file)])? }
 
 /// Starts a thread on a node, or answers in one. Whoever can see a design can talk about it.
 pub fn comment(p: Place, thread: str, page: str, node: str, x: f64, y: f64, body: str) -> Comment needs { sql.Db, bl.Live, std.sys.Random, std.sys.Clock } fails { bl.Fail } {
