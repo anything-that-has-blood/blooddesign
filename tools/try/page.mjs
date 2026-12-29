@@ -45,12 +45,16 @@ const demo = async (page) => {
   await page.locator('.world >> text=Hold my seats').waitFor()
   await page.waitForFunction(() => !['', 'scale(1)'].includes(document.querySelector('.world').style.transform.match(/scale.*/)?.[0] ?? ''))
 }
-/** The browser of the CI has no graphics card, and says so. This lets the painter start all the same. */
+/** The browser of the CI has no graphics card, and its renderer says so. This lets the painter start all the same. */
 const withCard = async (context) => {
   await context.addInitScript(() => {
     const real = HTMLCanvasElement.prototype.getContext
     HTMLCanvasElement.prototype.getContext = function (kind, wishes) {
       return real.call(this, kind, wishes && { ...wishes, failIfMajorPerformanceCaveat: false })
+    }
+    const name = WebGL2RenderingContext.prototype.getParameter
+    WebGL2RenderingContext.prototype.getParameter = function (what) {
+      return what === 0x9246 ? 'A graphics card' : name.call(this, what)
     }
   })
   return context

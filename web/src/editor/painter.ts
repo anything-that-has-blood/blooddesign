@@ -111,6 +111,14 @@ const MOST_BYTES = 64_000_000
 /** How many pictures are decoded or wait for the card at one time. */
 const MOST_FLYING = SMALL ? 6 : Number.POSITIVE_INFINITY
 
+/** Whether the processor draws in place of a graphics card. Chrome can say that this is fast, so the name decides. */
+const inSoftware = (gl: WebGL2RenderingContext) => {
+  const names = gl.getExtension('WEBGL_debug_renderer_info')
+  return /swiftshader|llvmpipe|softpipe|basic render/i.test(
+    String(gl.getParameter(names ? names.UNMASKED_RENDERER_WEBGL : gl.RENDERER)),
+  )
+}
+
 export class Painter {
   private readonly scene: bigint
   private readonly looks = new Map<string, number>()
@@ -144,7 +152,7 @@ export class Painter {
       // Without a graphics card, the browser itself is faster.
       failIfMajorPerformanceCaveat: true,
     })
-    if (!gl) throw new Error('This browser has no fast WebGL 2.')
+    if (!gl || inSoftware(gl)) throw new Error('This browser has no fast WebGL 2.')
     const { exports } = await WebAssembly.instantiate(
       await loadCode(at('/painter.wasm'), 'The WebGL painter did not load'),
     )
