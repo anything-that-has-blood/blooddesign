@@ -253,6 +253,10 @@ priv fn Line.expose(mut l: Line, shot: Shot, server: str, mut done: Done) -> str
         let _ = l.cmd("Runtime.evaluate", "{\"expression\":${std.json.encode(ARRANGE)}}")?
         return text(l.cmd("Page.captureScreenshot", "{\"format\":\"jpeg\",\"quality\":84,\"clip\":{\"x\":0,\"y\":0,\"width\":1200,\"height\":630,\"scale\":1}}")?, "data")
     }
+    // For the list of designs: the upper part of a screen, small.
+    if shot.way == "first" {
+        return text(l.cmd("Page.captureScreenshot", "{\"format\":\"webp\",\"quality\":82,\"captureBeyondViewport\":true,\"clip\":{\"x\":0,\"y\":0,\"width\":${size.w},\"height\":${size.w * 0.625},\"scale\":${640.0 / size.w}}}")?, "data")
+    }
     if shot.format == "pdf" {
         let paper = "{\"printBackground\":true,\"paperWidth\":${size.w / 96.0},\"paperHeight\":${size.h / 96.0 + 0.02},\"marginTop\":0,\"marginBottom\":0,\"marginLeft\":0,\"marginRight\":0,\"pageRanges\":\"1\"}"
         return text(l.cmd("Page.printToPDF", paper)?, "data")

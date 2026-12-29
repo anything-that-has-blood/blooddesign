@@ -1,4 +1,4 @@
-import { Check, Ellipsis, Import, Pencil, Play as PlayIcon, Plus, Search } from 'bloodicons/nodes'
+import { ArrowLeft, Check, Ellipsis, Import, Pencil, Play as PlayIcon, Plus, Search } from 'bloodicons/nodes'
 import { createEffect, createMemo, createSignal, For, onSettled, Show } from 'solid-js'
 import { ago, type Card, get, type Home, patch, post, remove, type Skill, why } from '../api'
 import { isDesignFile, openDesigns, saveDesigns } from '../bundle'
@@ -292,8 +292,104 @@ const when = (at: number) =>
     ...(new Date(at).getFullYear() !== new Date().getFullYear() && { year: 'numeric' }),
   })
 
-/** The designs by the day of their last change. A click shows the screens of one. */
-export function DesignList(props: { of: Designs; want: string; chosen: string }) {
+/** What is said about a design below its name: what goes on, what went wrong, or its screens and its last change. */
+function About(props: { of: Designs; card: Card }) {
+  const said = () =>
+    [
+      props.card.screens >= 0 ? many(props.card.screens, 'screen') : '',
+      when(props.card.updated),
+      props.card.share ? 'shared' : '',
+    ]
+      .filter(Boolean)
+      .join(', ')
+  return (
+    <Show
+      when={props.of.busy(props.card)}
+      fallback={
+        <Show when={props.of.trouble(props.card)} fallback={<span class="hint">{said()}</span>}>
+          <span class="wrong" role="alert">
+            {props.of.trouble(props.card)}
+          </span>
+        </Show>
+      }
+    >
+      <span class="hint going" role="status">
+        <i class="spin" /> {props.of.busy(props.card)}
+      </span>
+    </Show>
+  )
+}
+
+/** All designs, each with its first screen. A click shows the screens of one. */
+export function Overview(props: { of: Designs; want: string }) {
+  const shown = createMemo(() =>
+    props.of.cards()?.filter((c) => c.name.toLowerCase().includes(props.want.toLowerCase())),
+  )
+  return (
+    <>
+      <header class="head">
+        <h1>Designs</h1>
+      </header>
+      <Show when={!props.of.cards()}>
+        <Show
+          when={!props.of.lost()}
+          fallback={<Wait what="Loading the designs" lost={props.of.lost()} again={props.of.load} />}
+        >
+          <ul class="cards" role="status" aria-label="Loading the designs">
+            <For each={[1, 2, 3, 4, 5, 6]}>
+              {() => (
+                <li aria-hidden="true">
+                  <span class="cover hollow" />
+                  <span class="hollow bar" />
+                  <span class="hollow bar short" />
+                </li>
+              )}
+            </For>
+          </ul>
+        </Show>
+      </Show>
+      <Show when={props.want && shown()?.length === 0}>
+        <p class="hint">No design has “{props.want}” in its name.</p>
+      </Show>
+      <ul class="cards">
+        <For each={shown()} keyed={(c) => c.id}>
+          {(c) => (
+            <li
+              onContextMenu={(e) => {
+                e.preventDefault()
+                openMenu(e.clientX, e.clientY, props.of.items(c()))
+              }}
+            >
+              <a href={`/w/${props.of.space()}/files/${c().id}`} aria-label={c().name}>
+                <span class="cover">
+                  <Cover card={c()} />
+                </span>
+              </a>
+              <div class="row">
+                <div class="name">
+                  <strong>{c().name}</strong>
+                  <About of={props.of} card={c()} />
+                </div>
+                <button
+                  type="button"
+                  class="btn plain icon small push"
+                  aria-label={`More for ${c().name}`}
+                  disabled={props.of.busy(c()) !== ''}
+                  onClick={(e) => menuUnder(e, props.of.items(c()))}
+                >
+                  <Icon of={Ellipsis} />
+                </button>
+              </div>
+            </li>
+          )}
+        </For>
+      </ul>
+    </>
+  )
+}
+
+/** The designs by the day of their last change, in the panel. `seen` says if the panel is open: a closed one loads no covers. */
+export function DesignList(props: { of: Designs; want: string; chosen: string; seen: boolean }) {
   const d = props.of
   const shown = createMemo(() => d.cards()?.filter((c) => c.name.toLowerCase().includes(props.want.toLowerCase())))
   const days = createMemo(() =>
@@ -301,35 +397,16 @@ export function DesignList(props: { of: Designs; want: string; chosen: string })
       .map((day) => ({ day, cards: (shown() ?? []).filter((c) => dayOf(c.updated) === day) }))
       .filter((g) => g.cards.length > 0),
   )
-  const line = (c: Card) => {
-    if (d.busy(c))
-      return (
-        <span class="hint going" role="status">
-          <i class="spin" /> {d.busy(c)}
-        </span>
-      )
-    if (d.trouble(c))
-      return (
-        <span class="wrong" role="alert">
-          {d.trouble(c)}
-        </span>
-      )
-    return (
-      <span class="hint">
-        {[c.screens >= 0 ? many(c.screens, 'screen') : '', when(c.updated), c.share ? 'shared' : '']
-          .filter(Boolean)
-          .join(', ')}
-      </span>
-    )
-  }
   const inside = (c: Card) => (
     <>
       <span class="mini">
-        <Cover id={c.id} />
+        <Show when={props.seen}>
+          <Cover card={c} />
+        </Show>
       </span>
       <span class="name">
         <strong>{c.name}</strong>
-        {line(c)}
+        <About of={d} card={c} />
       </span>
     </>
   )
@@ -504,6 +581,9 @@ export function Screens(props: { of: Designs; card: Card }) {
   return (
     <>
       <header class="head">
+        <a class="btn plain icon" href={`/w/${props.of.space()}`} aria-label="All designs" title="All designs">
+          <Icon of={ArrowLeft} size={18} />
+        </a>
         <h1>{props.card.name}</h1>
         <button
           type="button"
@@ -605,7 +685,7 @@ function Shot(props: { file: string; seq: number; screen: Screen; wide: number }
     return { w, h: high / scale, scale, x: 0, y: 0 }
   }
   return (
-    <span class="shot" ref={watch}>
+    <span class="shot hollow" ref={watch}>
       <Show when={near() && props.wide > 0}>
         <iframe
           src={`/api/files/${props.file}/thumb?node=${encodeURIComponent(props.screen.id)}&at=${props.seq}`}
@@ -616,6 +696,7 @@ function Shot(props: { file: string; seq: number; screen: Screen; wide: number }
           }}
           onLoad={(e) => {
             e.currentTarget.style.opacity = '1'
+            e.currentTarget.parentElement?.classList.remove('hollow')
           }}
           scrolling="no"
           tabindex="-1"
@@ -679,7 +760,7 @@ export function Trash(props: { of: Designs }) {
                 }}
               >
                 <div class="cover">
-                  <Cover id={c.id} />
+                  <Cover card={c} />
                 </div>
                 <div class="row">
                   <div class="name">
@@ -728,24 +809,38 @@ export function First(props: { of: Designs }) {
   )
 }
 
-/** The first frame of a design, drawn small. It has no scripts, and loads only when it comes into view. */
-function Cover(props: { id: string }) {
-  const fit = (frame: HTMLIFrameElement) => {
-    frame.addEventListener('load', () => {
-      const box = frame.parentElement?.getBoundingClientRect()
-      if (box) frame.style.scale = String(box.width / 1280)
-      frame.style.opacity = '1'
-    })
-  }
+/** The first screen of a design: its picture when that is up to date, and else the screen itself, drawn small and without scripts. */
+function Cover(props: { card: Card }) {
+  const [here, setHere] = createSignal(false)
+  const [broken, setBroken] = createSignal(false)
+  const [scale, setScale] = createSignal(0)
+  const fit = (el: HTMLElement) => new ResizeObserver(() => setScale(el.clientWidth / 1280)).observe(el)
   return (
-    <iframe
-      ref={fit}
-      src={`/api/files/${props.id}/thumb`}
-      loading="lazy"
-      tabindex="-1"
-      title="Preview"
-      aria-hidden="true"
-    />
+    <span class={here() ? 'first-screen' : 'first-screen hollow'} ref={fit}>
+      <Show
+        when={props.card.pictured === props.card.seq && !broken()}
+        fallback={
+          <iframe
+            src={`/api/files/${props.card.id}/thumb?at=${props.card.seq}`}
+            style={{ scale: String(scale()), opacity: here() ? '1' : '0' }}
+            onLoad={() => setHere(true)}
+            loading="lazy"
+            tabindex="-1"
+            title="Preview"
+            aria-hidden="true"
+          />
+        }
+      >
+        <img
+          src={`/api/files/${props.card.id}/cover?at=${props.card.seq}`}
+          style={{ opacity: here() ? '1' : '0' }}
+          onLoad={() => setHere(true)}
+          onError={() => setBroken(true)}
+          loading="lazy"
+          alt=""
+        />
+      </Show>
+    </span>
   )
 }
 

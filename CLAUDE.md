@@ -128,9 +128,13 @@ what needs one, and links and files of the start page and the editor go through 
   A property that people can newly set has to be drawn or be in one of the two. Without a graphics card the painter does not start, so a headless
   browser shows HTML; `withCard` in `page.mjs` lets it start there.
 - `trace.ts` notices that a browser ended the page while the painter drew it. That tab then draws with HTML for a day.
-- `web/src/pages/desk.tsx` is the home: the panel and what is beside it. `designs.tsx` has the list of designs and the screens of one.
+- `web/src/pages/desk.tsx` is the home: the panel and what is beside it. `designs.tsx` has all designs (`Overview`), the list in the panel, and
+  the screens of one.
   `/api/files/ID/screens` names the screens, and `thumb?node=` draws one. A design keeps how many it has in `files.screens`, which
   `rooms.blood` counts at each change; -1 means that nobody has counted yet.
+- Each design has a small picture of its first screen. `want_pictures` in `covers.blood` notes the old ones when somebody opens the list, the worker
+  draws one at a time, and `pictured` is the change that it shows. `Cover` uses it only when that is the last change, and else draws the screen itself.
+- A list that loads shows its shape with `.hollow` in place of pictures and words.
 - `web/src/opening.tsx` is the one loading screen, the drop of the logo. Use it for each wait that fills the page, with words for screen readers.
   `Wait` beside it also shows why it failed, with a button to try again: prefer it wherever something loads from the server.
 - `engine/guard.blood` names the values of a design that are not in its design system, each with the closest one. The server and the page ask the

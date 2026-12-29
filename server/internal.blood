@@ -50,6 +50,7 @@ priv fn claim(c: Claim) -> bl.Resp needs { Shop } fails { bl.Fail } {
     if c.kinds.contains("mail") { let _ = run("UPDATE jobs SET state = 'waiting' WHERE kind = 'mail' AND state = 'running' AND beat < ?", [sql.int(now_ms() - SILENCE_MS)])? }
     if c.kinds.contains("look") {
         order_cover()?
+        order_first()?
         end_guests()?
     }
     if c.kinds.contains("github") { end_silent_git()? }
@@ -156,6 +157,10 @@ priv fn done(d: Done) -> bl.Resp needs { Shop } fails { bl.Fail } {
             let shot = std.json.decode<Shot>(j.input) catch { _ => fail .Internal }
             if shot.way == "cover" {
                 keep_cover(j.file, d.answer)?
+                return bl.Resp.empty(204)
+            }
+            if shot.way == "first" {
+                keep_first(j.file, shot.promise, d.answer)?
                 return bl.Resp.empty(204)
             }
             // For agents, `user` holds their question.

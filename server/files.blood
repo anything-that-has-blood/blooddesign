@@ -51,10 +51,11 @@ pub fn open_place(user: str, file: str) -> Place needs { sql.Db } fails { bl.Fai
 }
 
 @derive(std.Json, sql.Row)
-pub struct Card { pub id: str, pub workspace: str, pub name: str, pub system: str, pub rules: str, pub share: str, pub created: i64, pub updated: i64, pub trashed: i64, pub source: str, pub screens: i64, pub guard: str }
+pub struct Card { pub id: str, pub workspace: str, pub name: str, pub system: str, pub rules: str, pub share: str, pub created: i64, pub updated: i64, pub trashed: i64, pub source: str, pub screens: i64, pub guard: str, pub seq: i64, pub pictured: i64 }
 
-/// `source` is the design system that is made in this design.
-const CARD: str = "SELECT id, workspace, name, system, rules, share, created, updated, trashed, screens, guard, coalesce((SELECT s.id FROM systems s WHERE s.file = files.id), '') AS source FROM files"
+/// `source` is the design system that is made in this design. `seq` is the number of the last change, which is not in `files` yet while
+/// somebody works on it.
+const CARD: str = "SELECT id, workspace, name, system, rules, share, created, updated, trashed, screens, guard, pictured, coalesce((SELECT s.id FROM systems s WHERE s.file = files.id), '') AS source, max(seq, coalesce((SELECT max(c.seq) FROM changes c WHERE c.file = files.id), 0)) AS seq FROM files"
 
 pub fn card_of(p: Place) -> Card needs { sql.Db } fails { bl.Fail } { row<Card>("$CARD WHERE id = ?", [sql.text(p.file)])? }
 

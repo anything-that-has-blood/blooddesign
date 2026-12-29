@@ -6,7 +6,7 @@ priv enum Route {
     Me, SignUp, LogIn, LogOut, Forgot, Reset, Link, Leave, Social, Enter, Rename, Password
     Pass, UsePass, Server, Operate
     Workspaces, NewWorkspace, Workspace, RenameWorkspace, DeleteWorkspace, ChangeRole, Invite, DropInvite, Offer, Accept
-    Files, NewFile, File, RenameFile, Trash, Restore, DeleteFile, Share, Events, Change, Here, Thumb, Screens
+    Files, NewFile, File, RenameFile, Trash, Restore, DeleteFile, Share, Events, Change, Here, Thumb, FirstPicture, Screens
     Versions, SaveVersion, VersionDoc, GoBack, Turns, TakeBack
     Comments, Comment, Resolve, DeleteComment, Votes, Vote, Asked, AskedSides, Decide
     Chat, Ask, Stop, ClearChat
@@ -30,7 +30,7 @@ priv const ROUTES: bl.Router<Route> = bl.Router.new<Route>()
     .get("/api/workspaces/{w}/files", .Files).post("/api/workspaces/{w}/files", .NewFile)
     .get("/api/workspaces/{w}/bundle", .ExportDesigns).post("/api/workspaces/{w}/bundle", .ImportDesigns)
     .get("/api/files/{f}", .File).patch("/api/files/{f}", .RenameFile).post("/api/files/{f}/trash", .Trash).post("/api/files/{f}/restore", .Restore).delete("/api/files/{f}", .DeleteFile)
-    .post("/api/files/{f}/share", .Share).get("/api/files/{f}/events", .Events).post("/api/files/{f}/changes", .Change).post("/api/files/{f}/here", .Here).get("/api/files/{f}/thumb", .Thumb).get("/api/files/{f}/screens", .Screens)
+    .post("/api/files/{f}/share", .Share).get("/api/files/{f}/events", .Events).post("/api/files/{f}/changes", .Change).post("/api/files/{f}/here", .Here).get("/api/files/{f}/thumb", .Thumb).get("/api/files/{f}/cover", .FirstPicture).get("/api/files/{f}/screens", .Screens)
     .get("/api/files/{f}/versions", .Versions).post("/api/files/{f}/versions", .SaveVersion).get("/api/files/{f}/versions/{id}", .VersionDoc).post("/api/files/{f}/versions/{id}", .GoBack)
     .get("/api/files/{f}/turns", .Turns).post("/api/files/{f}/turns/{id}", .TakeBack)
     .get("/api/files/{f}/comments", .Comments).post("/api/files/{f}/comments", .Comment).post("/api/files/{f}/comments/{id}/resolve", .Resolve).delete("/api/files/{f}/comments/{id}", .DeleteComment)
@@ -339,7 +339,11 @@ priv fn in_workspace(route: Route, req: bl.Req, m: Member) -> bl.Resp needs { Sh
             drop_invite(m, id)?
             ok()
         }
-        .Files => bl.Resp.json(200, cards_in(m, (req.query("trashed") ?? "") == "1")?)
+        .Files => {
+            let trashed = (req.query("trashed") ?? "") == "1"
+            if !trashed { want_pictures(m.workspace())? }
+            bl.Resp.json(200, cards_in(m, trashed)?)
+        }
         .NewFile => {
             let b = req.json<NameBody>()?
             bl.Resp.json(201, card_of(new_file(m, b.name, b.system, b.from)?)?)
@@ -457,6 +461,11 @@ priv fn in_file(route: Route, req: bl.Req, p: Place) -> bl.Resp needs { Shop } f
         .Screens => {
             let (doc, seq) = Rooms.read(p.file())?
             bl.Resp.json(200, ScreensAnswer { seq, pages: doc.shown_pages(), screens: doc.screens() })
+        }
+        .FirstPicture => {
+            // The address has the number of the change that it shows.
+            let data = std.sys.Fs.read(first_path(p.file())) catch { _ => fail .NotFound }
+            bl.Resp.bytes(200, data, "image/webp").with_header("cache-control", "private, max-age=31536000, immutable")
         }
         .Thumb => {
             let (doc, seq) = Rooms.read(p.file())?

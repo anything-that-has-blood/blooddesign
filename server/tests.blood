@@ -167,6 +167,36 @@ test "a shared link says what it shows, and only while it is shared" {
     }
 }
 
+test "the list has a picture of each design, only while it shows the last change" {
+    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Test, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(TEST_SITE.clone()), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, Pantry.Memory, SqlSessions, bl.otel.Off, App("page") } {
+        let _ = sql.migrate(migrations())?
+        std.sys.Clock.Test.advance(std.time.seconds(1_000_000))
+        std.sys.Fs.make_dir_all("${TEST_SITE.data}/covers")?
+        let ada = joined("ada")
+        let bob = joined("bob")
+        let list = "/api/workspaces/${home_of(ada)}/files"
+        let file = part(ada.send("POST", list, r#"{"name":"Plan"}"#).body, "id")
+        assert ada.send("POST", "/api/files/$file/changes", r#"{"tag":"t","ops":[{"op":"add","node":{"id":"n1","parent":"page1"}}]}"#).status == 200
+        // Nobody looks at the list, so nothing is drawn.
+        assert worker("/internal/claim", r#"{"kinds":["look"]}"#).status == 204
+        assert ada.get(list).contains("\"seq\":1,\"pictured\":-1")
+        let job = worker("/internal/claim", r#"{"kinds":["look"]}"#).body
+        assert job.contains("first")
+        // While one is drawn there is no other.
+        assert ada.get(list).contains("\"pictured\":-1") && worker("/internal/claim", r#"{"kinds":["look"]}"#).status == 204
+        assert worker("/internal/done", "{\"job\":\"${part(job, "id")}\",\"answer\":\"UklGRgAAAABXRUJQVlA4\"}").status == 204
+        assert ada.get(list).contains("\"seq\":1,\"pictured\":1")
+        assert ada.send("GET", "/api/files/$file/cover?at=1", "").header("content-type") == .Some("image/webp")
+        assert bob.send("GET", "/api/files/$file/cover?at=1", "").status == 404
+        // A change that came while it was drawn, or later, makes it old.
+        assert ada.send("POST", "/api/files/$file/changes", r#"{"tag":"t","ops":[{"op":"add","node":{"id":"n2","parent":"page1"}}]}"#).status == 200
+        assert ada.get(list).contains("\"seq\":2,\"pictured\":1")
+        // In the trash there is none.
+        assert ada.send("POST", "/api/files/$file/trash", "").status < 300
+        assert ada.send("GET", "/api/files/$file/cover?at=1", "").status == 404
+    }
+}
+
 test "invitations, roles and seats" {
     provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Fixed, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(TEST_SITE.clone()), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, Pantry.Memory, SqlSessions, bl.otel.Off, App("page") } {
         let _ = sql.migrate(migrations())?

@@ -27,6 +27,7 @@ import {
   First,
   ImportButton,
   NewDesign,
+  Overview,
   Picking,
   Refusal,
   Screens,
@@ -105,11 +106,10 @@ export function Desk(props: { workspace: string; tab: string; file: string }) {
     },
   )
   const none = () => designs.cards()?.length === 0
-  /** The design whose screens are shown: the one in the address, or the last one that changed. */
+  /** The design in the address, whose screens are shown. Without one, all designs are. */
   const chosen = createMemo(() => {
     if (tab() !== 'files') return
-    const all = designs.cards()
-    return all?.find((c) => c.id === props.file) ?? all?.[0]
+    return designs.cards()?.find((c) => c.id === props.file)
   })
   const [lost, setLost] = createSignal('')
   const load = () =>
@@ -232,7 +232,7 @@ export function Desk(props: { workspace: string; tab: string; file: string }) {
         <Show when={!designs.picks()} fallback={<Picking of={designs} />}>
           <Finder want={want()} set={setWant} what="Search designs" />
         </Show>
-        <DesignList of={designs} want={want()} chosen={chosen()?.id ?? ''} />
+        <DesignList of={designs} want={want()} chosen={chosen()?.id ?? ''} seen={!hidden()} />
         <div class="side-end">
           <Show when={designs.may()}>
             <Refusal of={designs} />
@@ -257,7 +257,7 @@ export function Desk(props: { workspace: string; tab: string; file: string }) {
         </div>
       </nav>
       <main>
-        <Show when={tab() === 'files' && !designs.cards()}>
+        <Show when={tab() === 'files' && props.file && !designs.cards()}>
           <Wait what="Loading the designs" lost={designs.lost()} again={designs.load} />
         </Show>
         <Show when={tab() === 'files'}>
@@ -265,6 +265,9 @@ export function Desk(props: { workspace: string; tab: string; file: string }) {
             <First of={designs} />
           </Show>
           <Show when={chosen()}>{(card) => <Screens of={designs} card={card()} />}</Show>
+          <Show when={!none() && !chosen() && (designs.cards() || !props.file)}>
+            <Overview of={designs} want={want()} />
+          </Show>
         </Show>
         <Show when={tab() === 'trash'}>
           <Trash of={designs} />

@@ -2,6 +2,7 @@
 
 Each release has a file of its own, the latest first. They go by date. Programs to install have version numbers, in the [releases](https://github.com/anything-that-has-blood/blooddesign/releases).
 
+- 29 December 2026: [All designs on the home page](2026-12-29-all-designs-at-home.md)
 - 29 December 2026: [WebGL by default](2026-12-29-webgl-by-default.md)
 - 29 December 2026: [A faster WebGL canvas, still to try](2026-12-29-faster-webgl.md)
 - 29 December 2026: [Combine shapes, and set up grids](2026-12-29-combine-shapes.md)

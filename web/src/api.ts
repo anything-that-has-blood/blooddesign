@@ -70,6 +70,10 @@ export type Card = {
   guard: 'off' | 'tell' | 'keep'
   /** How many it has, or -1 when nobody has counted them yet. */
   screens: number
+  /** The number of the last change. */
+  seq: number
+  /** Which change the picture for the list shows, or -1. */
+  pictured: number
 }
 export type Model = {
   id: string

@@ -52,10 +52,42 @@ priv fn keep_cover(file: str, data: str) needs { sql.Db, Settings, std.sys.Clock
 
 priv fn cover_path(file: str) -> str needs { Settings } { "${Settings.site().data}/covers/$file.jpg" }
 
-priv fn drop_cover_file(file: str) needs { Settings, std.sys.Fs } { std.sys.Fs.remove(cover_path(file)) ?? () }
+priv fn first_path(file: str) -> str needs { Settings } { "${Settings.site().data}/covers/$file-first.webp" }
+
+/// Both pictures of a design.
+priv fn drop_cover_file(file: str) needs { Settings, std.sys.Fs } {
+    std.sys.Fs.remove(cover_path(file)) ?? ()
+    std.sys.Fs.remove(first_path(file)) ?? ()
+}
+
+/// Somebody looks at the list of designs: those whose picture shows an older state get a new one.
+priv fn want_pictures(workspace: str) needs { sql.Db, std.sys.Clock } fails { bl.Fail } {
+    let _ = run("UPDATE files SET wanted = ? WHERE workspace = ? AND trashed = 0 AND wanted = 0 AND pictured <> max(seq, coalesce((SELECT max(c.seq) FROM changes c WHERE c.file = files.id), 0))", [sql.int(now_ms()), sql.text(workspace)])?
+}
+
+/// Asks the worker for one of them, when it has no other picture to take.
+priv fn order_first() needs { sql.Db, Rooms, std.sys.Clock, std.sys.Random } fails { bl.Fail } {
+    if count("SELECT count(*) FROM jobs WHERE kind = 'look' AND state IN ('waiting', 'running')", [])? > 0 { return }
+    let .Some(f) = maybe<Stale>("SELECT id, workspace FROM files WHERE wanted > 0 AND trashed = 0 ORDER BY wanted LIMIT 1", [])? else { return }
+    let _ = run("UPDATE files SET wanted = 0 WHERE id = ?", [sql.text(f.id)])?
+    let (doc, seq) = Rooms.read(f.id)?
+    let first = doc.children(doc.pages[0].id)
+    if first.len() == 0 { return }
+    let shot = Shot { html: doc.export_html([first[0].clone()], "", "", .Picture), width: 0.0, height: 0.0, scale: 1.0, format: "webp", way: "first", promise: "$seq", closed: false }
+    let _ = new_job("look", f.workspace, f.id, "", std.json.encode(shot))?
+}
+
+/// Keeps it. When the camera failed, the page goes on drawing the screen itself, and the next look at the list asks again.
+priv fn keep_first(file: str, seq: str, data: str) needs { sql.Db, Settings, std.sys.Fs } fails { bl.Fail } {
+    let raw = from_base64(data, .Standard) ?? []
+    let shows = std.num.parse_i64(seq) ?? return
+    if kind_of_picture(raw) != .Some("webp") || count("SELECT count(*) FROM files WHERE id = ? AND trashed = 0", [sql.text(file)])? == 0 { return }
+    std.sys.Fs.write(first_path(file), raw) catch { _ => fail .Internal }
+    let _ = run("UPDATE files SET pictured = ? WHERE id = ?", [sql.int(shows), sql.text(file)])?
+}
 
 priv fn drop_cover(file: str) needs { sql.Db, Settings, std.sys.Fs } fails { bl.Fail } {
-    let _ = run("UPDATE files SET covered = 0 WHERE id = ?", [sql.text(file)])?
+    let _ = run("UPDATE files SET covered = 0, pictured = -1 WHERE id = ?", [sql.text(file)])?
     drop_cover_file(file)
 }
 

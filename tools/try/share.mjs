@@ -100,8 +100,15 @@ try {
     await page.getByLabel('Show the panel').click()
     await page.getByLabel('Hide the panel').waitFor()
     await page.setViewportSize({ width: 390, height: 844 })
-    // The page shows a design, as on a desktop, and the drawer has all that the panel has there.
-    await page.locator('h1', { hasText: /Ferry|Notes/ }).waitFor()
+    // The page shows all designs, as on a desktop, and the drawer has all that the panel has there.
+    await page.locator('h1', { hasText: 'Designs' }).waitFor()
+    const names = page.locator('main .cards strong')
+    await names.filter({ hasText: 'Ferry' }).waitFor()
+    assert.deepEqual((await names.allTextContents()).sort(), ['Ferry', 'Notes'])
+    await page.locator('main').getByRole('link', { name: 'Ferry' }).click()
+    await page.locator('h1', { hasText: 'Ferry' }).waitFor()
+    await page.getByLabel('All designs').click()
+    await names.filter({ hasText: 'Notes' }).waitFor()
     await page.getByLabel('Show the panel').click()
     await card(ada, 'Ferry').waitFor()
     for (const name of ['Search designs', 'New design']) await page.locator('.side.open').getByLabel(name).waitFor()
@@ -118,7 +125,7 @@ try {
     await card(ada, 'Ferry').getByRole('link').click()
     await page.locator('.side.open').waitFor({ state: 'detached' })
     await page.locator('h1', { hasText: 'Ferry' }).waitFor()
-    // A list that takes long shows the drop in the middle. One that fails says so, and can be tried again.
+    // A list that takes long shows its shape. One that fails says so, and can be tried again.
     const list = `**/api/workspaces/${ada.space}/files`
     let answer
     const held = new Promise((done) => {
@@ -129,26 +136,25 @@ try {
       await route.abort()
     })
     await page.goto(home)
-    await page.locator('main .opening').waitFor()
-    const drop = await page.locator('main .opening').boundingBox()
-    assert.ok(Math.abs(drop.x + drop.width / 2 - 195) < 2 && Math.abs(drop.y + drop.height / 2 - 422) < 2, JSON.stringify(drop))
+    await page.getByRole('status', { name: 'Loading the designs' }).waitFor()
+    assert.equal(await page.locator('main .cover.hollow').count(), 6)
     answer()
     await page.getByRole('button', { name: 'Try again' }).waitFor()
     await page.unroute(list)
     await page.getByRole('button', { name: 'Try again' }).click()
-    await page.locator('h1', { hasText: /Ferry|Notes/ }).waitFor()
+    await page.locator('h1', { hasText: 'Designs' }).waitFor()
     // Without any answer it ends by itself: for a list, for the design in the editor, and for a change, which is sent again.
     const late = await page.context().newPage()
     await late.clock.install()
     const silent = () => undefined
     await late.route(list, silent)
     await late.goto(home)
-    await late.locator('main .opening').waitFor()
+    await late.getByRole('status', { name: 'Loading the designs' }).waitFor()
     await late.clock.runFor(21_000)
     await late.getByText('did not answer in time').last().waitFor()
     await late.unroute(list)
     await late.getByRole('button', { name: 'Try again' }).click()
-    await late.locator('h1', { hasText: /Ferry|Notes/ }).waitFor()
+    await late.locator('h1', { hasText: 'Designs' }).waitFor()
     const { id: slow } = await ada.send(`/api/workspaces/${ada.space}/files`, { name: 'Slow' })
     await late.route(`**/api/files/${slow}`, silent)
     await late.goto(`${home}/d/${slow}`)
@@ -219,7 +225,7 @@ try {
     await ada.list()
     await page.route('**/files/*', (route) => (route.request().method() === 'PATCH' ? setTimeout(() => route.abort(), 400) : route.continue()))
     page.once('dialog', (d) => d.accept('Ferry two'))
-    await page.getByLabel('More for Notes').click()
+    await page.locator('.side').getByLabel('More for Notes').click()
     await page.getByRole('menuitem', { name: 'Rename' }).click()
     await card(ada, 'Notes').getByText('Renaming').waitFor()
     await card(ada, 'Notes').getByRole('alert').waitFor()
@@ -230,7 +236,7 @@ try {
     await ada.list()
     await card(ada, 'Ferry').waitFor()
     await page.route('**/bundle?*', async (route) => (await new Promise((done) => setTimeout(done, 500)), route.continue()))
-    await page.getByLabel('More for Ferry').click()
+    await page.locator('.side').getByLabel('More for Ferry').click()
     const [file] = await Promise.all([
       page.waitForEvent('download'),
       page.getByRole('menuitem', { name: 'Export' }).click(),
@@ -247,7 +253,7 @@ try {
 
   await step('what does not work says why at the design', async () => {
     await page.route('**/bundle?*', (route) => route.abort())
-    await page.getByLabel('More for Ferry').click()
+    await page.locator('.side').getByLabel('More for Ferry').click()
     await page.getByRole('menuitem', { name: 'Export' }).click()
     await card(ada, 'Ferry').getByRole('alert').getByText('no connection').waitFor()
     await ada.shoot('failed')
@@ -326,7 +332,7 @@ try {
 
   await step('several designs leave in one file', async () => {
     await ada.list()
-    await page.getByLabel('More for Ferry').click()
+    await page.locator('.side').getByLabel('More for Ferry').click()
     await page.getByRole('menuitem', { name: 'Select' }).click()
     await page.getByText('1 selected').waitFor()
     await page.getByRole('button', { name: 'Notes', exact: true }).click()

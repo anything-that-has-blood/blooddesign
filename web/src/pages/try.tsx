@@ -91,6 +91,8 @@ export function Try() {
         source: '',
         guard: 'off',
         screens: 0,
+        seq: 0,
+        pictured: -1,
       },
       role: 'editor',
       doc: kept ?? (small ? BLANK : await travel()),

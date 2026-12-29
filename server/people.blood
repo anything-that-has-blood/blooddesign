@@ -265,7 +265,7 @@ pub fn delete_workspace(m: Member) needs { sql.Db, bl.Live, Settings, std.sys.Fs
     // The payments would go on without it.
     if count("SELECT count(*) FROM workspaces WHERE id = ? AND subscription <> ''", [sql.text(m.workspace)])? > 0 { fail bl.invalid("plan", "the plan is still paid for. End it under Plan first") }
     let pictures = rows<Named>("SELECT id FROM assets WHERE workspace = ?", [sql.text(m.workspace)])?
-    let covers = rows<Named>("SELECT id FROM files WHERE workspace = ? AND covered > 0", [sql.text(m.workspace)])?
+    let covers = rows<Named>("SELECT id FROM files WHERE workspace = ? AND (covered > 0 OR pictured >= 0)", [sql.text(m.workspace)])?
     move_lines(m.workspace)?
     let _ = run("DELETE FROM workspaces WHERE id = ?", [sql.text(m.workspace)])?
     for p in pictures { drop_picture(p.id) }
