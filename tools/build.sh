@@ -13,7 +13,7 @@ node tools/pack.mjs web/dist
 mkdir -p bin
 blood build server --release -o bin/server
 blood build worker --release -o bin/worker
-blood build cli --release -o bin/blooddesign
+blood build cli.main --release -o bin/blooddesign
 rm -rf release
 mkdir -p release
 cp -R bin/blooddesign bin/server bin/worker web/dist deploy/Dockerfile deploy/start.sh LICENSE THIRD_PARTY.md release/
