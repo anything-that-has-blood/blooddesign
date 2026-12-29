@@ -1,0 +1,149 @@
+/// The Chrome that takes the pictures. The worker starts it with the first one and speaks to it over two pipes that nobody else
+/// can open: a debugging port on this computer would be open to everybody who works on it. When the worker ends, the pipes
+/// close and Chrome ends too.
+namespace worker
+
+/// Chrome reads from 3 and writes to 4. Between two messages is a zero.
+const PIPES: str = "exec \"$0\" \"$@\" 3<&0 4>&1 0</dev/null 1>/dev/null"
+/// It begins anew after so many pictures, because its memory grows.
+const MOST_PICTURES: u64 = 500
+/// All that Chrome gets of the environment.
+const CHROME_ENV: Vec<str> = ["PATH", "HOME", "USER", "LANG", "LC_ALL", "TMPDIR", "TZ", "LD_LIBRARY_PATH", "FONTCONFIG_FILE", "FONTCONFIG_PATH", "XDG_RUNTIME_DIR", "XDG_CACHE_HOME", "XDG_CONFIG_HOME"]
+
+pub service Browser {
+    /// Whether there is one to start here.
+    fn is_ours() -> bool
+    fn send(text: str) fails { Trouble }
+    /// The next message, or nothing when Chrome ended.
+    fn next(until: u64) -> Option<str>
+    /// A picture is taken. After many of them Chrome begins anew.
+    fn done()
+    /// Ends it. The next picture starts another one.
+    fn stop()
+}
+
+priv linear struct Started { child: std.sys.IoChild, heard: std.bytes.Bytes, seen: u64, pictures: u64 }
+
+priv fn end_started(move s: Option<Started>) needs { std.sys.Process } {
+    if move s is .Some(old) {
+        let Started { child, .. } = move old
+        std.sys.IoChild.abort(move child)
+    }
+}
+
+priv fn let_go(move kept: std.sync.Mutex<Option<Started>>) needs { std.sys.Process } { end_started(std.sync.Mutex.into_inner(move kept)) }
+
+priv fn put_back(mut k: Option<Started>, move s: Started) needs { std.sys.Process } {
+    let old: Option<Started> = std.mem.replace(mut k, .Some(move s))
+    end_started(move old)
+}
+
+/// The pages have no scripts, and may ask for nothing but pictures and fonts: see camera.blood. Chrome itself finds no address
+/// but this computer, and has a profile of its own.
+priv fn chrome_args(profile: str, sandbox: bool) -> Vec<str> {
+    let args: Vec<str> = ["--headless=new", "--disable-gpu", "--no-first-run", "--disable-extensions", "--disable-features=IsolateSandboxedIframes", "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1", "--remote-debugging-pipe", "--user-data-dir=$profile"]
+    // In a container, which gives it neither a sandbox nor much shared memory.
+    if !sandbox { for a in ["--no-sandbox", "--disable-dev-shm-usage"] { args.push(a.clone()) } }
+    args.push("about:blank")
+    args
+}
+
+pub layer Browser.Piped(move program: str, move profile: str, sandbox: bool): Browser needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    let kept: std.sync.Mutex<Option<Started>> = std.sync.Mutex.new<Option<Started>>(.None)
+    defer let_go(move kept)
+
+    fn is_ours() -> bool { program != "" }
+
+    fn send(text: str) fails { Trouble } {
+        let done: bool = kept.with({ mut k =>
+            let held: Option<Started> = std.mem.replace(mut k, .None)
+            let ready: Option<Started> = match move held { .Some(s) => .Some(move s), .None => start(program, profile, sandbox) }
+            if move ready is .Some(s) {
+                let sent: Option<bool> = try {
+                    std.sys.IoChild.write_all(mut s.child, std.bytes.of_str(text))?
+                    std.sys.IoChild.write_all(mut s.child, [0])?
+                    true
+                }
+                put_back(mut k, move s)
+                sent ?? false
+            } else { false }
+        })
+        if !done {
+            drop_started(kept)
+            fail Trouble { why: "Chrome does not start, so there are no pictures. Try again in a moment." }
+        }
+    }
+
+    fn next(until: u64) -> Option<str> {
+        kept.with({ mut k =>
+            let held: Option<Started> = std.mem.replace(mut k, .None)
+            if move held is .Some(s) {
+                let got = message_of(mut s, until)
+                put_back(mut k, move s)
+                got
+            } else { Option<str>.None }
+        })
+    }
+
+    fn done() {
+        let many: bool = kept.with({ mut k =>
+            let held: Option<Started> = std.mem.replace(mut k, .None)
+            if move held is .Some(s) {
+                s.pictures += 1
+                let all = s.pictures
+                put_back(mut k, move s)
+                all >= MOST_PICTURES
+            } else { false }
+        })
+        if many { drop_started(kept) }
+    }
+
+    fn stop() { drop_started(kept) }
+}
+
+priv fn drop_started(kept: std.sync.Mutex<Option<Started>>) needs { std.sys.Process } {
+    kept.with({ mut k =>
+        let old: Option<Started> = std.mem.replace(mut k, .None)
+        end_started(move old)
+    })
+}
+
+priv fn start(program: str, profile: str, sandbox: bool) -> Option<Started> needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    // One that was killed leaves a mark there that stops the next one.
+    std.sys.Fs.remove_tree(profile) ?? ()
+    let command = std.sys.command("/bin/sh")
+    command.args = ["-c", PIPES.clone(), program.clone()]
+    for a in chrome_args(profile, sandbox) { command.args.push(a.clone()) }
+    let env: Vec<str> = []
+    for name in CHROME_ENV { if std.sys.Env.var_non_empty(name) is .Some(v) { env.push("$name=$v") } }
+    command.env = .Some(env)
+    let options = std.sys.SpawnOptions { stdin: .Pipe, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: true }
+    let child = std.sys.spawn_io(command, options) catch { _ => return .None }
+    .Some(Started { child: move child, heard: std.bytes.Bytes.new(), seen: 0, pictures: 0 })
+}
+
+/// Reads until a zero, and keeps what comes behind it.
+priv fn message_of(mut s: Started, until: u64) -> Option<str> needs { std.sys.Clock } {
+    loop {
+        let all = s.heard.view_of()
+        while s.seen < all.len() && all[s.seen] != 0 { s.seen += 1 }
+        if s.seen < all.len() {
+            let text = std.text.from_utf8_lossy(std.slice.to_vec(all[0..s.seen]))
+            let rest = std.bytes.Bytes.new()
+            rest.push_bytes(all[s.seen + 1..])
+            s.heard = rest
+            s.seen = 0
+            return .Some(text)
+        }
+        let now = std.sys.Clock.now()
+        if now >= until { return .None }
+        let got = std.sys.IoChild.read_stdout_within(mut s.child, mut s.heard, until - now) catch { _ => return .None }
+        if got == 0 { return .None }
+    }
+}
+
+test "Chrome gets no secret, and has no sandbox only when that is asked for" {
+    assert !CHROME_ENV.any({ n => n.contains("KEY") || n.contains("SECRET") || n == "SMTP" })
+    assert !chrome_args("/p", true).contains("--no-sandbox") && chrome_args("/p", false).contains("--no-sandbox")
+    assert !chrome_args("/p", true).any({ a => a.contains("debugging-port") })
+}

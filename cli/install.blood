@@ -1,0 +1,128 @@
+/// `blooddesign serve install`: a service of the system, which starts with the computer and again after a failure. It shows the
+/// file for systemd or launchd, and writes it only with --write.
+namespace cli
+
+const UNIT: str = "/etc/systemd/system/blooddesign.service"
+const AGENT: str = "io.github.anything-that-has-blood.blooddesign"
+
+/// Where the service of a Linux computer has its settings and its data. Root never runs `serve`, so what it asks is about this one.
+const SYSTEM_FILE: str = "/etc/blooddesign/serve.env"
+const SYSTEM_DATA: str = "/var/lib/blooddesign"
+
+priv fn is_root() -> bool { std.os.current_euid() == .Some(0) }
+
+priv fn is_in_container() -> bool needs { std.sys.Fs } { is_there("/.dockerenv") || is_there("/run/.containerenv") }
+
+/// It has a user of its own that exists only while it runs, and folders that nobody else can read. Chrome needs namespaces for
+/// its sandbox, and memory that it writes and then runs, so the unit cannot forbid these two.
+priv fn systemd_unit(program: str, file: str) -> str {
+    """
+    [Unit]
+    Description=blooddesign
+    Documentation=https://github.com/anything-that-has-blood/blooddesign/blob/main/HOSTING.md
+    Wants=network-online.target
+    After=network-online.target
+
+    [Service]
+    ExecStart="$program" serve --env $${CREDENTIALS_DIRECTORY}/serve.env
+    LoadCredential=serve.env:$file
+    Environment=DATA=%S/blooddesign XDG_CACHE_HOME=%C HOME=%C/blooddesign
+    DynamicUser=yes
+    StateDirectory=blooddesign
+    StateDirectoryMode=0700
+    CacheDirectory=blooddesign
+    CacheDirectoryMode=0700
+    UMask=0077
+    Restart=on-failure
+    RestartSec=5
+    TimeoutStopSec=20
+    KillMode=mixed
+    LimitNOFILE=16384
+    CapabilityBoundingSet=
+    NoNewPrivileges=yes
+    ProtectSystem=strict
+    ProtectHome=yes
+    ProtectClock=yes
+    ProtectControlGroups=yes
+    ProtectHostname=yes
+    ProtectKernelLogs=yes
+    ProtectKernelModules=yes
+    ProtectKernelTunables=yes
+    ProtectProc=invisible
+    PrivateDevices=yes
+    PrivateTmp=yes
+    LockPersonality=yes
+    RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+    RestrictRealtime=yes
+    RestrictSUIDSGID=yes
+    SystemCallArchitectures=native
+
+    [Install]
+    WantedBy=multi-user.target
+
+    """
+}
+
+priv fn in_xml(text: str) -> str { text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;") }
+
+priv fn launchd_agent(program: str, file: str, log: str) -> str {
+    let words: Vec<str> = []
+    for w in [program.clone(), "serve", "--env", file.clone()] { words.push("<string>${in_xml(w)}</string>") }
+    """
+    <?xml version="1.0" encoding="UTF-8"?>
+    <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+    <plist version="1.0">
+    <dict>
+      <key>Label</key><string>$AGENT</string>
+      <key>ProgramArguments</key><array>${std.text.join(words, "")}</array>
+      <key>RunAtLoad</key><true/>
+      <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
+      <key>StandardOutPath</key><string>${in_xml(log)}</string>
+      <key>StandardErrorPath</key><string>${in_xml(log)}</string>
+    </dict>
+    </plist>
+
+    """
+}
+
+priv fn install(flags: Map<str, str>) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Trouble } {
+    let program = std.sys.Process.self_path() catch { _ => fail Trouble { why: "This program cannot find its own folder." } }
+    let home = std.sys.Env.var("HOME") ?? "."
+    let writes = flags.contains("write")
+    if std.os.macos() {
+        let file = settings_file(flags)
+        let to = "$home/Library/LaunchAgents/$AGENT.plist"
+        let text = launchd_agent(program, file, "$home/Library/Logs/blooddesign.log")
+        if !writes { return say("$text\nThis belongs into $to. To write it: blooddesign serve install --write") }
+        need_settings(file, "blooddesign serve init")?
+        write_service(to, text, "Look at its rights.")?
+        return say("$to is there. Start it with: launchctl bootstrap gui/$$(id -u) $to\nIts log is $home/Library/Logs/blooddesign.log. It runs while you are logged in on this Mac.")
+    }
+    let file = flags.get_cloned("env") ?? SYSTEM_FILE.clone()
+    if !file.starts_with("/") { fail Trouble { why: "The service starts in no folder of yours. Give --env a whole path, such as $SYSTEM_FILE" } }
+    let text = systemd_unit(program, file)
+    if !writes { return say("$text\nThis belongs into $UNIT. To write it: sudo blooddesign serve install --write") }
+    if program.starts_with("/home/") || program.starts_with("/root/") { fail Trouble { why: "The service has a user of its own, who cannot reach $program. Put it where everybody can run it, and use that one: sudo install -m 755 $program /usr/local/bin/blooddesign" } }
+    need_settings(file, "sudo blooddesign serve init")?
+    write_service(UNIT, text, "Only root may do that: sudo blooddesign serve install --write")?
+    say("$UNIT is there. Start it, now and with the computer: sudo systemctl daemon-reload && sudo systemctl enable --now blooddesign\nIts log: journalctl -u blooddesign. Its data is in $SYSTEM_DATA, and sudo blooddesign serve status shows how it is doing.")
+}
+
+priv fn need_settings(file: str, how: str) needs { std.sys.Fs } fails { Trouble } {
+    if !is_there(file) { fail Trouble { why: "There are no settings in $file yet. Write them first: $how" } }
+}
+
+priv fn write_service(to: str, text: str, why: str) needs { std.sys.Fs } fails { Trouble } {
+    try {
+        std.sys.Fs.make_dir_all(to[0..to.rfind("/") ?? 0].clone())?
+        std.sys.Fs.write(to, std.slice.to_vec(std.bytes.of_str(text)))?
+    } catch { _ => fail Trouble { why: "$to could not be written. $why" } }
+}
+
+test "the unit reads its settings as a credential, and the file for a Mac escapes what is in a path" {
+    let unit = systemd_unit("/usr/local/bin/blooddesign", "/etc/blooddesign/serve.env")
+    assert unit.contains("ExecStart=\"/usr/local/bin/blooddesign\" serve --env $${CREDENTIALS_DIRECTORY}/serve.env\nLoadCredential=serve.env:/etc/blooddesign/serve.env\n")
+    assert unit.starts_with("[Unit]\n") && unit.ends_with("WantedBy=multi-user.target\n")
+    let agent = launchd_agent("/Users/a&b/blooddesign", "/Users/a&b/serve.env", "/l")
+    assert agent.contains("<string>/Users/a&amp;b/blooddesign</string><string>serve</string><string>--env</string>")
+}

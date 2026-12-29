@@ -21,6 +21,8 @@ export type Me = {
   guests: boolean
   /** It runs for one person on their own computer, without a login. */
   local?: boolean
+  /** They run the whole service. */
+  operator?: boolean
 }
 export type Plan = {
   id: string

@@ -33,7 +33,7 @@ export function Head(props: { title: string; about: string; part?: boolean }) {
   )
 }
 
-function Secret(props: { text: string; about: string; close: () => void }) {
+export function Secret(props: { text: string; about: string; close: () => void }) {
   return (
     <Sheet title="Copy this now" close={props.close}>
       <div class="stack">

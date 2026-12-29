@@ -25,6 +25,7 @@ priv struct Run {
 @derive(std.Json) priv struct Done { job: str, answer: str = "", trouble: str = "", scale: f64 = 0.0, tokens_in: i64 = 0, tokens_out: i64 = 0 }
 
 priv fn internal(req: bl.Req) -> bl.Resp needs { Shop } fails { bl.Fail } {
+    if req.path == "/internal/operate" { return answer_owner(req)? }
     if !std.crypto.ct_eq(req.header("x-worker-key") ?? "", Settings.site().worker_key) { fail .NotFound }
     match req.path {
         "/internal/claim" => claim(req.json<Claim>()?)?
@@ -34,17 +35,27 @@ priv fn internal(req: bl.Req) -> bl.Resp needs { Shop } fails { bl.Fail } {
     }
 }
 
+/// A server that starts has no worker yet, so whatever ran before was cut off. People read that when their page connects again,
+/// and what is no chat runs once more.
+priv fn end_runs() needs { sql.Db, bl.Live, std.sys.Random, std.sys.Clock } fails { bl.Fail } {
+    for j in rows<Job>("$JOB WHERE state = 'running' AND kind = 'chat'", [])? { finish_run(j, "The service was started again while the agent worked. What it did is in the design. Ask it to go on.")? }
+    let _ = run("UPDATE jobs SET state = 'waiting' WHERE state = 'running'", [])?
+}
+
 priv fn claim(c: Claim) -> bl.Resp needs { Shop } fails { bl.Fail } {
     let old = sql.int(now_ms() - SILENCE_MS)
     for j in rows<Job>("$JOB WHERE state = 'running' AND beat < ?", [old])? { if j.kind == "chat" { finish_run(j, "The run ended without an answer. Try again.")? } }
     let _ = run("DELETE FROM jobs WHERE beat < ? AND (state = 'done' OR kind <> 'chat')", [sql.int(now_ms() - DAY)])?
+    // Rather a second time than never.
+    if c.kinds.contains("mail") { let _ = run("UPDATE jobs SET state = 'waiting' WHERE kind = 'mail' AND state = 'running' AND beat < ?", [sql.int(now_ms() - SILENCE_MS)])? }
     if c.kinds.contains("look") {
         order_cover()?
         end_guests()?
     }
     let marks = std.text.join(c.kinds.map({ _ => "?" }), ",")
     let kinds = c.kinds.map({ k => sql.text(k) })
-    let .Some(j) = maybe<Job>("$JOB WHERE state = 'waiting' AND kind IN ($marks) ORDER BY kind = 'shrink', file IN (SELECT file FROM guests), at LIMIT 1", kinds)? else { return bl.Resp.empty(204) }
+    kinds.push(sql.int(now_ms()))
+    let .Some(j) = maybe<Job>("$JOB WHERE state = 'waiting' AND kind IN ($marks) AND since <= ? ORDER BY kind = 'shrink', file IN (SELECT file FROM guests), at LIMIT 1", kinds)? else { return bl.Resp.empty(204) }
     let _ = run("UPDATE jobs SET state = 'running', beat = ? WHERE id = ?", [sql.int(now_ms()), sql.text(j.id)])?
     if j.kind == "chat" {
         match (try begin_run(j)) {
@@ -118,6 +129,7 @@ priv fn done(d: Done) -> bl.Resp needs { Shop } fails { bl.Fail } {
         finish_run(j, d.trouble)?
         return bl.Resp.empty(204)
     }
+    if j.kind == "mail" && d.trouble != "" { return try_mail_again(j, d.trouble)? }
     let _ = run("DELETE FROM jobs WHERE id = ?", [sql.text(j.id)])?
     let trouble = std.json.encode(d.trouble)
     match j.kind {
@@ -140,5 +152,21 @@ priv fn done(d: Done) -> bl.Resp needs { Shop } fails { bl.Fail } {
         }
         _ => {}
     }
+    bl.Resp.empty(204)
+}
+
+/// How long a mail waits after each time that it was not taken. After the last one it is given up.
+const MAIL_WAITS: Vec<i64> = [60_000, 300_000, 1_800_000, 7_200_000]
+
+@derive(std.Json) priv struct MailHead { to: str, subject: str }
+
+priv fn try_mail_again(j: Job, trouble: str) -> bl.Resp needs { sql.Db, std.sys.Clock } fails { bl.Fail } {
+    let tries = count("SELECT tries FROM jobs WHERE id = ?", [sql.text(j.id)])?
+    if tries.to_u64() < MAIL_WAITS.len() {
+        let _ = run("UPDATE jobs SET state = 'waiting', tries = tries + 1, since = ?, beat = ? WHERE id = ?", [sql.int(now_ms() + MAIL_WAITS[tries.to_u64()]), sql.int(now_ms()), sql.text(j.id)])?
+    } else { let _ = run("DELETE FROM jobs WHERE id = ?", [sql.text(j.id)])? }
+    // The text has a link that lets somebody in, so it stays out.
+    let head = std.json.decode<MailHead>(j.input) catch { _ => fail .Internal }
+    if tries == 0 || tries.to_u64() == MAIL_WAITS.len() { write_down("mail", "\"${head.subject}\" to ${head.to} ${if tries == 0 { "waits, and is tried again" } else { "was given up" }}: $trouble")? }
     bl.Resp.empty(204)
 }

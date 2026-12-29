@@ -2,6 +2,7 @@
 
 Each release has a file of its own, the latest first. They go by date. Programs to install have version numbers, in the [releases](https://github.com/anything-that-has-blood/blooddesign/releases).
 
+- 29 December 2026: [Your own server without a container](2026-12-29-serve.md)
 - 28 December 2026: [A safer data folder, and a warning for settings that miss a part](2026-12-28-data-folder.md)
 - 28 December 2026: [Pictures of components in the Library](2026-12-28-component-pictures.md)
 - 28 December 2026: [Slides for PowerPoint](2026-12-28-powerpoint.md)

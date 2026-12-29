@@ -1,0 +1,202 @@
+/// Running the whole service: the first account, invitations to the service itself, links for who cannot log in, blocking, and
+/// how it is doing. `blooddesign serve` asks for it with a key that only the owner of the data folder can read, and operators do on
+/// the page. An operator is an account like any other: nothing here opens a workspace or a design.
+namespace server
+
+const WEEK: i64 = 604_800_000
+
+/// What somebody wants done. `who` is an address of a person, or a shared link.
+@derive(std.Json) priv struct Order { what: str, who: str = "", on: bool = true }
+
+@derive(std.Json) priv struct Outcome { words: str = "", link: str = "" }
+
+@derive(std.Json, sql.Row) priv struct Account { email: str, name: str, created: i64, operator: bool, blocked: bool, workspaces: i64, designs: i64, bytes: i64 }
+@derive(std.Json, sql.Row) priv struct Note { kind: str, words: str, at: i64 }
+
+@derive(std.Json)
+priv struct Status {
+    version: str, origin: str, accounts: i64, active: i64, workspaces: i64, designs: i64
+    file_bytes: i64, database_bytes: i64, runs: i64, tokens_in: i64, tokens_out: i64, waiting: i64, running: i64
+    mail: bool, people: Vec<Account>, notes: Vec<Note>
+}
+
+// ── Notes ──
+
+/// Keeps what an operator should know of later: mail that did not arrive, and what operators did.
+priv fn write_down(kind: str, words: str) needs { sql.Db, std.sys.Clock } fails { bl.Fail } {
+    let now = now_ms()
+    let _ = run("DELETE FROM notes WHERE at < ?", [sql.int(now - 90 * DAY)])?
+    let _ = run("INSERT INTO notes (kind, words, at) VALUES (?, ?, ?)", [sql.text(kind), sql.text(engine.cut(words, 300)), sql.int(now)])?
+}
+
+// ── Coming in ──
+
+/// People with an account. Neither guests nor the one user of `blooddesign local` count.
+const REAL: str = "email NOT LIKE '%@guest.invalid' AND email <> 'you@localhost'"
+
+@derive(std.Json, sql.Row) priv struct Pass { kind: str, email: str, expires: i64 }
+
+/// A link that makes one account. `first` makes the operator, for whatever address, and `invite` is for one address.
+priv fn new_pass(kind: str, email: str, ms: i64) -> str needs { sql.Db, Settings, std.sys.Random, std.sys.Clock } fails { bl.Fail } {
+    let secret = new_secret("")?
+    let _ = run("DELETE FROM passes WHERE expires < ? OR (kind = ? AND email = ?)", [sql.int(now_ms()), sql.text(kind), sql.text(email)])?
+    let _ = run("INSERT INTO passes (id, kind, email, expires) VALUES (?, ?, ?, ?)", [sql.text(hash_of(secret)), sql.text(kind), sql.text(email), sql.int(now_ms() + ms)])?
+    "${Settings.site().origin}/welcome/$secret"
+}
+
+/// The link for the first account, while there is none.
+priv fn first_link() -> Option<str> needs { sql.Db, Settings, std.sys.Random, std.sys.Clock } fails { bl.Fail } {
+    if count("SELECT count(*) FROM users WHERE $REAL", [])? > 0 { return .None }
+    .Some(new_pass("first", "", DAY)?)
+}
+
+priv fn pass_of(secret: str) -> Pass needs { sql.Db, std.sys.Clock } fails { bl.Fail } {
+    let p = row<Pass>("SELECT kind, email, expires FROM passes WHERE id = ?", [sql.text(hash_of(secret))])?
+    if p.expires < now_ms() || (p.kind == "first" && count("SELECT count(*) FROM users WHERE operator = 1", [])? > 0) { fail .NotFound }
+    p
+}
+
+/// Makes the account that a link is for. The first one also gets what the user of `blooddesign local` had, when the data came from there.
+priv fn use_pass(secret: str, email: str, name: str, password: str) -> User needs { sql.Db, Settings, std.sys.Random, std.sys.Clock } fails { bl.Fail } {
+    let p = pass_of(secret)?
+    let address = if p.email == "" { tidy_email(email)? } else { p.email }
+    let hash = ""
+    if !Settings.site().is_passwordless() {
+        check_password(password)?
+        hash = hash_password(password)?
+    }
+    if count("SELECT count(*) FROM users WHERE email = ?", [sql.text(address)])? > 0 { fail bl.invalid("email", "has an account already") }
+    let is_first = p.kind == "first"
+    let user = User { id: new_id(12)?, name: tidy(name, address.split("@")[0]), email: address }
+    let before: Option<User> = if is_first { maybe<User>("SELECT id, email, name FROM users WHERE email = ?", [sql.text(LOCAL_EMAIL)])? } else { .None }
+    if before is .Some(b) {
+        user.id = b.id.clone()
+        let _ = run("UPDATE users SET email = ?, name = ?, password = ?, proven = 1 WHERE id = ?", [sql.text(user.email), sql.text(user.name), sql.text(hash), sql.text(user.id)])?
+    } else {
+        let _ = run("INSERT INTO users (id, email, name, password, created, proven) VALUES (?, ?, ?, ?, ?, 1)", [sql.text(user.id), sql.text(user.email), sql.text(user.name), sql.text(hash), sql.int(now_ms())])?
+        let _ = new_workspace(user.id, "${user.name}'s workspace")?
+    }
+    if is_first { let _ = run("UPDATE users SET operator = 1 WHERE id = ?", [sql.text(user.id)])? }
+    let _ = run("DELETE FROM passes WHERE id = ?", [sql.text(hash_of(secret))])?
+    user
+}
+
+priv fn is_operator(user: str) -> bool needs { sql.Db } fails { bl.Fail } { count("SELECT count(*) FROM users WHERE id = ? AND operator = 1 AND blocked = 0", [sql.text(user)])? > 0 }
+
+// ── What operators do ──
+
+/// `by` is who wants it, for the notes.
+priv fn operate(o: Order, by: str) -> Outcome needs { Shop } fails { bl.Fail } {
+    match o.what {
+        "invite" => {
+            let address = tidy_email(o.who)?
+            if count("SELECT count(*) FROM users WHERE email = ?", [sql.text(address)])? > 0 { fail bl.invalid("email", "has an account already") }
+            let link = new_pass("invite", address, 2 * WEEK)?
+            write_down("operator", "$by invited $address.")?
+            Outcome { words: "$address can make an account with this link, for two weeks. It works once.", link }
+        }
+        "reset" => {
+            let user = person(o.who)?
+            let (path, time) = if Settings.site().is_passwordless() { ("enter/${begin_enter(user.email, user.name)? ?? fail .Forbidden}", "15 minutes") } else {
+                let (_, secret) = begin_reset(user.email)? ?? fail .NotFound
+                ("reset/$secret", "one hour")
+            }
+            write_down("operator", "$by made a link to log in for ${user.email}.")?
+            Outcome { words: "${user.email} gets in with this link, for $time. It works once.", link: "${Settings.site().origin}/$path" }
+        }
+        "operator" => {
+            let user = person(o.who)?
+            if !o.on && count("SELECT count(*) FROM users WHERE operator = 1 AND id <> ?", [sql.text(user.id)])? == 0 { fail bl.invalid("email", "is the only operator. Name another one first") }
+            let _ = run("UPDATE users SET operator = ? WHERE id = ?", [sql.bool(o.on), sql.text(user.id)])?
+            write_down("operator", "$by ${if o.on { "made ${user.email} an operator" } else { "took the role of operator from ${user.email}" }}.")?
+            Outcome { words: "${user.email} is ${if o.on { "an operator now" } else { "no operator any more" }}." }
+        }
+        "block" => {
+            let user = person(o.who)?
+            if o.on && is_operator(user.id)? { fail bl.invalid("email", "is an operator. Take that role away first") }
+            let _ = run("UPDATE users SET blocked = ? WHERE id = ?", [sql.bool(o.on), sql.text(user.id)])?
+            if o.on {
+                let _ = run("DELETE FROM sessions WHERE user = ?", [sql.text(user.id)])?
+                let _ = run("DELETE FROM keys WHERE user = ?", [sql.text(user.id)])?
+                end_lines(user.id)?
+            }
+            write_down("operator", "$by ${if o.on { "blocked" } else { "let in again" }} ${user.email}.")?
+            Outcome { words: if o.on { "${user.email} is blocked: logged out everywhere, and all their keys are gone. What they made stays." } else { "${user.email} may log in again. Agents need new keys." } }
+        }
+        "delete" => {
+            let user = person(o.who)?
+            if is_operator(user.id)? { fail bl.invalid("email", "is an operator. Take that role away first") }
+            delete_person(user)?
+            write_down("operator", "$by deleted an account.")?
+            Outcome { words: "${user.email} is deleted, with their designs in workspaces of their own. Backups from before still have them." }
+        }
+        "unshare" => {
+            // Links have the id behind the last slash, or are the id.
+            let parts = o.who.split("?")[0].split("/")
+            let s = shared(parts[parts.len() - 1])?
+            let _ = run("UPDATE files SET share = '', stale = 0 WHERE id = ?", [sql.text(s.id)])?
+            drop_cover(s.id)?
+            write_down("operator", "$by took down the shared link of the design ${s.id}.")?
+            Outcome { words: "The link shows nothing any more. The design itself stays with its workspace." }
+        }
+        "copy" => {
+            // Nothing else is written while this runs, so the database and what it has not taken in yet belong together.
+            let folder = "${Settings.site().data}/backups"
+            let to = "$folder/copy-${new_id(8)?}"
+            let made = try {
+                std.sys.Fs.make_dir_all(folder)?
+                for end in ["", "-wal"] { if std.sys.Fs.exists("${Settings.site().data}/designyard.db$end")? { let _ = std.sys.Fs.copy_file("${Settings.site().data}/designyard.db$end", "$to$end")? } }
+            }
+            if made is .Err(_) { fail bl.invalid("copy", "could not be written to $folder. Look whether there is room") }
+            Outcome { words: to }
+        }
+        _ => fail .NotFound
+    }
+}
+
+priv fn person(email: str) -> User needs { sql.Db } fails { bl.Fail } {
+    let address = tidy_email(email)?
+    maybe<User>("SELECT id, email, name FROM users WHERE email = ? AND $REAL", [sql.text(address)])? ?? fail bl.invalid("email", "has no account here")
+}
+
+priv fn status() -> Status needs { Shop } fails { bl.Fail } {
+    let site = Settings.site()
+    let m = sql.text(month())
+    let guests = "workspace IN (SELECT id FROM workspaces WHERE plan = 'guest')"
+    Status {
+        version: site.version.clone(), origin: site.origin.clone(), mail: site.mail
+        accounts: count("SELECT count(*) FROM users WHERE $REAL", [])?
+        active: count("SELECT count(DISTINCT user) FROM sessions WHERE expires > ?", [sql.int(now_ms() + (SESSION_DAYS - 7) * DAY)])?
+        workspaces: count("SELECT count(*) FROM workspaces WHERE plan <> 'guest'", [])?
+        designs: count("SELECT count(*) FROM files WHERE trashed = 0 AND NOT $guests", [])?
+        file_bytes: count("SELECT coalesce(sum(size), 0) FROM assets", [])?
+        database_bytes: match (try std.sys.Fs.stat("${site.data}/designyard.db")) { .Ok(f) => f.len.to_i64(), .Err(_) => 0 }
+        runs: count("SELECT coalesce(sum(runs), 0) FROM usage WHERE month = ?", [m.clone()])?
+        tokens_in: count("SELECT coalesce(sum(tokens_in), 0) FROM usage WHERE month = ?", [m.clone()])?
+        tokens_out: count("SELECT coalesce(sum(tokens_out), 0) FROM usage WHERE month = ?", [m])?
+        waiting: count("SELECT count(*) FROM jobs WHERE state = 'waiting'", [])?
+        running: count("SELECT count(*) FROM jobs WHERE state = 'running' AND beat > ?", [sql.int(now_ms() - SILENCE_MS)])?
+        people: rows<Account>(r#"SELECT u.email, u.name, u.created, u.operator, u.blocked, (SELECT count(*) FROM members WHERE user = u.id) AS workspaces,
+(SELECT count(*) FROM files f JOIN members m ON m.workspace = f.workspace WHERE m.user = u.id AND m.role = 'owner' AND f.trashed = 0) AS designs,
+(SELECT coalesce(sum(a.size), 0) FROM assets a JOIN members m ON m.workspace = a.workspace WHERE m.user = u.id AND m.role = 'owner') AS bytes
+FROM users u WHERE u.email NOT LIKE '%@guest.invalid' AND u.email <> 'you@localhost' ORDER BY u.operator DESC, u.created DESC LIMIT 500"#, [])?
+        notes: rows<Note>("SELECT kind, words, at FROM notes ORDER BY at DESC, rowid DESC LIMIT 50", [])?
+    }
+}
+
+/// `/internal/operate`, for the commands of `blooddesign serve`.
+priv fn answer_owner(req: bl.Req) -> bl.Resp needs { Shop } fails { bl.Fail } {
+    let key = Settings.site().owner_key
+    if key == "" || !std.crypto.ct_eq(req.header("x-owner-key") ?? "", key) { fail .NotFound }
+    let o = req.json<Order>()?
+    if o.what == "status" { return bl.Resp.json(200, status()?) }
+    bl.Resp.json(200, operate(o, "Somebody on the computer of the server")?)
+}
+
+/// What `blooddesign serve` needs to talk to this server: it is in the data folder, where only the owner can read it.
+@derive(std.Json) priv struct Control { address: str, key: str }
+
+priv fn write_control(data: str, address: str, key: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let _ = try std.sys.Fs.remove("$data/control")
+    std.sys.Fs.write("$data/control", std.slice.to_vec(std.bytes.of_str(std.json.encode(Control { address: address.clone(), key: key.clone() }))))?
+}

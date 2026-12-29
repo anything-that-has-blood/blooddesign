@@ -1,0 +1,362 @@
+/// Sends a mail through a mail server: `smtps://user:password@mail.example.com`, or `smtp://` with STARTTLS. A password and the links in
+/// mails go out only encrypted, except to a mail server on this computer or in its own network.
+namespace worker
+
+const MAIL_TIME_MS: u64 = 30_000
+
+@derive(Eq, Show)
+priv struct MailServer { host: str, port: u16, secure: bool, user: str, password: str }
+
+/// Reads the address of a mail server. What is in user and password may be escaped with %, as in any address.
+priv fn mail_server(address: str) -> MailServer fails { Trouble } {
+    let secure = address.starts_with("smtps://")
+    if !secure && !address.starts_with("smtp://") { fail Trouble { why: "SMTP begins with smtps:// or smtp://" } }
+    let rest = without_slash(address[(if secure { "smtps://".len() } else { "smtp://".len() })..].clone())
+    // An @ may be in the user too.
+    let who = rest[0..rest.rfind("@") ?? 0].clone()
+    let place = if who == "" { rest.clone() } else { rest[who.len() + 1..].clone() }
+    let cut = who.find(":") ?? who.len()
+    let port = place.rfind(":") ?? place.len()
+    let host = std.text.lower(place[0..port])
+    let number = if port == place.len() { if secure { 465 } else { 587 } } else { std.num.parse_u64(place[port + 1..]) ?? 0 }
+    if host == "" || host.contains("/") || number == 0 || number > 65_535 { fail Trouble { why: "SMTP has no host that can be used." } }
+    MailServer { host, port: number.to_u16(), secure, user: unescaped(who[0..cut]), password: if cut < who.len() { unescaped(who[cut + 1..]) } else { "" } }
+}
+
+priv fn unescaped(text: str) -> str {
+    let out = ""
+    std.enc.push_percent_decode_lossy(mut out, text)
+    out
+}
+
+priv fn without_slash(move text: str) -> str { if text.ends_with("/") { text[0..text.len() - 1].clone() } else { text } }
+
+/// The connection, before and after it is encrypted.
+priv enum Way { Open { wire: tls.io.Wire }, Safe { stream: tls.io.Stream } }
+
+priv struct Talk { way: Option<Way>, heard: std.bytes.Bytes, until: u64, host: str }
+
+const BROKEN: str = "The mail server closed the connection."
+const SLOW: str = "The mail server took too long."
+
+pub fn Talk.close(move t: Talk) needs { std.sys.Net } {
+    let Talk { way, .. } = move t
+    end_way(move way)
+}
+
+priv fn end_way(move way: Option<Way>) needs { std.sys.Net } {
+    match move way {
+        .Some(.Open { wire }) => tls.io.Wire.close(move wire)
+        .Some(.Safe { stream }) => tls.io.Stream.close(move stream)
+        .None => {}
+    }
+}
+
+priv fn keep_way(mut t: Talk, move way: Way) needs { std.sys.Net } {
+    let old: Option<Way> = std.mem.replace(mut t.way, .Some(move way))
+    end_way(move old)
+}
+
+/// Waits until the connection can be read, or written.
+priv fn wait_for(fd: std.os.BorrowedFd, writes: bool, until: u64) needs { std.sys.Poll, std.sys.Clock } fails { Trouble } {
+    let now = std.sys.Clock.now()
+    if now >= until { fail Trouble { why: SLOW } }
+    let p = std.sys.Poll.open() catch { _ => fail Trouble { why: BROKEN } }
+    let events: Vec<std.sys.PollEvent> = []
+    let r: Option<u64> = try {
+        std.sys.Poll.register_fd(mut p, fd, std.sys.Token { raw: 1 }, std.sys.Interest.of(if writes { .Writable } else { .Readable }))?
+        std.sys.Poll.wait(mut p, mut events, .Some(until - now))?
+    }
+    let _ = try std.sys.Poll.close(mut p)
+    if r is .None { fail Trouble { why: BROKEN } }
+}
+
+pub fn Talk.send(mut t: Talk, text: str) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Trouble } {
+    let bytes = std.bytes.of_str(text)
+    let taken: Option<Way> = std.mem.replace(mut t.way, .None)
+    match move taken {
+        .Some(.Open { wire }) => {
+            wire.queue_write(bytes)
+            loop {
+                match wire.flush() {
+                    .Done => break
+                    .Pending => wait_for(wire.borrow(), true, t.until) catch { Trouble { why } => { tls.io.Wire.close(move wire); fail Trouble { why } } }
+                    .Failed { .. } => { tls.io.Wire.close(move wire); fail Trouble { why: BROKEN } }
+                }
+            }
+            keep_way(mut t, .Open { wire: move wire })
+        }
+        .Some(.Safe { stream }) => {
+            let at: u64 = 0
+            while at < bytes.len() || stream.wants_write() {
+                let flow: tls.io.Flow = .Blocked
+                if at < bytes.len() && !stream.wants_write() {
+                    let (next, f) = tls.io.Stream.write(move stream, bytes[at..])
+                    stream = move next
+                    flow = move f
+                } else { match stream.flush() { .Failed { error } => flow = .Failed { error }, _ => {} } }
+                match flow {
+                    .Moved { n } => at += n
+                    .Blocked => if stream.wants_write() { wait_for(stream.borrow_fd(), true, t.until) catch { Trouble { why } => { tls.io.Stream.close(move stream); fail Trouble { why } } } }
+                    _ => { tls.io.Stream.close(move stream); fail Trouble { why: BROKEN } }
+                }
+            }
+            keep_way(mut t, .Safe { stream: move stream })
+        }
+        .None => fail Trouble { why: BROKEN }
+    }
+}
+
+/// Takes in what the server says next.
+priv fn Talk.listen(mut t: Talk) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Trouble } {
+    let taken: Option<Way> = std.mem.replace(mut t.way, .None)
+    match move taken {
+        .Some(.Open { wire }) => {
+            wait_for(wire.borrow(), false, t.until) catch { Trouble { why } => { tls.io.Wire.close(move wire); fail Trouble { why } } }
+            match wire.receive() {
+                .Moved { .. } => wire.take_read(mut t.heard)
+                .Blocked => {}
+                _ => { tls.io.Wire.close(move wire); fail Trouble { why: BROKEN } }
+            }
+            keep_way(mut t, .Open { wire: move wire })
+        }
+        .Some(.Safe { stream }) => {
+            let (next, flow) = tls.io.Stream.read(move stream, mut t.heard)
+            stream = move next
+            match flow {
+                .Moved { .. } => {}
+                .Blocked => wait_for(stream.borrow_fd(), stream.wants_write(), t.until) catch { Trouble { why } => { tls.io.Stream.close(move stream); fail Trouble { why } } }
+                _ => { tls.io.Stream.close(move stream); fail Trouble { why: BROKEN } }
+            }
+            keep_way(mut t, .Safe { stream: move stream })
+        }
+        .None => fail Trouble { why: BROKEN }
+    }
+}
+
+/// The next answer: its number, and all its lines. Each line but the last has a - behind the number.
+pub fn Talk.answer(mut t: Talk) -> (u64, str) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Trouble } {
+    loop {
+        let text = std.text.from_utf8_lossy(std.slice.to_vec(t.heard.view_of()))
+        let from: u64 = 0
+        while from < text.len() {
+            let end = text[from..].find("\n") catch { _ => break }
+            let line = text[from..from + end].trim().clone()
+            from += end + 1
+            if line.len() < 3 { fail Trouble { why: "The mail server does not speak SMTP." } }
+            if line.len() == 3 || line.byte(3) != '-' {
+                t.heard.clear()
+                return (std.num.parse_u64(line[0..3]) ?? 0, text)
+            }
+        }
+        if t.heard.len() > 65_536 { fail Trouble { why: "The mail server does not speak SMTP." } }
+        t.listen()?
+    }
+}
+
+/// Says something and wants an answer that begins with one of these digits. Neither what was said nor a password is in a failure.
+pub fn Talk.ask(mut t: Talk, text: str, good: u64, what: str) -> str needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Trouble } {
+    t.send("$text\r\n")?
+    let (code, said) = t.answer()?
+    if code / 100 != good { fail Trouble { why: "The mail server did not take $what: ${one_line(said)}" } }
+    said
+}
+
+priv fn one_line(text: str) -> str {
+    let out = ""
+    for c in text.trim().chars() { if out.len() < 200 { if c == '\n' || c == '\r' { out.push(" ") } else { std.text.push_char(mut out, c) } } }
+    out
+}
+
+/// Encrypts the connection. `roots` are the certificates that are trusted.
+pub fn Talk.protect(mut t: Talk, move roots: tls.TrustStore) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { Trouble } {
+    let refused = "The mail server showed no certificate that can be trusted for ${t.host}, or it does not know TLS 1.3."
+    let seed: [u8; 32] = [0; 32]
+    let chance = std.sys.Random.bytes(32) catch { _ => fail Trouble { why: "This computer gives no random numbers." } }
+    for i in 0..32 { seed[i] = chance[i] }
+    let name = tls.ServerName.parse(t.host) catch { _ => fail Trouble { why: refused } }
+    let taken: Option<Way> = std.mem.replace(mut t.way, .None)
+    let fd = match move taken {
+        .Some(.Open { wire }) => tls.io.Wire.into_fd(move wire)
+        .Some(.Safe { stream }) => {
+            tls.io.Stream.close(move stream)
+            fail Trouble { why: BROKEN }
+        }
+        .None => fail Trouble { why: BROKEN }
+    }
+    let hands = tls.io.Handshake.client(tls.ClientConfig { server_name: name, roots: move roots }, move fd, seed, std.sys.Clock.wall(), std.sys.Clock.now() / 1_000_000, MAIL_TIME_MS)
+    loop {
+        match (tls.io.Handshake.drive(move hands, std.sys.Clock.now() / 1_000_000) catch { _ => fail Trouble { why: refused } }) {
+            .Waiting { hs } => {
+                hands = move hs
+                wait_for(hands.borrow_fd(), hands.wants_write(), t.until) catch { Trouble { why } => { tls.io.Handshake.close(move hands); fail Trouble { why } } }
+            }
+            .Open { stream } => {
+                keep_way(mut t, .Safe { stream: move stream })
+                return
+            }
+        }
+    }
+}
+
+/// An address on this computer or in its own network, which a mail may reach without encryption.
+priv fn is_near(ip: str) -> bool {
+    let p = ip.split(".")
+    if p.len() != 4 { return ip == "::1" || ip.starts_with("fd") }
+    let second = std.num.parse_u64(p[1]) ?? 0
+    p[0] == "127" || p[0] == "10" || (p[0] == "192" && p[1] == "168") || (p[0] == "172" && second >= 16 && second < 32)
+}
+
+/// The address itself in `Name <name@example.com>`.
+priv fn bare(address: str) -> str {
+    let from = address.rfind("<") catch { _ => return address.trim().clone() }
+    let to = address.rfind(">") ?? address.len()
+    if to > from { address[from + 1..to].trim().clone() } else { "" }
+}
+
+/// Only what a line of SMTP and of a header can have, so that nobody writes a line of their own into it.
+priv fn is_address(text: str) -> bool {
+    let parts = text.split("@")
+    let letters: [u8] = text
+    if parts.len() != 2 || parts[0] == "" || parts[1] == "" || text.len() > 250 { return false }
+    for c in letters { if c <= ' ' || c >= 127 || c == '<' || c == '>' { return false } }
+    true
+}
+
+/// Words for a header. Those with other letters than ASCII are packed, a few at a time, as no line may be long.
+priv fn header_words(text: str) -> str {
+    let clean = one_line(text)
+    let letters: [u8] = clean
+    let is_plain = clean.len() < 60
+    for c in letters { if c < ' ' || c >= 127 { is_plain = false } }
+    if is_plain { return clean }
+    let out: Vec<str> = []
+    let part = ""
+    for c in clean.chars() {
+        if part.len() > 36 {
+            out.push("=?UTF-8?B?${std.enc.base64_str(part, .Standard)}?=")
+            part = ""
+        }
+        std.text.push_char(mut part, c)
+    }
+    out.push("=?UTF-8?B?${std.enc.base64_str(part, .Standard)}?=")
+    std.text.join(out, "\r\n ")
+}
+
+const MONTHS: Vec<str> = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+priv fn mail_date(at: std.time.Timestamp) -> str {
+    let d = std.time.utc(at).date
+    // 2026-12-29T00:03:04Z
+    let clock = std.time.format_rfc3339(at)[11..19].clone()
+    "${std.time.weekday_short(std.time.weekday(d))}, ${d.day.to_u64()} ${MONTHS[d.month.to_u64() - 1]} ${d.year} $clock +0000"
+}
+
+/// The mail as it travels. The text is in base64, so it has neither long lines nor a dot alone on one.
+priv fn letter(from: str, m: Mail, id: str, at: std.time.Timestamp) -> str {
+    let sender = bare(from)
+    let name = if from.contains("<") { from[0..from.rfind("<") ?? 0].trim().clone() } else { "" }
+    let head = if name == "" { sender } else { "${header_words(name)} <$sender>" }
+    let body = std.enc.base64_str(m.text, .Standard)
+    let out = "From: $head\r\nTo: ${m.to}\r\nSubject: ${header_words(m.subject)}\r\nDate: ${mail_date(at)}\r\nMessage-ID: <$id@${sender.split("@")[1]}>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\nAuto-Submitted: auto-generated\r\n\r\n"
+    let i: u64 = 0
+    while i < body.len() {
+        out.push("${body[i..std.num.min(i + 76, body.len())]}\r\n")
+        i += 76
+    }
+    out
+}
+
+pub bundle Post = { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Fs, http.HostLookup }
+
+/// Connects to the first address that answers, and tells whether that is nearby.
+priv fn reach(server: MailServer) -> (std.os.Fd, bool) needs { std.sys.Net, http.HostLookup } fails { Trouble } {
+    let ips = http.HostLookup.resolve(server.host) catch { _ => fail Trouble { why: "The mail server ${server.host} was not found." } }
+    for ip in ips {
+        let to = std.sys.SocketAddr.parse_ip(ip, server.port) catch { _ => continue }
+        let fd = std.sys.Net.connect(to, .Some(std.os.Timespec { sec: 8, nsec: 0 })) catch { _ => continue }
+        std.sys.Net.set_nonblocking(fd, true) ?? ()
+        return (move fd, is_near(ip))
+    }
+    fail Trouble { why: "Nobody answers at ${server.host}:${server.port}." }
+}
+
+/// Hands a mail to the server. `own` is a file with further certificates to trust, for a server that has one of its own.
+priv fn post_mail(address: str, own: str, from: str, m: Mail) needs { Post } fails { Trouble } {
+    let server = mail_server(address)?
+    let sender = bare(from)
+    if !is_address(sender) { fail Trouble { why: "MAIL_FROM is not an address." } }
+    if !is_address(m.to) { fail Trouble { why: "The address of this mail has letters that cannot be sent." } }
+    let until = std.sys.Clock.now() + MAIL_TIME_MS * 1_000_000
+    let trusted = trusted_roots(own)?
+    let (open, near) = reach(server)?
+    let t = Talk { way: .Some(.Open { wire: tls.io.Wire.new(move open) }), heard: std.bytes.Bytes.new(), until, host: server.host.clone() }
+    let done = try deliver(mut t, server, trusted, near, sender, from, m)
+    t.close()
+    if done is .Err(e) { fail Trouble { why: e.why.clone() } }
+}
+
+priv fn trusted_roots(own: str) -> tls.TrustStore needs { std.sys.TlsRoots, std.sys.Fs } fails { Trouble } {
+    if own == "" { return tls.TrustStore.system() catch { _ => fail Trouble { why: "This computer has no certificates to trust." } } }
+    let pem = std.sys.Fs.read(own) catch { _ => fail Trouble { why: "SMTP_CA: $own cannot be read." } }
+    tls.TrustStore.from_pem(pem) catch { _ => fail Trouble { why: "SMTP_CA: $own has no certificates." } }
+}
+
+priv fn deliver(mut t: Talk, server: MailServer, trusted: tls.TrustStore, near: bool, sender: str, from: str, m: Mail) needs { Post } fails { Trouble } {
+    let me = "EHLO ${sender.split("@")[1]}"
+    let safe = server.secure
+    if safe { t.protect(trusted.clone())? }
+    let (code, _) = t.answer()?
+    if code != 220 { fail Trouble { why: "The mail server takes nothing now ($code)." } }
+    let can = std.text.upper(t.ask(me, 2, "the greeting")?)
+    if !safe && can.contains("STARTTLS") {
+        let _ = t.ask("STARTTLS", 2, "STARTTLS")?
+        // What came in before the encryption counts for nothing.
+        t.heard.clear()
+        t.protect(trusted.clone())?
+        safe = true
+        can = std.text.upper(t.ask(me, 2, "the greeting")?)
+    }
+    if !safe && !near { fail Trouble { why: "The mail server offers no encryption, and mails have links that let people in." } }
+    if server.user != "" {
+        if can.contains("PLAIN") {
+            let _ = t.ask("AUTH PLAIN ${std.enc.base64_str("\u{0}${server.user}\u{0}${server.password}", .Standard)}", 2, "the user and password")?
+        } else {
+            let _ = t.ask("AUTH LOGIN", 3, "a login")?
+            let _ = t.ask(std.enc.base64_str(server.user, .Standard), 3, "the user")?
+            let _ = t.ask(std.enc.base64_str(server.password, .Standard), 2, "the user and password")?
+        }
+    }
+    let _ = t.ask("MAIL FROM:<$sender>", 2, "the sender")?
+    let _ = t.ask("RCPT TO:<${m.to}>", 2, "the address ${m.to}")?
+    let _ = t.ask("DATA", 3, "the mail")?
+    let id = std.text.to_hex(std.sys.Random.bytes(12) catch { _ => fail Trouble { why: "This computer gives no random numbers." } })
+    let _ = t.ask("${letter(from, m, id, std.sys.Clock.wall())}.", 2, "the mail")?
+    // It has the mail now, so how the goodbye goes does not matter.
+    let _ = try t.send("QUIT\r\n")
+}
+
+test "the address of a mail server is taken apart" {
+    assert mail_server("smtps://ada%40b.test:p%3Aw%25@Mail.b.test")? == MailServer { host: "mail.b.test", port: 465, secure: true, user: "ada@b.test", password: "p:w%" }
+    assert mail_server("smtp://ada@b.test:pw@mail.b.test:2525/")? == MailServer { host: "mail.b.test", port: 2525, secure: false, user: "ada@b.test", password: "pw" }
+    assert mail_server("smtp://localhost")? == MailServer { host: "localhost", port: 587, secure: false, user: "", password: "" }
+    for bad in ["mail.b.test", "https://b.test", "smtp://", "smtps://b.test:x", "smtps://b.test:0", "smtps://u:p@"] { assert (try mail_server(bad)) is .Err(_) }
+}
+
+test "nobody writes a line of their own into a mail" {
+    let m = Mail { to: "ada@b.test", subject: "Join “Bööte”\r\nBcc: eve@b.test", text: "Hello\n.\nBye" }
+    let at = std.time.parse_rfc3339("2026-12-29T00:03:04Z")?
+    let text = letter("Our yard <hello@yard.test>", m, "id1", at)
+    let head = text.split("\r\n\r\n")[0].clone()
+    assert !head.contains("\r\nBcc") && head.contains("From: Our yard <hello@yard.test>") && head.contains("Subject: =?UTF-8?B?")
+    assert head.contains("Date: Tue, 29 Dec 2026 00:03:04 +0000") && head.contains("Message-ID: <id1@yard.test>")
+    assert !text.contains("\r\n.\r\n")
+    for line in text.split("\r\n") { assert line.len() < 100 }
+    for bad in ["a@b.test>\r\nX", "a b@c.test", "a@b@c.test", "ä@b.test", "@b.test"] { assert !is_address(bad) }
+    assert bare("X <a@b.test>") == "a@b.test" && bare(" a@b.test ") == "a@b.test"
+}
+
+test "mail goes without encryption only to a server nearby" {
+    for near in ["127.0.0.1", "10.1.2.3", "192.168.1.1", "172.16.0.1", "::1"] { assert is_near(near) }
+    for far in ["8.8.8.8", "172.32.0.1", "192.169.1.1", "2a00::1"] { assert !is_near(far) }
+}

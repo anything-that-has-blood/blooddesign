@@ -1,5 +1,5 @@
 /// `blooddesign local`: the whole service for one person on their own computer, without a login. It starts the server with
-/// `--local`, the workers and a Chrome for pictures, and stops them again. They come out of this program, or from
+/// `--local` and the workers, one of which starts a Chrome for pictures, and stops them again. They come out of this program, or from
 /// where tools/build.sh puts them.
 namespace cli
 
@@ -28,8 +28,7 @@ priv fn is_there(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(pat
 
 priv fn port_of(text: str) -> u16 fails { Trouble } {
     let port = if text == "" { 8080 } else { std.num.parse_u64(text) ?? 0 }
-    // The next port is for Chrome.
-    if port == 0 || port > 65_534 { fail Trouble { why: "A port is a number from 1 to 65534, such as --port 8090." } }
+    if port == 0 || port > 65_535 { fail Trouble { why: "A port is a number from 1 to 65535, such as --port 8090." } }
     port.to_u16()
 }
 
@@ -86,23 +85,13 @@ priv fn chrome_of(named: str) -> Option<str> needs { std.sys.Env, std.sys.Fs } {
 
 const NO_CHROME: str = "There is no Chrome or Chromium, so designs have no pictures and no PNG or PDF. CHROME_BIN names one."
 
-/// The pages that it opens have no scripts, and may ask for nothing but pictures and fonts: see worker/camera.blood. It finds
-/// no address but this computer, and has a profile of its own.
-priv fn chrome_args(port: u16, profile: str, sandbox: bool) -> Vec<str> {
-    let args: Vec<str> = ["--headless=new", "--disable-gpu", "--no-first-run", "--disable-extensions", "--disable-features=IsolateSandboxedIframes", "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1", "--remote-debugging-port=$port", "--user-data-dir=$profile"]
-    // In a container, which gives it neither a sandbox nor much shared memory.
-    if !sandbox { for a in ["--no-sandbox", "--disable-dev-shm-usage"] { args.push(a.clone()) } }
-    args.push("about:blank")
-    args
-}
-
-priv fn helper(program: str, args: Vec<str>, env: Vec<str>, quiet: bool) -> Helper {
+priv fn helper(program: str, args: Vec<str>, env: Vec<str>) -> Helper {
     let command = std.sys.command("/bin/sh")
     command.args = ["-c", WITH_STACK.clone(), program.clone()]
     for a in args { command.args.push(a.clone()) }
     command.env = .Some(env.clone())
-    command.stdout = if quiet { .Null } else { .Inherit }
-    command.stderr = if quiet { .Null } else { .Inherit }
+    command.stdout = .Inherit
+    command.stderr = .Inherit
     Helper { command, child: .None, since: 0 }
 }
 
@@ -117,18 +106,16 @@ priv fn run_local(port_text: str, host: Option<str>) needs { Machine } fails { T
     defer { if move using is .Some(fd) { std.sys.Fs.close_quiet(move fd) } }
     let data = data_folder()
     std.sys.Fs.make_dir_all(data) catch { _ => fail Trouble { why: "$data cannot be made." } }
-    let eye = port + 1
     let origin = "http://localhost:$port"
-    let fixed: Vec<(str, str)> = [("ORIGIN", origin.clone()), ("DATA", data.clone()), ("CHROME", "127.0.0.1:$eye"), ("LOCAL_MODELS", "1")]
+    let fixed: Vec<(str, str)> = [("ORIGIN", origin.clone()), ("DATA", data.clone()), ("LOCAL_MODELS", "1")]
     let settings = merge_settings([fixed, from_environment()])
-    let own: Vec<(str, str)> = [("WORKER_KEY", fresh_key()?), ("SERVER", "http://127.0.0.1:$port"), ("PAGE", opened.parts.page)]
+    let chrome = chrome_of(settings.get("CHROME_BIN")) ?? ""
+    let own: Vec<(str, str)> = [("CHROME_BIN", chrome.clone()), ("CHROME_PROFILE", "$data/chrome"), ("WORKER_KEY", fresh_key()?), ("SERVER", "http://127.0.0.1:$port"), ("PAGE", opened.parts.page), ("VERSION", VERSION)]
     let helpers: Vec<Helper> = Vec.new_linear()
-    helpers.push_linear(helper(opened.parts.server, ["--local", "$port", name.clone()], environment_for("s", settings, own), false))
-    helpers.push_linear(helper(opened.parts.worker, ["quick"], environment_for("q", settings, own), false))
-    for _ in 0..2 { helpers.push_linear(helper(opened.parts.worker, ["chat"], environment_for("c", settings, own), false)) }
-    if chrome_of(settings.get("CHROME_BIN")) is .Some(chrome) {
-        helpers.push_linear(helper(chrome, chrome_args(eye, "$data/chrome", settings.get("CHROME_SANDBOX") != "0"), environment_for("", settings, []), true))
-    } else { std.sys.Stdio.eprintln(NO_CHROME) }
+    helpers.push_linear(helper(opened.parts.server, ["--local", "$port", name.clone()], environment_for("s", settings, own)))
+    helpers.push_linear(helper(opened.parts.worker, ["quick"], environment_for("q", settings, own)))
+    for _ in 0..2 { helpers.push_linear(helper(opened.parts.worker, ["chat"], environment_for("c", settings, own))) }
+    if chrome == "" && settings.get("CHROME") == "" { std.sys.Stdio.eprintln(NO_CHROME) }
     if name != "" {
         let parts = name.split(":")
         say("Forward it with: tailscale serve --bg --https=${if parts.len() > 1 { parts[1].clone() } else { "$port" }} http://127.0.0.1:$port\nWhoever reaches that address can read and change all designs.")
@@ -217,10 +204,10 @@ priv fn is_taken(port: u16) -> bool needs { std.sys.Net } {
     true
 }
 
-test "the port is 8080, or a number that leaves room for Chrome" {
+test "the port is 8080, or a number" {
     assert port_of("")? == 8080
     assert port_of("9000")? == 9000
-    for bad in ["0", "65535", "70000", "x", "-1"] { assert (try port_of(bad)) is .Err(_) }
+    for bad in ["0", "65536", "70000", "x", "-1"] { assert (try port_of(bad)) is .Err(_) }
 }
 
 test "a host is a name, not an address to listen on" {
