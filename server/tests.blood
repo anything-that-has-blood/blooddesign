@@ -577,6 +577,8 @@ test "the library: what is picked reaches the agent, and rules stay" {
     }
 }
 
+priv fn ballot(who: str, node: str) -> str { "{\"voter\":\"$who, made up by a browser\",\"node\":\"$node\",\"on\":true}" }
+
 test "people choose between options of a page" {
     provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Fixed, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(TEST_SITE.clone()), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, Pantry.Memory, SqlSessions, bl.otel.Off, App("page") } {
         let _ = sql.migrate(migrations())?
@@ -598,6 +600,21 @@ test "people choose between options of a page" {
         assert ada.send("GET", "/api/files/$file/votes", "").body.split("\"node\"").len() == 2
         assert ada.send("POST", "/api/files/$file/votes", "{\"node\":\"$one\",\"on\":false}").status == 200
         std.test.assert_eq("votes", ada.send("GET", "/api/files/$file/votes", "").body, "[]")
+
+        // Who has the link votes once in each browser, and sees no names.
+        let nobody = Visitor { cookie: "", csrf: "" }
+        let link = part(ada.send("POST", "/api/files/$file/share", r#"{"on":true}"#).body, "link")
+        assert ada.send("POST", "/api/files/$file/votes", "{\"node\":\"$one\",\"on\":true}").status == 200
+        for who in ["first", "first", "second"] { assert nobody.send("POST", "/api/shared/$link/votes", ballot(who, one)).status == 200 }
+        let seen = nobody.send("POST", "/api/shared/$link/votes", ballot("first", "")).body
+        assert seen.contains("\"user\":\"you\"") && seen.contains("\"others\":2") && !seen.contains("ada")
+        assert ada.get("/api/files/$file/votes").contains("\"others\":2")
+        assert nobody.send("POST", "/api/shared/$link/votes", ballot("first", "nothing")).status == 404
+        assert nobody.send("POST", "/api/shared/$link/votes", r#"{"voter":"short"}"#).status == 400
+        assert nobody.send("POST", "/api/shared/$link/votes", ballot("first", one).replace("true", "false")).status == 200
+        assert ada.get("/api/files/$file/votes").contains("\"others\":1")
+        assert ada.send("POST", "/api/files/$file/share", r#"{"on":false}"#).status == 200
+        assert nobody.send("POST", "/api/shared/$link/votes", ballot("second", one)).status == 404
 
         assert words_of(agent(key, "choose_option", "{\"design\":\"$file\",\"node\":\"$one\"}")).starts_with("Done")
         let after = words_of(agent(key, "read_design", "{\"design\":\"$file\"}"))
@@ -1485,3 +1502,148 @@ test "a folder asks, people decide, and a key only asks" {
         assert by_folder("POST", "/$file/asked", key, r#"{"base":"{","conflicts":[{"id":"a","what":"layer","node":"b","key":"text"}]}"#).status == 422
     }
 }
+
+priv fn owner(order: str) -> bl.Resp needs { bl.Web } {
+    bl.Web.respond(bl.Req.post("/internal/operate", order.clone()).with_header("content-type", "application/json").with_header("x-owner-key", "the key of the owner"))
+}
+
+/// The way of a link that an answer holds, as the page asks for it.
+priv fn way_in(link: str) -> str { "/api${link["https://yard.test".len()..]}" }
+
+priv fn as_visitor(r: bl.Resp) -> Visitor { Visitor { cookie: (r.header("set-cookie") ?? "").split(";")[0].clone(), csrf: part(r.body, "csrf") } }
+
+test "the first account runs the service, and lets others in without opening their designs" {
+    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Fixed, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(Site { signup_allow: "", owner_key: "the key of the owner", ..TEST_SITE.clone() }), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, Pantry.Memory, SqlSessions, bl.otel.Off, App("page") } {
+        let _ = sql.migrate(migrations())?
+        let nobody = Visitor { cookie: "", csrf: "" }
+        let first = way_in(first_link()? ?? "")
+        assert part(nobody.get(first), "kind") == "first"
+        assert nobody.send("POST", first, r#"{"email":"ada@any.test","password":"short"}"#).status == 422
+        let made = nobody.send("POST", first, r#"{"email":"Ada@any.test","name":"Ada","password":"long enough"}"#)
+        assert made.status == 200 && raw_of(made.body, "operator") == "true"
+        assert nobody.send("POST", first, r#"{"email":"eve@any.test","password":"long enough"}"#).status == 404
+        assert first_link()? == .None
+        let ada = as_visitor(made)
+
+        // Without the key of the owner nobody gets at it, and only operators do on the page.
+        assert bl.Web.respond(bl.Req.post("/internal/operate", r#"{"what":"status"}"#).with_header("x-owner-key", "")).status == 404
+        assert worker("/internal/operate", r#"{"what":"status"}"#).status == 404
+
+        let link = way_in(part(owner(r#"{"what":"invite","who":"bob@any.test"}"#).body, "link"))
+        assert part(nobody.get(link), "email") == "bob@any.test"
+        // The address of the invitation counts, whatever is typed.
+        let bob = as_visitor(nobody.send("POST", link, r#"{"email":"eve@any.test","name":"Bob","password":"long enough"}"#))
+        assert part(raw_of(bob.get("/api/me"), "user"), "email") == "bob@any.test" && raw_of(bob.get("/api/me"), "operator") == "false"
+        assert bob.send("GET", "/api/server", "").status == 404 && bob.send("POST", "/api/server", r#"{"what":"status"}"#).status == 404
+        assert ada.send("GET", "/api/workspaces/${home_of(bob)}", "").status == 404
+        let seen = ada.get("/api/server")
+        assert raw_of(seen, "accounts") == "2" && !seen.contains("password")
+        assert ada.send("POST", "/api/server", r#"{"what":"invite","who":"bob@any.test"}"#).status == 422
+        assert ada.send("POST", "/api/server", r#"{"what":"reset","who":"bob@any.test"}"#).status == 404
+
+        let again = nobody.send("POST", "/api/reset", "{\"secret\":\"${without_start(part(owner(r#"{"what":"reset","who":"bob@any.test"}"#).body, "link"), "https://yard.test/reset/")}\",\"password\":\"another long one\"}")
+        assert again.status == 200
+        bob = as_visitor(again)
+
+        // Nobody hides among the guests of /try.
+        assert owner(r#"{"what":"invite","who":"x@guest.invalid"}"#).status == 422
+        let early = without_start(part(owner(r#"{"what":"reset","who":"bob@any.test"}"#).body, "link"), "https://yard.test/reset/")
+
+        // Who is blocked is out at once, with their agents, and does not come back.
+        let home = home_of(bob)
+        let key = part(bob.send("POST", "/api/workspaces/$home/keys", r#"{"name":"x"}"#).body, "link")
+        assert agent(key, "list_designs", "{}").status == 200
+        assert owner(r#"{"what":"block","who":"ada@any.test"}"#).status == 422
+        assert owner(r#"{"what":"block","who":"bob@any.test"}"#).status == 200
+        assert bob.send("GET", "/api/workspaces", "").status == 401 && agent(key, "list_designs", "{}").status == 401
+        assert nobody.send("POST", "/api/login", r#"{"email":"bob@any.test","password":"another long one"}"#).status == 401
+        assert owner(r#"{"what":"operator","who":"bob@any.test"}"#).status == 422
+        assert nobody.send("POST", "/api/reset", "{\"secret\":\"$early\",\"password\":\"another long one\"}").status == 404
+        assert owner(r#"{"what":"block","who":"bob@any.test","on":false}"#).status == 200
+        assert nobody.send("POST", "/api/login", r#"{"email":"bob@any.test","password":"another long one"}"#).status == 200
+
+        assert owner(r#"{"what":"operator","who":"ada@any.test","on":false}"#).status == 422
+        assert owner(r#"{"what":"operator","who":"bob@any.test"}"#).status == 200
+        assert owner(r#"{"what":"operator","who":"ada@any.test","on":false}"#).status == 200
+        assert ada.send("GET", "/api/server", "").status == 404
+        assert owner(r#"{"what":"status"}"#).body.contains("made bob@any.test an operator")
+
+        // Whoever is deleted leaves nothing behind but what others need.
+        bob = as_visitor(nobody.send("POST", "/api/login", r#"{"email":"bob@any.test","password":"another long one"}"#))
+        let file = part(ada.send("POST", "/api/workspaces/${home_of(ada)}/files", r#"{"name":"One"}"#).body, "id")
+        assert owner(r#"{"what":"delete","who":"bob@any.test"}"#).status == 422
+        let seat = part(ada.send("POST", "/api/workspaces/${home_of(ada)}/invites", r#"{"email":"bob@any.test","role":"editor"}"#).body, "link")
+        assert bob.send("POST", "/api/offers/${seat.split("/")[seat.split("/").len() - 1]}", "{}").status == 200
+        assert owner(r#"{"what":"delete","who":"ada@any.test"}"#).status == 422
+        assert owner(r#"{"what":"operator","who":"ada@any.test"}"#).status == 200
+        assert owner(r#"{"what":"operator","who":"bob@any.test","on":false}"#).status == 200
+        assert bob.send("POST", "/api/files/$file/comments", r#"{"body":"Nice","node":"","x":1,"y":1}"#).status == 201
+        assert owner(r#"{"what":"delete","who":"bob@any.test"}"#).status == 200
+        assert bob.send("GET", "/api/workspaces", "").status == 401
+        let left = ada.get("/api/files/$file/comments")
+        assert left.contains("Nice") && left.contains("Somebody")
+        assert count("SELECT count(*) FROM users", [])? == 1 && count("SELECT count(*) FROM workspaces", [])? == 1
+        assert !owner(r#"{"what":"status"}"#).body.contains("bob@any.test")
+    }
+}
+
+test "the first account takes over what somebody made alone on their own computer" {
+    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Fixed, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(Site { mail: true, ..TEST_SITE.clone() }), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, Pantry.Memory, SqlSessions, bl.otel.Off, App("page") } {
+        let _ = sql.migrate(migrations())?
+        let me = local_user()?
+        let home = workspaces_of(me.id)?[0].id.clone()
+        // With mail there are no passwords, so the link is enough.
+        let made = Visitor { cookie: "", csrf: "" }.send("POST", way_in(first_link()? ?? ""), r#"{"email":"ada@any.test","name":"Ada"}"#)
+        assert made.status == 200 && home_of(as_visitor(made)) == home
+        assert count("SELECT count(*) FROM users", [])? == 1
+
+        // Whoever opens a link for somebody else is out as soon as the owner of the address comes.
+        let ada = as_visitor(made)
+        let taken = as_visitor(Visitor { cookie: "", csrf: "" }.send("POST", way_in(part(ada.send("POST", "/api/server", r#"{"what":"invite","who":"eve@any.test"}"#).body, "link")), "{}"))
+        assert taken.send("GET", "/api/workspaces", "").status == 200
+        let eve = Visitor { cookie: "", csrf: "" }.send("POST", "/api/enter", "{\"secret\":\"${begin_enter("eve@any.test", "Eve")? ?? ""}\"}")
+        assert eve.status == 200 && taken.send("GET", "/api/workspaces", "").status == 401
+    }
+}
+
+test "a server that starts ends the runs of before, and does other jobs again" {
+    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Fixed, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(TEST_SITE.clone()), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, Pantry.Memory, SqlSessions, bl.otel.Off, App("page") } {
+        let _ = sql.migrate(migrations())?
+        let ada = joined("ada")
+        let home = home_of(ada)
+        let file = part(ada.send("POST", "/api/workspaces/$home/files", r#"{"name":"One"}"#).body, "id")
+        for kind in ["chat", "mail"] { let _ = new_job(kind, home, file, "", "")? }
+        let _ = run("UPDATE jobs SET state = 'running', answer = '{\"t\":\"text\",\"v\":\"Half\"},'", [])?
+        end_runs()?
+        assert count("SELECT count(*) FROM jobs WHERE (kind = 'chat' AND state = 'done') OR (kind = 'mail' AND state = 'waiting')", [])? == 2
+        let chat = ada.get("/api/files/$file/chat")
+        assert chat.contains("Half") && chat.contains("Ask it to go on")
+    }
+}
+
+test "a mail that is not taken is tried again, and an operator can see it" {
+    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Fixed, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(Site { mail: true, ..TEST_SITE.clone() }), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, Pantry.Memory, SqlSessions, bl.otel.Off, App("page") } {
+        let _ = sql.migrate(migrations())?
+        let _ = new_job("mail", "", "", "", std.json.encode(Mail { to: "ada@any.test", subject: "Hello", text: "https://yard.test/enter/secret" }))?
+        for tries in 0..=MAIL_WAITS.len() {
+            let job = worker("/internal/claim", r#"{"kinds":["mail"]}"#)
+            assert job.status == 200
+            let id = part(job.body, "id")
+            assert worker("/internal/done", "{\"job\":\"$id\",\"trouble\":\"No room.\"}").status == 204
+            // It waits first.
+            assert worker("/internal/claim", r#"{"kinds":["mail"]}"#).status == 204
+            let _ = run("UPDATE jobs SET since = 0", [])?
+        }
+        assert count("SELECT count(*) FROM jobs", [])? == 0
+        let notes = rows<Note>("SELECT kind, words, at FROM notes ORDER BY rowid", [])?
+        assert notes.len() == 2 && notes[1].words.contains("given up: No room.") && !notes[0].words.contains("secret")
+
+        // One whose link would be over by then is given up at once.
+        let _ = new_job("mail", "", "", "", std.json.encode(Mail { to: "ada@any.test", subject: "Hello", text: "", until: now_ms() + 30_000 }))?
+        let id = part(worker("/internal/claim", r#"{"kinds":["mail"]}"#).body, "id")
+        assert worker("/internal/done", "{\"job\":\"$id\",\"trouble\":\"No room.\"}").status == 204
+        assert count("SELECT count(*) FROM jobs", [])? == 0
+    }
+}
+
+priv fn without_start(text: str, start: str) -> str { if text.starts_with(start) { text[start.len()..].clone() } else { text.clone() } }

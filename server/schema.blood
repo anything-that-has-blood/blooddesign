@@ -83,10 +83,20 @@ CREATE TABLE guests (file TEXT PRIMARY KEY REFERENCES files(id) ON DELETE CASCAD
         sql.Migration { version: 14, name: "comment pages", up: "ALTER TABLE comments ADD COLUMN page TEXT NOT NULL DEFAULT ''" }
         // How many screens a design has, for the list of designs. -1: it was there before, and nobody has opened it since.
         sql.Migration { version: 15, name: "screens", up: "ALTER TABLE files ADD COLUMN screens INTEGER NOT NULL DEFAULT -1" }
+        sql.Migration { version: 16, name: "operators", up: r#"
+ALTER TABLE users ADD COLUMN operator INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE users ADD COLUMN blocked INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE passes (id TEXT PRIMARY KEY, kind TEXT NOT NULL, email TEXT NOT NULL, expires INTEGER NOT NULL);
+CREATE TABLE notes (kind TEXT NOT NULL, words TEXT NOT NULL, at INTEGER NOT NULL);
+ALTER TABLE jobs ADD COLUMN tries INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE jobs ADD COLUMN since INTEGER NOT NULL DEFAULT 0;
+"# }
+        // Of people without an account, who have the link of a design. `voter` is a hash of what their browser made up.
+        sql.Migration { version: 17, name: "guest votes", up: "CREATE TABLE guest_votes (file TEXT NOT NULL REFERENCES files(id) ON DELETE CASCADE, node TEXT NOT NULL, voter TEXT NOT NULL, PRIMARY KEY (file, node, voter))" }
         // How agents have to keep to the design system: off, tell or keep.
-        sql.Migration { version: 16, name: "guard", up: "ALTER TABLE files ADD COLUMN guard TEXT NOT NULL DEFAULT 'off'" }
+        sql.Migration { version: 18, name: "guard", up: "ALTER TABLE files ADD COLUMN guard TEXT NOT NULL DEFAULT 'off'" }
         // What the folders of a design wait for: `base` and `folder` are designs, and `conflicts` has whose side counts.
-        sql.Migration { version: 17, name: "asked", up: r#"
+        sql.Migration { version: 19, name: "asked", up: r#"
 CREATE TABLE asked (id TEXT PRIMARY KEY, file TEXT NOT NULL REFERENCES files(id) ON DELETE CASCADE, name TEXT NOT NULL, branch TEXT NOT NULL, base TEXT NOT NULL, folder TEXT NOT NULL, conflicts TEXT NOT NULL, at INTEGER NOT NULL);
 CREATE INDEX asked_file ON asked(file, at);
 "# }

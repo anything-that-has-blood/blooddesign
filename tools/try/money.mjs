@@ -38,7 +38,7 @@ const env = {
   RESEND_KEY: 're_test', MAIL_FROM: 'blooddesign <hello@yard.test>', RESEND_API: `http://127.0.0.1:${far}`,
 }
 const bin = process.env.BIN ?? 'bin'
-const running = [spawn(`${bin}/server`, ['127.0.0.1', String(port)], { env, stdio: ['ignore', 'inherit', 'ignore'] }), spawn(`${bin}/worker`, ['quick'], { env, stdio: 'inherit' })]
+const running = [spawn(`${bin}/server`, ['127.0.0.1', String(port)], { env, stdio: ['ignore', 'inherit', 'ignore'] }), ...['quick', 'post'].map((what) => spawn(`${bin}/worker`, [what], { env, stdio: 'inherit' }))]
 
 const until = async (ask, what) => {
   for (let i = 0; i < 100; i++) {
