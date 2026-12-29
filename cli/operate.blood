@@ -1,4 +1,4 @@
-/// What `blooddesign serve` does with a service that runs already. It talks to the server, which leaves an address and a key in
+/// What `blooddesign serve` and `blooddesign local` do with a service that runs already. It talks to the server, which leaves an address and a key in
 /// the data folder. Only the owner of the folder can read them.
 namespace cli
 
@@ -12,7 +12,7 @@ namespace cli
 priv struct Status {
     version: str, origin: str, accounts: i64, active: i64, workspaces: i64, designs: i64
     file_bytes: i64, database_bytes: i64, runs: i64, tokens_in: i64, tokens_out: i64, waiting: i64, running: i64
-    mail: bool, people: Vec<Account>, notes: Vec<Note>
+    mail: bool, local: bool = false, people: Vec<Account>, notes: Vec<Note>
 }
 
 priv fn order(flags: Map<str, str>, what: str, who: str) -> str needs { Shell } fails { Trouble } {
@@ -22,7 +22,7 @@ priv fn order(flags: Map<str, str>, what: str, who: str) -> str needs { Shell } 
     let req = http.ClientRequest.post("http://${c.address}/internal/operate").with_json(Order { what: what.clone(), who: who.clone(), on: !flags.contains("off") }).with_header("x-owner-key", c.key) catch { _ => fail Trouble { why: "$data/control is damaged. Start the service again." } }
     // Copying a large database takes its time.
     let limits = http.ClientTimeout { headers_ms: 3_600_000, total_ms: 3_600_000, idle_ms: 3_600_000 }
-    let r = http.Client.execute(req.with_timeout(limits)) catch { _ => fail Trouble { why: "The service does not run. Start it first: blooddesign serve" } }
+    let r = http.Client.execute(req.with_timeout(limits)) catch { _ => fail Trouble { why: "The service does not run. Start it first: blooddesign ${mode_of(flags)}" } }
     let body = r.text() catch { _ => fail Trouble { why: "The service gave no answer." } }
     if r.status == 422 { fail Trouble { why: "$who ${first_reason(body)}." } }
     if r.status == 404 { fail Trouble { why: if what == "unshare" { "No design has this link." } else { "Another service answers at ${c.address}. Start this one again." } } }
@@ -61,7 +61,7 @@ priv fn day_of(ms: i64) -> str {
 }
 
 priv fn status_text(s: Status, own: str) -> str {
-    let lines: Vec<(str, str)> = [
+    let all: Vec<(str, str)> = [
         ("Address", s.origin.clone())
         ("Version", if s.version == own { s.version.clone() } else { "${s.version}, but $own is installed. Start the service again to use it" })
         ("Accounts", "${s.accounts}, and ${s.active} of them were here in the last 7 days")
@@ -71,7 +71,8 @@ priv fn status_text(s: Status, own: str) -> str {
         ("At work", "${s.running} jobs run and ${s.waiting} wait")
         ("Mail", if s.mail { "on" } else { "off" })
     ]
-    let out = std.text.join(lines.map({ l => "${l.0}${" ".repeat(12 - l.0.len())}${l.1}" }), "\n")
+    // One person without a login has neither.
+    let out = in_columns(all.filter { l => !s.local || (l.0 != "Accounts" && l.0 != "Mail") }.map({ l => (l.0.clone(), l.1.clone()) }), 12)
     if s.people.len() > 0 { out.push("\n\nPeople") }
     for p in s.people { out.push("\n  ${p.email}  since ${day_of(p.created)}, ${p.designs} designs, ${megabytes(p.bytes)}${if p.operator { ", operator" } else { "" }}${if p.blocked { ", blocked" } else { "" }}") }
     if s.notes.len() > 0 { out.push("\n\nWhat happened") }
@@ -84,6 +85,7 @@ test "status says when another version is installed" {
     let same = status_text(s, "0.2.0")
     assert !same.contains("installed") && same.contains("12 MB") && same.contains("ada@a.test  since 2026-12-29, 2 designs, 0 KB, operator")
     assert status_text(s, "0.3.0").contains("0.3.0 is installed")
+    assert same.contains("Accounts") && !status_text(Status { local: true, ..s.clone() }, "0.2.0").contains("Accounts")
 }
 
 test "the reason of a refusal is read" { assert first_reason(r#"{"error":"validation","fields":[{"field":"email","message":"has an account already"}]}"#) == "has an account already" }
