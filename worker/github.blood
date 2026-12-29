@@ -362,12 +362,22 @@ priv fn Hub.ground(h: Hub, c: GitCall, target: Stand, head: str, ours: Stand) ->
 const BEGIN: str = "<!-- blooddesign: what follows is written anew with each change -->"
 const END: str = "<!-- blooddesign ends -->"
 
+/// The pull request that a branch has already, such as from a job whose answer was lost: GitHub takes no second one.
+priv fn Hub.find_pull(h: Hub, c: GitCall, mut out: GitAnswer) needs { http.Client } fails { Trouble } {
+    let from = in_url("${h.name.split("/")[0]}:${c.head}")
+    for p in h.read<Vec<HubPull>>(.Get, "pulls?state=open&head=$from&base=${in_url(c.branch)}", "")? {
+        out.pull = p.number
+        out.state = "open"
+    }
+}
+
 priv fn Hub.propose(h: Hub, c: GitCall, target: Stand, done: cli.AfarDone, commit: str, mut out: GitAnswer) needs { Tools } fails { Trouble } {
     out.seen = commit.clone()
     let told = cli.told_of(c.folder, target.folder, done.folder, done.known)
     // The words are worth more than the pictures, so these never stop a proposal.
     let pictures = h.pictures(c, commit, told.screens) catch { e => "\n_The pictures are missing: ${e.why}_\n" }
     let part = "$BEGIN\n${engine.cut(told.words, 40_000)}\n$pictures\n$END"
+    if out.state != "open" { h.find_pull(c, mut out)? }
     if out.state == "open" {
         let had = h.read<HubBody>(.Get, "pulls/${out.pull}", "")?.body ?? ""
         // What people wrote around it stays.
