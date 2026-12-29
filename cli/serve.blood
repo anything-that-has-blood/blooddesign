@@ -17,12 +17,12 @@ namespace cli
 priv struct Ready { settings: Settings, file: str, findings: Vec<Finding>, port: u16, address: str, data: str, origin: str }
 
 priv fn settings_file(flags: Map<str, str>) -> str needs { std.sys.Env } {
-    if is_root() && !flags.contains("env") && std.sys.Env.var_non_empty("XDG_CONFIG_HOME") is .None { return SYSTEM_FILE.clone() }
+    if is_root() && !flags.contains("env") { return SYSTEM_FILE.clone() }
     flags.get_cloned("env") ?? "${std.sys.Env.var_non_empty("XDG_CONFIG_HOME") ?? "${std.sys.Env.var("HOME") ?? "."}/.config"}/blooddesign/serve.env"
 }
 
 priv fn serve_data() -> str needs { std.sys.Env } {
-    if is_root() && std.sys.Env.var_non_empty("XDG_DATA_HOME") is .None { return SYSTEM_DATA.clone() }
+    if is_root() { return SYSTEM_DATA.clone() }
     "${std.sys.Env.var_non_empty("XDG_DATA_HOME") ?? "${std.sys.Env.var("HOME") ?? "."}/.local/share"}/blooddesign-serve"
 }
 
