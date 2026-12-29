@@ -358,7 +358,7 @@ priv fn Doc.copy_as(d: Doc, main: str, id: str, held: Set<str>) -> Option<Node> 
     if out.kind != .Frame || out.component || d.is_page(out.parent) || d.is_in(id, main) || d.is_in(main, id) { return .None }
     let style = Map.new<str, str>()
     let over = Map.new<str, str>()
-    if !d.compare(main, id, true, held, mut style, mut over) { return .None }
+    if !d.collect_differences(main, id, true, held, mut style, mut over) { return .None }
     out.kind = .Instance
     out.of = main.clone()
     out.style = style
@@ -367,7 +367,7 @@ priv fn Doc.copy_as(d: Doc, main: str, id: str, held: Set<str>) -> Option<Node> 
 }
 
 /// Notes what `b` and all in it have that `a` does not. Says whether an instance can hold that.
-priv fn Doc.compare(d: Doc, a: str, b: str, root: bool, held: Set<str>, mut style: Map<str, str>, mut over: Map<str, str>) -> bool {
+priv fn Doc.collect_differences(d: Doc, a: str, b: str, root: bool, held: Set<str>, mut style: Map<str, str>, mut over: Map<str, str>) -> bool {
     let (x, y) = (d.nodes.get_cloned(a) ?? return false, d.nodes.get_cloned(b) ?? return false)
     if fixed_part(x) != fixed_part(y) || (!root && held.contains(b)) || y.component { return false }
     for k in y.style.keys_view() {
@@ -385,7 +385,7 @@ priv fn Doc.compare(d: Doc, a: str, b: str, root: bool, held: Set<str>, mut styl
     if x.kind == .Image && x.src != y.src { over.insert("$a/src", y.src.clone()) }
     let (inner, others) = (d.children(a), d.children(b))
     if inner.len() != others.len() { return false }
-    for i in 0..inner.len() { if !d.compare(inner[i], others[i], false, held, mut style, mut over) { return false } }
+    for i in 0..inner.len() { if !d.collect_differences(inner[i], others[i], false, held, mut style, mut over) { return false } }
     true
 }
 
