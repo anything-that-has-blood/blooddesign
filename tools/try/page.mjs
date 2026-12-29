@@ -658,6 +658,11 @@ try {
       await code.getByLabel(label, { exact: true }).fill(text)
       await source.keyboard.press('Tab')
     }
+    // On a busy computer a frame comes late. What somebody writes meanwhile has to stay.
+    await source.evaluate(() => {
+      const next = window.requestAnimationFrame.bind(window)
+      window.requestAnimationFrame = (run) => next(() => setTimeout(() => run(performance.now()), 200))
+    })
     await fill('From', 'antd')
     await fill('Name', 'button')
     await code.locator('[role=alert]', { hasText: 'is no name of a component' }).waitFor()

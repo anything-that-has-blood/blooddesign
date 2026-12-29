@@ -52,9 +52,11 @@ export function CodePart(props: { s: Studio; id: string }) {
       setWhy(next.from === '' || next.name === '' ? '' : trouble)
       return
     }
+    s.set('stands_for', text, '', [holder()?.id ?? props.id])
+    // The next field begins with what the design has. With the next frame that would be too late, and it would take the link away.
+    s.drawNow()
     setDraft(undefined)
     setWhy('')
-    s.set('stands_for', text, '', [holder()?.id ?? props.id])
   }
   return (
     <Part title="Code" folded={kept().from === '' && draft() === undefined}>
