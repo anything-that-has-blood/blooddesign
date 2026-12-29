@@ -805,6 +805,28 @@
   cursor: pointer;
 }
 
+.deciding {
+  position: absolute;
+  z-index: 5;
+  top: 10px;
+  left: 50%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: max-content;
+  max-width: calc(100% - 20px);
+  padding: 8px 8px 8px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--raised);
+  box-shadow: var(--shade);
+  transform: translateX(-50%);
+}
+
+.deciding .wrong {
+  display: block;
+}
+
 .faces button[aria-pressed="true"] {
   border-color: var(--mat);
 }
@@ -2913,6 +2935,11 @@
 
 /* On a phone there is no room beside the row, so the way out is a part of it. */
 @media (width < 760px) {
+  .deciding .btn {
+    height: 40px;
+    padding: 0 14px;
+  }
+
   .play {
     grid-template-rows: 52px minmax(0, 1fr);
   }

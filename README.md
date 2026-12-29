@@ -112,7 +112,7 @@ blooddesign sync --watch           # keep both in step while people work
 
 - What somebody draws changes the files, and what somebody changes in the files shows on the canvas. `git switch` shows the design of the other branch.
 - After a clone, `blooddesign link design/` makes a design of your own from the folder. For two branches at the same time, use two worktrees, each with a design of its own.
-- `sync` never guesses. When both sides changed the same, it changes nothing, names it and waits. `--take folder` or `--take design` decides.
+- `sync` never guesses. When both sides changed the same, it changes nothing, names it and waits. The page of the design shows both sides with a picture of each: keep ours or take theirs, and `sync` goes on. `--take folder` or `--take design` decides for all at once.
 - It asks before a folder takes more than half of the layers away, and a version of the design stays from before each run of changes from a folder.
 - Typefaces that you uploaded stay out of the folder, because many licences forbid to pass them on. `--fonts` includes them.
 - To let Git merge designs by layer, each person runs this once in the repository: `git config merge.blooddesign.driver 'blooddesign merge-file %O %A %B %P'`

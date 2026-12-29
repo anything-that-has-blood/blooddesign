@@ -75,7 +75,7 @@ priv struct Merger {
 }
 
 /// Whether something is on a page or in a frame there, or is a page itself.
-priv fn Doc.knows(d: Doc, id: str) -> bool { d.has(id) || d.is_page(id) }
+pub fn Doc.knows(d: Doc, id: str) -> bool { d.has(id) || d.is_page(id) }
 
 /// Everything in a design, pages first and each layer after what holds it.
 priv fn Doc.all_ids(d: Doc) -> Vec<str> {
@@ -331,7 +331,7 @@ priv fn Merger.keeps(mut m: Merger, what: str, name: str, base: Option<str>, our
     }
 }
 
-priv fn Doc.token_of(d: Doc, name: str) -> Option<Token> {
+pub fn Doc.token_of(d: Doc, name: str) -> Option<Token> {
     for t in d.tokens { if t.name == name { return .Some(t.clone()) } }
     .None
 }
@@ -362,7 +362,7 @@ priv fn Merger.tokens(mut m: Merger) -> Vec<Token> {
     out
 }
 
-priv fn Doc.face_of(d: Doc, name: str) -> Option<Face> {
+pub fn Doc.face_of(d: Doc, name: str) -> Option<Face> {
     for f in d.faces { if f.title() == name { return .Some(f.clone()) } }
     .None
 }

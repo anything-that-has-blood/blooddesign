@@ -28,6 +28,7 @@ what needs one, and links and files of the start page and the editor go through 
 | See a design drawn with WebGL | Add `?painter=webgl` to its address, and `?painter=dom` to go back. The tab remembers it |
 | Give designs to somebody else as a file | `SERVER=http://localhost:5180 node tools/try/share.mjs` |
 | Comment on a design, on a desktop and a phone | `SERVER=http://localhost:5180 node tools/try/talk.mjs` |
+| Compare versions, bring a part of an old one back, and decide a conflict of `sync` | `node tools/try/compare.mjs` (takes `bin/` and `web/dist`) |
 | Measure how much a server can take | `sh tools/build.sh`, then `node tools/try/load.mjs` (its first lines say how to measure only a part) |
 | Try the looks of words in a text | `SERVER=http://localhost:5180 node tools/try/words.mjs` |
 
@@ -58,6 +59,13 @@ what needs one, and links and files of the start page and the editor go through 
   What looks different is found by drawing each screen of both designs as HTML without names and values, and looking for the names of values in it.
   `review.blood` makes the page. All of it comes from strangers: a name goes through `md` or `text_of`, a design is only drawn in a frame without
   scripts, and `docs/design-review.yml` stays without secrets. `system.json` in the folder has the values that `check` compares with.
+- What `sync` cannot decide, people decide in the page. `cli/asked.blood` sends the conflicts with the designs of both sides, `server/asked.blood`
+  keeps them, with bounds, until all are decided, and `Choose.tsx` shows them. A decision has the name of the conflict and of what both sides had,
+  so it does not count any more when one of them changes. A key may ask and read, and only a person in the page decides.
+- `differ/` compares versions of a design in the page, and is WebAssembly of its own, `differ.wasm`, for the same reason as `reader/`. `Changes.tsx`
+  and `Choose.tsx` lie over the canvas and load it when somebody opens them. `Sides.tsx` draws only what is picked, as a page without scripts in
+  which each layer has its id (`Use.Marked` in `export.blood`), and puts lines around the layers. `engine/bring.blood` finds the `Op`s that bring
+  something back, with what it needs. Whatever a design begins to keep has to come back there too.
 - `reader/` reads Figma files and is WebAssembly of its own, `figma.wasm`: everybody loads the engine, so keep it small.
 - The page opens a design before it hears of changes. `here` answers the number of the last change, and `catchUp` in `studio.ts` loads
   the design again if one was missed. The engine is built with `--opt z`, and `tools/pack.mjs` puts a `.br` beside each file of the page.

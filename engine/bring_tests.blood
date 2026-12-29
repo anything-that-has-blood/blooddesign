@@ -1,0 +1,129 @@
+/// What comes back from an older design, and what stays as it is.
+namespace engine
+
+/// Changes the design of `rich`, brings something back and gives what became of it.
+priv fn after_bringing(ops: Vec<Op>, what: str, id: str) -> Doc fails { Refused } {
+    let old = rich()
+    let now = old.clone()
+    for op in ops { let _ = now.apply(op)? }
+    for op in now.bring_back(old, what, id)? { let _ = now.apply(op)? }
+    now
+}
+
+/// The same design but for these changes.
+priv fn rich_with(ops: Vec<Op>) -> str fails { Refused } {
+    let d = rich()
+    for op in ops { let _ = d.apply(op)? }
+    d.save()
+}
+
+priv fn set_op(id: str, key: str, value: str) -> Op { .Set { id: id.clone(), key: key.clone(), value: value.clone() } }
+
+test "a layer comes back alone, and all else stays" {
+    let other = set_op("n5", "style.gap", "20px")
+    let changes: Vec<Vec<Op>> = [
+        [set_op("n4", "text", "Pay later"), set_op("n4", "style.color", "red")]
+        [.Remove { id: "n5" }]
+        [.Move { id: "n4", parent: "n3", before: "" }]
+        [.Move { id: "n4", parent: "n5", before: "n6" }, set_op("n4", "name", "Head")]
+        [.Remove { id: "n4" }]
+    ]
+    for all in changes {
+        let ops = all.clone()
+        ops.push(set_op("n1", "name", "Knob"))
+        let id = if all[0] is .Remove { id } { id.clone() } else { "n4" }
+        std.test.assert_eq("layer", after_bringing(ops, "layer", id)?.save(), rich_with([set_op("n1", "name", "Knob")])?)
+    }
+    std.test.assert_eq("mate", after_bringing([set_op("n4", "text", "x"), other.clone()], "layer", "n4")?.save(), rich_with([other])?)
+}
+
+test "a layer goes to the place that it had, also beside new ones" {
+    let fresh: Op = .Add { node: Node { id: "x", parent: "n5", name: "New" }, before: "n7" }
+    let d = after_bringing([.Remove { id: "n6" }, fresh], "layer", "n6")?
+    assert d.children("n5") == ["x", "n6", "n7"]
+    // One that only looks different does not move.
+    assert after_bringing([set_op("n6", "text", "Sum"), .Add { node: Node { id: "x", parent: "n5" }, before: "n7" }], "layer", "n6")?.children("n5") == ["n6", "x", "n7"]
+}
+
+test "a screen comes back as it was, with its versions for other sizes" {
+    let view = (rich().views_of("n3")[0]).id.clone()
+    let ops: Vec<Op> = [
+        set_op("n4", "text", "Pay later")
+        .Remove { id: "n5" }
+        .Add { node: Node { id: "x", parent: "n3", name: "New" }, before: "n4" }
+        .Add { node: Node { id: "y", parent: "x", kind: .Text, text: "New" }, before: "" }
+        .Move { id: "n4", parent: "x", before: "" }
+        .Move { id: "l2", parent: "x", before: "" }
+        set_op("n3", "style.width", "500px")
+        set_op("n1", "name", "Knob")
+    ]
+    std.test.assert_eq("whole", after_bringing(ops, "screen", "n3")?.save(), rich_with([set_op("n1", "name", "Knob")])?)
+    let d = after_bringing([.Remove { id: "n3" }], "screen", "n3")?
+    std.test.assert_eq("gone", d.save(), rich().save())
+    assert d.has(view)
+}
+
+test "a component that comes back keeps its instances" {
+    let instance = (rich().nodes.values().find({ n => n.kind == .Instance && n.size == "" }) ?? Node { id: "", parent: "" }).id.clone()
+    // It lost the text that the instance changes, then it was taken away, and somebody went on with the instance.
+    let own = set_op(instance, "over.n2/text", "Buy")
+    let all: Vec<Vec<Op>> = [[.Remove { id: "n2" }, own.clone()], [.Remove { id: "n1" }, own.clone()], [set_op("n1", "style.padding-left", "2px"), set_op("n2", "text", "Went"), own.clone()]]
+    for ops in all {
+        let d = after_bringing(ops, "screen", "n1")?
+        std.test.assert_eq("component", d.save(), rich_with([own.clone()])?)
+        assert d.export_html([instance.clone()], "", "", .Play).contains("Buy")
+    }
+}
+
+test "what somebody shows as a component stays one" {
+    let ops: Vec<Op> = [set_op("n5", "component", "true"), .Add { node: Node { id: "i", kind: .Instance, parent: "p2", of: "n5" }, before: "" }, set_op("n5", "style.gap", "1px")]
+    for what in ["layer", "screen"] {
+        let d = after_bringing(ops, what, if what == "layer" { "n5" } else { "n3" })?
+        assert d.has("i") && d.nodes.get("n5")?.component && d.nodes.get("n5")?.style.get_cloned("gap") == .Some("8px")
+    }
+    // A newer component inside of a screen cannot go while others show it.
+    let fresh: Vec<Op> = [.Add { node: Node { id: "x", parent: "n3", name: "Badge", component: true }, before: "" }, .Add { node: Node { id: "i", kind: .Instance, parent: "p2", of: "x" }, before: "" }]
+    let got = try after_bringing(fresh, "screen", "n3")
+    assert (if got is .Err(e) { e.why.clone() } else { "" }).contains("\"Badge\"")
+}
+
+test "what a layer needs comes back with it" {
+    let instance = (rich().nodes.values().find({ n => n.kind == .Instance && n.size == "" }) ?? Node { id: "", parent: "" }).id.clone()
+    let d = after_bringing([.Remove { id: instance.clone() }, .Remove { id: "n1" }, .RemoveToken { name: "accent" }], "layer", instance)?
+    std.test.assert_eq("needs", d.save(), rich().save())
+    // Also when the page of the component is gone.
+    let old = rich()
+    let _ = old.apply(.Move { id: "n1", parent: "p2", before: "" })?
+    let now = old.clone()
+    let _ = now.apply(.Remove { id: instance.clone() })?
+    let _ = now.apply(.RemovePage { id: "p2" })?
+    for op in now.bring_back(old, "layer", instance)? { let _ = now.apply(op)? }
+    assert now.children("p2") == ["n1"] && now.has(instance) && !now.has("l1")
+}
+
+test "values, pages and typefaces come back at their places" {
+    let accent: Op = .SetToken { token: Token { name: "accent", value: "red" } }
+    let values: Vec<Vec<Op>> = [[accent], [.RemoveToken { name: "accent" }], [.MoveToken { name: "accent", before: "" }]]
+    for ops in values { std.test.assert_eq("value", after_bringing(ops, "value", "accent")?.save(), rich().save()) }
+    let pages: Vec<Vec<Op>> = [[.RemovePage { id: "page1" }], [.NamePage { id: "page1", name: "x" }], [.MovePage { id: "page1", before: "" }]]
+    for ops in pages { std.test.assert_eq("page", after_bringing(ops, "page", "page1")?.save(), rich().save()) }
+    let old = rich()
+    let face = Face { family: "Own", src: "/assets/a.woff2" }
+    let _ = old.apply(.SetFace { face: face.clone() })?
+    let now = rich()
+    for op in now.bring_back(old, "typeface", face.title())? { let _ = now.apply(op)? }
+    std.test.assert_eq("face", now.save(), old.save())
+}
+
+test "what cannot come back says why" {
+    for (what, id) in [("layer", "nowhere"), ("value", "nothing"), ("page", "p9"), ("typeface", "Own"), ("mood", "n1")] { assert (try after_bringing([], what, id)) is .Err(_) }
+    // The frame around it holds an instance of what is brought back, so it would show itself.
+    let old = Doc.empty()
+    let _ = old.apply(.Add { node: Node { id: "a", parent: "page1", component: true }, before: "" })?
+    let _ = old.apply(.Add { node: Node { id: "b", parent: "page1", component: true }, before: "" })?
+    let now = old.clone()
+    let _ = old.apply(.Add { node: Node { id: "i", parent: "a", kind: .Instance, of: "b" }, before: "" })?
+    let _ = now.apply(.Add { node: Node { id: "j", parent: "b", kind: .Instance, of: "a" }, before: "" })?
+    let got = try now.bring_back(old, "layer", "i")
+    assert (if got is .Err(e) { e.why.clone() } else { "" }).contains("does not fit")
+}

@@ -4,9 +4,10 @@ namespace engine
 /// What makes all elements neutral, so that a design looks the same on the canvas, in a picture and in code.
 pub const RESET: str = "*,*::before,*::after{box-sizing:border-box}body{margin:0}.dy{font-family:Inter,system-ui,sans-serif;font-size:16px;line-height:1.5;color:#111;-webkit-font-smoothing:antialiased}.dy :where(h1,h2,h3,h4,h5,h6,p,ul,ol,li,dl,dt,dd,figure,blockquote,pre,fieldset,button,input,textarea,select,a,small,address){margin:0;padding:0;border:0;font:inherit;color:inherit;background:none;list-style:none;text-align:inherit;text-decoration:none;letter-spacing:inherit}.dy img,.dy svg{display:block}.dy svg{width:100%;height:100%}"
 
-/// What a page is made for: others build on code, a camera takes a picture, and a prototype has to find its frames.
+/// What a page is made for: others build on code, a camera takes a picture, and a prototype has to find its frames. `Marked` is a
+/// picture in which each layer can be found.
 @derive(Copy, Eq)
-pub enum Use { Code, Picture, Play }
+pub enum Use { Code, Picture, Play, Marked }
 
 priv struct Writer {
     voice: Voice
@@ -175,7 +176,7 @@ priv fn Writer.node(mut w: Writer, d: Doc, n: Node, path: str, inst: Option<Node
     let pad = std.text.repeat("  ", depth)
     let jsx = w.voice == .Jsx
     let head = if jsx { " className=\"$class\"" } else { " class=\"$class\"" }
-    if w.use == .Play { head.push(" data-id=\"${path.split("@")[0]}\"${if n.backdrop { " data-backdrop=\"true\"" } else { "" }}") }
+    if w.use == .Play || w.use == .Marked { head.push(" data-id=\"${path.split("@")[0]}\"${if n.backdrop { " data-backdrop=\"true\"" } else { "" }}") }
     let theme = d.theme_of(n)
     if theme != "" { head.push(" data-theme=\"$theme\"") }
     if n.kind == .Image {
@@ -236,7 +237,7 @@ priv fn Doc.writer(voice: Voice, use: Use) -> Writer {
 /// Writes a frame. In code and in a prototype it comes with its versions for other sizes, as one page that fits all.
 priv fn Writer.frame(mut w: Writer, d: Doc, id: str, depth: u64, mut out: str) {
     let n = d.nodes.get_cloned(id) ?? return
-    w.views = if w.use == .Picture { [] } else { d.views_of(id).filter({ v => !v.hidden }) }
+    w.views = if w.use == .Picture || w.use == .Marked { [] } else { d.views_of(id).filter({ v => !v.hidden }) }
     w.media = w.views.map({ _ => "" })
     let as = w.views.clone()
     for i in 0..as.len() { as[i].text = n.text.clone() }
@@ -264,7 +265,7 @@ pub fn Doc.export_html(d: Doc, ids: Vec<str>, title: str, theme: str, use: Use) 
     let body: str = ""
     let done = Set.new<str>()
     for id in ids {
-        let one = if use == .Picture { id.clone() } else { d.original_of(id) }
+        let one = if use == .Picture || use == .Marked { id.clone() } else { d.original_of(id) }
         if done.insert(one.clone()) { w.frame(d, one, 1, mut body) }
     }
     let fonts = d.fonts_link()

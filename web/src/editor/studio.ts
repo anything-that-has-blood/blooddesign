@@ -1,4 +1,5 @@
 import {
+  type Asked,
   base64,
   type Card,
   type Font,
@@ -74,6 +75,8 @@ export class Studio {
   readonly visitors = cell<Visitor[]>([])
   /** The folder that `blooddesign sync` keeps in step with the design, while it says so. */
   readonly folder = cell<{ name: string; branch: string; seen: number } | undefined>(undefined)
+  /** What folders and the design both changed, for people to decide. */
+  readonly undecided = cell<Asked[]>([])
   /** The agent from outside that last read the design during this visit. */
   readonly reader = cell('')
   /** The visit whose view this one goes along with. */
@@ -518,6 +521,7 @@ export class Studio {
     this.readChat()
     this.readRemarks()
     this.readVotes()
+    this.readAsked()
   }
 
   private hearFrom(stream: EventSource, opening = false) {
@@ -542,6 +546,7 @@ export class Studio {
     })
     on('comments', () => this.readRemarks())
     on('votes', () => this.readVotes())
+    on('asked', () => this.readAsked())
     on<{ id: string }>('system', ({ id }) => {
       this.edition.set(this.edition.now + 1)
       if (this.card.now.system === id) this.readHouse()
@@ -798,6 +803,10 @@ export class Studio {
   readVotes() {
     if (this.link) this.voteByLink('', false)
     else if (this.file) get<Vote[]>(`/files/${this.file}/votes`).then((all) => this.votes.set(all), tellWhy)
+  }
+
+  readAsked() {
+    if (this.file && this.may) get<Asked[]>(`/files/${this.file}/asked`).then((all) => this.undecided.set(all), tellWhy)
   }
 
   vote(node: string, on: boolean) {

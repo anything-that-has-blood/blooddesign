@@ -129,6 +129,10 @@ are errors that say the file and the line. Names of files never lead out of the 
 - When a server lacks an uploaded typeface or the design system, the folder keeps its name, and the design there goes without it.
 - Nothing moves while Git is in the middle of a merge, a rebase, a cherry-pick or a revert.
 - Links in the folder that lead somewhere else are refused.
+- When both sides changed the same, nothing changes, and the page of the design asks its editors whose side counts. For that, `sync` sends the design of
+  the folder and the one that both sides had to the server, which deletes them when all is decided, or after 30 days. `sync --watch`, and a `sync` in
+  a terminal, wait and go on. Anywhere else `sync` ends with an error, and the next one takes what was decided. A decision does not count any more
+  when one of the two sides changes again.
 
 ## Merging in Git
 
