@@ -105,6 +105,7 @@ blooddesign sync --watch           # keep both in step while people work
 - `sync` never guesses. When both sides changed the same, it changes nothing, names it and waits. The page of the design shows both sides with a picture of each: keep ours or take theirs, and `sync` goes on. `--take folder` or `--take design` decides for all at once.
 - It asks before a folder takes more than half of the layers away, and a version of the design stays from before each run of changes from a folder.
 - Typefaces that you uploaded stay out of the folder, because many licences forbid to pass them on. `--fonts` includes them.
+- Without a clone, in the browser: connect a design with a repository at GitHub, work on a branch, and propose it as a pull request. A server needs a GitHub App for this, see [docs/github.md](docs/github.md).
 - To let Git merge designs by layer, each person runs this once in the repository: `git config merge.blooddesign.driver 'blooddesign merge-file %O %A %B %P'`
 
 [docs/folder.md](docs/folder.md) describes the files.

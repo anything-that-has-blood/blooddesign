@@ -10,6 +10,8 @@ namespace worker
 pub service Home {
     /// Posts JSON, and gives the answer with its status. A status of 0 means that there was none.
     fn post(path: str, body: str, key: str) -> (u16, str) from {}
+    /// Asks for a design as `blooddesign sync` does, with a key for that design. A status of 0 means that there was no answer.
+    fn folder(method: str, path: str, body: str, key: str) -> (u16, Vec<u8>) from {}
     /// Opens an empty page in the browser beside us and gives its id.
     fn fresh_page() -> str from {}
     /// A picture that somebody uploaded.
@@ -25,6 +27,13 @@ pub layer Home.At(move address: str, move worker_key: str, move chrome: str): Ho
             let r = http.Client.execute(req)?
             (r.status, r.text()?)
         } catch { _ => (0, "") }
+    }
+    fn folder(method: str, path: str, body: str, key: str) -> (u16, Vec<u8>) {
+        try {
+            let req = if method == "GET" { http.ClientRequest.get("$address$path") } else { http.ClientRequest.post("$address$path").with_json_body(body) }
+            let r = http.Client.execute(req.with_timeout(http.ClientTimeout { headers_ms: 60_000, total_ms: 120_000, idle_ms: 60_000 }).with_max_response_bytes(256 * MB).with_bearer(key)?)?
+            (r.status, r.body.clone())
+        } catch { _ => (0, []) }
     }
     fn fresh_page() -> str {
         try { text(http.Client.execute(http.ClientRequest.new(.Put, "http://$chrome/json/new?about:blank"))?.text()?, "id") } catch { _ => "" }
@@ -46,7 +55,7 @@ pub struct Trouble { pub why: str }
 pub fn main() -> u8 {
     provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup } {
         let mode = std.os.args().get_cloned(0) ?? ""
-        let kinds = match mode { "chat" => "[\"chat\"]", "quick" => "[\"look\",\"shrink\",\"mail\",\"stripe\",\"social\"]", _ => {
+        let kinds = match mode { "chat" => "[\"chat\"]", "quick" => "[\"look\",\"shrink\",\"mail\",\"stripe\",\"social\",\"github\"]", _ => {
             std.sys.Stdio.eprintln("usage: worker chat | quick")
             return 2
         } }
@@ -113,6 +122,7 @@ priv fn do_job(job: Job, mut done: Done) -> str needs { Tools } fails { Trouble 
         "mail" => send_mail(job.input)?
         "stripe" => ask_stripe(job.input)?
         "social" => ask_social(job.input)?
+        "github" => ask_github(job.input)?
         _ => ""
     }
 }

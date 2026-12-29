@@ -15,6 +15,8 @@ what needs one, and links and files of the start page and the editor go through 
 | Logins, payments and mail, with stand-ins | `node tools/try/money.mjs` (takes `bin/`) |
 | Merge two branches with a design | `node tools/try/merge.mjs` (takes `bin/`) |
 | A day with a design in Git, with a server and a clone of its own | `node tools/try/sync.mjs` (takes `bin/`) |
+| A design in a repository, with a stand-in for GitHub | `node tools/try/github.mjs` (takes `bin/` and `web/dist`) |
+| Make the GitHub App of a server | `ORIGIN=https://... node tools/github-app.mjs` |
 | Review a design in a pull request, with the steps of the workflow | `node tools/try/review.mjs` (takes `bin/`) |
 | The demo on GitHub Pages | `sh tools/build.sh`, `sh tools/demo.sh`, then `node tools/try/demo.mjs` |
 | Take the pictures of the editor for the start page | `sh tools/demo.sh`, then `node tools/start.mjs` (`CHROME_BIN` names the browser) |
@@ -64,6 +66,11 @@ what needs one, and links and files of the start page and the editor go through 
   and `Choose.tsx` lie over the canvas and load it when somebody opens them. `Sides.tsx` draws only what is picked, as a page without scripts in
   which each layer has its id (`Use.Marked` in `export.blood`), and puts lines around the layers. `engine/bring.blood` finds the `Op`s that bring
   something back, with what it needs. Whatever a design begins to keep has to come back there too.
+- `server/github.blood` knows which design lives in which repository, and never sees a token or the private key. `worker/github.blood` signs as the
+  App, reads and writes the repository, and merges with a key of the kind `git`, which opens `/folder` of one design until its job ends.
+  `cli/afar.blood` is the code of `sync` on files in memory, so both ways merge alike. Nothing is pushed to the branch that a design follows, and
+  no branch is forced. A message of GitHub is only a reason to look there. The first pull request brings the folder, so a copy keeps in `start` how
+  the design was when the branch began. What both sides changed goes through `asked`, and `go_on_after` starts the next look.
 - `reader/` reads Figma files and is WebAssembly of its own, `figma.wasm`: everybody loads the engine, so keep it small.
 - The page opens a design before it hears of changes. `here` answers the number of the last change, and `catchUp` in `studio.ts` loads
   the design again if one was missed. The engine is built with `--opt z`, and `tools/pack.mjs` puts a `.br` beside each file of the page.

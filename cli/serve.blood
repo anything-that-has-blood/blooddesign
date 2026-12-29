@@ -120,6 +120,7 @@ priv fn overview(r: Ready, chrome: str) -> str {
         ("Mail", if mail { "with Resend, from ${s.get("MAIL_FROM")}" } else { "off, so links for a new password go to the log" })
         ("Google", on_or_off(s, "GOOGLE_ID", "GOOGLE_SECRET"))
         ("GitHub", on_or_off(s, "GITHUB_ID", "GITHUB_SECRET"))
+        ("Repositories", on_or_off(s, "GITHUB_APP_ID", "GITHUB_APP_KEY"))
         ("Pictures", if s.has("CHROME") { "Chrome at ${s.get("CHROME")}" } else if chrome == "" { "off, there is no Chrome or Chromium" } else { chrome.clone() })
         ("Agents at once", "${chat_workers(s)}")
         ("Model for all", if s.has("HOUSE_MODEL") { s.get("HOUSE_MODEL").split("|").get_cloned(1) ?? "on" } else { "off" })

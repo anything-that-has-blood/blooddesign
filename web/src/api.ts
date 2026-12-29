@@ -21,6 +21,8 @@ export type Me = {
   guests: boolean
   /** It runs for one person on their own computer, without a login. */
   local?: boolean
+  /** Designs can live in repositories at GitHub, for people who work in the browser. */
+  repos?: boolean
 }
 export type Plan = {
   id: string
@@ -143,6 +145,24 @@ export type Opened = {
   models: Model[]
   me: User
 }
+
+/** A repository in which somebody may write, and to which they let the App in. */
+export type Repo = { installation: number; id: number; name: string; branch: string }
+/** Where a design lives at GitHub. `head` is the branch of a copy of the design `main`. */
+export type RepoLink = {
+  name: string
+  folder: string
+  branch: string
+  head: string
+  main: string
+  pull: number
+  state: '' | 'open' | 'closed' | 'merged'
+  trouble: string
+  busy: boolean
+  url: string
+}
+export type RepoBranch = { file: string; title: string; head: string; pull: number; state: RepoLink['state'] }
+export type Github = { ready: boolean; link: RepoLink | null; branches: RepoBranch[]; repos: Repo[]; install: string }
 
 type Problem = { fields?: { field: string; message: string }[] }
 

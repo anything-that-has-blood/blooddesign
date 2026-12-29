@@ -70,14 +70,14 @@ priv struct There {
 
 // ── The folder ──
 
-priv fn Disk.text(d: Disk, path: str) -> Option<str> needs { std.sys.Fs } fails { Trouble } {
+pub fn Disk.text(d: Disk, path: str) -> Option<str> needs { std.sys.Fs } fails { Trouble } {
     d.check(path)?
     if d.kind(path) is .None { return .None }
     .Some(std.sys.Fs.read_text("${d.root}/$path") catch { _ => fail Trouble { why: "$path cannot be read as text." } })
 }
 
 /// The files that belong to a design, and the names in `assets/`.
-priv fn Disk.paths(d: Disk) -> (Vec<str>, Vec<str>) needs { std.sys.Fs } fails { Trouble } {
+pub fn Disk.paths(d: Disk) -> (Vec<str>, Vec<str>) needs { std.sys.Fs } fails { Trouble } {
     let files: Vec<str> = []
     let assets: Vec<str> = []
     for name in ["design.json", "values.json", "system.json", "screens", "components", "pages", "live", "assets"] {
@@ -694,7 +694,7 @@ priv fn free_folder(disk: Disk, how: How) needs { std.sys.Fs, std.sys.Stdio } fa
 }
 
 /// Decides what both sides count to have had, which says whose changes the first round sees, and keeps it.
-priv fn Linked.pair(mut l: Linked, near: Option<Near>, is_new: bool, how: How) needs { Side } fails { Trouble } {
+pub fn Linked.pair(mut l: Linked, near: Option<Near>, is_new: bool, how: How) needs { Side } fails { Trouble } {
     let held = Map.new<str, Vec<u8>>()
     let there = l.there(mut held, engine.Doc.empty(), [])?
     let .Some(n) = near else {

@@ -3486,3 +3486,9 @@
   border: 1px solid #ccc;
   border-radius: 6px;
 }
+
+.repo-place .name,
+.version-list .name {
+  display: grid;
+  min-width: 0;
+}

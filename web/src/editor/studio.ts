@@ -3,6 +3,7 @@ import {
   base64,
   type Card,
   type Font,
+  type Github,
   get,
   type Job,
   type Message,
@@ -77,6 +78,8 @@ export class Studio {
   readonly folder = cell<{ name: string; branch: string; seen: number } | undefined>(undefined)
   /** What folders and the design both changed, for people to decide. */
   readonly undecided = cell<Asked[]>([])
+  /** Where the design lives at GitHub. */
+  readonly github = cell<Github | undefined>(undefined)
   /** The agent from outside that last read the design during this visit. */
   readonly reader = cell('')
   /** The visit whose view this one goes along with. */
@@ -522,6 +525,7 @@ export class Studio {
     this.readRemarks()
     this.readVotes()
     this.readAsked()
+    this.readGithub()
   }
 
   private hearFrom(stream: EventSource, opening = false) {
@@ -547,6 +551,7 @@ export class Studio {
     on('comments', () => this.readRemarks())
     on('votes', () => this.readVotes())
     on('asked', () => this.readAsked())
+    on('github', () => this.readGithub())
     on<{ id: string }>('system', ({ id }) => {
       this.edition.set(this.edition.now + 1)
       if (this.card.now.system === id) this.readHouse()
@@ -783,6 +788,16 @@ export class Studio {
 
   readRemarks() {
     if (this.file) get<Remark[]>(`/files/${this.file}/comments`).then((all) => this.remarks.set(all), tellWhy)
+  }
+
+  readGithub() {
+    if (!this.file || !me()?.repos) return
+    get<Github>(`/files/${this.file}/github`).then((now) => {
+      const before = this.github.now?.link
+      this.github.set(now)
+      if (before?.main && before.state !== 'merged' && now.link?.state === 'merged')
+        tell('This branch is merged. The design that follows the repository takes it in.')
+    }, tellWhy)
   }
 
   /** Shows a comment at once. The server tells of it, too. */

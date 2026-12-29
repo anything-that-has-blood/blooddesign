@@ -3,7 +3,7 @@ import { type Me, post, why } from '../api'
 import { NAME } from '../brand'
 import { me, welcome } from '../me'
 import { go } from '../route'
-import { comeBack, isKind, type Kind, leave, nameOf } from '../social'
+import { comeBack, comeBackWithRepos, isKind, type Kind, leave, leftDesign, nameOf } from '../social'
 import { Doing, Way as Link } from '../ui'
 import { Papers } from './papers'
 import './sign.css'
@@ -97,6 +97,27 @@ export function ComeBack(props: { kind: string }) {
       <Show when={trouble()}>
         <a class="btn main large" href="/login">
           Try again
+        </a>
+      </Show>
+    </Card>
+  )
+}
+
+/** Where GitHub sends somebody back to who wants to connect a design with a repository. */
+export function ComeBackWithRepos() {
+  const [trouble, setTrouble] = createSignal('')
+  onSettled(() => {
+    comeBackWithRepos().then(
+      (to) => go(to, true),
+      (error) => setTrouble(why(error)),
+    )
+  })
+  return (
+    <Card title={trouble() ? 'Not connected' : 'Looking at your repositories'}>
+      <Trouble text={trouble()} />
+      <Show when={trouble()}>
+        <a class="btn main large" href={leftDesign()}>
+          Back to the design
         </a>
       </Show>
     </Card>
