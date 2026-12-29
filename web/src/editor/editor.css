@@ -3116,7 +3116,13 @@
 
 .voters {
   display: flex;
+  align-items: center;
   gap: 2px;
+}
+
+.voters .by-link {
+  margin-left: 4px;
+  font-size: 13px;
 }
 
 .option-room {

@@ -7,8 +7,23 @@ const HELP: str = r##"blooddesign: work on designs from a terminal
                                     --port PORT takes another port than 8080; --host NAME also lets
                                     in what "tailscale serve" forwards for that name of this computer
   blooddesign serve                   Run it for several people, who log in. --port, --address and --data say
-                                    where, --env FILE has the settings, --check looks at them only
+                                    where, --env FILE has the settings, --check looks at them only,
+                                    and with --mail ADDRESS sends a mail to try
   blooddesign serve init              Ask for the settings and write them to ~/.config/blooddesign/serve.env
+  blooddesign serve install           Show the file with which systemd or launchd starts it by itself;
+                                    --write puts it where it belongs
+  blooddesign serve status            Show how a service that runs is doing, and who has an account
+  blooddesign serve invite ADDRESS    Make a link for a new account; reset ADDRESS makes one for somebody
+                                    who cannot log in
+  blooddesign serve operator ADDRESS  Let somebody run the service on its page; --off ends that. In the
+                                    same way, block ADDRESS keeps somebody out, and unshare LINK takes
+                                    down a shared design
+  blooddesign serve delete ADDRESS   Delete an account with the designs that only it has; --yes does not ask
+  blooddesign serve copy-local        Start with a copy of what "blooddesign local" has here, or
+                                    with --from FOLDER what is there
+  blooddesign backup FILE             Copy all data of the service, also while it runs. --with-secret adds
+                                    what opens the kept keys of models; --local copies that of "local"
+  blooddesign restore FILE            Put a backup into an empty folder, such as one that --data names
   blooddesign login ADDRESS           Connect to a server, such as https://blooddesign.example.com. One that
                                     runs with "blooddesign local" asks for no key
   blooddesign list                    List the designs
@@ -47,7 +62,7 @@ BLOODDESIGN_ADDRESS and BLOODDESIGN_KEY replace the login, for scripts."##
 /// The version of a release. Its tag is this with a v before it.
 const VERSION: str = "0.2.0"
 
-const TAKES_VALUE: Vec<str> = ["--port", "--host", "--address", "--env", "--data", "--take"]
+const TAKES_VALUE: Vec<str> = ["--port", "--host", "--address", "--env", "--data", "--take", "--mail", "--from"]
 
 /// Why a command did not work, in words for the person at the terminal.
 pub struct Trouble {
@@ -109,7 +124,9 @@ priv fn run(args: Vec<str>) needs { Shell } fails { Trouble } {
         "compare" if !flags.contains("help") => return run_compare(words, flags.get_cloned("out") ?? "")?
         "merge-file" if !flags.contains("help") => return merge_for_git(words)?
         "link" | "sync" if !flags.contains("help") => return keep_in_step(words, flags)?
-        "serve" if !flags.contains("help") => return serve(first, flags)?
+        "serve" if !flags.contains("help") => return serve(first, second, flags)?
+        "backup" if !flags.contains("help") => return backup(first, flags)?
+        "restore" if !flags.contains("help") => return restore(first, flags)?
         "local" if !flags.contains("help") => return run_local(flags.get_cloned("port") ?? first, flags.get_cloned("host"))?
         _ => {}
     }

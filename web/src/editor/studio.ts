@@ -792,12 +792,23 @@ export class Studio {
     this.draw()
   }
 
+  /** The link through which somebody without an account sees the design. They can vote, too. */
+  link = ''
+
   readVotes() {
-    if (this.file) get<Vote[]>(`/files/${this.file}/votes`).then((all) => this.votes.set(all), tellWhy)
+    if (this.link) this.voteByLink('', false)
+    else if (this.file) get<Vote[]>(`/files/${this.file}/votes`).then((all) => this.votes.set(all), tellWhy)
   }
 
   vote(node: string, on: boolean) {
-    post(`/files/${this.file}/votes`, { node, on }).catch(tellWhy)
+    if (this.link) this.voteByLink(node, on)
+    else post(`/files/${this.file}/votes`, { node, on }).catch(tellWhy)
+  }
+
+  private voteByLink(node: string, on: boolean) {
+    const voter = localStorage.getItem('voter') ?? crypto.randomUUID()
+    if (node) localStorage.setItem('voter', voter)
+    post<Vote[]>(`/shared/${this.link}/votes`, { voter, node, on }).then((all) => this.votes.set(all), tellWhy)
   }
 
   // ── The agent ──
