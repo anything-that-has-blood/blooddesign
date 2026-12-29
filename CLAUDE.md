@@ -18,6 +18,7 @@ what needs one, and links and files of the start page and the editor go through 
 | A design in a repository, with a stand-in for GitHub | `node tools/try/github.mjs` (takes `bin/` and `web/dist`) |
 | Make the GitHub App of a server | `ORIGIN=https://... node tools/github-app.mjs` |
 | Review a design in a pull request, with the steps of the workflow | `node tools/try/review.mjs` (takes `bin/`) |
+| Compile the React code of components that stand for Ant Design | `(cd tools/try/code && npm ci)`, then `node tools/try/code.mjs` (takes `bin/`) |
 | `blooddesign serve` from the outside: settings, first account, mail, backup | `node tools/try/serve.mjs` (takes `bin/`, or the program that `BLOODDESIGN` names) |
 | The demo on GitHub Pages | `sh tools/build.sh`, `sh tools/demo.sh`, then `node tools/try/demo.mjs` |
 | Take the pictures of the editor for the start page | `sh tools/demo.sh`, then `node tools/start.mjs` (`CHROME_BIN` names the browser) |
@@ -43,6 +44,9 @@ what needs one, and links and files of the start page and the editor go through 
   into its component: `inner/dot/text`.
 - `engine/sizes.blood`: the phone or tablet version of a frame is an instance with a `size`. It shows the frame's own layers, and
   `over` keeps what is different there. `export.blood` turns the versions into `@media` rules of one page.
+- `engine/codelink.blood`: `stands_for` of a component says which code it is, and the variants of a family share it (`code_of`). `export.blood` then
+  writes that component in place of the layers, with the rest in a comment. Links come from strangers and become code: each field goes through
+  `checked`, and `code_tests.blood` has the attacks. `CodeLink.tsx` sets it, agents use `edit_nodes`, and `compare.blood` names files that stayed behind.
 - Figma files: `figopen.blood` opens a `.fig` or what Figma copies, `kiwi.blood` and `figfile.blood` read its records,
   `figma.blood` turns instances into layers, and `figlook.blood` and `fignet.blood` give them styles and drawings.
   `figlink.blood` then compares each copy with its component: one that has the same layers becomes an instance with its

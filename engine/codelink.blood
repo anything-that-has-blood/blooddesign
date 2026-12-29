@@ -1,0 +1,269 @@
+/// Which code a component stands for: a component of a library, or a file of the repository. Names and values come from people,
+/// agents and files of strangers, and get into code that others run. So a name is a name, and a value is only ever a text.
+namespace engine
+
+/// `from` is a package or a file of the repository, and `name` what it exports. `props` has the properties in code for a variant of
+/// the family such as `size=large`, or for all of them with an empty one. `text` is the property that takes the words, or `children`.
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct StandsFor {
+    pub from: str
+    pub name: str
+    @std.Json(omit_empty: true) pub props: Map<str, Map<str, str>> = Map.new<str, Map<str, str>>()
+    @std.Json(omit_empty: true) pub text: str = ""
+}
+
+/// What `Set` has for a link, or why it cannot be one.
+priv fn read_code(text: str) -> Option<StandsFor> fails { Refused } {
+    if text.trim() == "" { return .None }
+    let code = std.json.decode<StandsFor>(text) catch { _ => fail Refused { why: "stands_for has to be like {\"from\":\"antd\",\"name\":\"Button\",\"props\":{\"size=large\":{\"size\":\"large\"}},\"text\":\"children\"}" } }
+    .Some(code.checked()?)
+}
+
+/// The link of a node when it is a good one. Otherwise there is none.
+priv fn clean_code(code: Option<StandsFor>) -> Option<StandsFor> { if code is .Some(c) { if (try c.checked()) is .Ok(good) { return .Some(good.clone()) } }; .None }
+
+/// Why a node cannot have its link, or an empty text.
+priv fn code_trouble(n: Node) -> str { if n.stands_for is .Some(c) { if (try c.checked()) is .Err(e) { return e.why.clone() } }; "" }
+
+const MOST_CODE_VARIANTS: u64 = 60
+const MOST_CODE_PROPS: u64 = 40
+const MOST_CODE_VALUE: u64 = 200
+
+/// The link with its variants in order, so that the same one always is the same text.
+priv fn StandsFor.checked(c: StandsFor) -> StandsFor fails { Refused } {
+    if !is_code_place(c.from) { fail Refused { why: "\"${cut(c.from, 80)}\" is no package and no file of the repository. Write it like antd, @radix-ui/themes or src/components/Button.tsx" } }
+    if !is_code_name(c.name) { fail Refused { why: "\"${cut(c.name, 80)}\" is no name of a component in code. Write it like Button, with letters and digits and a large letter first" } }
+    if c.text != "" && c.text != "children" && !is_code_prop(c.text) { fail Refused { why: "\"${cut(c.text, 80)}\" cannot take the words. Write children or the name of a property" } }
+    if c.props.len() > MOST_CODE_VARIANTS { fail Refused { why: "a component has properties for at most $MOST_CODE_VARIANTS variants" } }
+    let all = Map.new<str, Map<str, str>>()
+    for k in c.props.keys_view() {
+        let variant = tidy_variant(k)
+        if variant == "" && k.trim() != "" { fail Refused { why: "\"${cut(k, 80)}\" is no variant. Write it like size=large, or leave it empty for all variants" } }
+        let props = c.props.get_cloned(k) ?? Map.new<str, str>()
+        if props.len() > MOST_CODE_PROPS { fail Refused { why: "a variant has at most $MOST_CODE_PROPS properties in code" } }
+        for name in props.keys_view() {
+            let value = props.get_cloned(name) ?? ""
+            if !is_code_prop(name) || name == c.text { fail Refused { why: "\"${cut(name, 80)}\" cannot be a property here. It needs a plain name, and may not run code, set styles or take the words" } }
+            if !is_code_value(value) { fail Refused { why: "\"${cut(value, 80)}\" cannot be the value of $name. It has to be a text on one line with at most $MOST_CODE_VALUE bytes, and no address that runs code" } }
+        }
+        if props.len() > 0 { all.insert(variant, props) }
+    }
+    let names = all.keys()
+    names.sort()
+    let out = StandsFor { from: c.from.clone(), name: c.name.clone(), text: c.text.clone() }
+    for k in names { out.props.insert(k.clone(), all.get_cloned(k) ?? Map.new<str, str>()) }
+    out
+}
+
+/// A package, or a path from the root of the repository. It never leads out of it.
+priv fn is_code_place(text: str) -> bool {
+    let b: [u8] = text
+    for c in b { if !(is_word(c) || c == '/' || c == '.' || c == '@') { return false } }
+    text.len() > 0 && text.len() <= 200 && text.split("/").all({ part => part != "" && part != "@" && !part.starts_with(".") && !part.starts_with("-") && !part.ends_with(".") })
+}
+
+/// A name that JSX takes for a component and not for an element.
+priv fn is_code_name(text: str) -> bool {
+    let b: [u8] = text
+    for c in b { if !is_word(c) || c == '-' { return false } }
+    b.len() > 0 && b.len() <= 60 && b[0] >= 'A' && b[0] <= 'Z'
+}
+
+/// Properties that React keeps for itself, or that take code or something else than a text.
+const CLOSED_PROPS: str = " key ref style children srcdoc dangerouslysetinnerhtml __proto__ "
+
+priv fn is_code_prop(text: str) -> bool {
+    let b: [u8] = text
+    for c in b { if !is_word(c) { return false } }
+    let small = std.text.lower(text)
+    b.len() > 0 && b.len() <= 60 && !(b[0] >= '0' && b[0] <= '9') && b[0] != '-' && !small.starts_with("on") && !CLOSED_PROPS.contains(" $small ")
+}
+
+priv fn is_code_value(text: str) -> bool {
+    let b: [u8] = text
+    let address: str = ""
+    for c in b {
+        if c < 32 || c == 127 { return false }
+        if c != ' ' { std.text.push_byte(mut address, c) }
+    }
+    address = std.text.lower(address)
+    text.len() <= MOST_CODE_VALUE && !["javascript:", "vbscript:", "data:"].any({ bad => address.starts_with(bad) })
+}
+
+/// Whether the code lies in the repository, and not in a package.
+pub fn StandsFor.is_file(c: StandsFor) -> bool { c.from.contains("/") && without_end_of_code(c.from) != c.from }
+
+priv fn without_end_of_code(path: str) -> str {
+    for end in [".tsx", ".ts", ".jsx", ".js", ".mts", ".mjs"] { if path.ends_with(end) { return path[0..path.len() - end.len()].clone() } }
+    path.clone()
+}
+
+/// `<Button> from antd`
+pub fn StandsFor.words(c: StandsFor) -> str { "<${c.name}> from ${c.from}" }
+
+/// The link of a component, or the one that another variant of its family has: they stand for the same code.
+pub fn Doc.code_of(d: Doc, id: str) -> Option<StandsFor> {
+    let n = d.nodes.get_view(id) ?? return .None
+    if !n.component { return .None }
+    if n.stands_for.is_some() { return n.stands_for.clone() }
+    if n.family == "" { return .None }
+    let system = n.origin.split("/")[0].clone()
+    for c in d.components() { if c.stands_for.is_some() && c.family == n.family && c.origin.split("/")[0] == system { return c.stands_for.clone() } }
+    .None
+}
+
+/// The properties for a variant. What is said for more of its values comes later and counts.
+priv fn StandsFor.props_for(c: StandsFor, variant: str) -> Map<str, str> {
+    let own = variant.split(", ")
+    let out = Map.new<str, str>()
+    for most in 0..own.len() + 1 {
+        for way in c.props.keys_view() {
+            let parts = if way == "" { [] } else { way.split(", ") }
+            if parts.len() != most || !parts.all({ part => own.contains(part) }) { continue }
+            let props = c.props.get_cloned(way) ?? continue
+            for k in props.keys_view() { out.insert(k.clone(), props.get_cloned(k) ?? "") }
+        }
+    }
+    out
+}
+
+// ── In React ──
+
+/// The first words that show in a component as an instance has them, with the key under which an instance changes them.
+priv fn Doc.words_in(d: Doc, id: str, inst: Node, head: str, depth: u64) -> Option<(str, str)> {
+    if depth > MOST_DEPTH { return .None }
+    if d.nodes.get_view(id) is .Some(own) { if own.kind == .Text { return .Some(("$head$id/text", own.text.clone())) } }
+    for kid in d.children(id) {
+        let k = d.with_over(kid, inst)
+        if k.hidden { continue }
+        if k.kind == .Text { if plain(k.text) != "" { return .Some(("$head$kid/text", k.text.clone())) } }
+        let inside = if k.kind == .Instance { d.words_in(k.of, k, "$head$kid/", depth + 1) } else { d.words_in(kid, inst, head, depth + 1) }
+        if inside.is_some() { return inside }
+    }
+    .None
+}
+
+/// What a copy has that it did not have before, such as `width: 100%` or `"Label" color: red`. `used` is the key of the words that
+/// the code has already, and `where_so` says at which size this holds.
+priv fn Doc.beyond(d: Doc, was: Node, now: Node, used: str, where_so: str, mut out: Vec<str>) {
+    let all: Vec<(str, str, str)> = [("theme", was.theme.clone(), now.theme.clone()), ("link", was.link.clone(), now.link.clone())]
+    for head in ["style.", "hover.", "press.", "over."] {
+        let (old, new) = (rules_of(was, head), rules_of(now, head))
+        for k in new.keys_view() { if k != used || head != "over." { all.push(("$head$k", old.get_cloned(k) ?? "", new.get_cloned(k) ?? "")) } }
+    }
+    for (key, old, new) in all {
+        if old == new { continue }
+        let who: str = ""
+        let what = without_start(key, "style.")
+        if key.starts_with("over.") {
+            let steps = key[5..].clone().split("/")
+            who = "\"${cut(d.title_of(steps[steps.len() - 2]), 40)}\" "
+            what = without_start(steps[steps.len() - 1], "style.")
+        }
+        out.push("$who$what: ${cut(if new.starts_with("#") && d.has(new[1..].clone()) { d.title_of(new[1..].clone()) } else if what == "text" { plain(new) } else { new.clone() }, 80)}$where_so")
+    }
+}
+
+priv fn without_start(text: str, start: str) -> str { if text.starts_with(start) { text[start.len()..].clone() } else { text.clone() } }
+
+const MOST_SAID: u64 = 20
+
+/// A comment in JSX that nothing in it can end.
+priv fn jsx_comment(all: Vec<str>) -> str {
+    let some = std.text.join(all[0..std.num.min(all.len(), MOST_SAID)].to_vec(), "; ")
+    "{/* In the design: ${one_row(some).replace("*/", "* /")}${if all.len() > MOST_SAID { "; and ${all.len() - MOST_SAID} more" } else { "" }} */}"
+}
+
+priv fn jsx_prop(name: str, value: str) -> str { if value == "true" || value == "false" { " $name={$value}" } else { " $name=\"${escape_attr(value)}\"" } }
+
+/// The code of a component in place of its layers. `as` holds it as the version for each other size shows it. What the design
+/// has beyond that is in a comment, because this code cannot know how to say it.
+pub fn Writer.linked(mut w: Writer, d: Doc, c: StandsFor, n: Node, path: str, as: Vec<Node>, depth: u64, top: bool, mut out: str) {
+    let is_copy = n.kind == .Instance
+    let main = d.nodes.get_cloned(if is_copy { n.of } else { n.id }) ?? return
+    let props = c.props_for(main.variant)
+    let said: Vec<str> = []
+    let (inside, title) = ("", "")
+    let used: str = ""
+    if c.text != "" { if d.words_in(main.id, if is_copy { n.clone() } else { Node { id: "", parent: "" } }, "", 0) is .Some(found) {
+        let words = one_row(plain(found.1))
+        if c.text == "children" {
+            inside = inline_as(if w.in_link { without_links(found.1) } else { found.1.clone() }, .Jsx)
+            used = found.0.clone()
+        } else if is_code_value(cut(words, 40)) {
+            title = " ${c.text}=\"${escape_attr(words)}\""
+            used = found.0.clone()
+        }
+    } }
+    // Of a component that lies here itself, only its place is more than what its code says.
+    let has = if is_copy { n.clone() } else { Node { id: "", parent: "" } }
+    for k in ["position", "left", "top"] { if top { let _ = has.style.shift_remove(k) } else if n.style.get_cloned(k) is .Some(v) { has.style.insert(k.clone(), v) } }
+    d.beyond(Node { id: "", parent: "" }, has, used, "", mut said)
+    for i in 0..as.len() { if !as[i].hidden { d.beyond(n, as[i], used, " on a ${w.views[i].size}", mut said) } }
+    // Where it only shows at some sizes, something around it that has no look of its own says so.
+    let wraps = as.any({ a => a.hidden != n.hidden })
+    let pad = std.text.repeat("  ", if wraps { depth + 1 } else { depth })
+    if wraps {
+        let class = w.class_for(d, path)
+        out.push("${std.text.repeat("  ", depth)}<div className=\"$class\">\n")
+        w.css.push(".$class {\n  display: ${if n.hidden { "none" } else { "contents" }};\n}\n")
+        for i in 0..as.len() { if as[i].hidden != n.hidden { w.media[i].push(".$class {\n  display: ${if as[i].hidden { "none" } else { "contents" }};\n}\n") } }
+    }
+    if said.len() > 0 { out.push("$pad${jsx_comment(said)}\n") }
+    let name = w.imported(c)
+    let head: str = ""
+    for k in props.keys_view() { head.push(jsx_prop(k, props.get_cloned(k) ?? "")) }
+    head.push(title)
+    out.push(if inside == "" { "$pad<$name$head />\n" } else { "$pad<$name$head>$inside</$name>\n" })
+    if wraps { out.push("${std.text.repeat("  ", depth)}</div>\n") }
+}
+
+/// The code that a node stands for: a copy of a component, or a component that lies in what is written. Whoever asks for the code
+/// of a component itself wants to build it, and gets its layers.
+pub fn Writer.code_of(mut w: Writer, d: Doc, n: Node, top: bool) -> Option<StandsFor> {
+    if !(n.kind == .Instance && n.size == "" && !d.is_in(n.id, n.of)) && !(n.component && !top) { return .None }
+    let id = if n.kind == .Instance { n.of.clone() } else { n.id.clone() }
+    if w.codes.get_cloned(id) is .Some(known) { return known }
+    let code = d.code_of(id)
+    w.codes.insert(id, code.clone())
+    code
+}
+
+priv fn one_row(text: str) -> str {
+    let out: str = ""
+    let b: [u8] = text
+    for c in b { std.text.push_byte(mut out, if c < 32 || c == 127 { ' ' } else { c }) }
+    out
+}
+
+/// The name under which the file knows a component. Two with the same name get different ones.
+priv fn Writer.imported(mut w: Writer, c: StandsFor) -> str {
+    let place = if c.is_file() { without_end_of_code(c.from) } else { c.from.clone() }
+    if w.imports.find({ i => i.from == place && i.name == c.name }) is .Some(had) { return had.as_name.clone() }
+    let own = c.name.clone()
+    let i: u64 = 2
+    while own == w.title || w.imports.any({ o => o.as_name == own }) {
+        own = "${c.name}$i"
+        i += 1
+    }
+    w.imports.push(Import { from: place, name: c.name.clone(), as_name: own.clone() })
+    own
+}
+
+pub struct Import { from: str, name: str, as_name: str }
+
+/// One line for each package and file, in the order in which they are used.
+priv fn import_lines(all: Vec<Import>) -> str {
+    let out: str = ""
+    let done = Set.new<str>()
+    for i in all {
+        if !done.insert(i.from.clone()) { continue }
+        let names = all.filter({ o => o.from == i.from }).map({ o => if o.name == o.as_name { o.name.clone() } else { "${o.name} as ${o.as_name}" } })
+        out.push("import { ${std.text.join(names, ", ")} } from \"${i.from}\";\n")
+    }
+    out
+}
+
+/// Why a text cannot be the link of a component, or an empty text.
+pub fn trouble_in_code(text: str) -> str { if (try read_code(text)) is .Err(e) { e.why.clone() } else { "" } }

@@ -76,6 +76,7 @@ const NAMES: Record<string, string> = {
   order: 'Place',
   of: 'Component',
   src: 'Picture',
+  stands_for: 'Code',
   tag: 'Element',
   option: 'Option of',
   dark: 'Value in dark',

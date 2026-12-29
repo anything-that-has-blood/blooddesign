@@ -3080,6 +3080,11 @@
   align-items: center;
 }
 
+.row.variant > textarea {
+  min-height: 32px;
+  field-sizing: content;
+}
+
 .row.variant > span {
   overflow: hidden;
   color: var(--ink-2);

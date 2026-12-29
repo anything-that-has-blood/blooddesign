@@ -36,6 +36,8 @@ pub struct Node {
     /// The components of one family have the same `family`, and `variant` tells them apart: `size=large, tone=quiet`.
     @std.Json(omit_empty: true) pub family: str = ""
     @std.Json(omit_empty: true) pub variant: str = ""
+    /// The code that a component stands for. The variants of a family share it.
+    @std.Json(omit_empty: true) pub stands_for: Option<StandsFor> = .None
     /// The design system that a component came from, as `SYSTEM/EDITION`.
     @std.Json(omit_empty: true) pub origin: str = ""
     /// The frame that this one is another answer to, for people who choose between them.

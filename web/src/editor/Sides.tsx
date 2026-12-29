@@ -3,6 +3,7 @@ import type { Element as Piece } from 'solid-js'
 import { createEffect, createMemo, createSignal, For, onSettled, Show } from 'solid-js'
 import { Icon } from '../ui'
 import type { How } from './differ'
+import type { CodeLink } from './engine'
 
 /** A layer that has a line around it, and which one is picked when somebody presses there. */
 export type Mark = { id: string; how: How; pick: string }
@@ -189,6 +190,27 @@ export function Sides(props: {
 const textOf = (html: string) => new DOMParser().parseFromString(html, 'text/html').body.textContent.trim()
 const isColour = (value: string) => !value.includes('var(') && CSS.supports('color', value)
 
+const wordsOfCode = ({ from, name, props = {}, text }: CodeLink) =>
+  [
+    `<${name}> from ${from}`,
+    ...Object.entries(props).map(
+      ([variant, set]) =>
+        `${variant || 'always'}: ${Object.entries(set)
+          .map((pair) => pair.join('='))
+          .join(' ')}`,
+    ),
+    ...(text ? [`words in ${text}`] : []),
+  ].join(', ')
+
+/** A conflict comes from outside and is cut when it is long. */
+const codeOf = (value: string) => {
+  try {
+    return wordsOfCode(JSON.parse(value))
+  } catch {
+    return value
+  }
+}
+
 /** One value as people know it: a colour with its colour, a text without its markup. */
 export function Value(props: { of: string; is: string }) {
   const key = () => props.of.split(/[./]/).at(-1) ?? ''
@@ -196,6 +218,7 @@ export function Value(props: { of: string; is: string }) {
     const value = props.is
     if (value === '') return ['hidden', 'locked', 'component', 'backdrop'].includes(key()) ? 'no' : 'nothing'
     if (value === 'true') return 'yes'
+    if (key() === 'stands_for') return codeOf(value)
     if (value.startsWith('<svg')) return 'a drawing'
     if (value.startsWith('data:')) return 'a picture'
     return key() === 'text' ? textOf(value) || 'a text without words' : value
