@@ -14,6 +14,7 @@ what needs one, and links and files of the start page and the editor go through 
 | A model without a key | `node tools/try/model.mjs`, then add `http://127.0.0.1:9444/v1` as a custom model |
 | Logins, payments and mail, with stand-ins | `node tools/try/money.mjs` (takes `bin/`) |
 | `blooddesign serve` from the outside: settings, first account, mail, backup | `node tools/try/serve.mjs` (takes `bin/`, or the program that `BLOODDESIGN` names) |
+| `serve install` with a real systemd or launchd | `node tools/try/service.mjs dist/PROGRAM`, only on a computer of the CI: `release.yml` does it on Linux and macOS |
 | The demo on GitHub Pages | `sh tools/build.sh`, `sh tools/demo.sh`, then `node tools/try/demo.mjs` |
 | Take the pictures of the editor for the start page | `sh tools/demo.sh`, then `node tools/start.mjs` (`CHROME_BIN` names the browser) |
 | Use the page as people do | `(cd tools/try && npm ci)`, then `SERVER=http://localhost:5180 node tools/try/page.mjs` |

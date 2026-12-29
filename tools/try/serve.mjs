@@ -263,6 +263,13 @@ try {
     assert.match(body.messages.at(-1).parts, /started again while the agent worked/)
   })
 
+  await step('when it is killed its programs end too, and it starts again', async () => {
+    service.child.kill('SIGKILL')
+    await until(() => fetch(`${home}/health`).then(() => false, () => true), 'the server goes on')
+    service = await start(serve)
+    assert.match(JSON.stringify((await ada('GET', `/api/files/${file}`)).body), /Card/)
+  })
+
   const copy = `${folder}/copy.tar.gz`
   await step('a backup while it runs comes back in another folder', async () => {
     await works(['backup', copy, '--with-secret', '--env', settings])
