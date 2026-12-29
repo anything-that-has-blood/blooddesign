@@ -77,6 +77,13 @@ try {
     await card(ada, 'Ferry').getByRole('link').click()
     await page.locator('h1', { hasText: 'Ferry' }).waitFor()
     const titles = () => page.locator('.shots .title').allTextContents()
+    // Until its screens and their pictures come, their shape is there.
+    await page.route('**/screens', async (route) => (await new Promise((done) => setTimeout(done, 700)), route.continue()))
+    await page.reload()
+    await page.getByRole('status', { name: 'Loading the screens' }).waitFor()
+    assert.equal(await page.locator('.shots .shot.hollow').count(), 3)
+    await page.locator('.shots .title').first().waitFor()
+    await page.unroute('**/screens')
     await page.frameLocator('.shot iframe >> nth=0').getByText('To the tickets').waitFor()
     assert.deepEqual(await titles(), ['Start', 'Ticket', 'Another'])
     await page.locator('.pills button', { hasText: 'Tickets' }).click()

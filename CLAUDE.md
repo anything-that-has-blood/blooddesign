@@ -134,7 +134,7 @@ what needs one, and links and files of the start page and the editor go through 
   `rooms.blood` counts at each change; -1 means that nobody has counted yet.
 - Each design has a small picture of its first screen. `want_pictures` in `covers.blood` notes the old ones when somebody opens the list, the worker
   draws one at a time, and `pictured` is the change that it shows. `Cover` uses it only when that is the last change, and else draws the screen itself.
-- A list that loads shows its shape with `.hollow` in place of pictures and words.
+- A list that loads shows its shape: use `Hollows` in `designs.tsx`, or `.hollow` for a single picture. `Wait` is for what fills the page.
 - `web/src/opening.tsx` is the one loading screen, the drop of the logo. Use it for each wait that fills the page, with words for screen readers.
   `Wait` beside it also shows why it failed, with a button to try again: prefer it wherever something loads from the server.
 - `engine/guard.blood` names the values of a design that are not in its design system, each with the closest one. The server and the page ask the

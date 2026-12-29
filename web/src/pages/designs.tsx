@@ -320,6 +320,36 @@ function About(props: { of: Designs; card: Card }) {
   )
 }
 
+/** The shape of a list while it loads, or why it did not and a way to try again. `many` is how long it will be, if that is known. */
+export function Hollows(props: {
+  as: 'cards' | 'shots'
+  what: string
+  lost: string
+  again: () => unknown
+  many?: number
+}) {
+  const places = () => Array.from({ length: (props.many ?? -1) < 0 ? 6 : Math.min(props.many ?? 0, 12) }, (_, i) => i)
+  return (
+    <Show when={!props.lost} fallback={<Wait what={props.what} lost={props.lost} again={props.again} />}>
+      <div role="status" aria-label={props.what}>
+        <ul class={props.as} aria-hidden="true">
+          <For each={places()}>
+            {() => (
+              <li>
+                <span class={props.as === 'cards' ? 'cover hollow' : 'shot hollow'} />
+                <span class="hollow bar" />
+                <Show when={props.as === 'cards'}>
+                  <span class="hollow bar short" />
+                </Show>
+              </li>
+            )}
+          </For>
+        </ul>
+      </div>
+    </Show>
+  )
+}
+
 /** All designs, each with its first screen. A click shows the screens of one. */
 export function Overview(props: { of: Designs; want: string }) {
   const shown = createMemo(() =>
@@ -331,22 +361,7 @@ export function Overview(props: { of: Designs; want: string }) {
         <h1>Designs</h1>
       </header>
       <Show when={!props.of.cards()}>
-        <Show
-          when={!props.of.lost()}
-          fallback={<Wait what="Loading the designs" lost={props.of.lost()} again={props.of.load} />}
-        >
-          <ul class="cards" role="status" aria-label="Loading the designs">
-            <For each={[1, 2, 3, 4, 5, 6]}>
-              {() => (
-                <li aria-hidden="true">
-                  <span class="cover hollow" />
-                  <span class="hollow bar" />
-                  <span class="hollow bar short" />
-                </li>
-              )}
-            </For>
-          </ul>
-        </Show>
+        <Hollows as="cards" what="Loading the designs" lost={props.of.lost()} again={props.of.load} />
       </Show>
       <Show when={props.want && shown()?.length === 0}>
         <p class="hint">No design has “{props.want}” in its name.</p>
@@ -414,9 +429,19 @@ export function DesignList(props: { of: Designs; want: string; chosen: string; s
     <div class="designs">
       <Show when={!d.cards()}>
         <Show when={!d.lost()} fallback={<p class="hint">{d.lost()}</p>}>
-          <p class="hint going" role="status">
-            <i class="spin" /> Loading the designs
-          </p>
+          <ul aria-hidden="true">
+            <For each={[1, 2, 3, 4]}>
+              {() => (
+                <li class="hollow-line">
+                  <span class="mini hollow" />
+                  <span class="name">
+                    <span class="hollow bar" />
+                    <span class="hollow bar short" />
+                  </span>
+                </li>
+              )}
+            </For>
+          </ul>
         </Show>
       </Show>
       <Show when={props.want && shown()?.length === 0}>
@@ -625,7 +650,13 @@ export function Screens(props: { of: Designs; card: Card }) {
         </div>
       </Show>
       <Show when={!inside()}>
-        <Wait what="Loading the screens" lost={trouble()} again={() => load()} />
+        <Hollows
+          as="shots"
+          what="Loading the screens"
+          many={props.card.screens}
+          lost={trouble()}
+          again={() => load()}
+        />
       </Show>
       <Show when={inside()?.screens.length === 0}>
         <div class="empty">
@@ -667,10 +698,17 @@ const EDGE = 12
 /** One screen, drawn small. It is there only while it is near the window, because a design can have hundreds. */
 function Shot(props: { file: string; seq: number; screen: Screen; wide: number }) {
   const [near, setNear] = createSignal(false)
+  const [here, setHere] = createSignal(false)
   const watch = (el: HTMLElement) => {
-    const seen = new IntersectionObserver((all) => setNear(all.at(-1)?.isIntersecting ?? false), {
-      rootMargin: '500px',
-    })
+    const seen = new IntersectionObserver(
+      (all) => {
+        const now = all.at(-1)?.isIntersecting ?? false
+        setNear(now)
+        // Out of sight it goes away, and loads again later.
+        if (!now) setHere(false)
+      },
+      { rootMargin: '500px' },
+    )
     seen.observe(el)
   }
   const place = () => {
@@ -685,7 +723,7 @@ function Shot(props: { file: string; seq: number; screen: Screen; wide: number }
     return { w, h: high / scale, scale, x: 0, y: 0 }
   }
   return (
-    <span class="shot hollow" ref={watch}>
+    <span class={here() ? 'shot' : 'shot hollow'} ref={watch}>
       <Show when={near() && props.wide > 0}>
         <iframe
           src={`/api/files/${props.file}/thumb?node=${encodeURIComponent(props.screen.id)}&at=${props.seq}`}
@@ -693,11 +731,9 @@ function Shot(props: { file: string; seq: number; screen: Screen; wide: number }
             width: `${place().w}px`,
             height: `${place().h}px`,
             transform: `translate(${place().x}px, ${place().y}px) scale(${place().scale})`,
+            opacity: here() ? '1' : '0',
           }}
-          onLoad={(e) => {
-            e.currentTarget.style.opacity = '1'
-            e.currentTarget.parentElement?.classList.remove('hollow')
-          }}
+          onLoad={() => setHere(true)}
           scrolling="no"
           tabindex="-1"
           title="Preview"
@@ -741,7 +777,7 @@ export function Trash(props: { of: Designs }) {
         <h1>Trash</h1>
       </header>
       <Show when={!cards()}>
-        <Wait what="Loading the trash" lost={lost()} again={load} />
+        <Hollows as="cards" what="Loading the trash" lost={lost()} again={load} />
       </Show>
       <Show when={cards()?.length === 0}>
         <div class="empty">

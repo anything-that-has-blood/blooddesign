@@ -25,6 +25,7 @@ import {
   Doors,
   Finder,
   First,
+  Hollows,
   ImportButton,
   NewDesign,
   Overview,
@@ -258,7 +259,10 @@ export function Desk(props: { workspace: string; tab: string; file: string }) {
       </nav>
       <main>
         <Show when={tab() === 'files' && props.file && !designs.cards()}>
-          <Wait what="Loading the designs" lost={designs.lost()} again={designs.load} />
+          <div class="head hollow-title" aria-hidden="true">
+            <span class="hollow bar" />
+          </div>
+          <Hollows as="shots" what="Loading the designs" lost={designs.lost()} again={designs.load} />
         </Show>
         <Show when={tab() === 'files'}>
           <Show when={none()}>

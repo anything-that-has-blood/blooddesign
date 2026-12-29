@@ -518,6 +518,30 @@ main > .pills {
   margin-bottom: 0;
 }
 
+/* With its space as high as the name that comes. */
+.shots .hollow.bar {
+  height: 13px;
+  margin: 11px 0 4px;
+}
+
+.hollow-title .bar {
+  width: 200px;
+  height: 20px;
+  margin: 0;
+}
+
+.hollow-line {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 56px;
+  padding: 0 8px;
+}
+
+.mini.hollow {
+  background: var(--line);
+}
+
 @keyframes hollow {
   from {
     opacity: 0.45;
@@ -861,7 +885,12 @@ meter {
     line-height: 44px;
   }
 
+  .hollow-title {
+    height: 44px;
+  }
+
   /* The way back stands in that room, and the name beside it. */
+  .desk main > .hollow-title > .bar,
   .desk main > .head > a:first-child {
     margin-left: 36px;
   }
