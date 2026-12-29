@@ -79,7 +79,8 @@ try {
   await call('POST', `/api/files/${file}/changes`, { tag: 't', ops: [{ op: 'add', node: { id: 'card', parent: 'page1', name: 'Card', style: { width: '300px', height: '200px', 'background-color': '#e33' } } }] })
   if (process.env.PICTURE === '1')
     await step('a picture comes', async () => {
-      const { data } = await until(() => call('POST', `/api/files/${file}/export`, { node: 'card', format: 'png', scale: 1 }), 'no picture came')
+      const { data, error } = await call('POST', `/api/files/${file}/export`, { node: 'card', format: 'png', scale: 1 })
+      assert.ok(data, error)
       assert.equal(Buffer.from(data, 'base64').toString('latin1', 1, 4), 'PNG')
     })
 

@@ -217,7 +217,7 @@ Without Chrome, everything else works. These are missing:
 - **Fedora**: `sudo dnf install chromium google-noto-fonts-all`
 - **Ubuntu**: its `chromium` is a snap, which a service cannot start. Install [Google Chrome](https://www.google.com/chrome/) as a `.deb`. Ubuntu lets only
   programs that it knows make a sandbox, and that one is among them.
-- **Elsewhere**: `CHROME_BIN` names the program. `CHROME=host:port` uses a Chrome on another computer, whose port only this service may reach.
+- **Elsewhere**: `CHROME_BIN` names the program. Without it, the service takes Google Chrome, or else Chromium. `CHROME=host:port` uses a Chrome on another computer, whose port only this service may reach.
 - **In a container** Chrome cannot make a sandbox, so the image turns it off with `CHROME_SANDBOX=0`. The container is the wall there. Do not set it elsewhere.
 
 ## Telemetry

@@ -70,11 +70,12 @@ priv fn data_folder() -> str needs { std.sys.Env } {
     "$share/blooddesign"
 }
 
-/// A Chrome or Chromium of this computer, or nothing.
+/// A Chrome or Chromium of this computer, or nothing. Google Chrome comes first: Ubuntu lets it make its sandbox, and has a
+/// Chromium that no service can start.
 priv fn chrome_of(named: str) -> Option<str> needs { std.sys.Env, std.sys.Fs } {
     if named != "" { return .Some(named.clone()) }
-    for folder in (std.sys.Env.var("PATH") ?? "").split(":") {
-        for name in ["chromium", "chromium-browser", "google-chrome-stable", "google-chrome"] { if folder != "" && is_there("$folder/$name") { return .Some("$folder/$name") } }
+    for name in ["google-chrome-stable", "google-chrome", "chromium", "chromium-browser"] {
+        for folder in (std.sys.Env.var("PATH") ?? "").split(":") { if folder != "" && is_there("$folder/$name") { return .Some("$folder/$name") } }
     }
     for app in ["Google Chrome", "Chromium"] {
         let path = "/Applications/$app.app/Contents/MacOS/$app"
