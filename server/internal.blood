@@ -22,7 +22,7 @@ priv struct Run {
 @derive(std.Json) priv struct Turn { role: str, text: str }
 
 @derive(std.Json) priv struct Told { job: str, parts: Vec<Part> = [] }
-@derive(std.Json) priv struct Done { job: str, answer: str = "", trouble: str = "", scale: f64 = 0.0, tokens_in: i64 = 0, tokens_out: i64 = 0 }
+@derive(std.Json) priv struct Done { job: str, answer: str = "", trouble: str = "", scale: f64 = 0.0, marks: Vec<Marked> = [], tokens_in: i64 = 0, tokens_out: i64 = 0 }
 
 priv fn internal(req: bl.Req) -> bl.Resp needs { Shop } fails { bl.Fail } {
     if req.path == "/internal/operate" { return answer_owner(req)? }
@@ -160,12 +160,28 @@ priv fn done(d: Done) -> bl.Resp needs { Shop } fails { bl.Fail } {
             }
             // For agents, `user` holds their question.
             let _ = bl.Later.keep(shot.promise, if shot.way == "mcp" {
-                answer_question(j.user, if d.trouble != "" { mcp.Tool.Result.error(d.trouble.clone()) } else { mcp.Tool.Result { content: [.Image { data_base64: d.answer.clone(), mime_type: "image/png" }] } })?
+                answer_question(j.user, if d.trouble != "" { mcp.Tool.Result.error(d.trouble.clone()) } else { seen(j.file, d)? })?
             } else if d.trouble != "" { "{\"error\":$trouble}" } else { "{\"data\":\"${d.answer}\",\"scale\":${std.json.encode(d.scale)}}" })
         }
         _ => {}
     }
     bl.Resp.empty(204)
+}
+
+/// A layer with a number in a picture, and where it is in the frame, in pixels of the design.
+@derive(std.Json) priv struct Marked { id: str, x: f64, y: f64, w: f64, h: f64 }
+
+/// A picture for an agent, with a line for each number in it.
+priv fn seen(file: str, d: Done) -> mcp.Tool.Result needs { Rooms } fails { bl.Fail } {
+    if d.marks.len() == 0 { return mcp.Tool.Result { content: [.Image { data_base64: d.answer.clone(), mime_type: "image/png" }] } }
+    let (doc, _) = Rooms.read(file)?
+    let lines: Vec<str> = []
+    for i in 0..d.marks.len() {
+        let m = d.marks[i]
+        let way = m.id.split("/")
+        lines.push("${i + 1}  ${m.id}  ${std.json.encode(engine.cut(doc.title_of(way[way.len() - 1]), 60))}  at ${engine.number(m.x.round())},${engine.number(m.y.round())}  ${engine.number(m.w.round())} x ${engine.number(m.h.round())}")
+    }
+    mcp.Tool.Result { content: [.Image { data_base64: d.answer.clone(), mime_type: "image/png" }, .Text { text: "The number, the id, the name and the place of each layer. The picture is ${engine.number(d.scale)} times as large as the design.\n${std.text.join(lines, "\n")}" }] }
 }
 
 /// How long a mail waits after each time that it was not taken. After the last one it is given up.

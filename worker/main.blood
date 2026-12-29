@@ -50,7 +50,7 @@ pub layer Home.At(move address: str, move worker_key: str, move chrome: str): Ho
 }
 
 @derive(std.Json) pub struct Job { pub id: str, pub kind: str, pub input: str }
-@derive(std.Json) priv struct Done { job: str, answer: str = "", trouble: str = "", scale: f64 = 0.0, tokens_in: i64 = 0, tokens_out: i64 = 0 }
+@derive(std.Json) priv struct Done { job: str, answer: str = "", trouble: str = "", scale: f64 = 0.0, marks: Vec<Marked> = [], tokens_in: i64 = 0, tokens_out: i64 = 0 }
 
 /// Why a job did not work, in words for the person who waits for it.
 pub struct Trouble { pub why: str }

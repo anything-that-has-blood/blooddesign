@@ -98,7 +98,11 @@ export function Num(props: {
   }
   return (
     <div class={props.off ? 'field off' : 'field'} title={props.title}>
-      <span class="grab" onPointerDown={scrub} aria-hidden="true">
+      <span
+        class={typeof props.label === 'string' && props.label.length > 2 ? 'grab word' : 'grab'}
+        onPointerDown={scrub}
+        aria-hidden="true"
+      >
         {typeof props.label === 'string' ? props.label : <Icon of={props.label} size={14} />}
       </span>
       <input

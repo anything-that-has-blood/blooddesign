@@ -87,7 +87,11 @@ priv fn use_tool(r: Run, u: Use) -> Got needs { Home } {
     if u.name == "look" && !r.vision { return Got { words: "You cannot see pictures. Check with read_design instead.", picture: "", missed: true } }
     let answer = call_server(r.token, "tools/call", "{\"name\":${std.json.encode(u.name)},\"arguments\":$args}")
     let first = try { std.text.from_utf8_lossy(std.json.Cursor.new(answer).field("result")?.field("content")?.index(0)?.raw()?) } catch { _ => "" }
-    if text(first, "type") == "image" { return Got { words: "", picture: text(first, "data") } }
+    if text(first, "type") == "image" {
+        // With numbers in the picture, a list of them comes after it.
+        let list = try { std.text.from_utf8_lossy(std.json.Cursor.new(answer).field("result")?.field("content")?.index(1)?.raw()?) } catch { _ => "" }
+        return Got { words: if list == "" { "" } else { text(list, "text") }, picture: text(first, "data") }
+    }
     Got { words: if first == "" { "That did not work. Try again." } else { text(first, "text") }, picture: "", missed: first == "" || raw(raw(answer, "result"), "isError") == "true" }
 }
 
@@ -144,7 +148,7 @@ priv fn push_results(r: Run, uses: Vec<Use>, results: Vec<Got>, mut history: Vec
     if r.kind == "anthropic" {
         let out: Vec<str> = []
         for i in 0..uses.len() {
-            let content = if results[i].picture != "" { "[{\"type\":\"image\",\"source\":{\"type\":\"base64\",\"media_type\":\"image/png\",\"data\":\"${results[i].picture}\"}}]" } else { std.json.encode(results[i].words) }
+            let content = if results[i].picture != "" { "[{\"type\":\"image\",\"source\":{\"type\":\"base64\",\"media_type\":\"image/png\",\"data\":\"${results[i].picture}\"}}${if results[i].words == "" { "" } else { ",{\"type\":\"text\",\"text\":${std.json.encode(results[i].words)}}" }}]" } else { std.json.encode(results[i].words) }
             out.push("{\"type\":\"tool_result\",\"tool_use_id\":${std.json.encode(uses[i].id)},\"content\":$content}")
         }
         history.push("{\"role\":\"user\",\"content\":[${std.text.join(out, ",")}]}")
@@ -152,7 +156,7 @@ priv fn push_results(r: Run, uses: Vec<Use>, results: Vec<Got>, mut history: Vec
     }
     let pictures: Vec<str> = []
     for i in 0..uses.len() {
-        let words = if results[i].picture != "" { "The picture follows." } else { results[i].words.clone() }
+        let words = if results[i].picture != "" { "The picture follows. ${results[i].words}".trim().clone() } else { results[i].words.clone() }
         history.push("{\"role\":\"tool\",\"tool_call_id\":${std.json.encode(uses[i].id)},\"content\":${std.json.encode(words)}}")
         if results[i].picture != "" { pictures.push("{\"type\":\"image_url\",\"image_url\":{\"url\":\"data:image/png;base64,${results[i].picture}\"}}") }
     }

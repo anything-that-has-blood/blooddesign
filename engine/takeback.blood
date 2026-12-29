@@ -1,0 +1,59 @@
+/// Takes back what an agent did, also when others have changed the design since.
+namespace engine
+
+/// What takes a turn of an agent back, and how many of its changes stay because somebody went on from them.
+@derive(std.Json)
+pub struct Taken { pub ops: Vec<Op>, pub kept: u64 }
+
+/// `did` has the values and places that the agent gave, in their order. `back` takes everything back, the last change first.
+pub fn Doc.take_back(d: Doc, did: Vec<Op>, back: Vec<Op>) -> Taken {
+    let last = Map.new<str, Op>()
+    for op in did { if named(op) is .Some(k) { last.insert(k, op.clone()) } }
+    let probe = d.clone()
+    let trial = d.clone()
+    let judged = Map.new<str, bool>()
+    let out = Taken { ops: [], kept: 0 }
+    for op in back {
+        if named(op) is .Some(k) {
+            let free = judged.get_cloned(k) ?? {
+                let same = match last.get_cloned(k) { .Some(own) => probe.still_has(own), .None => true }
+                if !same { out.kept += 1 }
+                judged.insert(k.clone(), same)
+                same
+            }
+            if !free { continue }
+        }
+        // What the agent put into a frame of its own is gone by now, so the rest came from somebody else.
+        if op is .Remove { id } { if trial.children(id).len() > 0 {
+            out.kept += 1
+            continue
+        } }
+        if (try trial.apply(op)) is .Ok(undone) {
+            // A layer that is back in its place already needs no change.
+            let same: Vec<Op> = [op.clone()]
+            if op is .Move { .. } && std.json.encode(undone) == std.json.encode(same) { continue }
+            out.ops.push(op.clone())
+        }
+    }
+    out
+}
+
+/// What a change gives a value to.
+priv fn named(op: Op) -> Option<str> {
+    match op {
+        .Set { id, key, .. } => .Some("$id $key")
+        .Move { id, .. } => .Some("$id >")
+        .SetToken { token } => .Some("--${token.name}")
+        .RemoveToken { name } => .Some("--$name")
+        _ => .None
+    }
+}
+
+/// Whether a value is still the one that this change gave. Values are tidied when they are set, so it is set again to compare.
+priv fn Doc.still_has(mut d: Doc, op: Op) -> bool {
+    // Other layers may have come in between since, so only the frame counts.
+    if op is .Move { id, parent, .. } { return match d.nodes.get_cloned(id) { .Some(n) => n.parent == parent, .None => true } }
+    let had = d.apply(op) catch { _ => return false }
+    let own = d.apply_all(had)
+    std.json.encode(own) == std.json.encode(had)
+}

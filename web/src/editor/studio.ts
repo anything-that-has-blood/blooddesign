@@ -1,4 +1,5 @@
 import {
+  type AgentTurn,
   type Asked,
   base64,
   type Card,
@@ -96,6 +97,8 @@ export class Studio {
   /** The frame whose options somebody makes or compares. */
   readonly choosing = cell<{ id: string; compare: boolean } | undefined>(undefined)
   readonly messages = cell<Message[]>([])
+  /** What agents did, the last turn first. */
+  readonly turns = cell<AgentTurn[]>([])
   readonly live = cell<{ job: string; parts: Part[] } | null>(null)
   readonly dark = cell(false)
   readonly shelf = cell<Skill[]>([])
@@ -844,8 +847,31 @@ export class Studio {
     if (!this.file) return
     const chat = await get<{ messages: Message[]; run: Job | null }>(`/files/${this.file}/chat`).catch(() => undefined)
     if (!chat) return
+    if (this.may) await this.readTurns()
     this.messages.set(chat.messages)
     this.live.set(chat.run && { job: chat.run.id, parts: joined(partsOf(chat.run.answer)) })
+  }
+
+  readTurns = () =>
+    get<AgentTurn[]>(`/files/${this.file}/turns`).then(
+      (all) => this.turns.set(all),
+      () => {},
+    )
+
+  /** Takes back all that an agent did in a turn, as a change of this person, so that they can undo it. */
+  async takeBack(turn: AgentTurn) {
+    const { ops, kept } = await post<{ ops: Op[]; kept: number }>(`/files/${this.file}/turns/${turn.id}`)
+    if (ops.length === 0) {
+      tell('Nothing of this is left to undo.')
+      return
+    }
+    this.change(ops)
+    const stay = kept === 1 ? 'One change stays' : `${kept} changes stay`
+    tell(
+      kept === 0
+        ? 'The changes of the agent are undone. Undo brings them back.'
+        : `The changes of the agent are undone. ${stay}, because somebody went on from there.`,
+    )
   }
 
   async ask(text: string, model: string) {

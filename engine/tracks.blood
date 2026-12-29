@@ -1,0 +1,84 @@
+/// The columns and rows of a grid as people set them: a share of the room, a size in pixels, or as large as what is in them.
+namespace engine
+
+@derive(Eq, std.Json)
+pub struct Track { pub kind: str, pub size: f64 = 1.0 }
+
+const MOST_TRACKS: u64 = 24
+pub const SHARE: str = "share"
+pub const FIXED: str = "fixed"
+pub const FITS: str = "fits"
+
+/// The tracks that CSS names, or nothing when it says more than this can.
+pub fn tracks_in(css: str) -> Option<Vec<Track>> {
+    let v = std.text.lower(css.trim())
+    if v == "" || v == "none" { return .Some([]) }
+    let out: Vec<Track> = []
+    for w in words_in(v) {
+        if w.starts_with("repeat(") && w.ends_with(")") {
+            let inner = w["repeat(".len()..w.len() - 1].clone()
+            let cut = std.text.split_once(inner, ",") ?? return .None
+            let count = std.num.parse_u64(cut.before.trim().clone()) ?? return .None
+            if count == 0 || count > MOST_TRACKS || cut.after.contains("repeat(") { return .None }
+            let some = tracks_in(cut.after.clone()) ?? return .None
+            for _ in 0..count { out.append_cloned(some) }
+        } else { out.push(track_of(w) ?? return .None) }
+        if out.len() > MOST_TRACKS { return .None }
+    }
+    .Some(out)
+}
+
+priv fn track_of(w: str) -> Option<Track> {
+    if w == "auto" { return .Some(Track { kind: FITS }) }
+    // Without the 0 a column gets wider than its share when something wide is in it.
+    let bare = if w.starts_with("minmax(0") && w.ends_with(")") {
+        let inner = w["minmax(".len()..w.len() - 1].clone()
+        let cut = std.text.split_once(inner, ",") ?? return .None
+        let least = cut.before.trim()
+        if least != "0" && least != "0px" { return .None }
+        if !cut.after.trim().ends_with("fr") { return .None }
+        cut.after.trim().clone()
+    } else { w.clone() }
+    for (unit, kind) in [("fr", SHARE), ("px", FIXED)] { if bare.ends_with(unit) {
+        let size = std.num.parse_f64(bare[0..bare.len() - 2].clone()) ?? return .None
+        return if size > 0.0 || (kind == FIXED && size == 0.0) { .Some(Track { kind: kind.clone(), size }) } else { .None }
+    } }
+    .None
+}
+
+/// The words of a value. What is in brackets stays together.
+priv fn words_in(v: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let depth: u64 = 0
+    let from: u64 = 0
+    let b: [u8] = v
+    for i in 0..b.len() + 1 {
+        let c: u8 = if i < b.len() { b[i] } else { ' ' }
+        if c == '(' { depth += 1 }
+        if c == ')' { depth = depth.saturating_sub(1) }
+        if (c == ' ' && depth == 0) || i == b.len() {
+            if i > from { out.push(v[from..i].clone()) }
+            from = i + 1
+        }
+    }
+    out
+}
+
+/// The CSS of tracks. The same one several times is written once.
+pub fn tracks_css(tracks: Vec<Track>) -> str {
+    let out: Vec<str> = []
+    let at: u64 = 0
+    while at < tracks.len() && at < MOST_TRACKS {
+        let t = tracks[at].clone()
+        let count: u64 = 1
+        while at + count < tracks.len() && at + count < MOST_TRACKS && tracks[at + count] == t { count += 1 }
+        let one = match t.kind {
+            "fixed" => "${number(std.f64.max(t.size, 0.0))}px"
+            "fits" => "auto"
+            _ => "minmax(0px, ${number(std.f64.max(t.size, 0.01))}fr)"
+        }
+        out.push(if count > 1 { "repeat($count, $one)" } else { one })
+        at += count
+    }
+    std.text.join(out, " ")
+}

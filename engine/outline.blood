@@ -1,0 +1,337 @@
+/// The outlines of shapes as curves: how they are read from frames and drawings, measured, cut and written as a path.
+namespace engine
+
+@derive(Copy, Eq) pub struct Dot { pub x: f64, pub y: f64 }
+
+/// A piece of an outline. A straight one has its handles at its ends.
+@derive(Copy) pub struct Curve { pub a: Dot, pub b: Dot, pub c: Dot, pub d: Dot, pub bent: bool }
+
+/// The closed lines of one shape, and whether a hole is where they lie on each other an even number of times.
+pub struct Outline { pub loops: Vec<Vec<Curve>>, pub even: bool = false }
+
+/// How far the handles of a quarter of a circle reach.
+const ROUND: f64 = 0.552284749831
+const PI: f64 = 3.141592653589793
+
+pub fn dot(x: f64, y: f64) -> Dot { Dot { x, y } }
+pub fn blend(p: Dot, q: Dot, t: f64) -> Dot { dot(p.x + (q.x - p.x) * t, p.y + (q.y - p.y) * t) }
+pub fn gap(p: Dot, q: Dot) -> f64 { std.f64.sqrt((p.x - q.x) * (p.x - q.x) + (p.y - q.y) * (p.y - q.y)) }
+pub fn straight(a: Dot, d: Dot) -> Curve { Curve { a, b: a, c: d, d, bent: false } }
+
+pub fn Curve.at(s: Curve, t: f64) -> Dot {
+    if !s.bent { return blend(s.a, s.d, t) }
+    s.halves(t).0.d
+}
+
+/// The curve before and after a place on it.
+priv fn Curve.halves(s: Curve, t: f64) -> (Curve, Curve) {
+    let at = blend(s.a, s.d, t)
+    if !s.bent { return (straight(s.a, at), straight(at, s.d)) }
+    let ab = blend(s.a, s.b, t)
+    let bc = blend(s.b, s.c, t)
+    let cd = blend(s.c, s.d, t)
+    let abc = blend(ab, bc, t)
+    let bcd = blend(bc, cd, t)
+    let mid = blend(abc, bcd, t)
+    (Curve { a: s.a, b: ab, c: abc, d: mid, bent: true }, Curve { a: mid, b: bcd, c: cd, d: s.d, bent: true })
+}
+
+/// The part between two places, also the other way round.
+pub fn Curve.part(s: Curve, from: f64, to: f64) -> Curve {
+    if from > to {
+        let p = s.part(to, from)
+        return Curve { a: p.d, b: p.c, c: p.b, d: p.a, bent: p.bent }
+    }
+    let rest = if from <= 0.0 { s } else { s.halves(from).1 }
+    if to >= 1.0 { return rest }
+    rest.halves((to - from) / (1.0 - from)).0
+}
+
+/// The same curve with its ends exactly there.
+pub fn Curve.between(s: Curve, a: Dot, d: Dot) -> Curve {
+    if !s.bent { return straight(a, d) }
+    Curve { a, b: dot(s.b.x + a.x - s.a.x, s.b.y + a.y - s.a.y), c: dot(s.c.x + d.x - s.d.x, s.c.y + d.y - s.d.y), d, bent: true }
+}
+
+/// In how many straight pieces a curve looks the same.
+pub fn Curve.steps(s: Curve, by: f64) -> u64 {
+    if !s.bent { return 1 }
+    let one = gap(dot(s.a.x + s.c.x, s.a.y + s.c.y), dot(2.0 * s.b.x, 2.0 * s.b.y))
+    let two = gap(dot(s.b.x + s.d.x, s.b.y + s.d.y), dot(2.0 * s.c.x, 2.0 * s.c.y))
+    std.num.clamp(std.f64.ceil(std.f64.sqrt(0.75 * std.f64.max(one, two) / by)), 1.0, 200.0).to_u64()
+}
+
+// ── Boxes ──
+
+/// A box with corners that may be round, and round differently in each direction, from its left top on.
+pub fn rounded_box(w: f64, h: f64, corners: Vec<Dot>) -> Outline {
+    let r: Vec<Dot> = []
+    for i in 0u64..4 { r.push(if i < corners.len() { dot(std.f64.max(corners[i].x, 0.0), std.f64.max(corners[i].y, 0.0)) } else { dot(0.0, 0.0) }) }
+    // Corners that do not fit beside each other get smaller together, as in CSS.
+    let least = 1.0
+    for (room, need) in [(w, r[0].x + r[1].x), (w, r[2].x + r[3].x), (h, r[1].y + r[2].y), (h, r[3].y + r[0].y)] { if need > room && need > 0.0 { least = std.f64.min(least, room / need) } }
+    for i in 0u64..4 { r[i] = dot(r[i].x * least, r[i].y * least) }
+    let k = 1.0 - ROUND
+    let out: Vec<Curve> = []
+    let ends: Vec<(Dot, Dot)> = [(dot(r[0].x, 0.0), dot(w - r[1].x, 0.0)), (dot(w, r[1].y), dot(w, h - r[2].y)), (dot(w - r[2].x, h), dot(r[3].x, h)), (dot(0.0, h - r[3].y), dot(0.0, r[0].y))]
+    let handles: Vec<(Dot, Dot)> = [
+        (dot(w - r[1].x * k, 0.0), dot(w, r[1].y * k))
+        (dot(w, h - r[2].y * k), dot(w - r[2].x * k, h))
+        (dot(r[3].x * k, h), dot(0.0, h - r[3].y * k))
+        (dot(0.0, r[0].y * k), dot(r[0].x * k, 0.0))
+    ]
+    for i in 0u64..4 {
+        if gap(ends[i].0, ends[i].1) > 0.000001 { out.push(straight(ends[i].0, ends[i].1)) }
+        let next = ends[(i + 1) % 4].0
+        if gap(ends[i].1, next) > 0.000001 { out.push(Curve { a: ends[i].1, b: handles[i].0, c: handles[i].1, d: next, bent: true }) }
+    }
+    Outline { loops: [out] }
+}
+
+// ── Paths ──
+
+/// Reads the numbers and letters of a path one after the other.
+pub struct Pen { pub text: str, at: u64 = 0 }
+
+priv fn Pen.skip(mut p: Pen) {
+    let b: [u8] = p.text
+    while p.at < b.len() && (b[p.at] == ' ' || b[p.at] == ',' || b[p.at] == '\n' || b[p.at] == '\t' || b[p.at] == '\r') { p.at += 1 }
+}
+
+priv fn is_digit(c: u8) -> bool { c >= '0' && c <= '9' }
+
+pub fn Pen.number(mut p: Pen) -> Option<f64> {
+    p.skip()
+    let b: [u8] = p.text
+    let from = p.at
+    let at = from
+    if at < b.len() && (b[at] == '-' || b[at] == '+') { at += 1 }
+    let digits: u64 = 0
+    let dotted = false
+    while at < b.len() && (is_digit(b[at]) || (b[at] == '.' && !dotted)) {
+        if b[at] == '.' { dotted = true } else { digits += 1 }
+        at += 1
+    }
+    if digits == 0 { return .None }
+    if at < b.len() && (b[at] == 'e' || b[at] == 'E') {
+        let more = at + 1
+        if more < b.len() && (b[more] == '-' || b[more] == '+') { more += 1 }
+        if more < b.len() && is_digit(b[more]) {
+            while more < b.len() && is_digit(b[more]) { more += 1 }
+            at = more
+        }
+    }
+    p.at = at
+    let word = p.text[from..at].clone()
+    if word.starts_with("+") { word = word[1..].clone() }
+    let sign = if word.starts_with("-") { -1.0 } else { 1.0 }
+    if word.starts_with("-") { word = word[1..].clone() }
+    if word.starts_with(".") { word = "0$word" }
+    let n = std.num.parse_f64(word.replace(".e", "e")) ?? (std.num.parse_f64("${word}0") ?? return .None)
+    if std.f64.abs(n) > 10_000_000.0 { return .None }
+    .Some(sign * n)
+}
+
+/// The flags of an arc may stand without a space.
+priv fn Pen.flag(mut p: Pen) -> Option<bool> {
+    p.skip()
+    let b: [u8] = p.text
+    if p.at >= b.len() || (b[p.at] != '0' && b[p.at] != '1') { return .None }
+    p.at += 1
+    .Some(b[p.at - 1] == '1')
+}
+
+priv fn Pen.spot(mut p: Pen, from: Dot) -> Option<Dot> {
+    let x = p.number() ?? return .None
+    let y = p.number() ?? return .None
+    .Some(dot(from.x + x, from.y + y))
+}
+
+/// The lines of a path, each closed. Says as well whether each was closed already. Nothing when it cannot be read.
+pub fn path_loops(d: str) -> Option<(Vec<Vec<Curve>>, bool)> {
+    let p = Pen { text: d.clone() }
+    let out: Vec<Vec<Curve>> = []
+    let now: Vec<Curve> = []
+    let closed = true
+    let at = dot(0.0, 0.0)
+    let first = at
+    let last = at
+    let last_kind: u8 = ' '
+    let name: u8 = ' '
+    let count: u64 = 0
+    while true {
+        p.skip()
+        let b: [u8] = p.text
+        if p.at >= b.len() { break }
+        count += 1
+        if count > 20_000 { return .None }
+        let c = b[p.at]
+        if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') {
+            name = c
+            p.at += 1
+        } else if name == ' ' || name == 'z' || name == 'Z' { return .None } else if name == 'm' { name = 'l' } else if name == 'M' { name = 'L' }
+        let kind = if name >= 'a' { name } else { name + 32 }
+        let from = if name >= 'a' { at } else { dot(0.0, 0.0) }
+        if kind != 'm' && count == 1 { return .None }
+        let piece = straight(at, at)
+        match kind {
+            'm' => {
+                at = p.spot(from) ?? return .None
+                if now.len() > 0 {
+                    if gap(now[now.len() - 1].d, first) > 0.000001 { closed = false }
+                    out.push(shut(std.mem.take(mut now), first))
+                }
+                first = at
+                last_kind = 'm'
+                continue
+            }
+            'z' => {
+                if now.len() > 0 { out.push(shut(std.mem.take(mut now), first)) }
+                at = first
+                last_kind = 'z'
+                continue
+            }
+            'l' => piece = straight(at, p.spot(from) ?? return .None)
+            'h' => piece = straight(at, dot(from.x + (p.number() ?? return .None), at.y))
+            'v' => piece = straight(at, dot(at.x, from.y + (p.number() ?? return .None)))
+            'c' | 's' => {
+                let one = if kind == 'c' { p.spot(from) ?? return .None } else if last_kind == 'c' { dot(2.0 * at.x - last.x, 2.0 * at.y - last.y) } else { at }
+                last = p.spot(from) ?? return .None
+                piece = Curve { a: at, b: one, c: last, d: p.spot(from) ?? return .None, bent: true }
+            }
+            'q' | 't' => {
+                last = if kind == 'q' { p.spot(from) ?? return .None } else if last_kind == 'q' { dot(2.0 * at.x - last.x, 2.0 * at.y - last.y) } else { at }
+                let to = p.spot(from) ?? return .None
+                piece = Curve { a: at, b: blend(at, last, 2.0 / 3.0), c: blend(to, last, 2.0 / 3.0), d: to, bent: true }
+            }
+            'a' => {
+                let rx = p.number() ?? return .None
+                let ry = p.number() ?? return .None
+                let turn = p.number() ?? return .None
+                let large = p.flag() ?? return .None
+                let sweep = p.flag() ?? return .None
+                let to = p.spot(from) ?? return .None
+                for a in arc(at, to, std.f64.abs(rx), std.f64.abs(ry), turn * PI / 180.0, large, sweep) { now.push(a) }
+                at = to
+                last_kind = 'a'
+                continue
+            }
+            _ => return .None
+        }
+        now.push(piece)
+        at = piece.d
+        last_kind = match kind { 's' => 'c', 't' => 'q', _ => kind }
+    }
+    if now.len() > 0 {
+        if gap(now[now.len() - 1].d, first) > 0.000001 { closed = false }
+        out.push(shut(now, first))
+    }
+    .Some((out, closed))
+}
+
+priv fn shut(line: Vec<Curve>, first: Dot) -> Vec<Curve> {
+    let out = line.clone()
+    let end = out[out.len() - 1].d
+    if gap(end, first) > 0.000001 { out.push(straight(end, first)) }
+    out
+}
+
+priv struct Ring { mid: Dot, rx: f64, ry: f64, cos: f64, sin: f64 }
+
+priv fn Ring.at(r: Ring, u: f64, v: f64) -> Dot { dot(r.mid.x + r.cos * r.rx * u - r.sin * r.ry * v, r.mid.y + r.sin * r.rx * u + r.cos * r.ry * v) }
+
+/// An arc of an ellipse as curves of at most a quarter of it.
+priv fn arc(p: Dot, q: Dot, wide: f64, high: f64, turn: f64, large: bool, sweep: bool) -> Vec<Curve> {
+    if wide < 0.000001 || high < 0.000001 || gap(p, q) < 0.000001 { return [straight(p, q)] }
+    let (cos, sin) = (std.f64.cos(turn), std.f64.sin(turn))
+    let hx = (p.x - q.x) / 2.0
+    let hy = (p.y - q.y) / 2.0
+    let x = cos * hx + sin * hy
+    let y = cos * hy - sin * hx
+    let over = x * x / (wide * wide) + y * y / (high * high)
+    let grow = if over > 1.0 { std.f64.sqrt(over) } else { 1.0 }
+    let rx = wide * grow
+    let ry = high * grow
+    let below = rx * rx * y * y + ry * ry * x * x
+    let far = std.f64.sqrt(std.f64.max(0.0, (rx * rx * ry * ry - below) / below)) * if large == sweep { -1.0 } else { 1.0 }
+    let cx = far * rx * y / ry
+    let cy = -far * ry * x / rx
+    let from = std.f64.atan2((y - cy) / ry, (x - cx) / rx)
+    let to = std.f64.atan2((-y - cy) / ry, (-x - cx) / rx)
+    let long = to - from
+    if sweep && long < 0.0 { long += 2.0 * PI }
+    if !sweep && long > 0.0 { long -= 2.0 * PI }
+    let parts = std.num.clamp(std.f64.ceil(std.f64.abs(long) / (PI / 2.0) - 0.000001), 1.0, 4.0).to_u64()
+    let step = long / parts.to_f64()
+    let reach = 4.0 / 3.0 * std.f64.tan(step / 4.0)
+    let mx = cos * cx - sin * cy + (p.x + q.x) / 2.0
+    let my = sin * cx + cos * cy + (p.y + q.y) / 2.0
+    let ring = Ring { mid: dot(mx, my), rx, ry, cos, sin }
+    let out: Vec<Curve> = []
+    for i in 0..parts {
+        let s = from + step * i.to_f64()
+        let e = s + step
+        let a = if i == 0 { p } else { out[out.len() - 1].d }
+        let d = if i + 1 == parts { q } else { ring.at(std.f64.cos(e), std.f64.sin(e)) }
+        out.push(Curve { a, b: ring.at(std.f64.cos(s) - reach * std.f64.sin(s), std.f64.sin(s) + reach * std.f64.cos(s)), c: ring.at(std.f64.cos(e) + reach * std.f64.sin(e), std.f64.sin(e) - reach * std.f64.cos(e)), d, bent: true })
+    }
+    out
+}
+
+/// Three digits after the point, which is less than anybody can see.
+priv fn thousandth(x: f64) -> str {
+    let n = std.f64.round(x * 1000.0).to_i64()
+    let a = std.num.max(n, -n)
+    let rest = a % 1000
+    let sign = if n < 0 { "-" } else { "" }
+    if rest == 0 { return "$sign${a / 1000}" }
+    let tail = "${1000 + rest}"[1..].clone()
+    while tail.ends_with("0") { tail = tail[0..tail.len() - 1].clone() }
+    "$sign${a / 1000}.$tail"
+}
+
+priv fn spot(p: Dot, from: Dot) -> str { "${thousandth(p.x - from.x)} ${thousandth(p.y - from.y)}" }
+
+/// The path of closed lines, measured from a corner.
+pub fn write_loops(loops: Vec<Vec<Curve>>, from: Dot) -> str {
+    let out: str = ""
+    for l in loops {
+        out.push("M${spot(l[0].a, from)}")
+        for i in 0..l.len() {
+            let s = l[i]
+            if s.bent { out.push("C${spot(s.b, from)} ${spot(s.c, from)} ${spot(s.d, from)}") } else if i + 1 < l.len() { out.push("L${spot(s.d, from)}") }
+        }
+        out.push("Z")
+    }
+    out
+}
+
+/// The left top and the right bottom of closed lines.
+pub fn reach_of(loops: Vec<Vec<Curve>>) -> (Dot, Dot) {
+    let low = dot(1.0e12, 1.0e12)
+    let high = dot(-1.0e12, -1.0e12)
+    for l in loops { for s in l {
+        let spots: Vec<Dot> = [s.a, s.d]
+        if s.bent { for t in turns_of(s.a.x, s.b.x, s.c.x, s.d.x) { spots.push(s.at(t)) } }
+        if s.bent { for t in turns_of(s.a.y, s.b.y, s.c.y, s.d.y) { spots.push(s.at(t)) } }
+        for p in spots {
+            low = dot(std.f64.min(low.x, p.x), std.f64.min(low.y, p.y))
+            high = dot(std.f64.max(high.x, p.x), std.f64.max(high.y, p.y))
+        }
+    } }
+    (low, high)
+}
+
+/// Where a curve turns back in one direction.
+priv fn turns_of(a: f64, b: f64, c: f64, d: f64) -> Vec<f64> {
+    let i = 3.0 * (3.0 * b - a - 3.0 * c + d)
+    let j = 6.0 * (a - 2.0 * b + c)
+    let k = 3.0 * (b - a)
+    let all: Vec<f64> = if std.f64.abs(i) < 0.000000001 {
+        if std.f64.abs(j) < 0.000000001 { [] } else { [-k / j] }
+    } else {
+        let under = j * j - 4.0 * i * k
+        if under < 0.0 { [] } else { [(std.f64.sqrt(under) - j) / (2.0 * i), (-std.f64.sqrt(under) - j) / (2.0 * i)] }
+    }
+    all.filter({ t => t > 0.0 && t < 1.0 })
+}

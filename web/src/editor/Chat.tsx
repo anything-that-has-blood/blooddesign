@@ -1,7 +1,7 @@
-import { ArrowUp, Check, Eraser, LibraryBig, Paperclip, Square, TriangleAlert, X } from 'bloodicons/nodes'
+import { ArrowUp, Check, Eraser, LibraryBig, Paperclip, Square, TriangleAlert, Undo2, X } from 'bloodicons/nodes'
 import type { Element as Piece } from 'solid-js'
 import { createEffect, createMemo, createSignal, For, Show } from 'solid-js'
-import { keepPicture, type Message, type Part, post, remove, type Skill } from '../api'
+import { type AgentTurn, keepPicture, type Message, type Part, post, remove, type Skill } from '../api'
 import { DEMO } from '../brand'
 import { Act, colorOf, Icon, Trouble, tellWhy, useWork } from '../ui'
 import { choose, loadShelf, rulesOf, search, unchoose } from './skills'
@@ -24,6 +24,7 @@ const tools: Record<string, string> = {
   move_nodes: 'Moved layers',
   duplicate_nodes: 'Duplicated layers',
   delete_nodes: 'Deleted layers',
+  combine_shapes: 'Combined shapes',
   find_nodes: 'Searched layers',
   edit_pages: 'Updated pages',
   set_values: 'Updated values',
@@ -82,6 +83,13 @@ export function Chat(props: { s: Studio; toLibrary: () => void; connect?: () => 
     const rules = rulesOf(s).length
     const look = skill(s.card.see().system)?.name
     return [look, rules > 0 && `${rules} ${rules === 1 ? 'rule' : 'rules'}`].filter(Boolean).join(' and ')
+  }
+  /** The changes that the agent made for an answer: those after the question before it. */
+  const turnOf = (m: Message): AgentTurn | undefined => {
+    if (!s.may || m.role === 'user') return undefined
+    const all = s.messages.see()
+    const from = all.slice(0, all.indexOf(m)).findLast((o) => o.role === 'user')?.at ?? 0
+    return s.turns.see().find((t) => t.run && t.began >= from && t.ended <= m.at)
   }
   /** What often comes after the skills of the last message. */
   const offers = createMemo(() => {
@@ -174,7 +182,7 @@ export function Chat(props: { s: Studio; toLibrary: () => void; connect?: () => 
           </div>
         </Show>
         <For each={s.messages.see()} keyed={(m) => m.id}>
-          {(m) => <Said message={m()} />}
+          {(m) => <Said message={m()} turn={turnOf(m())} s={s} idle={!busy()} />}
         </For>
         <Show when={s.live.see()}>
           {(live) => (
@@ -422,7 +430,8 @@ export function Chat(props: { s: Studio; toLibrary: () => void; connect?: () => 
   )
 }
 
-function Said(props: { message: Message }) {
+function Said(props: { message: Message; turn: AgentTurn | undefined; s: Studio; idle: boolean }) {
+  const work = useWork()
   const parts = createMemo(() => joined(partsOf(props.message.parts)))
   return (
     <div class={props.message.role === 'user' ? 'said user' : 'said agent'}>
@@ -432,6 +441,22 @@ function Said(props: { message: Message }) {
         </span>
       </Show>
       <Parts parts={parts()} />
+      <Show when={props.turn}>
+        {(turn) => (
+          <div class="row">
+            <Act
+              of={work}
+              class="btn small"
+              icon={Undo2}
+              text="Undo changes"
+              now="Undoing"
+              disabled={!props.idle}
+              do={() => props.s.takeBack(turn())}
+            />
+            <Trouble of={work} />
+          </div>
+        )}
+      </Show>
     </div>
   )
 }

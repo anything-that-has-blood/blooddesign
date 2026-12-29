@@ -137,7 +137,11 @@ what needs one, and links and files of the start page and the editor go through 
 - `slides.ts` reads what a frame looks like in a hidden frame, and `pptx.ts` writes it as a PowerPoint file. What it cannot carry over has to be
   in the notes that people see after it. `reading.ts` has what it shares with the painter.
 - `ComponentPicture.tsx` shows a component in the Library with the HTML of `Desk.shelf_html`, only when it is in view.
+- `engine/combine.blood` makes one drawing of several shapes, and `outline.blood` has their curves. Curves are cut as short lines, and each
+  piece remembers its curve and the place on it, so that the result is made of curves again. `tracks.blood` reads and writes the columns of a grid.
 - `engine/names.blood` says from which zoom on the name above each screen has room, once for each change and not while zooming.
+- `server/turns.blood` keeps how to take back each change of an agent, by turns, and `engine/takeback.blood` works out what still can be
+  taken back. The page makes these changes as those of the person. A change of an agent gets its tag from `turn_tag`, or no turn has it.
 - `server/tools.blood` has the tools for agents. The agent in the page uses the same ones, with a key for one design.
 - Commenting is the tool `note`, which stays on until somebody leaves it and only reads. A new key, button or gesture that changes the design
   has to do nothing while `s.tool` is `note`.

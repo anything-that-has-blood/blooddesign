@@ -171,7 +171,8 @@ priv fn Room.change(mut r: Room, file: str, tag: str, author: str, ops: Vec<engi
     }
     let seq = r.seq + 1
     let _ = run("INSERT INTO changes (file, seq, tag, author, ops, at) VALUES (?, ?, ?, ?, ?, ?)", [sql.text(file), sql.int(seq.to_i64()), sql.text(tag), sql.text(author), sql.text(text), sql.int(now_ms())])?
-    let _ = r.doc.apply_all(ops)
+    let back = r.doc.apply_all(ops)
+    keep_step(file, seq, tag, author, ops, back)?
     r.packed = .None
     count_screens(file, mut r)?
     r.seq = seq

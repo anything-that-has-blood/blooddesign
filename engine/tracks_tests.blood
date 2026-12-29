@@ -1,0 +1,14 @@
+namespace engine
+
+test "the tracks of a grid are read and written" {
+    for (css, again) in [
+        ("repeat(2, minmax(0px, 1fr))", "repeat(2, minmax(0px, 1fr))")
+        ("1fr 1fr 2fr", "repeat(2, minmax(0px, 1fr)) minmax(0px, 2fr)")
+        ("240px  minmax(0, 1fr) auto", "240px minmax(0px, 1fr) auto")
+        ("repeat(2, 40px 1.5fr)", "40px minmax(0px, 1.5fr) 40px minmax(0px, 1.5fr)")
+        ("none", "")
+        ("", "")
+    ] { std.test.assert_eq(css, tracks_css(tracks_in(css) ?? [Track { kind: "fixed", size: 9.0 }]), again) }
+    // What it could not write again without a loss stays as people wrote it.
+    for css in ["repeat(auto-fit, minmax(200px, 1fr))", "minmax(200px, 1fr)", "var(--columns)", "[start] 1fr", "20% 1fr", "0fr", "repeat(99, 1fr)", "repeat(2, repeat(2, 1fr))", "subgrid", "repeat(2"] { assert tracks_in(css) is .None }
+}

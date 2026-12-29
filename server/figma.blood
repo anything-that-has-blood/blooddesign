@@ -77,7 +77,7 @@ priv fn import_figma(req: bl.Req, secret: str, page: str) -> str needs { Shop } 
     let kept = keep_figma(p.member(), source, taken)?
     let ids = engine.Ids { prefix: "${new_id(5)?}-" }
     let (ops, done) = doc.figma(engine.FigPlacing { taken, pictures: kept.clone(), fonts: fonts.clone() }, mut ids)
-    let sent: Result<u64, bl.Fail> = if done.trouble != "" { .Err(say_no(done.trouble)) } else { try Rooms.change(p.file(), "agent", "agent:${k.name}", ops) }
+    let sent: Result<u64, bl.Fail> = if done.trouble != "" { .Err(say_no(done.trouble)) } else { try Rooms.change(p.file(), "agent/${visit_of("figma", k.name)}", "agent:${k.name}", ops) }
     if sent is .Err(e) {
         drop_kept(p.member(), kept)
         fail e

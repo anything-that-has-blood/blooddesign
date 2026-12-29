@@ -191,6 +191,11 @@ type Methods = {
   paste: [{ nodes: DesignNode[]; parent: string; before: string }, string[]]
   options: [{ id: string; count: number }, string[]]
   choose: [{ id: string }, boolean]
+  /** The columns or rows that CSS names, or nothing when it says more than people can set here. */
+  tracks: [{ css: string }, Track[] | null]
+  tracks_css: [{ tracks: Track[] }, string]
+  /** Makes one drawing of several shapes, from back to front. */
+  combine: [Combining, { id: string; trouble: string }]
   adopt: [{ parts: Parts; ids: string[] }, string[]]
   renew: [Parts, boolean]
   size: [{ id: string; size: Size }, string[]]
@@ -237,6 +242,19 @@ type Methods = {
   /** Gives names to what repeats, in one step, and says whether that changed something. */
   gather: [Repeats, boolean]
   save: [null, string]
+}
+/** A column or a row of a grid: a share of the room, pixels, or as large as what is in it. */
+export type Track = { kind: 'share' | 'fixed' | 'fits'; size: number }
+export type Way = 'union' | 'subtract' | 'intersect' | 'exclude'
+/** Shapes as they lie on the canvas, and where the result goes. */
+export type Combining = {
+  how: Way
+  shapes: { id: string; x: number; y: number; w: number; h: number; turn: number; corners: string[]; rim: number[] }[]
+  parent: string
+  before: string
+  x: number
+  y: number
+  laid: boolean
 }
 export type Engine = <M extends keyof Methods>(method: M, args: Methods[M][0]) => Methods[M][1]
 

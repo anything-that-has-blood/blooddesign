@@ -3,7 +3,9 @@ namespace worker
 
 const MB: u64 = 1_048_576
 
-@derive(std.Json) priv struct Shot { html: str, scale: f64, format: str, way: str, closed: bool = false }
+@derive(std.Json) priv struct Shot { html: str, scale: f64, format: str, way: str, closed: bool = false, marks: bool = false }
+/// A layer that got a number, and where it is.
+@derive(std.Json) pub struct Marked { pub id: str, pub x: f64, pub y: f64, pub w: f64, pub h: f64 }
 
 /// Gets pictures and fonts from the open web for the browser, which reaches nothing but the server on its own. What it connects to
 /// is the address that it checked, so a name cannot lead into the network of the server after the check.
@@ -200,6 +202,10 @@ const SETTLE: str = "Promise.race([Promise.all([...document.querySelectorAll('li
 /// Puts as many frames as can still be read on a card of 1200 x 630. What is too tall is cut off at the bottom.
 const ARRANGE: str = "(()=>{const b=document.body,wide=e=>e.getBoundingClientRect().width;let w=0,full=false;[...b.children].forEach((e,i)=>{const n=w+(i?48:0)+wide(e);full=full||(i>0&&n>1800);if(full)e.style.display='none';else w=n});const r=b.getBoundingClientRect(),s=Math.min(1104/r.width,Math.max(1,Math.min(2,534/r.height)));document.documentElement.style.cssText='background:#e6eae8;width:1200px;height:630px;overflow:hidden';b.style.position='absolute';b.style.transformOrigin='0 0';b.style.left=(1200-r.width*s)/2+'px';b.style.top=Math.max(48,(630-r.height*s)/2)+'px';b.style.transform='scale('+s+')'})()"
 
+/// Puts a number and a line on the layers that one can see, the outer ones first, and says where each is. A number stands in the
+/// corner of its layer, or a little lower when another one is there. Numbers keep their size when the picture gets smaller.
+const NUMBER: str = r#"(k=>{const all=[...document.querySelectorAll('[data-id]')].map(e=>({e,r:e.getBoundingClientRect(),d:(d=>{for(let p=e;p=p.parentElement;)d++;return d})(0)})).filter(({e,r})=>r.width>=4&&r.height>=4&&getComputedStyle(e).visibility!=='hidden').sort((a,b)=>a.d-b.d).slice(0,80);const top=document.createElement('div');top.style.cssText='position:absolute;left:0;top:0;z-index:2147483647;pointer-events:none';const had=[],hues=['#c2185b','#1565c0','#2e7d32','#6a1b9a','#b23c00','#00695c'];const out=all.map(({e,r},i)=>{const c=hues[i%hues.length],line=document.createElement('i'),tag=document.createElement('b');line.style.cssText=`position:absolute;box-sizing:border-box;left:${r.left}px;top:${r.top}px;width:${r.width}px;height:${r.height}px;border:${k}px solid ${c}`;const w=(String(i+1).length*7+6)*k,h=14*k;let x=r.left,y=r.top;while(had.some(p=>Math.abs(p.x-x)<w&&Math.abs(p.y-y)<h))y+=h;had.push({x,y});tag.textContent=i+1;tag.style.cssText=`position:absolute;left:${x}px;top:${y}px;width:${w}px;height:${h}px;background:${c};color:#fff;font:700 ${11*k}px/${h}px Arial,sans-serif;text-align:center;letter-spacing:0`;top.append(line,tag);return{id:e.dataset.id,x:r.left,y:r.top,w:r.width,h:r.height}});document.body.append(top);return JSON.stringify(out)})"#
+
 /// The longest side of a picture, and how many pixels it has at most: Chrome holds each one in memory, four bytes of it.
 const MOST_SIDE: f64 = 16_000.0
 const MOST_PIXELS: f64 = 50_000_000.0
@@ -253,6 +259,10 @@ priv fn Line.expose(mut l: Line, shot: Shot, server: str, mut done: Done) -> str
     }
     let scale = scale_for(shot.scale, size, shot.way)
     done.scale = scale
+    if shot.marks {
+        let numbered = l.cmd("Runtime.evaluate", "{\"expression\":${std.json.encode("$NUMBER(${1.0 / std.f64.min(scale, 1.0)})")},\"returnByValue\":true}")?
+        done.marks = std.json.decode<Vec<Marked>>(text(raw(numbered, "result"), "value")) catch { _ => fail Trouble { why: "The layers could not be numbered." } }
+    }
     let kind = match shot.format { "jpg" => "\"jpeg\",\"quality\":90", "webp" => "\"webp\",\"quality\":90", _ => "\"png\"" }
     let clip = "{\"format\":$kind,\"captureBeyondViewport\":true,\"clip\":{\"x\":0,\"y\":0,\"width\":${size.w},\"height\":${size.h},\"scale\":$scale}}"
     text(l.cmd("Page.captureScreenshot", clip)?, "data")

@@ -24,6 +24,9 @@ priv struct Desk { session: Option<Session>, figma: FigDesk, shelf: Option<Parts
 @derive(std.Json) priv struct OutsideArgs { system: Vec<Token>, id: str = "" }
 @derive(std.Json) priv struct CorrectArgs { system: Vec<Token>, node: str = "", key: str = "", value: str = "" }
 @derive(std.Json) priv struct ShelfArgs { id: str, theme: str = "" }
+@derive(std.Json) priv struct TracksArgs { css: str = "", tracks: Vec<Track> = [] }
+/// The drawing that came of several shapes, or why there is none.
+@derive(std.Json) priv struct CombinedAs { id: str = "", trouble: str = "" }
 @derive(std.Json) priv struct ExportArgs { ids: Vec<str>, title: str = "", theme: str = "", use: str = "" }
 
 /// A node with what the inspector has to know about its surroundings.
@@ -159,6 +162,18 @@ priv fn Session.answer(mut s: Session, name: str, text: str) -> str fails { std.
             let ops = s.doc.choose(std.json.decode<IdArgs>(text)?.id, mut s.ids)
             s.change(ops, "")
             std.json.encode(ops.len() > 0)
+        }
+        "tracks" => std.json.encode(tracks_in(std.json.decode<TracksArgs>(text)?.css))
+        "tracks_css" => std.json.encode(tracks_css(std.json.decode<TracksArgs>(text)?.tracks))
+        "combine" => {
+            let id = s.ids.fresh()
+            std.json.encode(match (try s.doc.combine(std.json.decode<Combining>(text)?, id)) {
+                .Ok(ops) => {
+                    s.change(ops, "")
+                    CombinedAs { id }
+                }
+                .Err(e) => CombinedAs { trouble: e.why }
+            })
         }
         "adopt" => {
             let a = std.json.decode<AdoptArgs>(text)?

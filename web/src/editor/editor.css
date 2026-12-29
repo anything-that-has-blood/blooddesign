@@ -1654,6 +1654,12 @@
   touch-action: none;
 }
 
+.field .grab.word {
+  width: auto;
+  margin-right: 0;
+  padding-left: 10px;
+}
+
 .swatch {
   flex: none;
   position: relative;
@@ -3328,6 +3334,11 @@
 }
 
 @media (width < 760px) {
+  /* Above the zoom and the undo, which a message may be about. */
+  :root:has(.zoom) .toasts {
+    bottom: 112px;
+  }
+
   .bench {
     grid-template: 48px auto minmax(0, 1fr) 44dvh auto / minmax(0, 1fr);
     grid-template-areas: "top" "pages" "middle" "panel" "drawer";

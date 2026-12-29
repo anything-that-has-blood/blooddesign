@@ -7,7 +7,7 @@ import { isDesign } from '../waiting'
 import { sourceOf } from '../webfile'
 import { around, type Box, bottom, right } from './canvas'
 import { isWindow } from './crop'
-import { type DesignNode, type Op, px, round, type Style } from './engine'
+import { type DesignNode, type Op, px, round, type Style, type Way } from './engine'
 import { answerFonts, placeLayers, readCopied } from './figfile'
 import { inside, reachable } from './files'
 import { type Hold, type Holds, holdsOf, isPinned, type Place, pinned } from './pins'
@@ -516,6 +516,51 @@ export const group = (s: Studio, laid = false) => {
       )
   }
   s.change(ops)
+  s.drawNow()
+  s.pick([id])
+}
+
+/** Whether two or more things are picked and all of them are shapes: boxes, ovals and drawings. */
+export const canCombine = (s: Studio, ids = s.picked.now): boolean =>
+  s.may &&
+  ids.length > 1 &&
+  ids.every((id) => {
+    const el = s.canvas.el(id)
+    const kind = el?.dataset.kind
+    return !id.includes('/') && (kind === 'svg' || (kind === 'frame' && el?.childElementCount === 0))
+  })
+
+/** Makes one drawing of the shapes that are picked. It lies where the front one was, and looks like the one at the back. */
+export const combine = (s: Studio, how: Way) => {
+  if (!canCombine(s)) return
+  const ids = inOrder(s, roots(s))
+  const front = ids.at(-1) ?? ''
+  const parent = s.canvas.parent(front) || pageOf(s)
+  const holder = s.canvas.el(parent)
+  const from = origin(s, parent)
+  const shapes = ids.flatMap((id) => {
+    const el = s.canvas.el(id)
+    const box = s.canvas.box(id)
+    if (!el || !box) return []
+    const look = getComputedStyle(el)
+    const corners = ['top-left', 'top-right', 'bottom-right', 'bottom-left']
+    return {
+      id,
+      ...box,
+      corners: corners.map((c) => look.getPropertyValue(`border-${c}-radius`)),
+      rim: ['left', 'top', 'right', 'bottom'].map(
+        (side) => px(look.getPropertyValue(`border-${side}-width`)) + px(look.getPropertyValue(`padding-${side}`)),
+      ),
+    }
+  })
+  const laid = holder !== null && flows(holder) && ids.every((id) => !isLooseId(s, id))
+  const { id, trouble } = s.engine('combine', { how, shapes, parent, before: next(s, front), ...from, laid })
+  if (trouble) {
+    tell(`These shapes were not combined: ${trouble}.`)
+    return
+  }
+  track('combine', { how })
+  s.changed()
   s.drawNow()
   s.pick([id])
 }

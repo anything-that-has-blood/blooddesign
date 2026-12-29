@@ -1,5 +1,6 @@
 import * as todo from './commands'
 import { crop, imageOf } from './crop'
+import type { Way } from './engine'
 import { isField, isText, write } from './gestures'
 import { copyStyle, pasteStyle } from './restyle'
 import type { Studio, Tool } from './studio'
@@ -15,6 +16,8 @@ const tools: Record<string, Tool> = {
   p: 'pen',
   c: 'note',
 }
+
+const combines: Record<string, Way> = { KeyU: 'union', KeyS: 'subtract', KeyI: 'intersect', KeyX: 'exclude' }
 
 /** The keys that work while somebody comments: they move the view, choose a tool or lead out again. */
 const isReading = (e: KeyboardEvent, key: string) =>
@@ -43,6 +46,8 @@ export const takeKeys = (
     if (key === 'h' && e.shiftKey) return () => todo.flip(s, 'hidden')
     if (key === 'l' && e.shiftKey) return () => todo.flip(s, 'locked')
     if (e.code === 'KeyK' && e.altKey) return () => todo.makeComponent(s)
+    const way = e.altKey && !e.shiftKey && combines[e.code]
+    if (way && todo.canCombine(s)) return () => todo.combine(s, way)
     if (e.code === 'KeyC' && e.altKey) return () => copyStyle(s)
     if (e.code === 'KeyV' && e.altKey) return () => pasteStyle(s)
     if (key === ']') return () => todo.order(s, 'forward')

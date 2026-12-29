@@ -136,6 +136,8 @@ export type Remark = {
 }
 export type Message = { id: string; role: 'user' | 'agent'; author: string; parts: string; at: number }
 export type Part = { t: 'text' | 'skill' | 'tool' | 'miss' | 'trouble'; v: string }
+/** What an agent did without a long pause. `run` says that it was the agent in the page. */
+export type AgentTurn = { id: number; name: string; run: boolean; began: number; ended: number; steps: number }
 export type Job = { id: string; state: string; answer: string }
 export type Picture = { id: string; name: string; kind: string; size: number; at: number }
 /** A font file of a workspace. `weight` has two numbers when the file has all weights between them. */

@@ -1,0 +1,59 @@
+/// What agents did in a design, turn by turn, so that people can take back a whole turn. A turn is one run of the agent in the
+/// page, or what an agent from outside does without a long pause.
+namespace server
+
+/// An agent from outside that was silent for longer begins a new turn.
+const TURN_PAUSE_MS: i64 = 2 * 60 * 1000
+/// How many changes of agents are kept for one design, and how long one may be.
+const MOST_STEPS: i64 = 2000
+const MOST_STEP_BYTES: u64 = 4_000_000
+const MOST_TURNS: i64 = 20
+const RUN_TAG: str = "agent/run "
+
+@derive(sql.Row) priv struct TurnRow { turn: i64, at: i64 }
+@derive(sql.Row) priv struct StepRow { did: str, back: str }
+
+/// A turn as the page shows it. `run` says that it was the agent in the page.
+@derive(std.Json, sql.Row)
+pub struct AgentTurn { pub id: i64, pub name: str, pub run: bool, pub began: i64, pub ended: i64, pub steps: i64 }
+
+/// The tag of a change of an agent, which says whose turn it is.
+priv fn turn_tag(caller: Caller) -> str needs { sql.Db } fails { bl.Fail } {
+    if caller.kind != "job" { return "agent/${caller.visit}" }
+    let run = maybe<Job>("$JOB WHERE file = ? AND kind = 'chat' AND state IN ('waiting', 'running') ORDER BY at LIMIT 1", [sql.text(caller.file)])?
+    "$RUN_TAG${match run { .Some(j) => j.id, .None => "" }}"
+}
+
+/// Keeps how to take back a change of an agent.
+priv fn keep_step(file: str, seq: u64, tag: str, author: str, ops: Vec<engine.Op>, back: Vec<engine.Op>) needs { sql.Db, std.sys.Clock } fails { bl.Fail } {
+    if !author.starts_with("agent:") || !tag.starts_with("agent/") || back.len() == 0 { return }
+    // Only values and places can have been changed since by somebody else.
+    let did = std.json.encode(ops.filter({ op => op is .Set { .. } || op is .SetToken { .. } || op is .Move { .. } }))
+    let undo = std.json.encode(back)
+    if did.len() + undo.len() > MOST_STEP_BYTES { return }
+    let now = now_ms()
+    let last = maybe<TurnRow>("SELECT turn, at FROM agent_steps WHERE file = ? AND tag = ? ORDER BY seq DESC LIMIT 1", [sql.text(file), sql.text(tag)])?
+    let turn = match last {
+        .Some(t) => if tag.starts_with(RUN_TAG) || now - t.at < TURN_PAUSE_MS { t.turn } else { seq.to_i64() }
+        .None => seq.to_i64()
+    }
+    let _ = run("INSERT INTO agent_steps (file, seq, turn, tag, name, at, did, back) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", [sql.text(file), sql.int(seq.to_i64()), sql.int(turn), sql.text(tag), sql.text(author["agent:".len()..].clone()), sql.int(now), sql.text(did), sql.text(undo)])?
+    let _ = run("DELETE FROM agent_steps WHERE file = ?1 AND (seq <= ?2 OR turn NOT IN (SELECT DISTINCT turn FROM agent_steps WHERE file = ?1 ORDER BY turn DESC LIMIT $MOST_TURNS))", [sql.text(file), sql.int(seq.to_i64() - MOST_STEPS)])?
+}
+
+pub fn turns_of(p: Place) -> Vec<AgentTurn> needs { sql.Db } fails { bl.Fail } {
+    rows<AgentTurn>("SELECT turn AS id, max(name) AS name, max(tag LIKE '$RUN_TAG%') AS run, min(at) AS began, max(at) AS ended, count(*) AS steps FROM agent_steps WHERE file = ? GROUP BY turn ORDER BY turn DESC", [sql.text(p.file())])?
+}
+
+/// The changes that take a turn back. The page makes them as those of the person, who can then undo them like any other.
+pub fn taken_back(p: Place, turn: i64) -> engine.Taken needs { sql.Db, Rooms } fails { bl.Fail } {
+    p.need_edit()?
+    let did: Vec<engine.Op> = []
+    let back: Vec<engine.Op> = []
+    let steps = rows<StepRow>("SELECT did, back FROM agent_steps WHERE file = ? AND turn = ? ORDER BY seq DESC", [sql.text(p.file()), sql.int(turn)])?
+    if steps.len() == 0 { fail .NotFound }
+    for s in steps { back.append_cloned(std.json.decode<Vec<engine.Op>>(s.back) catch { _ => fail .Internal }) }
+    steps.reverse()
+    for s in steps { did.append_cloned(std.json.decode<Vec<engine.Op>>(s.did) catch { _ => fail .Internal }) }
+    Rooms.read(p.file())?.0.take_back(did, back)
+}

@@ -7,7 +7,7 @@ priv enum Route {
     Pass, UsePass, Server, Operate
     Workspaces, NewWorkspace, Workspace, RenameWorkspace, DeleteWorkspace, ChangeRole, Invite, DropInvite, Offer, Accept
     Files, NewFile, File, RenameFile, Trash, Restore, DeleteFile, Share, Events, Change, Here, Thumb, Screens
-    Versions, SaveVersion, VersionDoc, GoBack
+    Versions, SaveVersion, VersionDoc, GoBack, Turns, TakeBack
     Comments, Comment, Resolve, DeleteComment, Votes, Vote, Asked, AskedSides, Decide
     Chat, Ask, Stop, ClearChat
     Export, ExportDesigns, ImportDesigns, Pictures, KeepPicture, DeletePicture, Fonts, KeepFont
@@ -32,6 +32,7 @@ priv const ROUTES: bl.Router<Route> = bl.Router.new<Route>()
     .get("/api/files/{f}", .File).patch("/api/files/{f}", .RenameFile).post("/api/files/{f}/trash", .Trash).post("/api/files/{f}/restore", .Restore).delete("/api/files/{f}", .DeleteFile)
     .post("/api/files/{f}/share", .Share).get("/api/files/{f}/events", .Events).post("/api/files/{f}/changes", .Change).post("/api/files/{f}/here", .Here).get("/api/files/{f}/thumb", .Thumb).get("/api/files/{f}/screens", .Screens)
     .get("/api/files/{f}/versions", .Versions).post("/api/files/{f}/versions", .SaveVersion).get("/api/files/{f}/versions/{id}", .VersionDoc).post("/api/files/{f}/versions/{id}", .GoBack)
+    .get("/api/files/{f}/turns", .Turns).post("/api/files/{f}/turns/{id}", .TakeBack)
     .get("/api/files/{f}/comments", .Comments).post("/api/files/{f}/comments", .Comment).post("/api/files/{f}/comments/{id}/resolve", .Resolve).delete("/api/files/{f}/comments/{id}", .DeleteComment)
     .get("/api/files/{f}/votes", .Votes).post("/api/files/{f}/votes", .Vote)
     .get("/api/files/{f}/asked", .Asked).get("/api/files/{f}/asked/{id}", .AskedSides).post("/api/files/{f}/asked/{id}", .Decide)
@@ -475,6 +476,8 @@ priv fn in_file(route: Route, req: bl.Req, p: Place) -> bl.Resp needs { Shop } f
             restore(p, id)?
             ok()
         }
+        .Turns => bl.Resp.json(200, turns_of(p)?)
+        .TakeBack => bl.Resp.json(200, taken_back(p, std.num.parse_i64(id) ?? fail .NotFound)?)
         .Comments => bl.Resp.json(200, comments_of(p)?)
         .Comment => {
             need_calm("comment", p.member().user(), 30, 30)?
@@ -524,7 +527,7 @@ priv fn in_file(route: Route, req: bl.Req, p: Place) -> bl.Resp needs { Shop } f
             if !doc.has(b.node) && !doc.is_page(b.node) { fail .NotFound }
             match b.format { "png" | "jpg" | "webp" | "pdf" => {}, _ => fail .BadRequest }
             let promise = promised()?
-            let _ = new_job("look", p.member().workspace(), p.file(), "", std.json.encode(picture_of(doc, b.node, b.scale, b.format, "web", promise)))?
+            let _ = new_job("look", p.member().workspace(), p.file(), "", std.json.encode(picture_of(doc, b.node, b.scale, b.format, "web", promise, .Picture)))?
             later(promise)
         }
         .Publish => bl.Resp.json(200, publish(p)?)

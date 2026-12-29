@@ -1,3 +1,4 @@
+import type { IconNode } from 'bloodicons/nodes'
 import {
   AlignCenter,
   AlignCenterHorizontal,
@@ -45,14 +46,16 @@ import { CodePart, holderOf } from './CodeLink'
 import { Color } from './color'
 import * as todo from './commands'
 import { crop, imageOf } from './crop'
-import { type Op, round, type Seen, type Style } from './engine'
+import { type Op, round, type Seen, type Style, type Way } from './engine'
 import { FontList, quoted } from './FontList'
 import { Choices, Num, type Option, Part, Pick, Text } from './fields'
+import { CellRow, GridRows } from './Grid'
 import { saveGodot } from './godot'
 import { Mark, Marked, strays } from './House'
 import { drawingsOf, LinesPart } from './Lines'
 import { BlendMode, Blur, Fills, Limits, MoreFilters, Shadows } from './Looks'
 import type { Key } from './letters'
+import { keys } from './menus'
 import { fromMiddle, holdsOf, offMiddle } from './pins'
 import { SizeNote, SizesPart } from './Sizes'
 import { sizeOps } from './shapes'
@@ -325,6 +328,7 @@ function Sides(props: { s: Studio; all: Seen[]; first: Seen }) {
       <Part title="Position">
         <Show when={!inLayout() && !inside()}>
           <Aligns s={s} />
+          <Combines s={s} />
           <Show
             when={props.first.parent}
             fallback={
@@ -358,6 +362,9 @@ function Sides(props: { s: Studio; all: Seen[]; first: Seen }) {
       <Part title="Size">
         <SizeRow s={s} side="width" seen={props.first} val={val} setAll={setSize} />
         <SizeRow s={s} side="height" seen={props.first} val={val} setAll={setSize} />
+        <Show when={/grid/.test(props.first.parent?.display ?? '') && css('position') !== 'absolute'}>
+          <CellRow css={css} val={val} set={set} setAll={setAll} />
+        </Show>
         <Limits {...props} val={val} />
         <Show when={isFrame()}>
           <label class="check">
@@ -706,6 +713,46 @@ function Aligns(props: { s: Studio }) {
   )
 }
 
+/** Two boxes that lie over each other, with the part that stays filled. */
+const boxes = (part: string): IconNode => [
+  ['path', { d: part, fill: 'currentColor', stroke: 'none' }],
+  ['rect', { x: 4, y: 4, width: 11, height: 11, rx: 1 }],
+  ['rect', { x: 9, y: 9, width: 11, height: 11, rx: 1 }],
+]
+const ways: { id: Way; text: string; keys: string; icon: IconNode }[] = [
+  { id: 'union', text: 'Union', keys: 'Ctrl Alt U', icon: boxes('M4 4H15V9H20V20H9V15H4Z') },
+  { id: 'subtract', text: 'Subtract', keys: 'Ctrl Alt S', icon: boxes('M4 4H15V9H9V15H4Z') },
+  { id: 'intersect', text: 'Intersect', keys: 'Ctrl Alt I', icon: boxes('M9 9H15V15H9Z') },
+  { id: 'exclude', text: 'Exclude', keys: 'Ctrl Alt X', icon: boxes('M4 4H15V9H9V15H4ZM15 9H20V20H9V15H15Z') },
+]
+
+/** Makes one drawing of several shapes. */
+function Combines(props: { s: Studio }) {
+  const { s } = props
+  const can = () => {
+    s.layers.see()
+    return todo.canCombine(s, s.picked.see())
+  }
+  return (
+    <Show when={can()}>
+      <fieldset class="choices aligns" aria-label="Combine shapes">
+        <For each={ways}>
+          {(w) => (
+            <button
+              type="button"
+              title={`${w.text} (${keys(w.keys)})`}
+              aria-label={w.text}
+              onClick={() => todo.combine(s, w.id)}
+            >
+              <Icon of={w.icon} size={15} />
+            </button>
+          )}
+        </For>
+      </fieldset>
+    </Show>
+  )
+}
+
 type Rules = (rules: Record<string, string>, group?: string) => void
 
 const holds = {
@@ -871,7 +918,14 @@ function LayoutPart(props: {
         'grid-template-columns': props.css('grid-template-columns') || 'repeat(2, minmax(0px, 1fr))',
         'flex-direction': '',
       })
-    else props.setAll({ display: 'flex', 'flex-direction': to, 'grid-template-columns': '' })
+    else
+      props.setAll({
+        display: 'flex',
+        'flex-direction': to,
+        'grid-template-columns': '',
+        'grid-template-rows': '',
+        'justify-items': '',
+      })
   }
   const column = () => kind() === 'column'
   const across = () => (column() ? props.css('align-items') : props.css('justify-content')) || 'flex-start'
@@ -902,36 +956,27 @@ function LayoutPart(props: {
           />
         </Show>
       </div>
-      <Show when={kind() !== ''}>
+      <Show when={kind() === 'grid'}>
+        <GridRows s={s} css={props.css} val={props.val} set={props.set} setAll={props.setAll} />
+      </Show>
+      <Show when={kind() === 'row' || kind() === 'column'}>
         <div class="pair high">
-          <Show
-            when={kind() !== 'grid'}
-            fallback={
-              <Text
-                title="Columns"
-                mono
-                value={props.css('grid-template-columns')}
-                set={props.set('grid-template-columns')}
-              />
-            }
-          >
-            <div class="nine">
-              <For each={spots}>
-                {(y) => (
-                  <For each={spots}>
-                    {(x) => (
-                      <button
-                        type="button"
-                        aria-label={`Put it at ${x}, ${y}`}
-                        aria-pressed={across() === x && down() === y ? 'true' : 'false'}
-                        onClick={() => spot(x, y)}
-                      />
-                    )}
-                  </For>
-                )}
-              </For>
-            </div>
-          </Show>
+          <div class="nine">
+            <For each={spots}>
+              {(y) => (
+                <For each={spots}>
+                  {(x) => (
+                    <button
+                      type="button"
+                      aria-label={`Put it at ${x}, ${y}`}
+                      aria-pressed={across() === x && down() === y ? 'true' : 'false'}
+                      onClick={() => spot(x, y)}
+                    />
+                  )}
+                </For>
+              )}
+            </For>
+          </div>
           <div class="stack-tight">
             <Num
               label={column() ? '↕' : '↔'}
@@ -943,27 +988,25 @@ function LayoutPart(props: {
                 group ? props.set('gap')(to, group) : props.setAll({ gap: to, 'row-gap': '', 'column-gap': '' })
               }
             />
-            <Show when={kind() !== 'grid'}>
-              <Pick
-                title="Distribution"
-                value={props.css('justify-content') === 'space-between' ? 'space-between' : ''}
-                options={[option('', 'Packed'), option('space-between', 'Space between')]}
-                set={props.set('justify-content')}
-              />
-              <Pick
-                title="Alignment"
-                value={props.css('align-items')}
-                options={[
-                  option('', 'Stretch'),
-                  option('stretch', 'Stretch'),
-                  option('flex-start', 'Start'),
-                  option('center', 'Centre'),
-                  option('flex-end', 'End'),
-                  option('baseline', 'Baseline'),
-                ]}
-                set={props.set('align-items')}
-              />
-            </Show>
+            <Pick
+              title="Distribution"
+              value={props.css('justify-content') === 'space-between' ? 'space-between' : ''}
+              options={[option('', 'Packed'), option('space-between', 'Space between')]}
+              set={props.set('justify-content')}
+            />
+            <Pick
+              title="Alignment"
+              value={props.css('align-items')}
+              options={[
+                option('', 'Stretch'),
+                option('stretch', 'Stretch'),
+                option('flex-start', 'Start'),
+                option('center', 'Centre'),
+                option('flex-end', 'End'),
+                option('baseline', 'Baseline'),
+              ]}
+              set={props.set('align-items')}
+            />
           </div>
         </div>
       </Show>

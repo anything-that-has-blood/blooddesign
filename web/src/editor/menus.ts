@@ -32,6 +32,14 @@ export const nodeMenu = (s: Studio): Choice[] => {
     { text: 'Bring to the front', keys: ']', line: true, do: () => todo.order(s, 'front') },
     { text: 'Send to the back', keys: '[', do: () => todo.order(s, 'back') },
     { text: 'Put in a frame', keys: keys('Ctrl G'), line: true, do: () => todo.group(s) },
+    ...(todo.canCombine(s)
+      ? [
+          { text: 'Union', keys: keys('Ctrl Alt U'), line: true, do: () => todo.combine(s, 'union') },
+          { text: 'Subtract', keys: keys('Ctrl Alt S'), do: () => todo.combine(s, 'subtract') },
+          { text: 'Intersect', keys: keys('Ctrl Alt I'), do: () => todo.combine(s, 'intersect') },
+          { text: 'Exclude', keys: keys('Ctrl Alt X'), do: () => todo.combine(s, 'exclude') },
+        ]
+      : []),
     ...(layer && layer.kind === 'frame' && layer.kids > 0
       ? [{ text: 'Take out of the frame', keys: keys('Ctrl Shift G'), do: () => todo.ungroup(s) }]
       : []),

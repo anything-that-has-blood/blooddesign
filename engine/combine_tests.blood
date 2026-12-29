@@ -1,0 +1,121 @@
+namespace engine
+
+priv fn box_at(x: f64, y: f64, w: f64, h: f64) -> Outline { rounded_box(w, h, []).shifted(x, y) }
+priv fn oval_at(x: f64, y: f64, w: f64, h: f64) -> Outline {
+    let r = dot(w / 2.0, h / 2.0)
+    rounded_box(w, h, [r, r, r, r]).shifted(x, y)
+}
+
+/// The area inside of closed lines. A hole counts against it.
+priv fn area_of(loops: Vec<Vec<Curve>>) -> f64 {
+    let sum: f64 = 0.0
+    for l in loops { for c in l {
+        let last = c.a
+        for i in 1u64..65 {
+            let at = c.at(i.to_f64() / 64.0)
+            sum += (last.x * at.y - at.x * last.y) / 2.0
+            last = at
+        }
+    } }
+    std.f64.abs(sum)
+}
+
+priv fn is_near(a: f64, b: f64, by: f64) -> bool { std.f64.abs(a - b) <= by }
+priv fn points_of(loops: Vec<Vec<Curve>>) -> u64 {
+    let n: u64 = 0
+    for l in loops { n += l.len() }
+    n
+}
+
+test "two boxes, combined in each way" {
+    let two: Vec<Outline> = [box_at(0.0, 0.0, 100.0, 100.0), box_at(50.0, 50.0, 100.0, 100.0)]
+    for (how, area, lines, points) in [("union", 17500.0f64, 1u64, 8u64), ("subtract", 7500.0, 1u64, 6u64), ("intersect", 2500.0, 1u64, 4u64), ("exclude", 15000.0, 2u64, 12u64)] {
+        let made = combined(two, how)?
+        std.test.assert_eq(how, "${made.len()} ${points_of(made)}", "$lines $points")
+        assert is_near(area_of(made), area, 0.1)
+    }
+}
+
+test "edges that lie on each other leave nothing behind" {
+    let beside = combined([box_at(0.0, 0.0, 50.0, 40.0), box_at(50.0, 0.0, 50.0, 40.0)], "union")?
+    std.test.assert_eq("one box", write_loops(beside, dot(0.0, 0.0)).split("L").len(), 4u64)
+    assert is_near(area_of(beside), 4000.0, 0.01)
+    let same: Vec<Outline> = [oval_at(0.0, 0.0, 80.0, 60.0), oval_at(0.0, 0.0, 80.0, 60.0)]
+    assert combined(same, "subtract")?.len() == 0 && combined(same, "exclude")?.len() == 0
+    assert points_of(combined(same, "union")?) == 4
+    assert combined([box_at(0.0, 0.0, 10.0, 10.0), box_at(40.0, 0.0, 10.0, 10.0)], "intersect")?.len() == 0
+    // They only touch in a corner.
+    let corner = combined([box_at(0.0, 0.0, 10.0, 10.0), box_at(10.0, 10.0, 10.0, 10.0)], "union")?
+    assert corner.len() == 2 && is_near(area_of(corner), 200.0, 0.01)
+}
+
+test "curves stay curves" {
+    // Two circles whose middles are as far apart as their radius: what they share is known.
+    let two: Vec<Outline> = [oval_at(0.0, 0.0, 200.0, 200.0), oval_at(100.0, 0.0, 200.0, 200.0)]
+    let shared = 100.0 * 100.0 * (2.0 * PI / 3.0 - std.f64.sqrt(3.0) / 2.0)
+    let lens = combined(two, "intersect")?
+    assert lens.len() == 1 && points_of(lens) <= 6 && lens[0].all({ c => c.bent })
+    assert is_near(area_of(lens), shared, 15.0)
+    let all = combined(two, "union")?
+    assert points_of(all) <= 8 && is_near(area_of(all), 2.0 * PI * 10000.0 - shared, 30.0)
+    // A hole is a line of its own, which runs the other way round.
+    let ring = combined([oval_at(0.0, 0.0, 100.0, 100.0), oval_at(25.0, 25.0, 50.0, 50.0)], "subtract")?
+    assert ring.len() == 2 && points_of(ring) == 8 && is_near(area_of(ring), PI * (2500.0 - 625.0), 5.0)
+}
+
+priv fn loops_in(d: str) -> (Vec<Vec<Curve>>, bool) { path_loops(d) ?? ([], false) }
+
+test "paths are read as they are written elsewhere" {
+    let (box, closed) = loops_in("m10 10h20v20h-20z m40,0 l10 0 0 10z")
+    assert box.len() == 2 && closed && is_near(area_of(box), 450.0, 0.001)
+    let (circle, _) = loops_in("M0 50A50 50 0 1 1 100 50 50 50 0 1 1 0 50Z")
+    assert is_near(area_of(circle), PI * 2500.0, 3.0)
+    let (tight, _) = loops_in("M0,5a5 5 0 0110 0a5,5,0,01-10,0")
+    assert is_near(area_of(tight), PI * 25.0, 0.1)
+    assert !loops_in("M0 0L10 10").1
+    for bad in ["10 10", "M0", "M0 0X4", "M0 0L1", "Mx"] { assert path_loops(bad) is .None }
+    assert is_near(area_of([loops_in("M-.5.5L1.5e1-.5 1.5e1 20.5-.5 20.5Z").0[0].clone()]), 317.75, 0.1)
+}
+
+test "many shapes at any angle keep their area" {
+    // What all have together, and what is in an odd number of them, has to fit with the area of each.
+    let seed: u64 = 7
+    for round in 0u64..12 {
+        let two: Vec<Outline> = []
+        for _ in 0u64..2 {
+            let v: Vec<f64> = []
+            for _ in 0u64..5 {
+                seed = (seed * 48271) % 2147483647
+                v.push((seed % 10007).to_f64() / 10007.0)
+            }
+            let (w, h) = (40.0 + v[2] * 160.0, 40.0 + v[3] * 160.0)
+            let r = dot(w * v[4] / 2.0, h * v[4] / 2.0)
+            let lie = Lie { x: v[0] * 90.0, y: v[1] * 90.0, mid: dot(150.0, 150.0), cos: std.f64.cos(v[0] * 6.0), sin: std.f64.sin(v[0] * 6.0) }
+            two.push(lie.put_all(rounded_box(w, h, [r, r, r, r])).shifted(500.0, 500.0))
+        }
+        let (a, b) = (area_of(two[0].loops), area_of(two[1].loops))
+        let both = area_of(combined(two, "intersect")?)
+        assert is_near(area_of(combined(two, "union")?), a + b - both, 3.0)
+        assert is_near(area_of(combined(two, "exclude")?), a + b - 2.0 * both, 5.0)
+        assert is_near(area_of(combined(two, "subtract")?), a - both, 3.0)
+    }
+}
+
+test "layers become one drawing, which can be taken back" {
+    let d = drawn("<div style=\"position:absolute;left:10px;top:20px;width:100px;height:100px;background-color:var(--brand)\"></div><svg viewBox=\"0 0 24 24\" style=\"position:absolute;left:60px;top:20px;width:100px;height:100px\"><circle cx=\"12\" cy=\"12\" r=\"12\"/></svg><div><p>x</p></div><svg viewBox=\"0 0 10 10\"><path d=\"M0 0L9 9\" fill=\"none\" stroke=\"red\"/></svg>")
+    let before = d.save()
+    let ids = d.children("page1")
+    let two: Vec<Spotted> = [Spotted { id: ids[0].clone(), x: 10.0, y: 20.0, w: 100.0, h: 100.0 }, Spotted { id: ids[1].clone(), x: 60.0, y: 20.0, w: 100.0, h: 100.0 }]
+    let ops = d.combine(Combining { how: "union", shapes: two.clone(), parent: "page1" }, "new")?
+    let back = d.apply_all(ops)
+    let n = d.nodes.get_cloned("new") ?? Node { id: "", parent: "" }
+    assert n.name == "Union" && n.style.get_cloned("left") == .Some("10px") && n.style.get_cloned("width") == .Some("150px") && n.style.get_cloned("height") == .Some("100px")
+    assert n.style.get_cloned("color") == .Some("var(--brand)") && n.text.contains("fill=\"currentColor\"") && n.text.contains("viewBox=\"0 0 150 100\"")
+    assert !d.has(ids[0]) && !d.has(ids[1])
+    let _ = d.apply_all(back)
+    std.test.assert_eq("design", d.save(), before)
+    for (other, why) in [(ids[2].clone(), "layers in it"), (ids[3].clone(), "open line"), ("nope", "no node")] {
+        let tried = try d.combine(Combining { how: "union", shapes: [two[0].clone(), Spotted { id: other.clone(), x: 0.0, y: 0.0, w: 10.0, h: 10.0 }], parent: "page1" }, "new")
+        assert tried is .Err(e) && e.why.contains(why)
+    }
+}

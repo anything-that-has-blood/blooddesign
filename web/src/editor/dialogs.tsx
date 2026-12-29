@@ -94,6 +94,7 @@ export function Versions(props: {
   const [list, setList] = createSignal<Version[]>()
   const load = () => get<Version[]>(base).then(setList, tellWhy)
   load()
+  s.readTurns()
   const work = useWork()
   const keep = (e: SubmitEvent & { currentTarget: HTMLFormElement }) => {
     e.preventDefault()
@@ -169,6 +170,32 @@ export function Versions(props: {
             )}
           </For>
         </ul>
+        <Show when={s.may && s.turns.see().length > 0}>
+          <h3>Changes by agents</h3>
+          <p class="hint">Undo what an agent did in one go. What people changed since then stays.</p>
+          <ul class="version-list">
+            <For each={s.turns.see()}>
+              {(t) => (
+                <li class="row">
+                  <span class="name">
+                    <strong>{t.run ? 'Agent in the chat' : t.name}</strong>
+                    <span class="hint">
+                      {t.steps} {t.steps === 1 ? 'change' : 'changes'} · {ago(t.ended)}
+                    </span>
+                  </span>
+                  <Act
+                    of={work}
+                    what={`turn ${t.id}`}
+                    class="btn small push"
+                    text="Undo"
+                    now="Undoing"
+                    do={() => s.takeBack(t).then(props.close)}
+                  />
+                </li>
+              )}
+            </For>
+          </ul>
+        </Show>
         <Act of={work} what="copy" class="btn small" text="Duplicate design" now="Duplicating" do={copy} />
       </div>
     </Sheet>
@@ -195,6 +222,7 @@ export function Help(props: { close: () => void }) {
     ['Shift A', 'Lay out in a row or a column'],
     ['Ctrl G  Ctrl Shift G', 'Put in a frame, take out of it'],
     ['Ctrl Alt K', 'Make a component'],
+    ['Ctrl Alt U  S  I  X', 'Combine shapes: union, subtract, intersect, exclude'],
     ['Ctrl D', 'Duplicate'],
     ['Ctrl Alt C  Ctrl Alt V', 'Copy the style, paste it'],
     ['[  ]', 'To the back, to the front'],

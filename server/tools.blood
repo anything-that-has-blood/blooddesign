@@ -37,6 +37,7 @@ priv fn tools() -> Vec<Tool> {
         Tool { name: "edit_nodes", reads: false, args: "$DESIGN,${r#""edits":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},"set":{"type":"object","additionalProperties":{"type":"string"},"description":"name, text (inline HTML), src, tag, link, motion, theme, hidden (true), locked (true), backdrop (true: only to design on, not in code), or over.CHILD/text for an instance. For a component, stands_for says which code it is, as JSON text: {\"from\":\"antd\",\"name\":\"Button\",\"props\":{\"size=large\":{\"size\":\"large\"},\"\":{\"htmlType\":\"button\"}},\"text\":\"children\"}. from is a package or a file of the repository such as src/components/Button.tsx, props has the properties for each variant and with an empty name for all, and text is the property that takes the words, or children. One link holds for a whole family. An id VERSION/LAYER changes one layer only at that size: style, text, src and hidden (true or false)"},"style":{"type":"object","additionalProperties":{"type":"string"},"description":"CSS properties"},"hover":{"type":"object","additionalProperties":{"type":"string"},"description":"CSS while the pointer is over it"},"press":{"type":"object","additionalProperties":{"type":"string"},"description":"CSS while it is pressed"}},"required":["id"]}}|design,edits"#}", about: "Changes nodes in place. An empty value removes a property." }
         Tool { name: "move_nodes", reads: false, args: "$DESIGN,${r#""moves":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},"parent":{"type":"string"},"before":{"type":"string"}},"required":["id","parent"]}}|design,moves"#}", about: "Puts nodes into another frame or in another order." }
         Tool { name: "duplicate_nodes", reads: false, args: "$DESIGN,${r#""ids":{"type":"array","items":{"type":"string"}},"parent":{"type":"string","description":"Where the copies go. Default: next to the first node"}|design,ids"#}", about: "Copies nodes with all that is in them, and gives the ids of the copies." }
+        Tool { name: "combine_shapes", reads: false, args: "$DESIGN,${r#""ids":{"type":"array","items":{"type":"string"},"description":"Boxes, ovals and drawings in the same frame, placed with left, top, width and height in pixels"},"how":{"type":"string","enum":["union","subtract","intersect","exclude"],"description":"subtract: the shape at the back without the others"}|design,ids,how"#}", about: "Makes one drawing of several shapes. It looks like the shape at the back, takes its place, and can be edited as a path." }
         Tool { name: "add_size", reads: false, args: "$DESIGN,${r#""node":{"type":"string","description":"The frame, as it is for desktop"},"size":{"type":"string","enum":["phone","tablet"]}|design,node,size"#}", about: "Gives a frame a version for a phone or a tablet, next to it and arranged for its width. It shows the same layers and follows the frame. Then look at it, and change what does not fit yet with edit_nodes and the id VERSION/LAYER." }
         Tool { name: "choose_option", reads: false, args: "$DESIGN,${r#""node":{"type":"string","description":"The option that won, or the first frame itself"}|design,node"#}", about: "Puts an option in the place of the frame that it answers to, and moves the others to the page Set aside. Do it only when a person chose." }
         Tool { name: "delete_nodes", reads: false, args: "$DESIGN,${r#""ids":{"type":"array","items":{"type":"string"}}|design,ids"#}", about: "Deletes nodes with all that is in them." }
@@ -44,7 +45,7 @@ priv fn tools() -> Vec<Tool> {
         Tool { name: "edit_pages", reads: false, args: "$DESIGN,${r#""add":{"type":"string","description":"The name of a new page"},"rename":{"type":"object","properties":{"id":{"type":"string"},"name":{"type":"string"}}},"remove":{"type":"string","description":"The id of a page"}|design"#}", about: "Adds, renames or removes a page." }
         Tool { name: "set_values", reads: false, args: "$DESIGN,${r#""values":{"type":"array","items":{"type":"object","properties":{"name":{"type":"string","description":"Lower-case with dashes, such as brand-600"},"value":{"type":"string"},"dark":{"type":"string"},"kind":{"type":"string","enum":["color","size","number","font","shadow","text"]},"label":{"type":"string"},"min":{"type":"number"},"max":{"type":"number"},"step":{"type":"number"}},"required":["name","value"]}},"remove":{"type":"array","items":{"type":"string"}}|design"#}", about: "Sets the shared values of a design, which styles use as var(--name). With min and max a value also gets a slider, so that people can try variants." }
         Tool { name: "make_component", reads: false, args: "$DESIGN,${r#""id":{"type":"string"},"on":{"type":"boolean","description":"false makes it a plain frame again"}|design,id"#}", about: "Turns a frame into a component that instances can show." }
-        Tool { name: "look", reads: true, args: "$DESIGN,${r#""node":{"type":"string","description":"A frame or a page"},"scale":{"type":"number","description":"Default 1"}|design,node"#}", about: "Takes a picture of a frame or a page as people see it. Use it to check your work." }
+        Tool { name: "look", reads: true, args: "$DESIGN,${r#""node":{"type":"string","description":"A frame or a page"},"scale":{"type":"number","description":"Default 1"},"marks":{"type":"boolean","description":"Put a number on each layer, with a list of the ids and places. For when you have to know which layer is which. The numbers cover a part of the design"}|design,node"#}", about: "Takes a picture of a frame or a page as people see it. Use it to check your work." }
         Tool { name: "get_code", reads: true, args: "$DESIGN,${r#""node":{"type":"string"},"format":{"type":"string","enum":["html","react","godot"]},"fonts":{"type":"boolean","description":"godot: use font files. The src of such a file is the address of a style sheet that names the font"}|design,node"#}", about: "Gives a frame as code. With its versions for phone and tablet it is one responsive page: a complete HTML page, a React component with a CSS file, or JSON with a scene for Godot 4 (scene is the text of NAME.tscn, files go next to it, notes tell what differs)." }
         Tool { name: "get_selection", reads: true, args: "$DESIGN|design", about: "Tells who has the design open, and which nodes they selected. People mean those when they say \"this\"." }
         Tool { name: "list_comments", reads: true, args: "$DESIGN|design", about: "Lists the comments that people left on the design." }
@@ -179,7 +180,7 @@ priv fn wrong(e: bl.Fail) -> Wrong {
     parent: str = "", before: str = "", replace: str = "", option_of: str = "", id: str = "", ids: Vec<str> = [], text: str = "", scale: f64 = 1.0, size: str = ""
     edits: Vec<Edit> = [], moves: Vec<Shift> = [], values: Vec<engine.Token> = [], add: str = "", rename: Option<engine.Page> = .None
     on: bool = true, body: str = "", thread: str = "", resolve: bool = false, data: str = "", guide: str = "", from: str = ""
-    pages: Vec<str> = [], google_fonts: bool = false, comments: bool = false
+    pages: Vec<str> = [], google_fonts: bool = false, comments: bool = false, marks: bool = false, how: str = ""
     width: f64 = 390.0, height: f64 = 600.0, changes: Vec<Swap> = [], kind: str = "", about: str = ""
 }
 @derive(std.Json) priv struct Swap { old: str, new: str }
@@ -298,7 +299,7 @@ priv fn in_design(caller: Caller, p: Place, name: str, a: Args, args: str) -> Go
             let wanted = if a.ids.len() > 0 { a.ids.clone() } else { engine.heads_of(parts.nodes).map({ h => h.id.clone() }) }
             p.need_edit()?
             let had = Rooms.read(file)?.0
-            let _ = Rooms.change(file, "agent", "agent:${caller.name}", had.adopt(parts, wanted))?
+            let _ = Rooms.change(file, turn_tag(caller)?, "agent:${caller.name}", had.adopt(parts, wanted))?
             let (doc, _) = Rooms.read(file)?
             let out = ""
             for id in wanted {
@@ -343,7 +344,7 @@ priv fn in_design(caller: Caller, p: Place, name: str, a: Args, args: str) -> Go
             if !doc.has(a.node) && !doc.is_page(a.node) { fail say_no("there is no node ${a.node}. Read the outline for ids") }
             need_calm_look(caller)?
             let promise = promised()?
-            let job = new_job("look", p.member().workspace(), file, "", std.json.encode(Shot { closed: caller.kind == "guest", ..picture_of(doc, a.node, a.scale, "png", "mcp", promise) }))?
+            let job = new_job("look", p.member().workspace(), file, "", std.json.encode(Shot { closed: caller.kind == "guest", marks: a.marks, ..picture_of(doc, a.node, a.scale, "png", "mcp", promise, if a.marks { .Marked } else { .Picture }) }))?
             return .Picture((job, promise))
         }
         _ => {}
@@ -423,6 +424,11 @@ priv fn in_design(caller: Caller, p: Place, name: str, a: Args, args: str) -> Go
             }
             new = engine.outermost(ops)
         }
+        "combine_shapes" => {
+            let id = ids.fresh()
+            ops = doc.combine_styled(a.ids, a.how, id) catch { e => fail say_no("${e.why}.") }
+            new.push(id)
+        }
         "add_size" => {
             ops = doc.add_size(a.node, a.size, mut ids)
             if ops.len() == 0 { fail say_no("${a.node} cannot get a version for the size \"${a.size}\". It has to be a frame on a page that has none yet.") }
@@ -489,7 +495,7 @@ priv fn in_design(caller: Caller, p: Place, name: str, a: Args, args: str) -> Go
         if keep && outside.any({ b => !b.hint }) { return .Words("Nothing was changed. ${w.list(doc, trial, outside)}\nSend it again with these values. If none of them fits, tell the person.") }
     }
     if good.len() > 0 {
-        let _ = Rooms.change(file, "agent", "agent:${caller.name}", good)?
+        let _ = Rooms.change(file, turn_tag(caller)?, "agent:${caller.name}", good)?
         tell_file(file, "agent-at", at_work(caller.visit, caller.name, trial, good))
     }
     let out = if good.len() == 0 { "Nothing was changed." } else if new.len() > 0 { "Done. New: ${std.text.join(new, ", ")}" } else { "Done." }
@@ -607,10 +613,10 @@ priv fn talk(p: Place) -> str needs { sql.Db } fails { bl.Fail } {
 
 /// What the worker has to take a picture of. `way` says in which form the promise is kept.
 /// A `closed` one shows nothing from other sites but fonts: they would learn where this server is.
-@derive(std.Json) pub struct Shot { pub html: str, pub width: f64, pub height: f64, pub scale: f64, pub format: str, pub way: str, pub promise: str, pub closed: bool }
+@derive(std.Json) pub struct Shot { pub html: str, pub width: f64, pub height: f64, pub scale: f64, pub format: str, pub way: str, pub promise: str, pub closed: bool, pub marks: bool = false }
 
-priv fn picture_of(doc: engine.Doc, id: str, scale: f64, format: str, way: str, promise: str) -> Shot {
+priv fn picture_of(doc: engine.Doc, id: str, scale: f64, format: str, way: str, promise: str, use: engine.Use) -> Shot {
     let ids: Vec<str> = if doc.is_page(id) { doc.children(id) } else { [id.clone()] }
-    let html = doc.export_html(ids, doc.title_of(id), "", .Picture)
+    let html = doc.export_html(ids, doc.title_of(id), "", use)
     Shot { html, width: 0.0, height: 0.0, scale: std.f64.min(std.f64.max(scale, 0.1), 4.0), format: format.clone(), way: way.clone(), promise: promise.clone(), closed: false }
 }

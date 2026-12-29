@@ -1,0 +1,457 @@
+/// Makes one drawing of several shapes: all of them together, one without the others, what they share, or what they do not.
+///
+/// Curves become short lines, which are cut where they cross. Each piece stays when one side of it belongs to the result and
+/// the other does not. The pieces that came from the same curve then become a part of that curve again, so that the result
+/// has few points and people can go on editing it.
+namespace engine
+
+/// Where a shape is, before it turns around its middle. `corners` has the CSS of its four corners from the left top on,
+/// and `rim` the space of its border and padding: left, top, right, bottom.
+@derive(std.Json)
+pub struct Spotted { pub id: str, pub x: f64, pub y: f64, pub w: f64, pub h: f64, pub turn: f64 = 0.0, pub corners: Vec<str> = [], pub rim: Vec<f64> = [] }
+
+/// Shapes from back to front, and where the result goes. `x` and `y` are the corner of its parent, or it is laid out by it.
+@derive(std.Json)
+pub struct Combining { pub how: str, pub shapes: Vec<Spotted>, pub parent: str, pub before: str = "", pub x: f64 = 0.0, pub y: f64 = 0.0, pub laid: bool = false }
+
+/// `union`, `subtract`, `intersect` or `exclude`, and what the result is called.
+const WAYS: Vec<(str, str)> = [("union", "Union"), ("subtract", "Subtract"), ("intersect", "Intersect"), ("exclude", "Exclude")]
+
+/// Places are whole numbers of this part of a pixel, so that points that meet are the same.
+const GRID: f64 = 4096.0
+/// How far the short lines may be beside their curve.
+const BESIDE: f64 = 0.02
+/// Points closer to a line than this are on it, and how far beside a line one looks what is there.
+const NEAR: f64 = 0.001
+const ASIDE_BY: f64 = 0.004
+const MOST_SIDES: u64 = 8000
+const MOST_COMBINED: u64 = 50
+
+/// A short line: from where to where, on which curve and between which places on it.
+@derive(Copy) priv struct Side { p: Dot, q: Dot, shape: u64, curve: u64, from: f64, to: f64 }
+priv struct Cut { t: f64, at: Dot }
+
+priv fn in_order(a: f64, b: f64) -> Ordering { if a < b { .Less } else if a > b { .Greater } else { .Equal } }
+priv fn on_grid(p: Dot) -> Dot { dot(std.f64.round(p.x * GRID) / GRID, std.f64.round(p.y * GRID) / GRID) }
+priv fn key_of(p: Dot) -> i64 { std.f64.round(p.x * GRID).to_i64() * 4_294_967_296 + std.f64.round(p.y * GRID).to_i64() }
+
+/// The outline of several shapes together. All of it is at the right of and below the zero point.
+pub fn combined(shapes: Vec<Outline>, how: str) -> Vec<Vec<Curve>> fails { Refused } {
+    let curves: Vec<Curve> = []
+    let sides: Vec<Side> = []
+    for s in 0..shapes.len() { for l in shapes[s].loops { for c in l {
+        let steps = c.steps(BESIDE)
+        let last = on_grid(c.a)
+        let from = 0.0
+        for i in 1..steps + 1 {
+            let t = i.to_f64() / steps.to_f64()
+            let at = on_grid(if i == steps { c.d } else { c.at(t) })
+            if at == last { continue }
+            sides.push(Side { p: last, q: at, shape: s, curve: curves.len(), from, to: t })
+            last = at
+            from = t
+        }
+        curves.push(c)
+        if sides.len() > MOST_SIDES { fail Refused { why: "these shapes have too many points to combine" } }
+    } } }
+    let pieces = cut_all(sides)
+    let kept: Vec<Side> = []
+    let seen = Set.new<str>()
+    for s in pieces {
+        let (a, b) = (key_of(s.p), key_of(s.q))
+        if !seen.insert(if a < b { "$a $b" } else { "$b $a" }) { continue }
+        let mid = blend(s.p, s.q, 0.5)
+        let long = gap(s.p, s.q)
+        let by = dot((s.q.y - s.p.y) / long * ASIDE_BY, (s.p.x - s.q.x) / long * ASIDE_BY)
+        let left = belongs(shapes, sides, dot(mid.x + by.x, mid.y + by.y), how)
+        let right = belongs(shapes, sides, dot(mid.x - by.x, mid.y - by.y), how)
+        if left == right { continue }
+        kept.push(if left { s } else { Side { p: s.q, q: s.p, shape: s.shape, curve: s.curve, from: s.to, to: s.from } })
+    }
+    let out: Vec<Vec<Curve>> = []
+    for l in chained(kept) {
+        // What is thinner than one can see is left over from edges that lie on each other.
+        let area: f64 = 0.0
+        let round: f64 = 0.0
+        for s in l {
+            area += (s.p.x * s.q.y - s.q.x * s.p.y) / 2.0
+            round += gap(s.p, s.q)
+        }
+        if std.f64.abs(area) < 0.01 || std.f64.abs(area) < round * 0.02 { continue }
+        out.push(as_curves(l, curves))
+    }
+    out
+}
+
+/// Cuts each line where another one crosses or touches it.
+priv fn cut_all(sides: Vec<Side>) -> Vec<Side> {
+    let order: Vec<u64> = []
+    for i in 0..sides.len() { order.push(i) }
+    order.sort_by({ (a: u64, b: u64) -> Ordering => in_order(std.f64.min(sides[a].p.x, sides[a].q.x), std.f64.min(sides[b].p.x, sides[b].q.x)) })
+    let cuts: Vec<Vec<Cut>> = []
+    for _ in 0..sides.len() { cuts.push([]) }
+    for i in 0..order.len() {
+        let a = sides[order[i]]
+        let right = std.f64.max(a.p.x, a.q.x) + NEAR
+        let top = std.f64.min(a.p.y, a.q.y) - NEAR
+        let bottom = std.f64.max(a.p.y, a.q.y) + NEAR
+        for j in i + 1..order.len() {
+            let b = sides[order[j]]
+            if std.f64.min(b.p.x, b.q.x) > right { break }
+            if std.f64.max(b.p.y, b.q.y) < top || std.f64.min(b.p.y, b.q.y) > bottom { continue }
+            let touched = false
+            for at in [b.p, b.q] { if place_on(a, at) is .Some(t) {
+                touched = true
+                if t > 0.0 && t < 1.0 { cuts[order[i]].push(Cut { t, at }) }
+            } }
+            for at in [a.p, a.q] { if place_on(b, at) is .Some(t) {
+                touched = true
+                if t > 0.0 && t < 1.0 { cuts[order[j]].push(Cut { t, at }) }
+            } }
+            if touched { continue }
+            let (ux, uy) = (a.q.x - a.p.x, a.q.y - a.p.y)
+            let (vx, vy) = (b.q.x - b.p.x, b.q.y - b.p.y)
+            let under = ux * vy - uy * vx
+            if under == 0.0 { continue }
+            let (wx, wy) = (b.p.x - a.p.x, b.p.y - a.p.y)
+            let t = (wx * vy - wy * vx) / under
+            let u = (wx * uy - wy * ux) / under
+            if t <= 0.0 || t >= 1.0 || u <= 0.0 || u >= 1.0 { continue }
+            let at = on_grid(blend(a.p, a.q, t))
+            cuts[order[i]].push(Cut { t, at })
+            cuts[order[j]].push(Cut { t: u, at })
+        }
+    }
+    let out: Vec<Side> = []
+    for i in 0..sides.len() {
+        let s = sides[i]
+        cuts[i].sort_by({ (a: Cut, b: Cut) -> Ordering => in_order(a.t, b.t) })
+        let last = Cut { t: 0.0, at: s.p }
+        for c in cuts[i] {
+            if c.at == last.at { continue }
+            out.push(Side { p: last.at, q: c.at, from: s.from + (s.to - s.from) * last.t, to: s.from + (s.to - s.from) * c.t, ..s })
+            last = Cut { t: c.t, at: c.at }
+        }
+        if last.at != s.q { out.push(Side { p: last.at, from: s.from + (s.to - s.from) * last.t, ..s }) }
+    }
+    out
+}
+
+/// How far along a line a point is, when it is on it. At its ends that is 0 or 1.
+priv fn place_on(s: Side, at: Dot) -> Option<f64> {
+    if at == s.p { return .Some(0.0) }
+    if at == s.q { return .Some(1.0) }
+    let (x, y) = (s.q.x - s.p.x, s.q.y - s.p.y)
+    let t = ((at.x - s.p.x) * x + (at.y - s.p.y) * y) / (x * x + y * y)
+    if t <= 0.0 || t >= 1.0 || gap(at, blend(s.p, s.q, t)) > NEAR { return .None }
+    .Some(t)
+}
+
+/// Whether a point is in the result.
+priv fn belongs(shapes: Vec<Outline>, sides: Vec<Side>, at: Dot, how: str) -> bool {
+    let around: Vec<i64> = []
+    for _ in 0..shapes.len() { around.push(0) }
+    for s in sides {
+        if (s.p.y <= at.y) == (s.q.y <= at.y) { continue }
+        let x = s.p.x + (at.y - s.p.y) * (s.q.x - s.p.x) / (s.q.y - s.p.y)
+        if x > at.x { around[s.shape] += if s.q.y > s.p.y { 1 } else { -1 } }
+    }
+    let count: u64 = 0
+    let first = false
+    for i in 0..shapes.len() {
+        let there = if shapes[i].even { around[i] % 2 != 0 } else { around[i] != 0 }
+        if there { count += 1 }
+        if there && i == 0 { first = true }
+    }
+    match how {
+        "subtract" => first && count == 1
+        "intersect" => count == shapes.len()
+        "exclude" => count % 2 == 1
+        _ => count > 0
+    }
+}
+
+/// Puts the pieces together to closed lines.
+priv fn chained(sides: Vec<Side>) -> Vec<Vec<Side>> {
+    let starts = Map.new<str, Vec<u64>>()
+    for i in 0..sides.len() {
+        let k = "${key_of(sides[i].p)}"
+        let all = starts.remove(k) ?? []
+        all.push(i)
+        starts.insert(k, move all)
+    }
+    let used: Vec<bool> = []
+    for _ in 0..sides.len() { used.push(false) }
+    let out: Vec<Vec<Side>> = []
+    for i in 0..sides.len() {
+        if used[i] { continue }
+        let line: Vec<Side> = [sides[i]]
+        used[i] = true
+        while line[line.len() - 1].q != line[0].p {
+            let end = line[line.len() - 1]
+            // Where several go on, the one that turns most to the side of the shape keeps the lines apart.
+            let best: Option<u64> = .None
+            let least = 100.0
+            for n in starts.get_cloned("${key_of(end.q)}") ?? [] {
+                if used[n] { continue }
+                let s = sides[n]
+                let turn = std.f64.atan2(s.q.y - s.p.y, s.q.x - s.p.x) - std.f64.atan2(end.p.y - end.q.y, end.p.x - end.q.x)
+                let way = if turn <= 0.0000001 { turn + 6.283185307179586 } else { turn }
+                if way < least {
+                    least = way
+                    best = .Some(n)
+                }
+            }
+            let n = best ?? break
+            used[n] = true
+            line.push(sides[n])
+        }
+        if line.len() > 1 && line[line.len() - 1].q == line[0].p { out.push(line) }
+    }
+    out
+}
+
+/// Whether a piece goes on along the same curve in the same direction.
+priv fn goes_on(a: Side, b: Side) -> bool {
+    a.curve == b.curve && std.f64.abs(a.to - b.from) < 0.000000001 && (a.to > a.from) == (b.to > b.from)
+}
+
+/// Makes parts of the curves that the pieces came from.
+priv fn as_curves(line: Vec<Side>, curves: Vec<Curve>) -> Vec<Curve> {
+    let first: u64 = 0
+    for i in 0..line.len() {
+        if !goes_on(line[(i + line.len() - 1) % line.len()], line[i]) {
+            first = i
+            break
+        }
+    }
+    let runs: Vec<Side> = []
+    for i in 0..line.len() {
+        let s = line[(first + i) % line.len()]
+        let last = runs.len()
+        if last > 0 && goes_on(runs[last - 1], s) { runs[last - 1] = Side { q: s.q, to: s.to, ..runs[last - 1] } } else { runs.push(s) }
+    }
+    let out: Vec<Curve> = []
+    for r in runs {
+        let c = curves[r.curve].part(r.from, r.to).between(r.p, r.q)
+        let last = out.len()
+        if last > 0 && in_line(out[last - 1], c) { out[last - 1] = straight(out[last - 1].a, c.d) } else { out.push(c) }
+    }
+    if out.len() > 2 && in_line(out[out.len() - 1], out[0]) {
+        out[0] = straight(out[out.len() - 1].a, out[0].d)
+        let _ = try out.pop()
+    }
+    out
+}
+
+/// Whether two straight pieces are one.
+priv fn in_line(a: Curve, b: Curve) -> bool {
+    if a.bent || b.bent { return false }
+    let (x, y) = (b.d.x - a.a.x, b.d.y - a.a.y)
+    let long = std.f64.sqrt(x * x + y * y)
+    if long < NEAR { return false }
+    let along = ((a.d.x - a.a.x) * x + (a.d.y - a.a.y) * y) / long
+    std.f64.abs((a.d.x - a.a.x) * y - (a.d.y - a.a.y) * x) / long <= NEAR && along > 0.0 && along < long
+}
+
+// ── Layers ──
+
+/// How a shape is painted: the attributes of its path, and the colour of its node.
+priv struct Paint { fill: str = "currentColor", stroke: str = "", width: f64 = 0.0, color: str = "" }
+
+/// The changes that put one drawing in the place of these shapes. It looks like the one at the back.
+pub fn Doc.combine(d: Doc, c: Combining, id: str) -> Vec<Op> fails { Refused } {
+    let title = ""
+    for (way, name) in WAYS { if way == c.how { title = name.clone() } }
+    if title == "" { fail Refused { why: "\"${c.how}\" is none of union, subtract, intersect and exclude" } }
+    if c.shapes.len() < 2 { fail Refused { why: "it takes two shapes or more" } }
+    if c.shapes.len() > MOST_COMBINED { fail Refused { why: "at most $MOST_COMBINED shapes can be combined at once" } }
+    let all: Vec<Outline> = []
+    let paint = Paint {}
+    for i in 0..c.shapes.len() {
+        let (o, own) = d.outline_of(c.shapes[i])?
+        if i == 0 { paint = own }
+        all.push(o)
+    }
+    let every: Vec<Vec<Curve>> = []
+    for o in all { every.append_cloned(o.loops) }
+    let (low, high) = reach_of(every)
+    if high.x - low.x > 100_000.0 || high.y - low.y > 100_000.0 { fail Refused { why: "these shapes are too large to combine" } }
+    let moved = all.map({ o => o.shifted(-low.x, -low.y) })
+    let loops = combined(moved, c.how)?
+    if loops.len() == 0 { fail Refused { why: if c.how == "intersect" { "these shapes share no area" } else { "nothing would be left of these shapes" } } }
+    let (from, to) = reach_of(loops)
+    let edge = paint.width / 2.0
+    let corner = dot(from.x - edge, from.y - edge)
+    let w = to.x - from.x + 2.0 * edge
+    let h = to.y - from.y + 2.0 * edge
+    let line = if paint.width > 0.0 { " stroke=\"${escape_attr(paint.stroke)}\" stroke-width=\"${thousandth(paint.width)}\" stroke-linejoin=\"round\"" } else { "" }
+    let n = Node { id: id.clone(), kind: .Svg, name: title, parent: c.parent.clone(), text: "<svg viewBox=\"0 0 ${thousandth(w)} ${thousandth(h)}\" preserveAspectRatio=\"none\"><path d=\"${write_loops(loops, corner)}\" fill=\"${escape_attr(paint.fill)}\"$line/></svg>" }
+    if !c.laid {
+        n.style.insert("position", "absolute")
+        n.style.insert("left", "${number(low.x + corner.x - c.x)}px")
+        n.style.insert("top", "${number(low.y + corner.y - c.y)}px")
+    }
+    n.style.insert("width", "${number(w)}px")
+    n.style.insert("height", "${number(h)}px")
+    if paint.color != "" { n.style.insert("color", paint.color.clone()) }
+    if d.nodes.get_view(c.shapes[0].id) is .Some(back) { for k in ["opacity", "mix-blend-mode"] { if back.style.get_cloned(k) is .Some(v) { n.style.insert(k.clone(), v.clone()) } } }
+    let out: Vec<Op> = [.Add { node: n, before: c.before.clone() }]
+    for s in c.shapes { out.push(.Remove { id: s.id.clone() }) }
+    out
+}
+
+/// The same from the styles alone, where nobody has measured the layers. They lie freely in the same frame, with sizes in pixels.
+pub fn Doc.combine_styled(d: Doc, ids: Vec<str>, how: str, id: str) -> Vec<Op> fails { Refused } {
+    let parent = if ids.len() > 0 { d.parent_of(ids[0]) } else { "" }
+    let last = ""
+    let shapes: Vec<Spotted> = []
+    for k in ids { if !d.has(k) || d.parent_of(k) != parent { fail Refused { why: "$k is not in the same frame as the first one" } } }
+    for k in d.children(parent) {
+        if !ids.contains(k) { continue }
+        let n = d.nodes.get_cloned(k) ?? continue
+        let v: Vec<f64> = []
+        for side in ["left", "top", "width", "height"] {
+            let own = n.style.get_cloned(side) ?? ""
+            if own != "0" && !own.ends_with("px") { fail Refused { why: "$k has no $side in pixels" } }
+            v.push(px(own, 0.0))
+        }
+        let turn = n.style.get_cloned("rotate") ?? ""
+        let angle = if turn.ends_with("deg") { std.num.parse_f64(turn[0..turn.len() - 3].clone()) ?? 0.0 } else { 0.0 }
+        let s = Spotted { id: k.clone(), x: v[0], y: v[1], w: v[2], h: v[3], turn: angle }
+        for c in ["top-left", "top-right", "bottom-right", "bottom-left"] { s.corners.push(n.style.get_cloned("border-$c-radius") ?? "") }
+        for side in ["left", "top", "right", "bottom"] { s.rim.push(px(n.style.get_cloned("padding-$side") ?? "", 0.0) + px(n.style.get_cloned("border-$side-width") ?? "", 0.0)) }
+        shapes.push(s)
+        last = k.clone()
+    }
+    d.combine(Combining { how: how.clone(), shapes, parent, before: d.next_of(last) }, id)?
+}
+
+pub fn Outline.shifted(o: Outline, x: f64, y: f64) -> Outline {
+    Outline { loops: o.loops.map({ l => l.map({ s => Curve { a: dot(s.a.x + x, s.a.y + y), b: dot(s.b.x + x, s.b.y + y), c: dot(s.c.x + x, s.c.y + y), d: dot(s.d.x + x, s.d.y + y), bent: s.bent } }) }), even: o.even }
+}
+
+/// How the points of a shape lie on the canvas: made larger, moved, and turned around a middle.
+pub struct Lie { sx: f64 = 1.0, sy: f64 = 1.0, x: f64 = 0.0, y: f64 = 0.0, mid: Dot, cos: f64, sin: f64 }
+
+priv fn Lie.put(l: Lie, p: Dot) -> Dot {
+    let x = l.x + p.x * l.sx - l.mid.x
+    let y = l.y + p.y * l.sy - l.mid.y
+    dot(l.mid.x + x * l.cos - y * l.sin, l.mid.y + x * l.sin + y * l.cos)
+}
+
+pub fn Lie.put_all(l: Lie, o: Outline) -> Outline {
+    Outline { loops: o.loops.map({ line => line.map({ s => Curve { a: l.put(s.a), b: l.put(s.b), c: l.put(s.c), d: l.put(s.d), bent: s.bent } }) }), even: o.even }
+}
+
+/// The outline of a layer on the canvas, and how it is painted.
+priv fn Doc.outline_of(d: Doc, s: Spotted) -> (Outline, Paint) fails { Refused } {
+    let n = d.nodes.get_cloned(s.id) ?? fail Refused { why: "there is no node ${s.id}" }
+    let title = d.title_of(s.id)
+    if n.locked { fail Refused { why: "\"$title\" is locked" } }
+    if n.component { fail Refused { why: "\"$title\" is a component" } }
+    let angle = s.turn * PI / 180.0
+    let lie = Lie { x: s.x, y: s.y, mid: dot(s.x + s.w / 2.0, s.y + s.h / 2.0), cos: std.f64.cos(angle), sin: std.f64.sin(angle) }
+    if s.w <= 0.0 || s.h <= 0.0 { fail Refused { why: "\"$title\" has no size" } }
+    if n.kind == .Frame {
+        if d.children(s.id).len() > 0 { fail Refused { why: "\"$title\" has layers in it, and only shapes can be combined" } }
+        let corners = s.corners.map({ c => corner_of(c, s.w, s.h) })
+        return (lie.put_all(rounded_box(s.w, s.h, corners)), box_paint(n.style))
+    }
+    if n.kind != .Svg { fail Refused { why: "\"$title\" is no shape: only boxes, ovals and drawings can be combined" } }
+    let els = parse_html(n.text)
+    let top = svg_in(els) ?? fail Refused { why: "\"$title\" is empty" }
+    let view: Vec<f64> = []
+    let pen = Pen { text: els[top].attr("viewbox") }
+    while pen.number() is .Some(v) { view.push(v) }
+    if view.len() != 4 || view[2] <= 0.0 || view[3] <= 0.0 { fail Refused { why: "\"$title\" does not say how large it is drawn" } }
+    let rim: Vec<f64> = if s.rim.len() == 4 { s.rim.clone() } else { [0.0, 0.0, 0.0, 0.0] }
+    let w = std.f64.max(0.01, s.w - rim[0] - rim[2])
+    let h = std.f64.max(0.01, s.h - rim[1] - rim[3])
+    lie.sx = w / view[2]
+    lie.sy = h / view[3]
+    if els[top].attr("preserveaspectratio") != "none" {
+        lie.sx = std.f64.min(lie.sx, lie.sy)
+        lie.sy = lie.sx
+    }
+    lie.x = s.x + rim[0] + (w - view[2] * lie.sx) / 2.0 - view[0] * lie.sx
+    lie.y = s.y + rim[1] + (h - view[3] * lie.sy) / 2.0 - view[1] * lie.sy
+    let out = Outline { loops: [] }
+    let paint: Option<Paint> = .None
+    for k in els[top].kids {
+        let e = els[k]
+        if e.tag == "" || e.tag == "title" { continue }
+        let near = e.attr("fill")
+        let fill = if near != "" { near } else { els[top].attr("fill") }
+        let shape = drawn_outline(e) ?? fail Refused { why: "\"$title\" has parts that cannot be combined" }
+        if !shape.1 && fill == "none" { fail Refused { why: "\"$title\" is an open line, which has no area" } }
+        if out.loops.len() > 0 && shape.0.even != out.even { fail Refused { why: "\"$title\" has parts that cannot be combined" } }
+        out.even = shape.0.even
+        out.loops.append_cloned(shape.0.loops)
+        if paint is .None { paint = .Some(drawn_paint(e, els[top], n.style, (lie.sx + lie.sy) / 2.0)) }
+    }
+    if out.loops.len() == 0 { fail Refused { why: "\"$title\" is empty" } }
+    (lie.put_all(out), paint ?? Paint {})
+}
+
+priv fn svg_in(els: Vec<El>) -> Option<u64> {
+    for i in 0..els.len() { if els[i].tag == "svg" { return .Some(i) } }
+    .None
+}
+priv fn size_in(e: El, name: str) -> f64 { std.num.parse_f64(e.attr(name)) ?? 0.0 }
+/// An attribute of a part of a drawing, or of the whole.
+priv fn said_by(e: El, top: El, name: str) -> str { if e.attr(name) != "" { e.attr(name) } else { top.attr(name) } }
+
+/// The outline of a part of a drawing, and whether its line is closed.
+priv fn drawn_outline(e: El) -> Option<(Outline, bool)> {
+    for k in ["transform", "clip-path", "mask"] { if e.attr(k) != "" { return .None } }
+    match e.tag {
+        "path" => {
+            let (loops, closed) = path_loops(e.attr("d")) ?? return .None
+            .Some((Outline { loops, even: e.attr("fill-rule") == "evenodd" }, closed))
+        }
+        "rect" => {
+            let rx = size_in(e, if e.attr("rx") != "" { "rx" } else { "ry" })
+            let r = dot(rx, if e.attr("ry") != "" { size_in(e, "ry") } else { rx })
+            .Some((rounded_box(size_in(e, "width"), size_in(e, "height"), [r, r, r, r]).shifted(size_in(e, "x"), size_in(e, "y")), true))
+        }
+        "circle" | "ellipse" => {
+            let r = if e.tag == "circle" { dot(size_in(e, "r"), size_in(e, "r")) } else { dot(size_in(e, "rx"), size_in(e, "ry")) }
+            .Some((rounded_box(2.0 * r.x, 2.0 * r.y, [r, r, r, r]).shifted(size_in(e, "cx") - r.x, size_in(e, "cy") - r.y), true))
+        }
+        "polygon" | "polyline" => {
+            let (loops, closed) = path_loops("M${e.attr("points")}") ?? return .None
+            .Some((Outline { loops, even: e.attr("fill-rule") == "evenodd" }, closed || e.tag == "polygon"))
+        }
+        _ => .None
+    }
+}
+
+/// The radius of a corner as CSS says it: one length, or one for each direction, in pixels or percent.
+priv fn corner_of(css: str, w: f64, h: f64) -> Dot {
+    let both = css.split(" ").filter({ v => v != "" })
+    if both.len() == 0 { return dot(0.0, 0.0) }
+    dot(radius_of(both[0], w), radius_of(both[both.len() - 1], h))
+}
+
+priv fn radius_of(v: str, all: f64) -> f64 { if v.ends_with("%") { (std.num.parse_f64(v[0..v.len() - 1].clone()) ?? 0.0) * all / 100.0 } else { px(v, 0.0) } }
+
+/// A plain colour, or nothing for a picture, a gradient and what cannot be seen.
+priv fn plain_color(v: str) -> str { if v == "" || v == "none" || v == "transparent" || v.contains("gradient(") || v.contains("url(") { "" } else { v.clone() } }
+
+priv fn box_paint(style: Map<str, str>) -> Paint {
+    let fill = plain_color(style.get_cloned("background-color") ?? (style.get_cloned("background") ?? ""))
+    let width = px(style.get_cloned("border-top-width") ?? "", 0.0)
+    let line = if width > 0.0 && (style.get_cloned("border-top-style") ?? "none") != "none" { plain_color(style.get_cloned("border-top-color") ?? "") } else { "" }
+    if fill == "" && line != "" { return Paint { fill: "none", stroke: "currentColor", width, color: line } }
+    Paint { color: fill, stroke: line.clone(), width: if line == "" { 0.0 } else { width } }
+}
+
+priv fn drawn_paint(e: El, top: El, style: Map<str, str>, scale: f64) -> Paint {
+    let fill = said_by(e, top, "fill")
+    let stroke = said_by(e, top, "stroke")
+    let thick = said_by(e, top, "stroke-width")
+    let width = if stroke == "" || stroke == "none" { 0.0 } else if thick == "" { scale } else { (std.num.parse_f64(thick) ?? 1.0) * scale }
+    // The colours of a gradient are in the drawing that goes away.
+    Paint { fill: if fill == "" { "#000000" } else if fill.contains("url(") { "currentColor" } else { fill }, stroke: if stroke.contains("url(") { "currentColor" } else { stroke }, width, color: style.get_cloned("color") ?? "" }
+}

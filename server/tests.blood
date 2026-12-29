@@ -405,6 +405,18 @@ test "an agent draws, edits and reads, and a person sees it" {
         assert words_of(agent(key, "get_code", "{\"design\":\"$file\",\"node\":\"$copy\",\"format\":\"react\"}")).contains("<Card title=\"Hello\" />")
         let _ = agent(key, "delete_nodes", "{\"design\":\"$file\",\"ids\":[\"$copy\"]}")
 
+        // Two shapes become one drawing, which takes their place.
+        let drew = words_of(agent(key, "draw", "{\"design\":\"$file\",\"parent\":\"$id\",\"html\":\"<div style='position:absolute;left:0;top:0;width:40px;height:40px;background:red'></div><div style='position:absolute;left:20px;top:0;width:40px;height:40px;border-radius:50%'></div>\"}"))
+        let pair: Vec<str> = []
+        let both = drew["Done. New: ".len()..].clone()
+        for i in both.split(", ") { pair.push(i.clone()) }
+        assert words_of(agent(key, "combine_shapes", "{\"design\":\"$file\",\"ids\":[\"${pair[0]}\"],\"how\":\"union\"}")).contains("two shapes or more")
+        assert words_of(agent(key, "combine_shapes", "{\"design\":\"$file\",\"ids\":[\"${pair[0]}\",\"${pair[1]}\"],\"how\":\"melt\"}")).contains("none of union")
+        let one = words_of(agent(key, "combine_shapes", "{\"design\":\"$file\",\"ids\":[\"${pair[1]}\",\"${pair[0]}\"],\"how\":\"union\"}"))["Done. New: ".len()..].clone()
+        let drawn = words_of(agent(key, "read_design", "{\"design\":\"$file\",\"node\":\"$one\",\"format\":\"html\"}"))
+        assert drawn.contains("width:60px") && drawn.contains("color:red") && drawn.contains("<path d=")
+        let _ = agent(key, "delete_nodes", "{\"design\":\"$file\",\"ids\":[\"$one\"]}")
+
         // Frames never lie on each other, also when the agent says that all go to the same place.
         let screen = "<div style='position:absolute;left:0;top:0;width:390px;height:844px'></div>"
         let _ = agent(key, "draw", "{\"design\":\"$file\",\"html\":${std.json.encode("$screen$screen")}}")
@@ -479,6 +491,65 @@ test "a run in a design goes through the worker, with a key for that design alon
         assert agent(run.token, "list_comments", "{\"design\":\"$file\"}").status == 401
         assert ada.get("/api/files/$file/chat").contains("Here it is.")
         assert ada.get("/api/workspaces/$home").contains("\"tokens_in\":10")
+    }
+}
+
+priv fn turns_in(v: Visitor, file: str) -> Vec<AgentTurn> needs { bl.Web } { std.json.decode<Vec<AgentTurn>>(v.get("/api/files/$file/turns")) ?? [] }
+
+test "people take back a whole turn of an agent" {
+    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Test, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(TEST_SITE.clone()), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, Pantry.Memory, SqlSessions, bl.otel.Off, App("page") } {
+        let _ = sql.migrate(migrations())?
+        std.sys.Clock.Test.advance(std.time.seconds(1_000_000))
+        let ada = joined("ada")
+        let home = home_of(ada)
+        let file = part(ada.send("POST", "/api/workspaces/$home/files", r#"{"name":"One"}"#).body, "id")
+        let key = part(ada.send("POST", "/api/workspaces/$home/keys", r#"{"name":"cli"}"#).body, "link")
+        assert turns_in(ada, file).len() == 0
+        let id = words_of(agent(key, "draw", "{\"design\":\"$file\",\"html\":\"<div><p>x</p></div>\"}"))["Done. New: ".len()..].clone()
+        std.sys.Clock.Test.advance(std.time.seconds(60))
+        let _ = agent(key, "edit_nodes", "{\"design\":\"$file\",\"edits\":[{\"id\":\"$id\",\"set\":{\"name\":\"Card\"}}]}")
+        assert turns_in(ada, file).len() == 1 && turns_in(ada, file)[0].steps == 2 && !turns_in(ada, file)[0].run && turns_in(ada, file)[0].name == "cli"
+        std.sys.Clock.Test.advance(std.time.seconds(121))
+        let _ = agent(key, "draw", "{\"design\":\"$file\",\"html\":\"<div>y</div>\"}")
+        let all = turns_in(ada, file)
+        assert all.len() == 2 && all[0].id > all[1].id
+
+        // The first turn goes, and what came later stays.
+        let answer = ada.send("POST", "/api/files/$file/turns/${all[1].id}", "")
+        assert answer.status == 200
+        let taken = std.json.decode<engine.Taken>(answer.body)?
+        assert taken.kept == 0
+        let (doc, _) = Rooms.read(file)?
+        assert doc.children("page1").len() == 2
+        let _ = doc.apply_all(taken.ops)
+        assert doc.children("page1").len() == 1 && !doc.has(id)
+
+        // Only who may change the design gets there, and only to its own turns.
+        for turn in ["9999", "x"] { assert ada.send("POST", "/api/files/$file/turns/$turn", "").status == 404 }
+        let bob = joined("bob")
+        assert bob.send("GET", "/api/files/$file/turns", "").status == 404
+        assert bob.send("POST", "/api/files/$file/turns/${all[1].id}", "").status == 404
+
+        // What people do is no turn.
+        let own = ada.send("POST", "/api/files/$file/changes", "{\"tag\":\"v/1\",\"ops\":[{\"op\":\"set\",\"id\":\"$id\",\"key\":\"name\",\"value\":\"Mine\"}]}")
+        assert own.status == 200 && turns_in(ada, file).len() == 2
+    }
+}
+
+test "a picture with numbers comes with a list of them" {
+    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Test, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(TEST_SITE.clone()), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, Pantry.Memory, SqlSessions, bl.otel.Off, App("page") } {
+        let _ = sql.migrate(migrations())?
+        let ada = joined("ada")
+        let home = home_of(ada)
+        let file = part(ada.send("POST", "/api/workspaces/$home/files", r#"{"name":"One"}"#).body, "id")
+        let key = part(ada.send("POST", "/api/workspaces/$home/keys", r#"{"name":"cli"}"#).body, "link")
+        let id = words_of(agent(key, "draw", "{\"design\":\"$file\",\"html\":\"<div data-name='Card'>x</div>\"}"))["Done. New: ".len()..].clone()
+        let look = agent(key, "look", "{\"design\":\"$file\",\"node\":\"$id\",\"marks\":true}")
+        let job = worker("/internal/claim", r#"{"kinds":["look"]}"#).body
+        assert job.contains("\\\"marks\\\":true") && job.contains("data-id")
+        assert worker("/internal/done", "{\"job\":\"${part(job, "id")}\",\"answer\":\"QUJD\",\"scale\":1,\"marks\":[{\"id\":\"$id\",\"x\":0,\"y\":4.4,\"w\":100,\"h\":20}]}").status == 204
+        let answer = match bl.Later.collect(look.later) { .Piece { text, .. } => text, _ => "" }
+        assert answer.contains("\"data\":\"QUJD\"") && answer.contains("1  $id  ") && answer.contains("Card") && answer.contains("at 0,4  100 x 20")
     }
 }
 

@@ -1,0 +1,61 @@
+namespace engine
+
+priv fn card() -> Doc { drawn("<div><p>one</p><p>two</p></div>") }
+
+test "a whole turn of an agent goes away" {
+    let d = card()
+    let before = d.save()
+    let first: Vec<Op> = [set_op("n2", "text", "agent"), .SetToken { token: Token { name: "brand", value: "#123456" } }]
+    let second: Vec<Op> = [set_op("n2", "text", "agent again"), .Remove { id: "n3" }]
+    let back = d.apply_all(first)
+    let later = d.apply_all(second)
+    later.append_cloned(back)
+    first.append_cloned(second)
+    let taken = d.take_back(first, later)
+    assert taken.kept == 0
+    let again = d.apply_all(taken.ops)
+    std.test.assert_eq("design", d.save(), before)
+    // The one who took it back can have it again, and a second time there is nothing left.
+    assert d.take_back(first, later).ops.len() == 0
+    let _ = d.apply_all(again)
+    assert d.save() != before
+}
+
+test "what people did after an agent stays" {
+    let d = card()
+    let did: Vec<Op> = [set_op("n2", "text", "agent"), set_op("n2", "style.color", "red"), .SetToken { token: Token { name: "brand", value: "#123456" } }]
+    let back = d.apply_all(did)
+    let _ = d.apply_all([set_op("n2", "text", "person"), .SetToken { token: Token { name: "brand", value: "#654321" } }])
+    let taken = d.take_back(did, back)
+    assert taken.kept == 2
+    let _ = d.apply_all(taken.ops)
+    let n = d.nodes.get_cloned("n2") ?? Node { id: "", parent: "" }
+    assert n.text == "person" && n.style.get_cloned("color") is .None
+    assert d.tokens.any({ t => t.name == "brand" && t.value == "#654321" })
+}
+
+test "a frame of an agent stays while a person has a layer in it" {
+    let d = card()
+    let did: Vec<Op> = [.Add { node: Node { id: "f", parent: "page1" }, before: "" }, .Add { node: Node { id: "g", parent: "page1" }, before: "" }]
+    let back = d.apply_all(did)
+    let _ = d.apply_all([.Move { id: "n3", parent: "f", before: "" }])
+    let taken = d.take_back(did, back)
+    assert taken.kept == 1
+    let _ = d.apply_all(taken.ops)
+    assert d.has("f") && d.has("n3") && !d.has("g")
+}
+
+test "a layer goes back to its place, unless a person moved it on" {
+    let d = card()
+    let before = d.save()
+    let did: Vec<Op> = [.Move { id: "n3", parent: "page1", before: "" }]
+    let back = d.apply_all(did)
+    let far = d.clone()
+    let taken = d.take_back(did, back)
+    let _ = d.apply_all(taken.ops)
+    std.test.assert_eq("design", d.save(), before)
+    assert d.take_back(did, back).ops.len() == 0
+    let _ = far.apply_all([.AddPage { page: Page { id: "p2", name: "More" }, before: "" }, .Move { id: "n3", parent: "p2", before: "" }])
+    let kept = far.take_back(did, back)
+    assert kept.kept == 1 && kept.ops.len() == 0
+}
