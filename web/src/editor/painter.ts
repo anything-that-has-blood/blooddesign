@@ -297,7 +297,7 @@ export class Painter {
       if (which && !which.has(root)) return
       const numbers: number[] = []
       const items: Element[] = []
-      const reading = { numbers, items, fresh, toDesign, changed: which && changed ? new Set(changed) : undefined }
+      const reading = { numbers, items, fresh, toDesign, changed: changed ? new Set(changed) : undefined }
       const anew = !reading.changed || reading.changed.has(root)
       this.readInto(root, -1, anew, this.look(root, anew, false, fresh), reading)
       this.items[i] = items

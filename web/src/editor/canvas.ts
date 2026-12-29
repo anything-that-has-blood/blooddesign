@@ -163,6 +163,8 @@ export class Canvas {
           this.toRead === 'all' || this.unsaid === 'all' ? 'all' : new Set([...(this.unsaid ?? []), ...this.toRead])
       this.toRead = undefined
       this.takePictures()
+      // Whoever asked for this drawing, what is new has to become sharp, and screen readers have to get its words.
+      if (!sharp) this.rest()
     }
     if (sharp) {
       painter.sharpen(this.drawn, width, height)
@@ -390,9 +392,10 @@ export class Canvas {
   }
 
   private readAgain(el: Element | null) {
-    if (!this.painter || !el || el === this.world || this.toRead === 'all') return
+    if (!this.painter || !el || this.toRead === 'all') return
     this.toRead ??= new Set()
-    this.toRead.add(el)
+    // When a screen comes or goes, the painter sees that by itself.
+    if (el !== this.world) this.toRead.add(el)
   }
 
   private forget(el: HTMLElement) {
@@ -709,6 +712,17 @@ export class Canvas {
     }
   }
 
+  /** Does what waits until nothing has moved or changed for a moment. */
+  private rest() {
+    clearTimeout(this.calm)
+    this.calm = window.setTimeout(() => {
+      for (const el of this.movers) el.style.willChange = ''
+      this.bringWorld()
+      this.sharpen(0)
+      this.repaint(true)
+    }, 180)
+  }
+
   draw(marks: Marks) {
     const { x, y, z } = this.view
     const was = this.drawn
@@ -720,17 +734,8 @@ export class Canvas {
       if (z !== was.z) this.notes.style.setProperty('--z', String(z))
       this.drawn = this.view
       if (z !== was.z) this.fitNames()
-      clearTimeout(this.calm)
-      this.calm = window.setTimeout(() => {
-        for (const el of this.movers) el.style.willChange = ''
-        this.bringWorld()
-        this.sharpen(0)
-        this.repaint(true)
-      }, 180)
-    } else if ((this.toRead || this.shift) && this.painter) {
-      clearTimeout(this.calm)
-      this.calm = window.setTimeout(() => this.repaint(true), 180)
-    }
+      this.rest()
+    } else if (this.shift && this.painter) this.rest()
     this.repaint()
     marks.others.forEach(({ id, colour }, i) => {
       const rim = this.otherRims[i] ?? make('rim theirs', this.over)
