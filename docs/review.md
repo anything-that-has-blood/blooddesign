@@ -1,7 +1,7 @@
 # Review a design in a pull request
 
 A pull request that changes a [design in a folder](folder.md) can say what changed, show it, and fail when something is wrong. Two commands
-do this. They need no server, no login and no browser. The first release that has them is **0.4.0**, the next one: 0.3.0 does not know them.
+do this. They need no server, no login and no browser. The first release that has them is **0.4.0**.
 
 ```sh
 blooddesign check design
