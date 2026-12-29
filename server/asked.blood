@@ -1,0 +1,95 @@
+/// What `blooddesign sync` cannot decide: a folder and a design changed the same. It asks here with a key, and people decide in the
+/// page. A key only asks and reads what was decided. Everything that it sends is a stranger's, so it has bounds.
+namespace server
+
+const MOST_ASKED: u64 = 3
+const MOST_CONFLICTS: u64 = 500
+/// How much of a value stays, and how large both designs may be together. Larger ones are asked about without pictures.
+const MOST_SIDE: u64 = 2000
+const MOST_SIDES: u64 = 12_000_000
+const ASKED_DAYS: i64 = 30
+
+/// Something that both changed, with what each side has. `side` is `folder` or `design` once somebody decided.
+@derive(std.Json)
+pub struct AskedConflict { id: str, what: str, node: str, title: str = "", key: str, base: str = "", folder: str = "", design: str = "", side: str = "" }
+
+/// `base` is the design that both sides had, and `folder` what the folder has now.
+@derive(std.Json) priv struct AskBody { id: str = "", name: str = "", branch: str = "", base: str = "", folder: str = "", conflicts: Vec<AskedConflict> }
+@derive(std.Json) priv struct DecideBody { conflict: str, side: str }
+@derive(std.Json) priv struct Decided { id: str, side: str }
+@derive(std.Json, sql.Row) priv struct AskedSides { base: str, folder: str }
+@derive(sql.Row) priv struct AskedRow { id: str, name: str, branch: str, conflicts: str, at: i64 }
+@derive(std.Json) priv struct Asked { id: str, name: str, branch: str, at: i64, conflicts: Vec<AskedConflict> }
+
+priv fn AskedRow.open(r: AskedRow) -> Asked fails { bl.Fail } {
+    Asked { id: r.id.clone(), name: r.name.clone(), branch: r.branch.clone(), at: r.at, conflicts: std.json.decode<Vec<AskedConflict>>(r.conflicts) catch { _ => fail .Internal } }
+}
+
+/// What the folders of a design wait for, the newest first.
+priv fn asked_of(p: Place) -> Vec<Asked> needs { sql.Db, std.sys.Clock } fails { bl.Fail } {
+    let out: Vec<Asked> = []
+    for r in rows<AskedRow>("SELECT id, name, branch, conflicts, at FROM asked WHERE file = ? AND at > ? ORDER BY at DESC, id", [sql.text(p.file()), sql.int(now_ms() - ASKED_DAYS * DAY)])? { out.push(r.open()?) }
+    out
+}
+
+priv fn one_asked(p: Place, id: str) -> Asked needs { sql.Db } fails { bl.Fail } {
+    row<AskedRow>("SELECT id, name, branch, conflicts, at FROM asked WHERE file = ? AND id = ?", [sql.text(p.file()), sql.text(id)])?.open()?
+}
+
+priv fn asked_sides(p: Place, id: str) -> AskedSides needs { sql.Db } fails { bl.Fail } {
+    row<AskedSides>("SELECT base, folder FROM asked WHERE file = ? AND id = ?", [sql.text(p.file()), sql.text(id)])?
+}
+
+/// Whether a folder has to wait: `open`, `decided`, or nothing when nobody is asked.
+priv fn state_of_asked(p: Place, id: str) -> str needs { sql.Db } {
+    if id == "" { return "" }
+    let a = one_asked(p, id) ?? return ""
+    if a.conflicts.all({ c => c.side != "" }) { "decided" } else { "open" }
+}
+
+priv fn design_text(text: str) -> str fails { bl.Fail } {
+    if text == "" { return "" }
+    (engine.Doc.load(text) catch { _ => fail bl.invalid("plan", "one of the designs cannot be read") }).save()
+}
+
+/// Asks the people of a design. What was decided about the same conflict stays, and without any conflict there is nothing to ask.
+priv fn ask_people(p: Place, b: AskBody) -> str needs { Shop } fails { bl.Fail } {
+    p.need_edit()?
+    if b.conflicts.len() > MOST_CONFLICTS { fail bl.invalid("plan", "these are more than $MOST_CONFLICTS conflicts at once") }
+    if b.base.len() + b.folder.len() > MOST_SIDES { fail .PayloadTooLarge }
+    let old: Option<Asked> = if (try one_asked(p, b.id)) is .Ok(a) { .Some(a.clone()) } else { .None }
+    if b.conflicts.len() == 0 {
+        if old.is_some() {
+            let _ = run("DELETE FROM asked WHERE file = ? AND id = ?", [sql.text(p.file()), sql.text(b.id)])?
+            tell_file(p.file(), "asked", "{}")
+        }
+        return ""
+    }
+    let sides = Map.new<str, str>()
+    if old is .Some(a) { for c in a.conflicts { sides.insert(c.id.clone(), c.side.clone()) } }
+    let all: Vec<AskedConflict> = []
+    for c in b.conflicts {
+        if c.id == "" || c.id.len() > 80 { fail bl.invalid("plan", "a conflict has no name") }
+        all.push(AskedConflict {
+            id: c.id.clone(), what: engine.cut(c.what, 20), node: engine.cut(c.node, 200), title: engine.cut(c.title, 200), key: engine.cut(c.key, 400)
+            base: engine.cut(c.base, MOST_SIDE), folder: engine.cut(c.folder, MOST_SIDE), design: engine.cut(c.design, MOST_SIDE), side: sides.get_cloned(c.id) ?? ""
+        })
+    }
+    let id = if old.is_some() { b.id.clone() } else { new_id(12)? }
+    let _ = run("INSERT INTO asked (id, file, name, branch, base, folder, conflicts, at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) ON CONFLICT (id) DO UPDATE SET name = ?3, branch = ?4, base = ?5, folder = ?6, conflicts = ?7, at = ?8", [sql.text(id), sql.text(p.file()), sql.text(engine.cut(b.name, 80)), sql.text(engine.cut(b.branch, 80)), sql.text(design_text(b.base)?), sql.text(design_text(b.folder)?), sql.text(std.json.encode(all)), sql.int(now_ms())])?
+    let _ = run("DELETE FROM asked WHERE at < ?1 OR (file = ?2 AND id NOT IN (SELECT id FROM asked WHERE file = ?2 ORDER BY at DESC, id = ?3 DESC LIMIT $MOST_ASKED))", [sql.int(now_ms() - ASKED_DAYS * DAY), sql.text(p.file()), sql.text(id)])?
+    tell_file(p.file(), "asked", "{}")
+    id
+}
+
+/// One person says whose side counts. A conflict that is not there any more changed in between.
+priv fn decide(p: Place, id: str, b: DecideBody) -> Asked needs { sql.Db, bl.Live } fails { bl.Fail } {
+    p.need_edit()?
+    if b.side != "folder" && b.side != "design" { fail .BadRequest }
+    let a = one_asked(p, id) catch { _ => fail .Conflict }
+    if !a.conflicts.any({ c => c.id == b.conflict }) { fail .Conflict }
+    a.conflicts = a.conflicts.map({ c => if c.id == b.conflict { AskedConflict { side: b.side.clone(), ..c.clone() } } else { c.clone() } })
+    let _ = run("UPDATE asked SET conflicts = ? WHERE file = ? AND id = ?", [sql.text(std.json.encode(a.conflicts)), sql.text(p.file()), sql.text(id)])?
+    tell_file(p.file(), "asked", "{}")
+    a
+}

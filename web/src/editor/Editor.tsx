@@ -51,11 +51,27 @@ import { me } from '../me'
 import { Wait } from '../opening'
 import { at, CODE_MS, go, within } from '../route'
 import { TypefaceSheet } from '../Typefaces'
-import { type Choice, colorOf, download, during, Face, Icon, looks, menuUnder, openMenu, tell, tellWhy } from '../ui'
+import {
+  Act,
+  type Choice,
+  colorOf,
+  download,
+  during,
+  Face,
+  Icon,
+  looks,
+  menuUnder,
+  openMenu,
+  Trouble,
+  tell,
+  tellWhy,
+  useWork,
+} from '../ui'
 import { takeWaiting } from '../waiting'
 import { BuildSheet } from './Build'
 import type { Changes as ChangesView } from './Changes'
 import { Chat } from './Chat'
+import type { Choose as ChooseView } from './Choose'
 import { isUnderTop } from './canvas'
 import * as todo from './commands'
 import { Help, ShareSheet, Versions } from './dialogs'
@@ -459,6 +475,15 @@ export function Bench(props: { s: Studio; join?: string; restart?: () => void; c
   const unloaded = () => {
     throw new Error('This view did not load. Check the connection and try again.')
   }
+  /** The same for what a folder and the design both changed. */
+  const [deciding, setDeciding] = createSignal<{ View: typeof ChooseView }>()
+  const toDecide = useWork()
+  const decide = async () => {
+    const { Choose: View } = await within(CODE_MS, import('./Choose')).catch(unloaded)
+    s.tool.set('move')
+    setDeciding({ View })
+  }
+  const open = () => s.undecided.see().reduce((sum, a) => sum + a.conflicts.filter((c) => c.side === '').length, 0)
   const compare = async (from: string) => {
     const { Changes: View } = await within(CODE_MS, import('./Changes')).catch(unloaded)
     s.tool.set('move')
@@ -1112,6 +1137,15 @@ export function Bench(props: { s: Studio; join?: string; restart?: () => void; c
             </div>
           )}
         </Show>
+        <Show when={open() > 0}>
+          <div class="deciding" role="status">
+            <span>
+              A folder and this design changed the same. {open()} to decide.
+              <Trouble of={toDecide} />
+            </span>
+            <Act of={toDecide} class="btn small main" text="Decide" now="Opening" do={decide} />
+          </div>
+        </Show>
         <PenBar s={s} />
         <Show when={isCommenting()}>
           <RemarkBar s={s} list={() => setPanels(!panels())} done={() => s.tool.set('move')} />
@@ -1328,6 +1362,17 @@ export function Bench(props: { s: Studio; join?: string; restart?: () => void; c
             from={from}
             close={() => {
               setChanges(undefined)
+              s.canvas.stage.focus()
+            }}
+          />
+        )}
+      </Show>
+      <Show when={deciding()} keyed>
+        {({ View }) => (
+          <View
+            s={s}
+            close={() => {
+              setDeciding(undefined)
               s.canvas.stage.focus()
             }}
           />

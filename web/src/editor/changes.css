@@ -430,7 +430,72 @@
     repeating-conic-gradient(#cdcccb 0 25%, #fff 0 50%) 0 0 / 8px 8px;
 }
 
+/* Whose side counts */
+.choice {
+  display: grid;
+  align-content: start;
+  gap: 8px;
+  min-height: 81px;
+  justify-items: start;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--panel);
+}
+
+.choice.chosen {
+  border-color: var(--mat);
+  background: var(--mat-soft);
+}
+
+.changes-body.choosing {
+  grid-template-columns: 290px minmax(0, 1fr);
+}
+
+.choosing-stage {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  min-width: 0;
+  min-height: 0;
+}
+
+.choosing-head {
+  display: grid;
+  gap: 4px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--line);
+}
+
+.change .titled {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
+
+.change .titled > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.how.open {
+  --how: var(--ink-2);
+}
+
+:root[data-look="dark"] .how.open {
+  --how: var(--ink-2);
+}
+
 @media (width < 760px) {
+  .changes-body.choosing {
+    grid-template: 26dvh minmax(0, 1fr) / 1fr;
+  }
+
+  .choice .btn {
+    width: 100%;
+    min-height: 40px;
+  }
+
   .changes-bar {
     flex-wrap: wrap;
     gap: 4px;

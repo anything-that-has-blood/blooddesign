@@ -15,6 +15,11 @@ pub service Shelf {
     fn follow(system: str, values: Vec<engine.Token>)
     /// How many changes came from the folder.
     fn pushes() -> u64
+    /// How many conflicts wait for somebody.
+    fn open() -> u64
+    /// Somebody says whose side counts for all that is open, now or after some more looks at the design.
+    fn decide(side: str)
+    fn decide_later(looks: u64, side: str)
 }
 
 priv struct Book {
@@ -28,11 +33,17 @@ priv struct Book {
     before: u64 = 0
     after: u64 = 0
     came: u64 = 0
+    question: Vec<FarConflict> = []
+    later: u64 = 0
+    side: str = ""
 }
 
 priv fn Book.about(b: Book, doc: str) -> Vec<u8> {
-    bytes_of(std.json.encode(FarDesign { name: b.name.clone(), system: if b.system == "" { .None } else { .Some(engine.SystemName { id: b.system.clone(), name: "Workbench" }) }, seq: b.seq, doc: doc.clone(), values: b.values.clone() }))
+    bytes_of(std.json.encode(FarDesign { name: b.name.clone(), system: if b.system == "" { .None } else { .Some(engine.SystemName { id: b.system.clone(), name: "Workbench" }) }, seq: b.seq, doc: doc.clone(), values: b.values.clone(), asked: if b.question.len() == 0 { "" } else if b.open() == 0 { "decided" } else { "open" } }))
 }
+
+priv fn Book.open(b: Book) -> u64 { b.question.filter({ c => c.side == "" }).len() }
+priv fn Book.decide(mut b: Book, side: str) { b.question = b.question.map({ c => if c.side == "" { FarConflict { side: side.clone(), ..c.clone() } } else { c.clone() } }) }
 
 priv fn Book.change(mut b: Book, p: FarPush) -> (u16, Vec<u8>) {
     if p.base != b.seq { return (409, []) }
@@ -60,7 +71,19 @@ priv fn Book.answer(mut b: Book, method: str, path: str, body: str) -> (u16, Vec
         }
         ("POST", "/folder/d1") => if (try std.json.decode<FarPush>(body)) is .Ok(p) { b.change(p) } else { (400, []) }
         ("GET", "/folder/d1") => (200, b.about(b.doc.save()))
-        ("POST", "/folder/d1/here") => (200, b.about(""))
+        ("POST", "/folder/d1/here") => {
+            if b.later > 0 && b.question.len() > 0 {
+                b.later -= 1
+                if b.later == 0 { b.decide(b.side.clone()) }
+            }
+            (200, b.about(""))
+        }
+        ("POST", "/folder/d1/asked") => if (try std.json.decode<FarAsk>(body)) is .Ok(a) {
+            let old = b.question.clone()
+            b.question = a.conflicts.map({ c => FarConflict { side: (old.find({ o => o.id == c.id }) ?? c.clone()).side.clone(), ..c.clone() } })
+            (200, bytes_of("{\"id\":\"q1\"}"))
+        } else { (400, []) }
+        ("GET", "/folder/d1/asked/q1") => (200, bytes_of(std.json.encode(b.question.filter({ c => c.side != "" }).map({ c => FarSide { id: c.id.clone(), side: c.side.clone() } }))))
         _ => (404, [])
     }
 }
@@ -99,6 +122,14 @@ priv layer Shelf.Memory(): Shelf {
         } })
     }
     fn pushes() -> u64 { book.with({ mut b => b.came }) }
+    fn open() -> u64 { book.with({ mut b => b.open() }) }
+    fn decide(side: str) { book.with({ mut b => b.decide(side) }) }
+    fn decide_later(looks: u64, side: str) {
+        book.with({ mut b => {
+            b.later = looks
+            b.side = side.clone()
+        } })
+    }
 }
 
 priv layer Far.Near: Far needs { Shelf } { fn ask(method: str, path: str, body: str) -> (u16, Vec<u8>) { Shelf.answer(method, path, body) } }
@@ -474,5 +505,83 @@ test "wherever a link stops, the next one makes the same pair" {
             steps += 1
         }
         assert steps >= 5
+    }
+}
+
+test "what people decide in the page counts, and only while both sides stay as they were" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Silent, Shelf.Memory() } {
+        Shelf.draw(at_first())
+        link("d1", How {})?
+        edit(PAY, "Total", "Ours")?
+        edit(PAY, "24.00", "30.00")?
+        Shelf.draw([setting("b", "text", "Theirs"), setting("c", "text", "31.00")])
+        let said = why(try sync(How {}))
+        assert said.contains("Layer \"Ours\", text") && said.contains("in the page: https://yard.test/d/d1") && Shelf.open() == 2
+        // Nothing goes on before all of it is decided.
+        assert why(try sync(How {})) == said && Shelf.pushes() == 0
+        Shelf.decide("design")
+        // One side changes again, so that one is open again. The other decision stays.
+        edit(PAY, "Ours", "Mine")?
+        assert why(try sync(How {})).contains("\"Mine\"") && Shelf.open() == 1 && Shelf.pushes() == 0
+        Shelf.decide("folder")
+        sync(How {})?
+        assert is_in_step()? && shown_by("b") == "Mine" && shown_by("c") == "31.00" && Shelf.open() == 0
+        assert Disk { root: "/work/design" }.state()?.map({ move s => s.asked.clone() }) == .Some("")
+
+        // A layer that one side took away, and the name of the design.
+        edit("/work/design/design.json", "\"Ferry\",", "\"Ferry two\",")?
+        Shelf.rename("Ferry app")
+        Shelf.draw([.Remove { id: "b" }])
+        edit(PAY, "Mine", "Sum")?
+        assert (try sync(How {})) is .Err(_) && Shelf.open() == 2
+        Shelf.decide("design")
+        sync(How {})?
+        assert is_in_step()? && Shelf.name() == "Ferry app" && !Shelf.doc().has("b") && std.sys.Fs.read_text("/work/design/design.json")?.contains("Ferry app")
+
+        // One word at the terminal decides for all, and nobody is asked any more.
+        edit(PAY, "31.00", "32.00")?
+        Shelf.draw([setting("c", "text", "33.00")])
+        assert (try sync(How {})) is .Err(_) && Shelf.open() == 1
+        sync(How { take: "folder" })?
+        assert is_in_step()? && shown_by("c") == "32.00" && Shelf.open() == 0
+    }
+}
+
+test "a watch goes on when people have decided" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Silent, Shelf.Memory(), Far.Near } {
+        Shelf.draw(at_first())
+        link("d1", How {})?
+        let disk = Disk { root: "/work/design" }
+        let l = Linked { disk: disk.clone(), repo: .None, state: disk.state()? ?? fail Trouble { why: "no state" } }
+        let w = Watched { how: How { watch: true } }
+        for _ in 0..8 { looked(mut l, mut w)? }
+        edit(PAY, "Total", "Ours")?
+        Shelf.draw([setting("b", "text", "Theirs")])
+        for _ in 0..40 { looked(mut l, mut w)? }
+        assert w.trouble.contains("in the page") && Shelf.open() == 1 && Shelf.pushes() == 0
+        Shelf.decide("folder")
+        for _ in 0..8 { looked(mut l, mut w)? }
+        assert w.trouble == "" && is_in_step()? && shown_by("b") == "Ours" && Shelf.open() == 0
+    }
+}
+
+/// A terminal with somebody at it.
+priv layer OnScreen: std.sys.Stdio {
+    fn read_in(mut into: std.bytes.Bytes) -> u64 { 0 }
+    fn write_out(bytes: [u8]) {}
+    fn write_err_bytes(bytes: [u8]) {}
+    fn eprintln(s: str) {}
+    fn is_tty(fd: i32) -> bool { true }
+}
+
+test "at a terminal, a sync waits until people have decided" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, OnScreen, Shelf.Memory() } {
+        Shelf.draw(at_first())
+        link("d1", How {})?
+        edit(PAY, "Total", "Ours")?
+        Shelf.draw([setting("b", "text", "Theirs")])
+        Shelf.decide_later(6, "design")
+        sync(How {})?
+        assert is_in_step()? && shown_by("b") == "Theirs" && Shelf.open() == 0
     }
 }

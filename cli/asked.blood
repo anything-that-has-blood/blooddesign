@@ -1,0 +1,146 @@
+/// When the folder and the design changed the same, people choose in the page whose side counts. `sync` asks there, and takes what
+/// they decided. A decision is about what both sides had at that moment: when one of them changes again, it is open again.
+namespace cli
+
+/// Of more than these nobody chooses one by one, and designs that are larger together go without pictures.
+const MOST_ASKED: u64 = 500
+const MOST_SIDES: u64 = 12_000_000
+const MOST_SIDE: u64 = 2000
+
+/// A conflict as the page shows it. `side` is empty until somebody decided.
+@derive(std.Json) priv struct FarConflict { id: str, what: str, node: str, title: str = "", key: str, base: str = "", folder: str = "", design: str = "", side: str = "" }
+@derive(std.Json) priv struct FarAsk { id: str, name: str = "", branch: str = "", base: str = "", folder: str = "", conflicts: Vec<FarConflict> = [] }
+@derive(std.Json) priv struct FarSide { id: str, side: str }
+
+/// Both sides in one design. `open` is what nobody decided, and `all` has the decided conflicts, too.
+pub struct Together { doc: engine.Doc, label: engine.Label, open: Vec<engine.Conflict> = [], all: Vec<FarConflict> = [] }
+
+priv fn short_sum(text: str) -> str {
+    let sum = std.crypto.sha256(text)
+    std.enc.hex_str(sum[0..16])
+}
+
+/// The name of a conflict together with what both sides have.
+priv fn decision_name(c: engine.Conflict, ours: engine.Doc, theirs: engine.Doc) -> str {
+    let about = std.json.encode(c)
+    // These are about more than the words that they have.
+    if c.key == "gone" || c.key == "all" || c.key == "fits" {
+        for d in [ours.clone(), theirs.clone()] {
+            about.push(match c.what {
+                "layer" | "page" => std.json.encode(d.subtree(c.id))
+                "value" => std.json.encode(d.tokens)
+                "typeface" => std.json.encode(d.faces)
+                _ => d.save()
+            })
+        }
+    }
+    short_sum(about)
+}
+
+priv fn as_asked(c: engine.Conflict, id: str, side: str) -> FarConflict {
+    FarConflict { id: id.clone(), what: c.what.clone(), node: c.id.clone(), title: c.title.clone(), key: c.key.clone(), base: engine.cut(c.base, MOST_SIDE), folder: engine.cut(c.ours, MOST_SIDE), design: engine.cut(c.theirs, MOST_SIDE), side: side.clone() }
+}
+
+/// Puts both sides together with what people chose. What they took can show a conflict that was not seen before.
+pub fn Linked.with_sides(l: Linked, base: engine.Doc, near: Near, there: engine.Doc, label: engine.Label, sides: Map<str, str>) -> Together {
+    let names = Set.new<str>()
+    let all: Vec<FarConflict> = []
+    let m = engine.merge(base, near.doc, there, names)
+    for _ in 0..8 {
+        let had = names.len()
+        for c in m.conflicts {
+            let id = decision_name(c, near.doc, there)
+            if (sides.get_cloned(id) ?? "") == "design" && names.insert(c.name()) { all.push(as_asked(c, id, "design")) }
+        }
+        if names.len() == had { break }
+        m = engine.merge(base, near.doc, there, names)
+    }
+    let out = Together { doc: m.doc.clone(), label: near.label.clone() }
+    let left = m.conflicts.clone()
+    out.label = l.label(near.label, label, "", mut left)
+    for c in left {
+        let id = decision_name(c, near.doc, there)
+        let side = sides.get_cloned(id) ?? ""
+        all.push(as_asked(c, id, side))
+        if side == "design" && c.what == "design" && c.key == "name" { out.label.name = label.name.clone() } else if side == "design" && c.what == "design" && c.key == "system" {
+            out.label.system = label.system.clone()
+            out.label.values = label.values.clone()
+        } else if side != "folder" { out.open.push(c.clone()) }
+    }
+    out.all = all
+    out
+}
+
+/// What people decided so far. A question that the server does not have any more is as good as not asked.
+pub fn Linked.sides(mut l: Linked) -> Map<str, str> needs { Side } fails { Trouble } {
+    let out = Map.new<str, str>()
+    if l.state.asked == "" { return out }
+    let (status, raw) = Far.ask("GET", "${l.at()}/asked/${l.state.asked}", "")
+    if status == 404 {
+        l.told = ""
+        l.state.asked = ""
+        l.save()?
+        return out
+    }
+    if status != 200 { fail no_answer(status, raw) }
+    for s in read_as<Vec<FarSide>>(raw)? { out.insert(s.id.clone(), s.side.clone()) }
+    out
+}
+
+/// Asks the people of the design, and gives whether they can choose there. A server that does not know this, or a key that may not
+/// change the design, is no trouble of its own.
+pub fn Linked.ask_people(mut l: Linked, base: engine.Doc, near: Near, all: Vec<FarConflict>) -> bool needs { Side } {
+    if all.len() > MOST_ASKED { return false }
+    let sum = short_sum("${std.json.encode(all.map({ c => c.id.clone() }))}${near.doc.save()}")
+    if l.told == sum && l.state.asked != "" { return true }
+    // The pictures of the folder have to be there to be seen.
+    let _ = try l.send_assets(near.doc, near.assets)
+    let ask = FarAsk { id: l.state.asked.clone(), name: name_of_folder(l.disk.root, l.repo), branch: if l.repo is .Some(r) { r.branch() } else { "" }, conflicts: all.clone() }
+    let (was, has) = (base.save(), near.doc.save())
+    if was.len() + has.len() <= MOST_SIDES {
+        ask.base = was
+        ask.folder = has
+    }
+    let (status, raw) = Far.ask("POST", "${l.at()}/asked", engine.with_assets(std.json.encode(ask), l.names_there()))
+    if status != 200 { return false }
+    let got = read_as<FarId>(raw) ?? return false
+    l.told = sum
+    if l.state.asked == got.id { return true }
+    l.state.asked = got.id.clone()
+    (try l.save()) is .Ok(_)
+}
+
+/// There is nothing to choose any more.
+pub fn Linked.end_question(mut l: Linked) needs { Side } fails { Trouble } {
+    if l.state.asked == "" { return }
+    let (status, _) = Far.ask("POST", "${l.at()}/asked", std.json.encode(FarAsk { id: l.state.asked.clone() }))
+    if status == 0 { return }
+    l.told = ""
+    l.state.asked = ""
+    l.save()?
+}
+
+/// The same as `settle`, but at a terminal it waits until people decided, and goes on.
+pub fn Linked.settle_with_people(mut l: Linked, how: How) needs { Side } fails { Trouble } {
+    let said = ""
+    loop {
+        let e = match (try l.settle(how)) {
+            .Ok(_) => return
+            .Err(e) => e.clone()
+        }
+        if !e.asks || !std.sys.Stdio.is_tty(0) { fail e }
+        if e.why != said {
+            std.sys.Stdio.eprintln(e.why)
+            say("Waiting until all of it is decided. Ctrl-C stops it, and the next sync takes what was decided.")
+            said = e.why.clone()
+        }
+        let seq = l.ask(false)?.seq
+        loop {
+            pause(TICK_MS)
+            match (try l.ask(false)) {
+                .Ok(now) => if now.asked != "open" || now.seq != seq { break }
+                .Err(e) => if e.ends { fail e.clone() }
+            }
+        }
+    }
+}

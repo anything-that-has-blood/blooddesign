@@ -7,7 +7,7 @@ priv enum Route {
     Workspaces, NewWorkspace, Workspace, RenameWorkspace, DeleteWorkspace, ChangeRole, Invite, DropInvite, Offer, Accept
     Files, NewFile, File, RenameFile, Trash, Restore, DeleteFile, Share, Events, Change, Here, Thumb, Screens
     Versions, SaveVersion, VersionDoc, GoBack
-    Comments, Comment, Resolve, DeleteComment, Votes, Vote
+    Comments, Comment, Resolve, DeleteComment, Votes, Vote, Asked, AskedSides, Decide
     Chat, Ask, Stop, ClearChat
     Export, ExportDesigns, ImportDesigns, Pictures, KeepPicture, DeletePicture, Fonts, KeepFont
     Systems, KeepSystem, DeleteSystem, FollowedSystem, UseSystem, Guard, NewSystem, Parts, Publish
@@ -31,6 +31,7 @@ priv const ROUTES: bl.Router<Route> = bl.Router.new<Route>()
     .get("/api/files/{f}/versions", .Versions).post("/api/files/{f}/versions", .SaveVersion).get("/api/files/{f}/versions/{id}", .VersionDoc).post("/api/files/{f}/versions/{id}", .GoBack)
     .get("/api/files/{f}/comments", .Comments).post("/api/files/{f}/comments", .Comment).post("/api/files/{f}/comments/{id}/resolve", .Resolve).delete("/api/files/{f}/comments/{id}", .DeleteComment)
     .get("/api/files/{f}/votes", .Votes).post("/api/files/{f}/votes", .Vote)
+    .get("/api/files/{f}/asked", .Asked).get("/api/files/{f}/asked/{id}", .AskedSides).post("/api/files/{f}/asked/{id}", .Decide)
     .get("/api/files/{f}/chat", .Chat).post("/api/files/{f}/chat", .Ask).post("/api/files/{f}/chat/stop", .Stop).delete("/api/files/{f}/chat", .ClearChat)
     .post("/api/files/{f}/export", .Export).get("/api/files/{f}/system", .FollowedSystem).post("/api/files/{f}/system", .UseSystem).post("/api/files/{f}/guard", .Guard)
     .get("/api/workspaces/{w}/pictures", .Pictures).post("/api/workspaces/{w}/pictures", .KeepPicture).delete("/api/workspaces/{w}/pictures/{id}", .DeletePicture)
@@ -453,6 +454,12 @@ priv fn in_file(route: Route, req: bl.Req, p: Place) -> bl.Resp needs { Shop } f
             let b = req.json<VoteBody>()?
             vote(p, b.node, b.on)?
             ok()
+        }
+        .Asked => bl.Resp.json(200, asked_of(p)?)
+        .AskedSides => bl.Resp.json(200, asked_sides(p, id)?)
+        .Decide => {
+            need_calm("decide", p.member().user(), 120, 300)?
+            bl.Resp.json(200, decide(p, id, req.json<DecideBody>()?)?)
         }
         .Chat => bl.Resp.json(200, ChatAnswer { messages: messages_of(p)?, run: run_in(p)? })
         .Ask => {

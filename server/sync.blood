@@ -8,15 +8,15 @@ const FOLDER_TAG: str = "folder"
 const MOST_FOLDER_OPS: u64 = 50_000
 
 @derive(std.Json) priv struct FolderSystem { id: str, name: str }
-@derive(std.Json) priv struct FolderAnswer { name: str, system: Option<FolderSystem>, seq: u64, values: Vec<engine.Token> }
+@derive(std.Json) priv struct FolderAnswer { name: str, system: Option<FolderSystem>, seq: u64, values: Vec<engine.Token>, asked: str = "" }
 @derive(std.Json) priv struct NewFolderBody { name: str, system: str = "" }
 /// Changes to the design as it was at the number `base`. A name or a system that is not said stays.
 @derive(std.Json) priv struct FolderBody { base: u64, ops: Vec<engine.Op> = [], name: Option<str> = .None, system: Option<str> = .None }
 @derive(std.Json) priv struct FolderChanged { seq: u64, system_known: bool }
 @derive(std.Json) priv struct FolderAsset { name: str = "", data: str, family: str = "", weight: str = "400", italic: bool = false }
 @derive(std.Json) priv struct FolderSource { src: str }
-/// Where the folder is, for the people who have the design open. Without a name nobody is told.
-@derive(std.Json) priv struct FolderPlace { name: str = "", branch: str = "" }
+/// Where the folder is, for the people who have the design open. Without a name nobody is told. `asked` is what it asked them.
+@derive(std.Json) priv struct FolderPlace { name: str = "", branch: str = "", asked: str = "" }
 
 /// Answers in words when something does not work, because a person reads them in a terminal.
 priv fn answer_folder(req: bl.Req) -> bl.Resp needs { Shop } fails { bl.Fail } {
@@ -60,8 +60,10 @@ priv fn folder_request(req: bl.Req, caller: Caller) -> bl.Resp needs { Shop } fa
         ("POST", "here") => {
             let b = req.json<FolderPlace>()?
             if b.name != "" { tell_file(p.file(), "folder", std.json.encode(FolderPlace { name: engine.cut(b.name, 80), branch: engine.cut(b.branch, 80) })) }
-            bl.Resp.json(200, about_folder(p)?)
+            bl.Resp.json(200, FolderAnswer { asked: state_of_asked(p, b.asked), ..about_folder(p)? })
         }
+        ("POST", "asked") => bl.Resp.json(200, IdAnswer { id: ask_people(p, req.json<AskBody>()?)? })
+        ("GET", "asked") => bl.Resp.json(200, one_asked(p, steps.get_cloned(4) ?? "")?.conflicts.filter({ c => c.side != "" }).map({ c => Decided { id: c.id.clone(), side: c.side.clone() } }))
         _ => fail .NotFound
     }
 }

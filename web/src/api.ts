@@ -99,6 +99,20 @@ export type Skill = {
   own: boolean
 }
 export type Version = { id: string; name: string; author: string; at: number }
+/** Something that a folder and the design both changed. `side` is whose counts, once somebody decided. */
+export type Conflict = {
+  id: string
+  what: 'layer' | 'page' | 'value' | 'typeface' | 'design'
+  node: string
+  title: string
+  key: string
+  base: string
+  folder: string
+  design: string
+  side: '' | 'folder' | 'design'
+}
+/** What `blooddesign sync` waits for. */
+export type Asked = { id: string; name: string; branch: string; at: number; conflicts: Conflict[] }
 export type Remark = {
   id: string
   thread: string

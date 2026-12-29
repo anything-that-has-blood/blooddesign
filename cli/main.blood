@@ -30,7 +30,8 @@ const HELP: str = r##"blooddesign: work on designs from a terminal
                                     a page with each screen before and after. Needs no server
   blooddesign sync [FOLDER]           Bring the changes of the design to the folder, and those of the folder
                                     to the design. --watch goes on while people work.
-                                    --take folder or --take design decides where both changed the same,
+                                    Where both changed the same, choose in the page of the design, or for
+                                    all at once with --take folder or --take design.
                                     --yes agrees to what it would ask, --fonts keeps typefaces in the folder
   blooddesign merge-file BASE OURS THEIRS [PATH]
                                     Merge a file of a design folder by layers, for Git. Tell Git about it once:
@@ -54,6 +55,8 @@ pub struct Trouble {
     why: str
     /// Whether it stays as it is, however long somebody waits.
     ends: bool = false
+    /// Whether people can decide it in the page.
+    asks: bool = false
 }
 
 @derive(std.Json) priv struct Login { address: str = "", key: str = "" }

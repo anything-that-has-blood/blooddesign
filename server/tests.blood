@@ -1435,3 +1435,53 @@ test "the guard goes along, and agents hear of it before they begin" {
 }
 
 @derive(std.Json) priv struct OldDesign { name: str, doc: str, system: str = "", source: bool = false, rules: str = "" }
+
+/// A question of a folder. It also says who won, which a key must not.
+priv fn question(doc: str, id: str, names: Vec<str>) -> str {
+    let all: Vec<AskedConflict> = names.map({ n => AskedConflict { id: n.clone(), what: "layer", node: "b", key: "text", folder: "Ours", design: "Theirs", side: "folder" } })
+    std.json.encode(AskBody { id: id.clone(), name: "app/design", base: doc.clone(), folder: doc.clone(), conflicts: all })
+}
+
+priv fn asked_state(file: str, key: str, id: str) -> str needs { bl.Web } { part(by_folder("POST", "/$file/here", key, "{\"asked\":\"$id\"}").body, "asked") }
+
+test "a folder asks, people decide, and a key only asks" {
+    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Fixed, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(TEST_SITE.clone()), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, Pantry.Memory, SqlSessions, bl.otel.Off, App("page") } {
+        let _ = sql.migrate(migrations())?
+        let ada = joined("ada")
+        let bob = joined("bob")
+        let file = part(ada.send("POST", "/api/workspaces/${home_of(ada)}/files", r#"{"name":"One"}"#).body, "id")
+        let key = part(ada.send("POST", "/api/workspaces/${home_of(ada)}/keys", r#"{"name":"cli"}"#).body, "link")
+        let other = part(bob.send("POST", "/api/workspaces/${home_of(bob)}/keys", r#"{"name":"cli"}"#).body, "link")
+        let doc = engine.Doc.empty().save()
+        assert by_folder("POST", "/$file/asked", other, question(doc, "", ["one"])).status == 404 && by_folder("POST", "/$file/asked", "", question(doc, "", ["one"])).status == 401
+        let made = by_folder("POST", "/$file/asked", key, question(doc, "", ["one", "two"]))
+        let asked = part(made.body, "id")
+        assert made.status == 200 && asked.len() == 12
+        // What a key says about a side does not count.
+        assert asked_state(file, key, asked) == "open" && by_folder("GET", "/$file/asked/$asked", key, "").body == "[]"
+        let list = ada.send("GET", "/api/files/$file/asked", "")
+        assert list.status == 200 && list.body.contains("app/design") && !list.body.contains("\"pages\"")
+        assert ada.send("GET", "/api/files/$file/asked/$asked", "").body.contains("pages")
+
+        let at = "/api/files/$file/asked/$asked"
+        assert bob.send("GET", "/api/files/$file/asked", "").status == 404 && bob.send("POST", at, r#"{"conflict":"one","side":"folder"}"#).status == 404
+        assert ada.send("POST", at, r#"{"conflict":"one","side":"mine"}"#).status == 400 && ada.send("POST", at, r#"{"conflict":"three","side":"folder"}"#).status == 409
+        assert ada.send("POST", at, r#"{"conflict":"one","side":"folder"}"#).status == 200 && asked_state(file, key, asked) == "open"
+        assert ada.send("POST", at, r#"{"conflict":"two","side":"design"}"#).status == 200 && asked_state(file, key, asked) == "decided"
+        std.test.assert_eq("sides", by_folder("GET", "/$file/asked/$asked", key, "").body, r#"[{"id":"one","side":"folder"},{"id":"two","side":"design"}]"#)
+
+        // Asked again, what was decided stays, and what is new is open.
+        assert part(by_folder("POST", "/$file/asked", key, question(doc, asked, ["two", "three"])).body, "id") == asked && asked_state(file, key, asked) == "open"
+        std.test.assert_eq("kept", by_folder("GET", "/$file/asked/$asked", key, "").body, r#"[{"id":"two","side":"design"}]"#)
+        assert ada.send("POST", at, r#"{"conflict":"one","side":"folder"}"#).status == 409
+        assert by_folder("POST", "/$file/asked", key, question(doc, asked, [])).status == 200 && asked_state(file, key, asked) == "" && ada.send("GET", "/api/files/$file/asked", "").body == "[]"
+
+        // Bounds: so many questions for a design, so many conflicts in one, and designs that can be read.
+        for _ in 0..5 { assert by_folder("POST", "/$file/asked", key, question(doc, "", ["one"])).status == 200 }
+        assert ada.send("GET", "/api/files/$file/asked", "").body.split("app/design").len() == 4
+        let many: Vec<str> = []
+        for i in 0..501 { many.push("c$i") }
+        assert by_folder("POST", "/$file/asked", key, question(doc, "", many)).status == 422
+        assert by_folder("POST", "/$file/asked", key, r#"{"base":"{","conflicts":[{"id":"a","what":"layer","node":"b","key":"text"}]}"#).status == 422
+    }
+}
