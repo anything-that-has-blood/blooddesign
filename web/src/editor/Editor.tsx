@@ -59,7 +59,6 @@ import {
   colorOf,
   download,
   during,
-  Face,
   Icon,
   looks,
   menuUnder,
@@ -92,6 +91,7 @@ import { keys, nodeMenu } from './menus'
 import { Compare, letterOf, OptionsSheet, openOptions, optionsOf } from './Options'
 import { Pages } from './Pages'
 import { PenBar } from './Pen'
+import { People } from './People'
 import { Play } from './Play'
 import { besideOf, type Fresh, goTo, heads, isTight, RemarkBar, RemarkCard, Remarks, spotOf } from './Remarks'
 import { RepeatsSheet } from './Repeats'
@@ -965,21 +965,7 @@ export function Bench(props: { s: Studio; join?: string; restart?: () => void; c
           />
         </div>
         <div class="row end">
-          <div class="faces">
-            <For each={s.visitors.see()} keyed={(v) => v.visit}>
-              {(v) => (
-                <button
-                  type="button"
-                  aria-label={`Follow ${v().name}`}
-                  aria-pressed={s.following.see() === v().visit ? 'true' : 'false'}
-                  title={`Follow ${v().name}`}
-                  onClick={() => s.follow(s.following.now === v().visit ? '' : v().visit)}
-                >
-                  <Face name={v().name} color={v().colour} />
-                </button>
-              )}
-            </For>
-          </div>
+          <People s={s} />
           <button type="button" class="btn plain small zoom" onClick={zooms}>
             {Math.round(s.zoom.see() * 100)}% <Icon of={ChevronDown} size={13} />
           </button>

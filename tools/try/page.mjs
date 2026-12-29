@@ -195,6 +195,8 @@ try {
     // It has a cursor with its name at what it drew, and one can follow it.
     assert.equal((await page.locator('.cursor.agent').innerText()).trim(), 'Your agent')
     await until(() => page.locator('.rim.theirs:visible').count(), (n) => n === 1, 'what the agent changed')
+    await page.click('.faces')
+    await page.locator('.people', { hasText: 'Agent · On this page' }).waitFor()
     await page.click('[aria-label="Follow Your agent"]')
     await page.mouse.wheel(0, 0)
     await tool('draw', { design, html: '<div style="position:absolute;left:6000px;top:4000px;width:300px;height:200px;background:#fff"><p>Far away</p></div>' })
@@ -418,13 +420,29 @@ try {
     await until(() => drawn(other), (n) => n === 3, 'what the other sees')
     await page.mouse.click(550, 290)
     await until(() => other.locator('.rim.theirs:visible').count(), (n) => n === 1, 'what the first picked')
-    await other.locator('.faces button').first().click()
+    await other.click('.faces')
+    await other.locator('.people button').first().click()
+    await until(() => other.locator('.people').count(), (n) => n === 0, 'the list closes')
     await page.mouse.wheel(300, 200)
     await until(
       async () => [await middle(page), await middle(other)],
       ([a, b]) => Math.abs(a[0] - b[0]) < 2 && Math.abs(a[1] - b[1]) < 2,
       'the views',
     )
+    // Whoever is followed sees that, and cannot follow back.
+    await page.click('.faces')
+    await page.locator('.people button:disabled', { hasText: 'Follows you' }).waitFor()
+    await page.keyboard.press('Escape')
+    await until(() => page.locator('.people').count(), (n) => n === 0, 'Escape closes the list')
+    // A phone has the same list, and a touch outside only closes it.
+    const size = other.viewportSize()
+    await other.setViewportSize({ width: 390, height: 844 })
+    await other.click('.faces')
+    await other.locator('.people [aria-label^="Stop following"]').waitFor()
+    await other.mouse.click(200, 700)
+    await until(() => other.locator('.people').count(), (n) => n === 0, 'a touch outside closes the list')
+    assert.equal(await other.locator('.following').count(), 1)
+    await other.setViewportSize(size)
   })
 
   await step('an image shows the part that somebody chose', async () => {
@@ -593,7 +611,7 @@ try {
     await other.close({ runBeforeUnload: true })
     await until(() => drawn(page), (n) => n === 5, 'the last box and text')
     await until(() => titles(page), (all) => all.includes('Last words'), 'the last words')
-    await until(() => page.locator('.faces button').count(), (n) => n === 0, 'who is there')
+    await until(() => page.locator('.faces .face').count(), (n) => n === 0, 'who is there')
   })
 
   await step('a live line that is refused once', async () => {
@@ -603,7 +621,7 @@ try {
     await broken.goto(page.url())
     await until(() => drawn(broken), (n) => n === 5, 'the design')
     await until(() => refused, (n) => n >= 2, 'another try')
-    await until(() => page.locator('.faces button').count(), (n) => n === 1, 'who is there')
+    await until(() => page.locator('.faces .face').count(), (n) => n === 1, 'who is there')
     await page.keyboard.press('Escape')
     await page.keyboard.press('r')
     await drag(page, [620, 420], [680, 470])
@@ -754,6 +772,8 @@ try {
     const own = watch(await context.newPage())
     await own.goto(page.url())
     await own.locator('.tools >> [aria-label="Image"]').waitFor()
+    // The first page has the design open too, so the bar also has the button that says who is here.
+    await own.locator('.faces').waitFor()
     const cut = () =>
       [...document.querySelectorAll('.top :is(button, a, input:not([type=file])), .tabs button')]
         .filter((el) => el.checkVisibility({ visibilityProperty: true }))
@@ -775,7 +795,8 @@ try {
       if (width < 760 && rest.length > 0) {
         const hole = await own.evaluate(() => {
           const last = [...document.querySelectorAll('.tools > button')].filter((el) => el.checkVisibility({ visibilityProperty: true })).at(-1)
-          return document.querySelector('[aria-label="Play"]').getBoundingClientRect().left - last.getBoundingClientRect().right
+          const next = [...document.querySelectorAll('.top .end button')].find((el) => el.checkVisibility())
+          return next.getBoundingClientRect().left - last.getBoundingClientRect().right
         })
         assert.ok(hole <= 12, `a hole of ${hole} at ${width}`)
       }

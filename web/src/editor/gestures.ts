@@ -272,6 +272,8 @@ export const takeGestures = (s: Studio, onNote: (at: Point, node: string) => voi
 
   const wheel = (e: WheelEvent) => {
     e.preventDefault()
+    // Fingers that only rest on a trackpad move nothing, and whoever follows somebody goes on.
+    if (e.deltaX === 0 && e.deltaY === 0) return
     s.follow('')
     const unit = e.deltaMode === 1 ? 20 : e.deltaMode === 2 ? innerHeight : 1
     if (e.ctrlKey || e.metaKey) {
