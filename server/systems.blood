@@ -124,6 +124,8 @@ pub fn use_system(p: Place, id: str, values: bool) needs { sql.Db, Rooms, bl.Liv
         for t in system_of(p.member(), id)?.tokens_of()? { ops.push(.SetToken { token: t.clone() }) }
         if values { let _ = Rooms.change(p.file(), "system", p.member().user(), ops)? }
     }
-    let _ = run("UPDATE files SET system = ? WHERE id = ?", [sql.text(id), sql.text(p.file())])?
+    let card = card_of(p)?
+    let guard = if guard_for(card.system) == "off" && card.guard == "off" { guard_for(id) } else { card.guard }
+    let _ = run("UPDATE files SET system = ?, guard = ? WHERE id = ?", [sql.text(id), sql.text(guard), sql.text(p.file())])?
     tell_card(p)?
 }

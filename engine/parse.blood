@@ -20,6 +20,8 @@ priv struct Tag {
 }
 
 const MOST_ELS: u64 = 40_000
+/// How deep elements lie in each other. What goes deeper lies beside, as in a browser.
+const MOST_DEEP: u64 = 500
 const VOID: str = " img br hr input meta link area base col embed source track wbr "
 /// What ends when the next of its kind begins.
 const ENDS_BY_ITSELF: str = " li p tr td th option dt dd "
@@ -29,6 +31,7 @@ pub fn parse_html(src: str) -> Vec<El> {
     let els: Vec<El> = [El { tag: "root" }]
     let b: [u8] = src
     let here: u64 = 0
+    let deep: u64 = 0
     let at: u64 = 0
     while at < b.len() && els.len() < MOST_ELS {
         if b[at] != '<' {
@@ -54,6 +57,12 @@ pub fn parse_html(src: str) -> Vec<El> {
         at = tag.end
         if tag.closes {
             here = close(els, here, tag.name)
+            deep = 0
+            let up = here
+            while up != 0 {
+                deep += 1
+                up = els[up].parent
+            }
             continue
         }
         if tag.name == "script" || tag.name == "style" || tag.name == "noscript" || tag.name == "template" || tag.name == "title" {
@@ -62,11 +71,17 @@ pub fn parse_html(src: str) -> Vec<El> {
             at = (src.find_from(">", at + end) ?? b.len()) + 1
             continue
         }
-        if ENDS_BY_ITSELF.contains(" ${tag.name} ") && els[here].tag == tag.name { here = els[here].parent }
+        if ENDS_BY_ITSELF.contains(" ${tag.name} ") && els[here].tag == tag.name {
+            here = els[here].parent
+            deep -= 1
+        }
         let alone = tag.alone || VOID.contains(" ${tag.name} ")
         let i = els.len()
         push_el(mut els, here, El { tag: tag.name.clone(), attrs: tag.attrs.clone(), parent: here })
-        if !alone { here = i }
+        if !alone && deep < MOST_DEEP {
+            here = i
+            deep += 1
+        }
     }
     els
 }

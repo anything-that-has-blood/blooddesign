@@ -400,6 +400,8 @@ test "an agent draws, edits and reads, and a person sees it" {
         let places: Vec<str> = []
         for c in doc.children("page1") { if doc.nodes.get_cloned(c) is .Some(n) { places.push("${n.style.get_cloned("left") ?? ""} ${n.style.get_cloned("top") ?? ""}") } }
         std.test.assert_eq("places", std.text.join(places, ", "), "0px 0px, 420px 0px, 930px 0px, 1440px 0px, 0 2000px")
+        let partly = words_of(agent(key, "draw", "{\"design\":\"$file\",\"html\":\"<style>.a:nth-child(2){color:red}</style><p class='a'>x</p>\"}"))
+        assert partly.starts_with("Done. New: ") && partly.ends_with("- the selector .a:nth-child(2)")
 
         // The code of a live frame goes in and out as it is.
         let code = "<b id=x>0</b><script>x.textContent = 1 < 2</script>"
@@ -1168,6 +1170,180 @@ test "a trace names the route of a request and never its address or what is in i
         }
     }
 }
+
+/// A design system with a few plain values, made in a design of its own, and the design that follows it.
+priv struct House { ada: Visitor, home: str, system: str, source: str, file: str, key: str, inside: str }
+
+priv const VALUES: str = r##"[{"name":"ink","value":"#111111","kind":"color"},{"name":"surface","value":"#ffffff","dark":"#1c1c1c","kind":"color"},{"name":"accent","value":"#2563eb","kind":"color"},{"name":"font-body","value":"Inter, sans-serif","kind":"font"},{"name":"shadow","value":"0 1px 3px rgba(0, 0, 0, 0.2)","kind":"shadow"}]"##
+
+priv fn guarded(step: str) -> House needs { bl.Web, sql.Db, std.sys.Random, std.sys.Clock } fails { bl.Fail } {
+    let ada = joined("ada")
+    let home = home_of(ada)
+    let source = part(ada.send("POST", "/api/workspaces/$home/files", r#"{"name":"Parts"}"#).body, "id")
+    let key = part(ada.send("POST", "/api/workspaces/$home/keys", r#"{"name":"cli"}"#).body, "link")
+    let _ = agent(key, "set_values", "{\"design\":\"$source\",\"values\":$VALUES}")
+    let system = part(ada.send("POST", "/api/workspaces/$home/new-system", "{\"name\":\"House\",\"from\":\"$source\"}").body, "id")
+    let file = part(ada.send("POST", "/api/workspaces/$home/files", "{\"name\":\"Shop\",\"system\":\"$system\"}").body, "id")
+    if step != "" { let _ = ada.send("POST", "/api/files/$file/guard", "{\"guard\":\"$step\"}") }
+    let m = enter((maybe<User>("SELECT id, email, name FROM users WHERE email = 'ada@yard.test'", [])? ?? fail .NotFound).id, home)?
+    let inside = new_key(m, "job", "x", file, "", HOUR)?
+    House { ada, home, system, source, file, key, inside }
+}
+
+/// The answer to a tool in the design, with an id of a new layer left out: nobody can know it before.
+priv fn House.ask(s: House, name: str, rest: str) -> str needs { bl.Web } { words_of(agent(s.key, name, "{\"design\":\"${s.file}\",$rest}")) }
+priv fn House.kept(s: House) -> str needs { bl.Web } { raw_of(s.ada.get("/api/files/${s.file}"), "doc") }
+priv fn House.guard(s: House) -> str needs { bl.Web } { part(raw_of(s.ada.get("/api/files/${s.file}"), "card"), "guard") }
+
+/// Without the ids that the server made up.
+priv fn no_ids(text: str) -> str {
+    let out: Vec<str> = []
+    for line in text.split("\n") { out.push(if line.starts_with("- ") && line.contains(" \"") { "- ${line[(line.find("\"") ?? 0)..]}" } else { line.clone() }) }
+    std.text.join(out, "\n")
+}
+
+test "a guarded design refuses a drawing with other values, and takes the corrected one" {
+    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Fixed, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(TEST_SITE.clone()), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, Pantry.Memory, SqlSessions, bl.otel.Off, App("page") } {
+        let _ = sql.migrate(migrations())?
+        let s = guarded("keep")?
+        let before = s.kept()
+        let html = "<div data-name='Card' style='background:#2563ea;color:var(--ink)'><p style='font-family:Roboto'>Buy</p><p style='color:var(--brand, #111)'>Now</p></div>"
+        let said = s.ask("draw", "\"html\":${std.json.encode(html)}")
+        std.test.assert_eq("refused", no_ids(said), "Nothing was changed. 3 values are not in the design system:\n- \"Card\" background-color #2563ea: use var(--accent)\n- \"Buy\" font-family Roboto: use var(--font-body)\n- \"Now\" color var(--brand, #111): The design system has no value --brand, use var(--ink)\nSend it again with these values. If none of them fits, tell the person.")
+        assert s.kept() == before
+        // The agent in the page hears the same.
+        std.test.assert_eq("inside", no_ids(words_of(agent(s.inside, "draw", "{\"design\":\"${s.file}\",\"html\":${std.json.encode(html)}}"))), no_ids(said))
+
+        let good = s.ask("draw", "\"html\":${std.json.encode(html.replace("#2563ea", "var(--accent)").replace("Roboto", "var(--font-body)").replace("var(--brand, #111)", "var(--ink)"))}")
+        assert good.starts_with("Done. New: ") && !good.contains("design system") && s.kept().contains("var(--accent)")
+        let id = good["Done. New: ".len()..].clone()
+
+        // Of an edit the good parts are made.
+        std.test.assert_eq("edit", s.ask("edit_nodes", "\"edits\":[{\"id\":\"$id\",\"style\":{\"padding\":\"24px\",\"border\":\"2px solid #111\"}}]"), "Done. These parts were not changed.\n1 value is not in the design system:\n- $id border-color #111: use var(--ink)")
+        assert s.kept().contains("24px") && !s.kept().contains("#111\\\"")
+        std.test.assert_eq("nothing good", s.ask("edit_nodes", "\"edits\":[{\"id\":\"$id\",\"hover\":{\"color\":\"red\"}}]"), "Nothing was changed. 1 value is not in the design system:\n- $id hover.color red: use var(--accent)")
+
+        // Values that the page brings stay out, whatever they are called. Those of the system may be written down again.
+        let page = "<style>:root{--accent:#ff0000;--ink:#111111}.a{color:var(--accent);background:var(--ink)}</style><div class='a'></div>"
+        let brought = s.ask("draw", "\"html\":${std.json.encode(page)}")
+        assert brought.contains("1 value is not in the design system") && brought.contains("color #ff0000: use var(--")
+        let (doc, _) = Rooms.read(s.file)?
+        assert doc.tokens.len() == 5
+
+        // The same value in many layers is one line, and there are at most twenty.
+        let many = "<p style='color:#000'>x</p><p style='color:#000'>y</p>"
+        for i in 10..40 { many.push("<p style='color:#0000$i'>x</p>") }
+        let lines = s.ask("draw", "\"html\":${std.json.encode(many)}")
+        assert lines.contains("32 values are not") && lines.contains("#000: use var(--ink) (and 1 more)") && lines.contains("\n- and 11 more\n") && lines.split("\n- ").len() == 22
+    }
+}
+
+test "every way around the guard is closed" {
+    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Fixed, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(TEST_SITE.clone()), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, Pantry.Memory, SqlSessions, bl.otel.Off, App("page") } {
+        let _ = sql.migrate(migrations())?
+        std.sys.Fs.make_dir_all("${TEST_SITE.data}/assets")?
+        let s = guarded("keep")?
+        let before = s.kept()
+
+        std.test.assert_eq("values", s.ask("set_values", r##""values":[{"name":"accent","value":"#ff0000"},{"name":"brand","value":"#2563ec"},{"name":"ink","value":"#111111"}],"remove":["surface"]"##), "Done.\nNot done, because this design keeps to the values of its design system:\n- --accent has another value in the design system\n- --brand is not in the design system: use var(--accent)\n- --surface is a value of the design system")
+        assert s.kept() == before
+        assert s.ask("set_values", r##""values":[{"name":"accent","value":"#ff0000"}]"##).starts_with("Nothing was changed.")
+        for id in ["coast", ""] { assert s.ask("use_look", "\"id\":\"$id\"").contains("only a person can give it another one") }
+        assert s.ask("use_look", "\"id\":\"${s.system}\"").starts_with("Done.")
+        assert s.ask("use_components", "\"system\":\"coast\",\"ids\":[]").contains("takes components only from there")
+        assert words_of(agent(s.key, "save_design_system", "{\"name\":\"Mine\",\"from\":\"${s.file}\"}")).contains("cannot become the source")
+        assert words_of(agent(s.inside, "save_design_system", "{\"name\":\"Mine\",\"from\":\"${s.file}\"}")).contains("cannot become the source")
+        assert words_of(agent(s.key, "save_design_system", "{\"id\":\"${s.system}\",\"name\":\"House\",\"from\":\"${s.file}\"}")).contains("cannot become the source")
+        assert s.kept() == before && s.guard() == "keep"
+
+        // Live frames and files from Figma come in, and the answer says what is outside.
+        let live = s.ask("draw_live", "\"name\":\"Counter\",\"html\":\"<style>b{color:#2563ec}</style><b>0</b>\"")
+        assert live.starts_with("Done. New: ") && live.contains("\nHint: #2563ec in ") && live.contains("close to var(--accent)")
+        let id = live.split("\n")[0]["Done. New: ".len()..].clone()
+        assert s.ask("edit_live", "\"node\":\"$id\",\"changes\":[{\"old\":\"#2563ec\",\"new\":\"var(--accent)\"}]") == "Done."
+        assert s.ask("edit_live", "\"node\":\"$id\",\"changes\":[{\"old\":\"var(--accent)\",\"new\":\"#ff0000\"}]").starts_with("Done.\nHint: #ff0000")
+        let ticket = s.ask("import_figma", "\"pages\":[]").split("Bearer ")[1].split("\"")[0].clone()
+        let done = send_figma(ticket, "", TICKET)
+        assert done.status == 200 && done.body.contains("not in the design system:\n- ")
+
+        // A copy brings nothing new.
+        let (doc, _) = Rooms.read(s.file)?
+        let top = doc.children(doc.shown_pages()[1].id)[0].clone()
+        assert s.ask("duplicate_nodes", "\"ids\":[\"$top\"]").starts_with("Done. New: ")
+
+        // No tool speaks of the setting, and the design in which the system is made has none.
+        assert !words_of(agent(s.key, "get_design_system", "{\"id\":\"${s.system}\"}")).contains("guard")
+        assert s.ada.send("POST", "/api/files/${s.source}/guard", r#"{"guard":"keep"}"#).status == 200
+        assert words_of(agent(s.key, "draw", "{\"design\":\"${s.source}\",\"html\":\"<p style='color:red'>x</p>\"}")).starts_with("Done. New: ")
+        assert words_of(agent(s.key, "set_values", "{\"design\":\"${s.source}\",\"values\":[{\"name\":\"brand\",\"value\":\"#ff0000\"}]}")) == "Done."
+    }
+}
+
+test "a design can also only be told, and people are never stopped" {
+    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Fixed, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(TEST_SITE.clone()), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, Pantry.Memory, SqlSessions, bl.otel.Off, App("page") } {
+        let _ = sql.migrate(migrations())?
+        let s = guarded("")?
+        assert s.guard() == "tell"
+        let said = s.ask("draw", "\"html\":\"<style>:root{--brand:#2563ec}</style><div data-name='Card' style='color:var(--brand)'></div>\"")
+        assert said.starts_with("Done. New: ") && said.contains("\n1 value is not in the design system:\n- ") && said.contains("color #2563ec: use var(--accent)")
+        assert s.kept().contains("#2563ec") && Rooms.read(s.file)?.0.tokens.len() == 5
+        let id = said.split("\n")[0]["Done. New: ".len()..].clone()
+        std.test.assert_eq("edit", s.ask("edit_nodes", "\"edits\":[{\"id\":\"$id\",\"style\":{\"fill\":\"red\"}}]"), "Done.\n1 value is not in the design system:\n- $id fill red: use var(--accent)")
+        std.test.assert_eq("old ones", s.ask("edit_nodes", "\"edits\":[{\"id\":\"$id\",\"style\":{\"padding\":\"3px\"}}]"), "Done.")
+        std.test.assert_eq("values", s.ask("set_values", r##""values":[{"name":"brand","value":"#ff0000"}]"##), "Done.\nThis is different from the design system:\n- --brand is not in the design system: use var(--accent)")
+
+        // What people do goes another way.
+        let _ = s.ada.send("POST", "/api/files/${s.file}/guard", r#"{"guard":"keep"}"#)
+        let sent = s.ada.send("POST", "/api/files/${s.file}/changes", "{\"tag\":\"t\",\"ops\":[{\"op\":\"set\",\"id\":\"$id\",\"key\":\"style.color\",\"value\":\"#abcdef\"}]}")
+        assert sent.status < 300 && s.kept().contains("#abcdef")
+
+        let _ = s.ada.send("POST", "/api/files/${s.file}/guard", r#"{"guard":"off"}"#)
+        assert s.ask("edit_nodes", "\"edits\":[{\"id\":\"$id\",\"style\":{\"stroke\":\"red\"}}]") == "Done."
+        assert s.ada.send("POST", "/api/files/${s.file}/guard", r#"{"guard":"never"}"#).status == 422
+        assert joined("bob").send("POST", "/api/files/${s.file}/guard", r#"{"guard":"off"}"#).status == 404
+    }
+}
+
+test "the guard goes along, and agents hear of it before they begin" {
+    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Fixed, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(TEST_SITE.clone()), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, Pantry.Memory, SqlSessions, bl.otel.Off, App("page") } {
+        let _ = sql.migrate(migrations())?
+        std.sys.Fs.make_dir_all("${TEST_SITE.data}/assets")?
+        let s = guarded("keep")?
+        assert s.ask("read_design", "\"node\":\"\"").contains("This design keeps to its design system")
+        let own = part(s.ada.send("POST", "/api/workspaces/${s.home}/models", r#"{"kind":"openai","name":"Mine","address":"https://api.test/v1/","key":"sk-mine","model":"m"}"#).body, "id")
+        assert s.ada.send("POST", "/api/files/${s.file}/chat", "{\"text\":\"Draw a login\",\"model\":\"$own\"}").status == 201
+        let job = std.json.decode<Run>(part(worker("/internal/claim", r#"{"kinds":["chat"]}"#).body, "input"))?
+        assert job.system.contains("This design keeps to its design system")
+
+        // A look of the library is a start, and a design system of one's own is a promise.
+        let _ = run("UPDATE workspaces SET plan = 'pro'", [])?
+        let made = [(r#"{"name":"A"}"#, "off"), (r#"{"name":"B","system":"coast"}"#, "off"), ("{\"name\":\"C\",\"system\":\"${s.system}\"}", "tell"), ("{\"name\":\"D\",\"from\":\"${s.file}\"}", "keep"), ("{\"name\":\"E\",\"from\":\"${s.source}\"}", "tell")]
+        for (body, want) in made { std.test.assert_eq(body, part(s.ada.send("POST", "/api/workspaces/${s.home}/files", body).body, "guard"), want) }
+        let plain = part(s.ada.send("POST", "/api/workspaces/${s.home}/files", r#"{"name":"F"}"#).body, "id")
+        for (system, want) in [("coast", "off"), (s.system.clone(), "tell"), ("coast", "tell")] {
+            let _ = s.ada.send("POST", "/api/files/$plain/system", "{\"id\":\"$system\",\"values\":true}")
+            std.test.assert_eq("with $system", part(raw_of(s.ada.get("/api/files/$plain"), "card"), "guard"), want)
+        }
+
+        // The page compares with the values of the design system, and not with those of the design.
+        let followed = s.ada.get("/api/files/${s.file}/system")
+        assert part(followed, "name") == "House" && followed.contains("#2563eb") && s.ada.send("GET", "/api/files/${part(s.ada.send("POST", "/api/workspaces/${s.home}/files", r#"{"name":"G"}"#).body, "id")}/system", "").status == 404
+        assert joined("eve").send("GET", "/api/files/${s.file}/system", "").status == 404
+
+        // It is in the file for another blooddesign, and a file without it gets the usual one.
+        let sent = s.ada.send("GET", "/api/workspaces/${s.home}/bundle?ids=${s.file}", "")
+        let bob = joined("bob")
+        let cards = std.json.decode<Vec<Card>>(raw_of(bob.bundle(home_of(bob), sent.data).body, "designs"))?
+        assert cards.len() == 1 && cards[0].guard == "keep" && cards[0].system != ""
+        let old = engine.Bundle.open(sent.data)?
+        old.designs[0].guard = ""
+        assert std.json.decode<Vec<Card>>(raw_of(bob.bundle(home_of(bob), old.pack()?).body, "designs"))?[0].guard == "tell"
+        // An older blooddesign does not know the field, and reads the file all the same.
+        assert std.json.decode<OldDesign>(std.json.encode(engine.Bundle.open(sent.data)?.designs[0]))?.name == "Shop"
+    }
+}
+
+@derive(std.Json) priv struct OldDesign { name: str, doc: str, system: str = "", source: bool = false, rules: str = "" }
 
 priv fn owner(order: str) -> bl.Resp needs { bl.Web } {
     bl.Web.respond(bl.Req.post("/internal/operate", order.clone()).with_header("content-type", "application/json").with_header("x-owner-key", "the key of the owner"))

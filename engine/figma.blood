@@ -101,12 +101,18 @@ pub fn Doc.place_layers(d: Doc, move nodes: Vec<Node>, tokens: Vec<Token>, paren
 
 /// The changes that bring values with new layers. Two values may have one name and be different. Then the new one gets
 /// another name, also in the layers.
-priv fn Doc.new_tokens(d: Doc, tokens: Vec<Token>, mut nodes: Vec<Node>) -> Vec<Op> {
+pub fn Doc.new_tokens(d: Doc, tokens: Vec<Token>, mut nodes: Vec<Node>) -> Vec<Op> {
     let out: Vec<Op> = []
     let taken = Map.new<str, Token>()
     for t in d.tokens { taken.insert(t.name.clone(), t.clone()) }
+    let others: Vec<(str, str)> = []
     for t in tokens {
         let fresh = t.clone()
+        // It may be made of one that has another name by now.
+        for o in others {
+            fresh.value = fresh.value.replace(o.0, o.1)
+            fresh.dark = fresh.dark.replace(o.0, o.1)
+        }
         let n: u64 = 1
         while taken.get_cloned(fresh.name) is .Some(old) {
             if old.value == fresh.value && old.dark == fresh.dark { break }
@@ -117,7 +123,12 @@ priv fn Doc.new_tokens(d: Doc, tokens: Vec<Token>, mut nodes: Vec<Node>) -> Vec<
         let full = !is_there && taken.len() >= MOST_TOKENS
         if full || fresh.name != t.name {
             let to = if full { t.value.clone() } else { "var(--${fresh.name})" }
-            for i in 0..nodes.len() { rename_in(mut nodes[i], "var(--${t.name})", to) }
+            let changes: Vec<(str, str)> = [("var(--${t.name})", to)]
+            if !full { changes.push(("var(--${t.name},", "var(--${fresh.name},")) }
+            for c in changes {
+                for i in 0..nodes.len() { rename_in(mut nodes[i], c.0, c.1) }
+                others.push(c.clone())
+            }
         }
         if is_there || full { continue }
         taken.insert(fresh.name.clone(), fresh.clone())
@@ -128,7 +139,9 @@ priv fn Doc.new_tokens(d: Doc, tokens: Vec<Token>, mut nodes: Vec<Node>) -> Vec<
 
 priv fn rename_in(mut n: Node, from: str, to: str) {
     for k in n.style.keys() { if n.style.get_cloned(k) is .Some(v) { if v.contains(from) { n.style.insert(k.clone(), v.replace(from, to)) } } }
-    if n.kind == .Text { n.text = n.text.replace(from, to) }
+    for k in n.hover.keys() { if n.hover.get_cloned(k) is .Some(v) { if v.contains(from) { n.hover.insert(k.clone(), v.replace(from, to)) } } }
+    for k in n.press.keys() { if n.press.get_cloned(k) is .Some(v) { if v.contains(from) { n.press.insert(k.clone(), v.replace(from, to)) } } }
+    if n.kind == .Text || n.kind == .Svg { n.text = n.text.replace(from, to) }
     for k in n.over.keys() { if n.over.get_cloned(k) is .Some(v) { if v.contains(from) { n.over.insert(k.clone(), v.replace(from, to)) } } }
 }
 

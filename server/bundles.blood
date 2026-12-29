@@ -34,7 +34,7 @@ pub fn export_designs(m: Member, ids: Vec<str>) -> bl.Resp needs { sql.Db, Rooms
         if card.system != "" && !systems.contains(card.system) { systems.push(card.system.clone()) }
         let text = doc.save()
         named.push(text.clone())
-        b.designs.push(engine.BundledDesign { name: card.name.clone(), doc: text, system: card.system.clone(), source: card.source != "" && card.source == card.system, rules: shelf_rules(card.rules) })
+        b.designs.push(engine.BundledDesign { name: card.name.clone(), doc: text, system: card.system.clone(), source: card.source != "" && card.source == card.system, rules: shelf_rules(card.rules), guard: card.guard.clone() })
     }
     for id in systems {
         // Every blooddesign has the looks of the library. One that was deleted lives on in what the designs took from it.
@@ -136,7 +136,7 @@ priv fn bring_in(m: Member, b: engine.Bundle, mut made: Made) -> Imported needs 
         let system = if is_look(d.system) { d.system.clone() } else { systems.get_cloned(d.system) ?? "" }
         let name = free_name(tidy(d.name, "Untitled"), taken)
         taken.push(name.clone())
-        let p = add_file(m, name, doc, system, shelf_rules(d.rules))?
+        let p = add_file(m, name, doc, system, shelf_rules(d.rules), d.guard)?
         made.files.push(p.file())
         // It is the source of its design system here too, unless that one was here before.
         if d.source && made.systems.contains(system) { make_source(p, system)? }

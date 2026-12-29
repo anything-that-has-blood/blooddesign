@@ -1,0 +1,93 @@
+/// How agents have to keep to the design system of a design. `engine/guard.blood` says which values are outside. People see
+/// what is outside in the editor, and nothing here stops them.
+namespace server
+
+/// Off, tell agents what is outside, or refuse it.
+const GUARDS: Vec<str> = ["off", "tell", "keep"]
+const MOST_TOLD: u64 = 20
+
+/// The design system that somebody watches over in a design.
+pub struct Watch { keep: bool, id: str, name: str, tokens: Vec<engine.Token> }
+
+/// What a design begins with. A look of the library is only a start.
+priv fn guard_for(system: str) -> str { if system == "" || is_look(system) { "off" } else { "tell" } }
+
+pub fn set_guard(p: Place, guard: str) needs { sql.Db, bl.Live } fails { bl.Fail } {
+    p.need_edit()?
+    if !GUARDS.contains(guard) { fail bl.invalid("guard", "is off, tell or keep") }
+    let _ = run("UPDATE files SET guard = ? WHERE id = ?", [sql.text(guard), sql.text(p.file())])?
+    tell_card(p)?
+}
+
+/// The design system of a design, for the page to compare them.
+@derive(std.Json)
+pub struct Followed { pub id: str, pub name: str, pub tokens: Vec<engine.Token> }
+
+pub fn followed(p: Place) -> Followed needs { sql.Db } fails { bl.Fail } {
+    let id = card_of(p)?.system
+    if id == "" { fail .NotFound }
+    let s = system_of(p.member(), id)?
+    Followed { id: s.id.clone(), name: s.name.clone(), tokens: s.tokens_of()? }
+}
+
+/// Nothing in the design in which a system is made: its values come from there.
+priv fn watch_of(p: Place) -> Option<Watch> needs { sql.Db } fails { bl.Fail } {
+    let card = card_of(p)?
+    if card.guard == "off" || card.system == "" || card.source != "" { return .None }
+    let s = match (try system_of(p.member(), card.system)) {
+        .Ok(s) => s
+        .Err(.NotFound) => return .None
+        .Err(e) => fail e
+    }
+    .Some(Watch { keep: card.guard == "keep", id: s.id.clone(), name: s.name.clone(), tokens: s.tokens_of()? })
+}
+
+/// What an agent hears before it begins.
+pub fn Watch.words(w: Watch) -> str {
+    if w.keep { "This design keeps to its design system: a colour, typeface or shadow that is not one of its values, written as var(--name), is refused." } else { "This design follows its design system: take colours, typefaces and shadows from its values, written as var(--name). Answers name what is outside of it." }
+}
+
+/// What keeps an agent from giving a design other values, or nothing.
+pub fn Watch.against(w: Watch, t: engine.Token) -> Option<str> {
+    if w.tokens.find({ s => s.name == t.name }) is .Some(s) { return if s.value == t.value.trim() && s.dark == t.dark.trim() { .None } else { .Some("--${t.name} has another value in the design system") } }
+    let near = engine.Guard.of(w.tokens, []).closest(t)
+    .Some("--${t.name} is not in the design system${if near == "" { "" } else { ": use var($near)" }}")
+}
+
+/// `2 values are not in the design system:`, and a line for each. The same value in more layers is one line. A layer that is not
+/// in the design yet comes with its name, because nobody else knows its id.
+pub fn Watch.list(w: Watch, doc: engine.Doc, now: engine.Doc, all: Vec<engine.Breach>) -> str {
+    let wrong = all.filter({ b => !b.hint })
+    if wrong.len() == 0 { return "" }
+    let firsts: Vec<engine.Breach> = []
+    let times: Vec<u64> = []
+    let at = Map.new<str, u64>()
+    for b in wrong {
+        let same = "${b.key} ${b.value} ${b.near}"
+        if at.get_cloned(same) is .Some(i) { times[i] += 1 } else {
+            at.insert(same, firsts.len())
+            firsts.push(b.clone())
+            times.push(1)
+        }
+    }
+    let out = if wrong.len() == 1 { "1 value is not in the design system:" } else { "${wrong.len()} values are not in the design system:" }
+    for i in 0..std.num.min(firsts.len(), MOST_TOLD) {
+        let b = firsts[i]
+        let who = if doc.has(b.node) { b.node.clone() } else { "${b.node} \"${now.title_of(b.node)}\"" }
+        let more = if times[i] == 1 { "" } else { " (and ${times[i] - 1} more)" }
+        let use = if b.near == "" { "" } else { "use var(${b.near})" }
+        let why = if b.value.starts_with("var(") || use == "" { "${b.why}${if use == "" { "" } else { ", $use" }}" } else { use }
+        out.push("\n- $who ${if b.key.starts_with("style.") { b.key[6..].clone() } else { b.key.clone() }} ${engine.cut(b.value, 120)}: $why$more")
+    }
+    if firsts.len() > MOST_TOLD { out.push("\n- and ${firsts.len() - MOST_TOLD} more") }
+    out
+}
+
+/// What was made and is outside, after the answer of a tool.
+pub fn Watch.found(w: Watch, doc: engine.Doc, now: engine.Doc, all: Vec<engine.Breach>) -> str {
+    let list = w.list(doc, now, all)
+    let hints = all.filter({ b => b.hint })
+    let out = if list == "" { "" } else { "\n$list" }
+    if hints.len() > 0 { out.push("\nHint: ${engine.cut(hints[0].value, 80)} in ${hints[0].node}${if hints.len() == 1 { "" } else { ", and ${hints.len() - 1} more," }} is a fixed colour${if hints[0].near == "" { "" } else { ", close to var(${hints[0].near})" }}. It does not follow the design system.") }
+    out
+}
