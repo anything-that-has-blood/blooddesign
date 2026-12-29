@@ -1,0 +1,76 @@
+/// `blooddesign merge-file`: how Git merges the files of a design. Git gives three files, takes the result from the second one,
+/// and learns of a conflict from the exit code.
+namespace cli
+
+/// Where a design folder begins and the name of the file in it, for a path such as `app/design/screens/pay.json`.
+priv fn place_of(path: str) -> Option<(str, str)> {
+    let steps = path.split("/")
+    for own in [2u64, 1] {
+        if steps.len() < own { continue }
+        let name = std.text.join(steps[steps.len() - own..].to_vec(), "/")
+        if engine.is_folder_path(name) { return .Some((if steps.len() == own { "." } else { std.text.join(steps[0..steps.len() - own].to_vec(), "/") }, name)) }
+    }
+    .None
+}
+
+priv fn whole(file: str) -> str needs { std.sys.Fs } fails { Trouble } { std.sys.Fs.read_text(file) catch { _ => fail Trouble { why: "$file could not be read." } } }
+
+/// `words` are the command and its three or four files.
+priv fn merge_for_git(words: Vec<str>) needs { std.sys.Fs, std.sys.Stdio } fails { Trouble } {
+    if words.len() < 4 { fail Trouble { why: "Name three files: blooddesign merge-file BASE OURS THEIRS [PATH]" } }
+    let (base, ours, theirs) = (whole(words[1])?, whole(words[2])?, whole(words[3])?)
+    let path = words.get_cloned(4) ?? words[2].clone()
+    let at = place_of(path)
+    match (try engine.merge_file(path, base, ours, theirs)) {
+        .Ok(m) => {
+            let name = words[2].clone()
+            if m.text != ours { std.sys.Fs.write_atomic(name, m.text) catch { _ => fail Trouble { why: "$name could not be written." } } }
+            if m.conflicts.len() == 0 {
+                if at is .Some(a) { let _ = try Disk { root: a.0.clone() }.remove("$OWN/conflicts/${a.1}") }
+                return
+            }
+            for c in m.conflicts { std.sys.Stdio.eprintln("$path: ${c.words()}") }
+        }
+        .Err(e) => std.sys.Stdio.eprintln(e.words())
+    }
+    if at is .Some(a) {
+        let d = Disk { root: a.0.clone() }
+        if (try d.keep("conflicts/${a.1}", theirs)) is .Ok(_) { fail Trouble { why: "$path keeps our side. Theirs is in ${d.root}/$OWN/conflicts/${a.1}. Change the file as you want it, then: git add $path" } }
+    }
+    fail Trouble { why: "$path keeps our side." }
+}
+
+test "a file of a design is found wherever its folder is" {
+    assert place_of("app/design/screens/pay.json") == .Some(("app/design", "screens/pay.json")) && place_of("values.json") == .Some((".", "values.json"))
+    assert place_of("screens/pay.json") == .Some((".", "screens/pay.json")) && place_of("src/main.ts") is .None && place_of("design/screens/..") is .None
+}
+
+priv fn small_file(color: str, words: str) -> Vec<u8> { bytes_of("{\n  \"id\": \"a\",\n  \"kind\": \"text\",\n  \"text\": \"$words\",\n  \"style\": {\n    \"color\": \"$color\"\n  }\n}\n") }
+
+test "a merge writes ours, and puts the other side where Git does not look" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.with_prefix("merge")?
+        defer std.test.TempDir.close_quiet(move dir)
+        let at = dir.path()
+        let files = ["$at/base", "$at/ours", "$at/theirs"]
+        let path = "$at/design/screens/pay.json"
+        std.sys.Fs.write(files[0], small_file("red", "One"))?
+        std.sys.Fs.write(files[1], small_file("blue", "One"))?
+        std.sys.Fs.write(files[2], small_file("red", "Two"))?
+        merge_for_git(["merge-file", files[0].clone(), files[1].clone(), files[2].clone(), path.clone()])?
+        let done = std.sys.Fs.read_text(files[1])?
+        assert done.contains("\"blue\"") && done.contains("\"Two\"") && !std.sys.Fs.exists("$at/design/.blooddesign")?
+        std.sys.Fs.write(files[2], small_file("green", "Two"))?
+        let got = try merge_for_git(["merge-file", files[0].clone(), files[1].clone(), files[2].clone(), path.clone()])
+        assert got is .Err(e) && e.why.contains("keeps our side")
+        assert std.sys.Fs.read_text(files[1])? == done
+        assert std.sys.Fs.read_text("$at/design/.blooddesign/conflicts/screens/pay.json")?.contains("green") && std.sys.Fs.read_text("$at/design/.blooddesign/.gitignore")? == "*\n"
+        // Decided, the other side goes.
+        std.sys.Fs.write(files[2], small_file("red", "Two"))?
+        merge_for_git(["merge-file", files[0].clone(), files[1].clone(), files[2].clone(), path.clone()])?
+        assert !std.sys.Fs.exists("$at/design/.blooddesign/conflicts/screens/pay.json")?
+        // A file that cannot be read stays as it is.
+        std.sys.Fs.write(files[2], bytes_of("{"))?
+        assert (try merge_for_git(["merge-file", files[0].clone(), files[1].clone(), files[2].clone(), path])) is .Err(_) && std.sys.Fs.read_text(files[1])? == done
+    }
+}

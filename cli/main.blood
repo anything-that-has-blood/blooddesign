@@ -39,6 +39,15 @@ Both take --port, --data FOLDER and --env FILE with settings, and have these:
                                     --godot a scene for Godot 4, which -o FOLDER saves with its pictures
   blooddesign skills [KIND]           List the library: move, piece, look or rule
   blooddesign skill NAME              Show a skill; -o FOLDER saves it as FOLDER/NAME/SKILL.md for coding agents
+  blooddesign link DESIGN FOLDER      Keep a design in a folder of text files, for Git
+  blooddesign link FOLDER             Make a design from such a folder, as after a clone
+  blooddesign sync [FOLDER]           Bring the changes of the design to the folder, and those of the folder
+                                    to the design. --watch goes on while people work.
+                                    --take folder or --take design decides where both changed the same,
+                                    --yes agrees to what it would ask, --fonts keeps typefaces in the folder
+  blooddesign merge-file BASE OURS THEIRS [PATH]
+                                    Merge a file of a design folder by layers, for Git. Tell Git about it once:
+                                    git config merge.blooddesign.driver 'blooddesign merge-file %O %A %B %P'
   blooddesign tools                   List all tools
   blooddesign call TOOL [JSON]        Call any tool
   blooddesign mcp                     Show how to connect coding agents
@@ -51,10 +60,14 @@ BLOODDESIGN_ADDRESS and BLOODDESIGN_KEY replace the login, for scripts."##
 /// The version of a release. Its tag is this with a v before it.
 const VERSION: str = "0.3.0"
 
-const TAKES_VALUE: Vec<str> = ["--port", "--host", "--address", "--env", "--data", "--mail", "--from"]
+const TAKES_VALUE: Vec<str> = ["--port", "--host", "--address", "--env", "--data", "--take", "--mail", "--from"]
 
 /// Why a command did not work, in words for the person at the terminal.
-priv struct Trouble { why: str }
+pub struct Trouble {
+    why: str
+    /// Whether it stays as it is, however long somebody waits.
+    ends: bool = false
+}
 
 @derive(std.Json) priv struct Login { address: str = "", key: str = "" }
 priv struct Spot { design: str, node: str }
@@ -109,6 +122,8 @@ priv fn run(args: Vec<str>) needs { Shell } fails { Trouble } {
         "help" => return say(HELP)
         "version" => return say(VERSION)
         "attach" => return attach(first, second, words.get_cloned(3) ?? "")?
+        "merge-file" if !flags.contains("help") => return merge_for_git(words)?
+        "link" | "sync" if !flags.contains("help") => return keep_in_step(words, flags)?
         "serve" if !flags.contains("help") => {
             if flags.contains("local") { fail Trouble { why: "Either blooddesign local, or blooddesign serve." } }
             return service(first, second, flags)?
@@ -189,12 +204,29 @@ priv fn run(args: Vec<str>) needs { Shell } fails { Trouble } {
     }
 }
 
+/// `link` and `sync`, which talk to the server that somebody is logged in to.
+priv fn keep_in_step(words: Vec<str>, flags: Map<str, str>) needs { Shell } fails { Trouble } {
+    let who = saved()?
+    let how = How { take: flags.get_cloned("take") ?? "", yes: flags.contains("yes"), watch: flags.contains("watch") }
+    let fonts = flags.contains("fonts")
+    let first = words.get_cloned(1) ?? ""
+    let address = who.address.clone()
+    if words[0] == "link" && first == "" { fail Trouble { why: "Say which design and which folder: blooddesign link DESIGN FOLDER" } }
+    provide { Far.Web(who) } {
+        if words[0] == "sync" { return run_sync(first, address, how, fonts)? }
+        let .Some(folder) = words.get_cloned(2) else { return run_link("", first, address, how, fonts)? }
+        if first.contains("://") && clean_address(first) != address { fail Trouble { why: "This design is on ${clean_address(first)}, and you are logged in to $address. Run: blooddesign login ${clean_address(first)}" } }
+        run_link(spot(first, "")?.design, folder, address, how, fonts)?
+    }
+}
+
 /// The options that a command takes. `local` and `serve` have their own list: see `check_options`.
 priv fn options_of(command: str) -> Vec<str> {
     match command {
         "read" => ["html"]
         "look" | "skill" => ["out"]
         "code" => ["react", "godot", "out"]
+        "link" | "sync" => ["take", "yes", "watch", "fonts"]
         "backup" => ["local", "env", "data", "port", "with-secret"]
         "restore" => ["local", "env", "data", "port"]
         "version" => ["version"]
@@ -412,7 +444,7 @@ test "a design is meant by its address or its id" {
 }
 
 test "a command refuses an option that it does not know" {
-    for (command, name, good) in [("read", "html", true), ("read", "htlm", false), ("code", "react", true), ("list", "json", false), ("look", "out", true), ("draw", "out", false), ("backup", "local", true), ("restore", "with-secret", false), ("local", "host", true)] {
+    for (command, name, good) in [("read", "html", true), ("read", "htlm", false), ("code", "react", true), ("list", "json", false), ("look", "out", true), ("sync", "take", true), ("link", "out", false), ("draw", "out", false), ("backup", "local", true), ("restore", "with-secret", false), ("local", "host", true)] {
         let flags = Map.new<str, str>()
         flags.insert(name.clone(), "x")
         std.test.assert_eq("$command $name", (try check_flags(command, flags)) is .Ok(_), good)

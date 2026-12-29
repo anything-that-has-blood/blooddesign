@@ -1,0 +1,49 @@
+/// The server behind `sync`, as `server/sync.blood` answers.
+namespace cli
+
+pub service Far {
+    /// The status and what came with it. A status of 0 means that there was no answer.
+    fn ask(method: str, path: str, body: str) -> (u16, Vec<u8>) from {}
+}
+
+/// The key goes to its own server only: `path` never says another one.
+pub layer Far.Web(move who: Login): Far needs { http.Client } {
+    fn ask(method: str, path: str, body: str) -> (u16, Vec<u8>) {
+        try {
+            let at = "${who.address}$path"
+            let req = if method == "GET" { http.ClientRequest.get(at) } else { http.ClientRequest.post(at).with_json_body(body) }
+            req = req.with_timeout(http.ClientTimeout { headers_ms: 60_000, total_ms: 120_000, idle_ms: 60_000 }).with_max_response_bytes(256_000_000)
+            let r = http.Client.execute(if who.key == "" { req } else { req.with_bearer(who.key)? })?
+            (r.status, r.body.clone())
+        } catch { _ => (0, []) }
+    }
+}
+
+@derive(std.Json) priv struct FarDesign { name: str, system: Option<engine.SystemName> = .None, seq: u64, doc: str = "" }
+@derive(std.Json) priv struct FarId { id: str }
+@derive(std.Json) priv struct FarSource { src: str }
+@derive(std.Json) priv struct FarChanged { seq: u64, system_known: bool }
+@derive(std.Json) priv struct FarNew { name: str, system: str }
+@derive(std.Json) priv struct FarPlace { name: str = "", branch: str = "" }
+@derive(std.Json) priv struct FarPush { base: u64, ops: Vec<engine.Op>, name: Option<str> = .None, system: Option<str> = .None }
+@derive(std.Json) priv struct FarFile { name: str, data: str, family: str = "", weight: str = "400", italic: bool = false }
+
+/// What a status that is not good means for the person at the terminal. Some of them do not go away by waiting.
+priv fn no_answer(status: u16, body: Vec<u8>) -> Trouble {
+    if status == 0 { return Trouble { why: "The server did not answer." } }
+    let words = std.text.from_utf8_lossy(body)
+    let is_plain = words != "" && words.len() < 600 && !words.starts_with("<") && !words.starts_with("{")
+    let ends = status == 401 || status == 403 || status == 404
+    if status == 401 { return Trouble { why: "The key does not work any more. Run: blooddesign login ADDRESS", ends } }
+    Trouble { why: if is_plain { words } else if status == 404 { "This server knows no folders yet. It needs a newer blooddesign." } else { "The server answered with status $status." }, ends }
+}
+
+priv fn far(method: str, path: str, body: str) -> Vec<u8> needs { Far } fails { Trouble } {
+    let (status, got) = Far.ask(method, path, body)
+    if status != 200 && status != 201 { fail no_answer(status, got) }
+    got
+}
+
+priv fn read_as<T: std.Json>(raw: Vec<u8>) -> T fails { Trouble } {
+    std.json.decode<T>(std.text.from_utf8_lossy(raw)) catch { _ => fail Trouble { why: "The answer of the server did not arrive whole." } }
+}

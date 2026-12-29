@@ -48,6 +48,8 @@ jobs:
       - run: sh tools/check.sh
       - run: sh tools/build.sh
       - run: node tools/try/money.mjs
+      - run: node tools/try/merge.mjs
+      - run: node tools/try/sync.mjs
 
       # GitHub's Ubuntu knows Google Chrome, so it may make its sandbox.
       - name: Try the service without a container

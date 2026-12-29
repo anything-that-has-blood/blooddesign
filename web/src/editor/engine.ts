@@ -69,8 +69,10 @@ export type Op =
   | { op: 'add_page'; page: Page; before?: string }
   | { op: 'name_page'; id: string; name: string }
   | { op: 'remove_page'; id: string }
+  | { op: 'move_page'; id: string; before?: string }
   | { op: 'set_token'; token: Token }
   | { op: 'remove_token'; name: string }
+  | { op: 'move_token'; name: string; before?: string }
   | { op: 'rename_token'; name: string; to: string }
   | { op: 'set_face'; face: Face }
   | { op: 'remove_face'; face: Face }

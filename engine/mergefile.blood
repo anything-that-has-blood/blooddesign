@@ -1,0 +1,154 @@
+/// The merge of one file of a folder, as Git asks for it: it sees one file at a time, and knows nothing of the others.
+namespace engine
+
+/// A file with the changes of both sides, which can always be read.
+pub struct MergedFile { pub text: str, pub conflicts: Vec<Conflict> = [] }
+
+/// The first keys of a file, which say what it is.
+@derive(std.Json)
+priv struct FileMark { format: str = "", page: str = "", id: str = "" }
+
+@derive(Copy, Eq)
+priv enum Form { Sheet, Values, Loose, Layer }
+
+/// What holds the layers of a file that has no page.
+const HOLDER: str = "this-file"
+
+/// Puts the changes of both sides to a file together. `base` is empty when both sides made the file. Fails when one of them
+/// cannot be read.
+pub fn merge_file(path: str, base: str, ours: str, theirs: str) -> MergedFile fails { Flaw } {
+    if ours == theirs || theirs == base { return MergedFile { text: ours.clone() } }
+    if ours == base { return MergedFile { text: theirs.clone() } }
+    let (here, there, before) = ("$path, our side", "$path, their side", "$path, before both changes")
+    let part = part_of(here, ours)?
+    if part_of(there, theirs)? != part || base != "" && part_of(before, base)? != part { return other_file(path, ours, "content", "a file of one kind", "a file of another kind") }
+    match part {
+        .Sheet => merge_sheets(path, if base == "" { DesignFile {} } else { sheet_from(base, before)? }, sheet_from(ours, here)?, sheet_from(theirs, there)?)?
+        .Values => {
+            let m = merge(values_in(before, base)?, values_in(here, ours)?, values_in(there, theirs)?, Set.new<str>())
+            MergedFile { text: in_lines(ValueFile { values: m.doc.tokens.map({ t => filed_value(t) }) }), conflicts: m.conflicts.clone() }
+        }
+        .Loose => {
+            let (o, t) = (loose_in(here, ours)?, loose_in(there, theirs)?)
+            let page = o.pages[0].id.clone()
+            if t.pages[0].id != page { return other_file(path, ours, "page", page, t.pages[0].id) }
+            let b = if base == "" { file_doc(page) } else { loose_in(before, base)? }
+            let m = merge(b, o, t, Set.new<str>())
+            MergedFile { text: in_lines(LooseFile { page: page.clone(), layers: m.doc.children(page).map({ id => filed_alone(m.doc, id) }) }), conflicts: m.conflicts.clone() }
+        }
+        .Layer => {
+            let (o, t) = (layer_in(here, ours)?, layer_in(there, theirs)?)
+            let (top, other) = (o.children(HOLDER)[0].clone(), t.children(HOLDER)[0].clone())
+            if top != other { return other_file(path, ours, "layer", "${o.title_of(top)} ($top)", "${t.title_of(other)} ($other)") }
+            let m = merge(if base == "" { file_doc(HOLDER) } else { layer_in(before, base)? }, o, t, Set.new<str>())
+            MergedFile { text: in_lines(filed_alone(m.doc, top)), conflicts: m.conflicts.clone() }
+        }
+    }
+}
+
+/// Both sides have something else under the same name, which nothing can put together.
+priv fn other_file(path: str, ours: str, key: str, here: str, there: str) -> MergedFile {
+    MergedFile { text: ours.clone(), conflicts: [Conflict { what: "file", id: path.clone(), title: path.clone(), key: key.clone(), ours: here.clone(), theirs: there.clone() }] }
+}
+
+priv fn part_of(path: str, text: str) -> Form fails { Flaw } {
+    if mark_in(text) is .Some(line) { fail Flaw { file: path.clone(), line, why: "Git left the mark of a merge here. Choose what stays, and take the marks away." } }
+    let mark = std.json.decode<FileMark>(text) catch { e => fail not_json(path, text, e) }
+    if mark.format != "" { .Sheet } else if mark.page != "" { .Loose } else if mark.id != "" { .Layer } else { .Values }
+}
+
+/// An empty design with one page, for what is in a file.
+priv fn file_doc(page: str) -> Doc { Doc { pages: [Page { id: page.clone(), name: "" }], tokens: [], faces: [], nodes: Map.new<str, Node>(), kids: Map.new<str, Vec<str>>() } }
+
+priv fn one_file(page: str) -> Unfolder {
+    let r = unfolder(Map.new<str, str>())
+    r.is_whole = false
+    r.doc = file_doc(page)
+    r
+}
+
+/// The design, or the first thing that is wrong in the file.
+priv fn sound(r: Unfolder, path: str) -> Doc fails { Flaw } {
+    if r.flaws.len() > 0 { fail Flaw { file: path.clone(), ..r.flaws[0].clone() } }
+    r.doc.clone()
+}
+
+priv fn layer_in(path: str, text: str) -> Doc fails { Flaw } {
+    let r = one_file(HOLDER)
+    r.files.insert(path.clone(), text.clone())
+    take_layer(mut r, parsed<FiledLayer>(text, path)?, HOLDER, path)
+    sound(r, path)?
+}
+
+priv fn loose_in(path: str, text: str) -> Doc fails { Flaw } {
+    let file = parsed<LooseFile>(text, path)?
+    let r = one_file(file.page)
+    r.files.insert(path.clone(), text.clone())
+    for l in file.layers { take_layer(mut r, l, file.page, path) }
+    sound(r, path)?
+}
+
+priv fn values_in(path: str, text: str) -> Doc fails { Flaw } {
+    let r = one_file(HOLDER)
+    if text != "" {
+        r.files.insert(VALUES.clone(), text.clone())
+        for v in (parsed<ValueFile>(text, path)?).values { take_value(mut r, v) }
+    }
+    sound(r, path)?
+}
+
+// ── design.json ──
+
+/// `design.json` as a design whose layers stand for the files on each page, so that it merges by the same rules.
+priv fn sheet_doc(path: str, sheet: DesignFile, mut entries: Vec<str>) -> Doc fails { Flaw } {
+    let r = one_file(HOLDER)
+    r.doc.pages.clear()
+    take_typefaces(mut r, sheet)
+    for p in sheet.pages {
+        if (try r.doc.apply(.AddPage { page: Page { id: p.id.clone(), name: p.name.clone() }, before: "" })) is .Err(e) { fail Flaw { file: path.clone(), why: "A page cannot be taken: ${e.why}." } }
+        for entry in p.layers {
+            let at = place_in(entries, entry) ?? entries.len()
+            if at == entries.len() { entries.push(entry.clone()) }
+            if r.doc.has("entry-$at") { fail Flaw { file: path.clone(), why: "\"${cut(entry, 200)}\" is there twice." } }
+            if (try r.doc.apply(.Add { node: Node { id: "entry-$at", parent: p.id.clone(), name: entry.clone() }, before: "" })) is .Err(e) { fail Flaw { file: path.clone(), why: "\"${cut(entry, 200)}\" cannot be taken: ${e.why}." } }
+        }
+    }
+    sound(r, path)?
+}
+
+priv fn entry_of(entries: Vec<str>, id: str) -> Option<str> { entries.get_cloned(std.num.parse_u64(id.replace("entry-", "")) ?? entries.len()) }
+
+priv fn loose_of(s: DesignFile, page: str) -> str { for p in s.pages { if p.id == page { return p.loose.clone() } }; "" }
+
+priv fn merge_sheets(path: str, base: DesignFile, ours: DesignFile, theirs: DesignFile) -> MergedFile fails { Flaw } {
+    let entries: Vec<str> = []
+    let (b, o, t) = (sheet_doc(path, base, mut entries)?, sheet_doc(path, ours, mut entries)?, sheet_doc(path, theirs, mut entries)?)
+    let m = merge(b, o, t, Set.new<str>())
+    let conflicts: Vec<Conflict> = []
+    for c in m.conflicts {
+        conflicts.push(if c.what == "layer" && entry_of(entries, c.id) is .Some(e) { Conflict { what: "file", id: e.clone(), title: e.clone(), ..c.clone() } } else { c.clone() })
+    }
+    let about = Conflict { what: "design", id: "", title: ours.name.clone(), key: "name", base: base.name.clone(), ours: ours.name.clone(), theirs: theirs.name.clone() }
+    let out = DesignFile { format: FOLDER.clone(), version: FOLDER_VERSION, name: either(about, mut conflicts), typefaces: m.doc.faces.map({ f => FiledFace { family: f.family.clone(), weight: f.weight.clone(), italic: only_yes(f.italic), file: f.src.clone() } }) }
+    let (was, here, there) = (std.json.encode(base.system), std.json.encode(ours.system), std.json.encode(theirs.system))
+    out.system = if either(Conflict { key: "system", base: was, ours: here.clone(), theirs: there, ..about.clone() }, mut conflicts) == here { ours.system.clone() } else { theirs.system.clone() }
+    for p in m.doc.pages {
+        let page = FiledPage { id: p.id.clone(), name: p.name.clone(), layers: m.doc.children(p.id).map({ id => entry_of(entries, id) ?? "" }) }
+        let (was, here, there) = (loose_of(base, p.id), loose_of(ours, p.id), loose_of(theirs, p.id))
+        page.loose = either(Conflict { what: "page", id: p.id.clone(), title: p.name.clone(), key: "loose", base: was, ours: here.clone(), theirs: there.clone() }, mut conflicts)
+        if page.loose == "" && page.layers.any({ l => !l.contains("/") }) { page.loose = if here != "" { here } else { there } }
+        out.pages.push(move page)
+    }
+    for g in ours.gone { if theirs.gone.contains(g) || !base.gone.contains(g) { out.gone.push(g.clone()) } }
+    for g in theirs.gone { if !ours.gone.contains(g) && !base.gone.contains(g) { out.gone.push(g.clone()) } }
+    out.gone.sort()
+    MergedFile { text: in_lines(out), conflicts }
+}
+
+/// One value of three, and a conflict when both sides changed it.
+priv fn either(c: Conflict, mut conflicts: Vec<Conflict>) -> str {
+    if c.ours == c.theirs || c.theirs == c.base { return c.ours.clone() }
+    if c.ours == c.base { return c.theirs.clone() }
+    conflicts.push(c.clone())
+    c.ours.clone()
+}

@@ -1,0 +1,270 @@
+/// Designs as folders: what is written comes back, a small change is a small difference, and a damaged folder says what is wrong.
+namespace engine
+
+/// Chance that is the same in each run.
+@derive(Copy)
+priv struct Dice { at: u64 }
+
+priv fn dice(seed: u64) -> Dice { Dice { at: seed * 7919 + 1 } }
+
+priv fn roll(mut d: Dice, sides: u64) -> u64 {
+    d.at = (d.at * 48_271) % 2_147_483_647
+    (d.at / 7) % sides
+}
+
+priv fn one_of(mut d: Dice, all: Vec<str>) -> str { if all.len() == 0 { "" } else { all[roll(mut d, all.len())].clone() } }
+
+/// A design with two pages, components in a family, instances, sizes, options, a live frame, loose layers and values.
+priv fn rich() -> Doc {
+    let d = drawn(r#"<div data-component="true" data-name="Button" data-hover="opacity:0.8" style="padding:8px 16px;background:var(--accent);overflow:hidden;overflow-x:auto"><p style="color:#fff">Go</p></div><div data-name="Checkout" style="width:390px;height:844px;padding:24px;gap:12px"><h1>Pay &amp; go</h1><div data-name="Row" style="display:flex;gap:8px"><p>Total</p><p style="font-weight:700">€24.00</p></div><instance of="n1"><set target="n2" key="text" value="Pay"></set><set target="n2" key="style.color" value="red"></set></instance><svg viewBox="0 0 24 24"><path d="M1 1"/></svg></div><p>A note
+on two lines</p>"#)
+    let ids = Ids { prefix: "s" }
+    let top = d.children("page1")
+    let ops: Vec<Op> = [
+        .AddPage { page: Page { id: "p2", name: "At night" }, before: "" }
+        .Add { node: Node { id: "l1", kind: .Live, parent: "p2", name: "Clock", text: "<script>let a = \"</b>\"</script>\n<p>12:00</p>" }, before: "" }
+        .Add { node: Node { id: "l2", kind: .Text, parent: "p2", text: "Loose" }, before: "l1" }
+        .Add { node: Node { id: "o1", parent: "p2", name: "Checkout", option: top[1].clone(), theme: "dark", hidden: true }, before: "" }
+        .Add { node: Node { id: "o2", kind: .Image, parent: "o1", src: "https://example.com/a.png", locked: true, link: "#${top[1]}", motion: "from-right 350" }, before: "" }
+        .Set { id: top[0].clone(), key: "family", value: "Button" }
+        .Set { id: top[0].clone(), key: "variant", value: "tone=quiet, size=large" }
+        .SetToken { token: Token { name: "accent", value: "#1a56db", dark: "#8ab4ff" } }
+        .SetToken { token: Token { name: "gap", value: "12px", kind: "size", label: "Gap", min: 2.0, max: 40.5, step: 0.5 } }
+    ]
+    let _ = d.apply_all(ops)
+    let _ = d.apply_all(d.add_size(top[1], "phone", mut ids))
+    d
+}
+
+priv fn label() -> Label { Label { name: "Ferry app", system: .Some(SystemName { id: "workbench", name: "Workbench" }) } }
+
+priv fn files_of(d: Doc) -> Vec<FolderFile> { d.folder(label(), Map.new<str, str>(), []) }
+
+priv fn file_in(files: Vec<FolderFile>, path: str) -> str { (files.find({ f => f.path == path }) ?? FolderFile { path: "", text: "" }).text }
+
+priv fn opened(files: Vec<FolderFile>) -> Opened { Folder { files: files.clone() }.open() }
+
+/// Writes, reads and writes again.
+priv fn check_round(d: Doc) needs { std.test.Asserts } {
+    let files = files_of(d)
+    let back = opened(files)
+    std.test.assert_eq("flaws", std.text.join(back.flaws.map({ f => f.words() }), "\n"), "")
+    std.test.assert_eq("saved", back.doc.save(), d.save())
+    assert back.label == label()
+    assert back.doc.folder(back.label, back.names, []) == files
+    for f in files { assert is_folder_path(f.path) && (f.path.ends_with(".html") || f.text.ends_with("}\n")) }
+}
+
+test "a design comes back from its files as it was" {
+    check_round(Doc.empty())
+    check_round(rich())
+    let paths = files_of(rich()).map({ f => f.path.clone() })
+    std.test.assert_eq("paths", std.text.join(paths, " "), "components/button.json screens/checkout.json screens/checkout-phone.json pages/page-1.json live/l1.html screens/clock.json screens/checkout-2.json pages/at-night.json values.json design.json")
+}
+
+test "a layer is written as people read it" {
+    let d = Doc.empty()
+    let _ = d.apply(.Add { node: Node { id: "a", parent: "page1", name: "Total" } })?
+    let _ = d.apply(.Add { node: Node { id: "k3f9x-12", kind: .Text, parent: "a", name: "Total", text: "€24.00" } })?
+    let _ = d.apply(.Set { id: "k3f9x-12", key: "style.color", value: "var(--ink)" })?
+    let _ = d.apply(.Set { id: "k3f9x-12", key: "style.font-size", value: "17px" })?
+    std.test.assert_eq("file", file_in(files_of(d), "screens/total.json"), """
+        {
+          "id": "a",
+          "name": "Total",
+          "layers": [
+            {
+              "id": "k3f9x-12",
+              "kind": "text",
+              "name": "Total",
+              "text": "€24.00",
+              "style": {
+                "color": "var(--ink)",
+                "font-size": "17px"
+              }
+            }
+          ]
+        }
+
+        """)
+}
+
+priv fn figma_design() -> Doc fails { std.Malformed, Broken } {
+    let s = Session.open(Doc.empty(), 0, "v")
+    let f = FigSource.open(ticket()?)?
+    let taken: Vec<FigTaken> = []
+    for p in f.file.pages() { taken.push(f.file.take(p.id) ?? fail torn()) }
+    let pictures = Map.new<str, str>()
+    for t in taken { for p in t.pictures { pictures.insert(p.clone(), "/assets/bay.png") } }
+    let _ = s.place_figma(FigPlacing { taken, pictures, fonts: Map.new<str, bool>(), group: "figma" })
+    s.doc.clone()
+}
+
+test "each value of a layer has its place in the files" {
+    let all = r#"{"v":1,"pages":[{"id":"p","name":"P"}],"nodes":[{"id":"a","kind":"instance","name":"n","parent":"p","tag":"section","src":"https://a.b/c.png","link":"back","motion":"fade 200","of":"b","size":"phone","style":{"color":"red"},"hover":{"color":"red"},"press":{"color":"red"},"over":{"c/text":"x"},"family":"f","variant":"a=b","origin":"s/1","option":"b","theme":"dark","hidden":true,"locked":true,"component":true,"backdrop":true},{"id":"b","kind":"frame","parent":"p","hidden":false,"locked":false,"component":false,"backdrop":false},{"id":"c","kind":"text","parent":"b","text":"T","hidden":false,"locked":false,"component":false,"backdrop":false}]}"#
+    let d = Doc.load(all)?
+    let one = std.json.encode(d.nodes.get("a")?)
+    // `text` is the only one that an instance has not. A new field of `Node` needs a place in `FiledLayer`, and a value here.
+    assert std.json.encode(Node { id: "", parent: "" }).split("\":").len() == 8
+    for key in PLAIN_KEYS { if key != "text" { assert one.contains("\"$key\":") } }
+    check_round(d)
+}
+
+test "one changed value changes one line" {
+    let d = rich()
+    let before = files_of(d)
+    let names = opened(before).names
+    for (id, key, value, path) in [("n5", "style.font-weight", "", "screens/checkout.json"), ("n7", "style.font-weight", "500", "screens/checkout.json"), ("n2", "style.color", "#000", "components/button.json"), ("n7", "text", "€25.00", "screens/checkout.json")] {
+        let c = d.clone()
+        let _ = c.apply(.Set { id: id.clone(), key: key.clone(), value: value.clone() })?
+        let after = c.folder(label(), names, [])
+        for f in after {
+            let (old, new) = (file_in(before, f.path).lines(), f.text.lines())
+            assert old.len() == new.len()
+            let count: u64 = 0
+            for i in 0..old.len() { if old[i] != new[i] { count += 1 } }
+            assert count == (if f.path == path && value != "" { 1u64 } else { 0u64 })
+        }
+    }
+}
+
+test "a file keeps its name when the screen gets another one" {
+    let d = rich()
+    let had = opened(files_of(d)).names
+    let _ = d.apply(.Set { id: "n3", key: "name", value: "Payment" })?
+    let _ = d.apply(.Add { node: Node { id: "x", parent: "page1", name: "Checkout" }, before: "" })?
+    let _ = d.apply(.Set { id: "o1", key: "component", value: "true" })?
+    let files = d.folder(label(), had, [])
+    assert file_in(files, "screens/checkout.json").contains("Payment") && file_in(files, "screens/checkout-2.json").contains("\"id\": \"x\"")
+    assert file_in(files, "components/checkout-2.json").contains("\"id\": \"o1\"")
+    // A name from a stranger never leads out of the folder.
+    for bad in ["screens/../../x.json", "../x.json", "screens/.git.json", "screens/a:b.json", "screens/a", "/etc/x.json"] {
+        let names = Map.new<str, str>()
+        names.insert("n3", bad.clone())
+        for f in d.folder(label(), names, []) { assert is_folder_path(f.path) && !f.path.contains("..") }
+    }
+}
+
+test "names of files are plain, and different on every computer" {
+    assert plain_name("Checkout, phone", "screens") == "checkout-phone" && plain_name("Überblick 2", "screens") == "berblick-2"
+    assert plain_name("東京", "screens") == "screen" && plain_name("con", "pages") == "page-con" && plain_name("--", "components") == "component"
+    let d = Doc.empty()
+    for id in ["A", "a", "b"] { let _ = d.apply(.Add { node: Node { id: id.clone(), kind: .Live, parent: "page1", name: "X", text: "<p>$id</p>" } })? }
+    let seen = Set.new<str>()
+    for f in files_of(d) { assert seen.insert(std.text.lower(f.path)) }
+    check_round(d)
+}
+
+/// The files with another text in one of them, or without it.
+priv fn with_text(files: Vec<FolderFile>, path: str, text: str) -> Vec<FolderFile> {
+    let out = files.filter({ f => f.path != path })
+    if text != "" { out.push(FolderFile { path: path.clone(), text: text.clone() }) }
+    out
+}
+
+priv fn told(files: Vec<FolderFile>) -> str { std.text.join(opened(files).flaws.map({ f => f.words() }), "\n") }
+
+test "a damaged folder says which file and why" {
+    let files = files_of(rich())
+    let screen = file_in(files, "screens/checkout.json")
+    let sheet = file_in(files, SHEET)
+    assert told([]) == "design.json: This file is missing."
+    assert told(with_text(files, SHEET, "")) == "design.json: This file is missing."
+    assert told(with_text(files, SHEET, "{\"format\":\"else\"}")).contains("not a design of blooddesign")
+    assert told(with_text(files, SHEET, sheet.replace("\"version\": 1", "\"version\": 2, \"new\": 1"))).contains("newer blooddesign")
+    assert told(with_text(files, SHEET, sheet.replace("\"id\": \"p2\"", "\"id\": \"page1\""))).contains("page1")
+    assert told(with_text(files, SHEET, sheet.replace("        \"screens/clock.json\",\n", ""))).contains("screens/clock.json: design.json does not name this file")
+    assert told(with_text(files, SHEET, sheet.replace("screens/clock.json", "../../etc/passwd"))).contains("../../etc/passwd: This file is missing.")
+    assert told(with_text(files, VALUES, "")) == "values.json: This file is missing."
+    assert told(with_text(files, "screens/checkout.json", "")).contains("screens/checkout.json: This file is missing.")
+    assert told(with_text(files, "live/l1.html", "")) == "live/l1.html: This file is missing."
+    assert told(with_text(files, "live/other.html", "<p></p>")) == "live/other.html: No live frame uses this file."
+    assert told(with_text(files, "screens/checkout.json", "{\"id\":")).starts_with("screens/checkout.json, line 1: This cannot be read")
+    let marked = screen.replace("  \"name\": \"Checkout\",\n", "<<<<<<< HEAD\n  \"name\": \"Checkout\",\n=======\n  \"name\": \"Pay\",\n>>>>>>> main\n")
+    std.test.assert_eq("mark", told(with_text(files, "screens/checkout.json", marked)).split("\n")[0], "screens/checkout.json, line 3: Git left the mark of a merge here. Choose what stays, and take the marks away.")
+    std.test.assert_eq("twice", told(with_text(files, "screens/checkout.json", screen.replace("  \"name\": \"Checkout\",\n", "  \"name\": \"Checkout\",\n  \"name\": \"Pay\",\n"))).split("\n")[0].split(":")[0], "screens/checkout.json, line 4")
+    std.test.assert_eq("twice in a style", told(with_text(files, "screens/checkout.json", screen.replace("    \"width\": \"390px\",\n", "    \"width\": \"390px\",\n    \"width\": \"400px\",\n"))).split("\n")[0], "screens/checkout.json, line 6: \"width\" is there twice.")
+    assert told(with_text(files, "screens/checkout.json", screen.replace("\"style\"", "\"stlye\""))).contains("stlye")
+    assert told(with_text(files, "screens/checkout.json", screen.replace("\"id\": \"n4\"", "\"id\": \"n1\""))).contains("The id n1 is there twice, also in components/button.json.")
+    assert told(with_text(files, "screens/checkout.json", screen.replace("\"id\": \"n4\"", "\"id\": \"n 4\""))).contains("cannot be an id")
+    assert told(with_text(files, "screens/checkout.json", screen.replace("\"of\": \"n1\"", "\"of\": \"zz\""))).contains("shows the component zz, which is missing")
+    assert told(with_text(files, "screens/checkout.json", screen.replace("\"700\"", "\"7;}x\""))).contains("\"style.font-weight\" of the layer n7 cannot be")
+    assert told(with_text(files, "screens/checkout.json", screen.replace("€24.00", "<script>x</script>"))).contains("\"text\" of the layer n7")
+    let values = file_in(files, VALUES)
+    assert told(with_text(files, VALUES, values.replace("\"gap\"", "\"accent\""))).contains("The value \"accent\" is there twice")
+    assert told(with_text(files, VALUES, values.replace("\"#8ab4ff\"", "\"}\""))).contains("dark value of \"accent\"")
+    // What was damaged somewhere else is still read, and nothing traps.
+    for f in files { for cut_at in [0u64, 1, f.text.len() / 3, f.text.len() - 2] { assert opened(with_text(files, f.path, "x${f.text[0..f.text.floor_char_boundary(cut_at)]}")).flaws.len() > 0 || f.path.ends_with(".html") } }
+}
+
+test "a folder tells of pictures that are missing, and remembers those that were gone" {
+    let d = Doc.empty()
+    let _ = d.apply(.Add { node: Node { id: "a", kind: .Frame, parent: "page1", name: "Card" } })?
+    let _ = d.apply(.Set { id: "a", key: "style.background-image", value: "url(/assets/3f9a0c.png)" })?
+    let _ = d.apply(.Add { node: Node { id: "b", kind: .Instance, parent: "page1", of: "gone-1" } })?
+    let _ = d.apply(.SetFace { face: Face { family: "Own Sans", src: "/assets/f1.woff2" } })?
+    let there = d.folder(label(), Map.new<str, str>(), ["3f9a0c.png"])
+    assert Folder { files: there.clone(), assets: ["3f9a0c.png"] }.open().flaws.len() == 0
+    let flaws = Folder { files: there }.open().flaws
+    assert flaws.len() == 1 && flaws[0].words() == "screens/card.json, line 5: The picture assets/3f9a0c.png is missing."
+    // It was gone when the design was written, so nothing got lost since.
+    let without = d.folder(label(), Map.new<str, str>(), [])
+    assert file_in(without, SHEET).contains("/assets/3f9a0c.png") && Folder { files: without.clone() }.open().flaws.len() == 0
+    assert Folder { files: without }.open().doc.save() == d.save()
+}
+
+test "a design from Figma comes back from its files" {
+    let d = figma_design()?
+    assert d.nodes.len() > 10
+    check_round(d.settled()?)
+}
+
+test "the sample design comes back from its files" {
+    provide { std.sys.Host } {
+        let d = Doc.load(std.sys.Fs.read_text("web/public/sample/travel.json")?)?.settled()?
+        assert d.nodes.len() > 4000
+        check_round(d)
+    }
+}
+
+test "designs with random changes come back from their files" {
+    for seed in 0..60 {
+        let d = rich()
+        let chance = dice(seed)
+        for i in 0..30 { let _ = d.apply_all([random_op(d, mut chance, "r$i")]) }
+        check_round(d.settled()?)
+    }
+}
+
+/// A change that people could make, which may be refused.
+priv fn random_op(d: Doc, mut c: Dice, fresh: str) -> Op {
+    let ids = d.nodes.keys()
+    let id = one_of(mut c, ids)
+    let pages = d.pages.map({ p => p.id.clone() })
+    let place = if roll(mut c, 4) == 0 { one_of(mut c, pages) } else { one_of(mut c, ids.filter({ i => d.nodes.get_cloned(i) is .Some(n) && n.kind == .Frame })) }
+    if place == "" { place = pages[0].clone() }
+    let before = if roll(mut c, 2) == 0 { "" } else { one_of(mut c, d.children(place)) }
+    let color = one_of(mut c, ["red", "#123456", "var(--accent)", "rgba(0, 0, 0, 0.5)", ""])
+    match roll(mut c, 23) {
+        0 | 1 | 2 => .Set { id, key: "${one_of(mut c, ["style", "hover", "press"])}.${one_of(mut c, ["color", "background", "border-color", "background-color"])}", value: color }
+        3 | 4 => .Set { id, key: "style.${one_of(mut c, ["overflow", "overflow-x", "overflow-y", "padding", "width"])}", value: one_of(mut c, ["hidden", "auto", "4px", "8px 2px", ""]) }
+        5 => .Set { id, key: "text", value: one_of(mut c, ["One", "Two & <b>three</b>", "", "Line\nline"]) }
+        6 => .Set { id, key: "name", value: one_of(mut c, ["Checkout", "Übersicht", "", "A \"name\""]) }
+        7 => .Set { id, key: one_of(mut c, ["hidden", "locked", "component", "backdrop"]), value: one_of(mut c, ["true", ""]) }
+        8 | 9 => .Move { id, parent: place, before }
+        10 => .Remove { id }
+        11 | 12 => .Add { node: Node { id: fresh.clone(), parent: place, name: one_of(mut c, ["New", "Checkout", ""]) }, before }
+        13 => .Add { node: Node { id: fresh.clone(), kind: one_of_kinds(mut c), parent: place, text: "New <i>words</i>", src: "https://example.com/b.png" }, before }
+        14 => .Add { node: Node { id: fresh.clone(), kind: .Instance, parent: place, of: one_of(mut c, ids) }, before }
+        15 => .Set { id, key: "over.${one_of(mut c, ids)}/${one_of(mut c, ["text", "hidden", "style.color"])}", value: one_of(mut c, ["true", "red", ""]) }
+        16 => .AddPage { page: Page { id: fresh.clone(), name: one_of(mut c, ["More", "Page 1"]) }, before: one_of(mut c, pages) }
+        17 => if roll(mut c, 3) == 0 { .RemovePage { id: one_of(mut c, pages) } } else { .NamePage { id: one_of(mut c, pages), name: "Named" } }
+        18 => .SetToken { token: Token { name: one_of(mut c, ["accent", "ink", "gap", fresh.clone()]), value: if color == "" { "blue" } else { color }, dark: one_of(mut c, ["", "white"]), label: one_of(mut c, ["", "Label"]) } }
+        19 => .MoveToken { name: one_of(mut c, d.tokens.map({ t => t.name.clone() })), before: one_of(mut c, ["", "accent", "ink", "gap"]) }
+        20 => .MovePage { id: one_of(mut c, pages), before: one_of(mut c, pages) }
+        21 => .SetFace { face: Face { family: one_of(mut c, ["Own Sans", "Ferry", "Bay"]), src: one_of(mut c, ["/assets/a.woff2", "/assets/b.ttf"]), italic: roll(mut c, 2) == 0 } }
+        _ => .RemoveToken { name: one_of(mut c, d.tokens.map({ t => t.name.clone() })) }
+    }
+}
+
+priv fn one_of_kinds(mut c: Dice) -> Kind { match roll(mut c, 4) { 0 => .Image, 1 => .Live, 2 => .Svg, _ => .Text } }

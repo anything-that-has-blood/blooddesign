@@ -1,0 +1,397 @@
+/// Two designs that came from the same one, put together layer by layer and value by value. What only one side changed is
+/// taken, and where both sides want something else, ours stays until somebody decides.
+namespace engine
+
+/// Something about which both sides disagree.
+@derive(Eq, std.Json)
+pub struct Conflict {
+    /// `layer`, `page`, `value`, `typeface` or `design`.
+    pub what: str
+    pub id: str
+    pub title: str
+    /// The key of a value as in `Edit`, or `gone` when one side took away what the other one changed.
+    pub key: str
+    pub base: str = ""
+    pub ours: str = ""
+    pub theirs: str = ""
+}
+
+/// The name of a conflict, by which somebody decides it.
+pub fn Conflict.name(c: Conflict) -> str { "${c.what} ${c.id} ${c.key}" }
+
+priv fn Conflict.head(c: Conflict) -> str { "${std.text.upper(c.what[0..1])}${c.what[1..]}${if c.title == "" { "" } else { " \"${cut(c.title, 60)}\"" }}" }
+
+/// The same as `words` for two sides with names, such as "the folder" and "the design".
+pub fn Conflict.between(c: Conflict, ours: str, theirs: str) -> str {
+    if c.key == "gone" { return "${c.head()}: ${if c.ours == "" { "$ours took it away, and $theirs changed it" } else { "$theirs took it away, and $ours changed it" }}" }
+    "${c.head()}, ${c.key}: $ours has ${told_value(c.ours)}, and $theirs has ${told_value(c.theirs)}"
+}
+
+pub fn Conflict.words(c: Conflict) -> str {
+    let head = c.head()
+    if c.key == "gone" { return "$head: ${if c.ours == "" { "we took it away, and they changed it" } else { "they took it away, and we changed it" }}" }
+    "$head, ${c.key}: we have ${told_value(c.ours)}, and they have ${told_value(c.theirs)}"
+}
+
+priv fn told_value(value: str) -> str { if value == "" { "nothing" } else { "\"${cut(value.replace("\n", " "), 80)}\"" } }
+
+/// The design with the changes of both sides, always one that can be opened. `ops` leads to it from ours.
+pub struct Merged { pub doc: Doc, pub ops: Vec<Op>, pub conflicts: Vec<Conflict> }
+
+/// Puts the changes of both sides together. `take` has the names of the conflicts in which theirs counts.
+pub fn merge(base: Doc, ours: Doc, theirs: Doc, take: Set<str>) -> Merged {
+    // Mostly only one side did something. Then there is nothing to put together.
+    let (was, mine, other) = (base.save(), ours.save(), theirs.save())
+    if other == was || other == mine { return Merged { doc: Doc.from_saved(ours.saved()), ops: [], conflicts: [] } }
+    if mine == was { if (try ours.diff(theirs)) is .Ok(ops) { return Merged { doc: Doc.from_saved(theirs.saved()), ops: ops.clone(), conflicts: [] } } }
+    let m = Merger { base: base.clone(), ours: ours.clone(), theirs: theirs.clone(), take: take.clone(), stays: Set.new<str>(), parents: Map.new<str, str>(), without: Set.new<str>() }
+    if !m.mixes() {
+        m.presence()
+        for round in 0..4 {
+            m.arrange()
+            let doc = m.build()
+            let again = Doc.from_saved(doc.saved())
+            if again.nodes.len() == m.parents.len() && again.pages.len() == doc.pages.len() && again.tokens.len() == doc.tokens.len() && again.faces.len() == doc.faces.len() {
+                if (try ours.diff(again)) is .Ok(ops) { return Merged { doc: again, ops: ops.clone(), conflicts: m.conflicts.clone() } }
+            }
+            if round == 3 || !m.untangle(doc) { break }
+        }
+    }
+    let whole = Conflict { what: "design", id: "", title: "", key: "all", ours: "our design", theirs: "changes that do not fit into it" }
+    if take.contains(whole.name()) { Merged { doc: theirs.clone(), ops: (ours.diff(theirs) ?? []), conflicts: [] } } else { Merged { doc: ours.clone(), ops: [], conflicts: [whole] } }
+}
+
+priv struct Merger {
+    base: Doc
+    ours: Doc
+    theirs: Doc
+    take: Set<str>
+    conflicts: Vec<Conflict> = []
+    /// The pages and layers of the result, and what holds each layer.
+    stays: Set<str>
+    parents: Map<str, str>
+    /// Layers of theirs that make a component show itself, or that go too deep.
+    without: Set<str>
+}
+
+/// Whether something is on a page or in a frame there, or is a page itself.
+priv fn Doc.knows(d: Doc, id: str) -> bool { d.has(id) || d.is_page(id) }
+
+/// Everything in a design, pages first and each layer after what holds it.
+priv fn Doc.all_ids(d: Doc) -> Vec<str> {
+    let out = d.pages.map({ p => p.id.clone() })
+    let nodes: Vec<Node> = []
+    for p in d.pages { d.collect(p.id, mut nodes) }
+    for n in nodes { out.push(n.id.clone()) }
+    out
+}
+
+/// Whether an id is a page on one side and a layer on another one. Nobody does that by hand.
+priv fn Merger.mixes(m: Merger) -> bool {
+    let all = [m.base.clone(), m.ours.clone(), m.theirs.clone()]
+    all.any({ d => d.pages.any({ p => all.any({ o => o.has(p.id) }) }) })
+}
+
+/// Says whether theirs counts, and notes the conflict when nobody decided it.
+priv fn Merger.is_taken(mut m: Merger, c: Conflict) -> bool {
+    if m.take.contains(c.name()) { return true }
+    if !m.conflicts.any({ o => o.name() == c.name() }) { m.conflicts.push(c.clone()) }
+    false
+}
+
+/// One value of three. `spec` says what it is about when both sides changed it.
+priv fn Merger.pick(mut m: Merger, spec: Conflict) -> str {
+    if spec.ours == spec.theirs || spec.theirs == spec.base { return spec.ours.clone() }
+    if spec.ours == spec.base || m.is_taken(spec) { spec.theirs.clone() } else { spec.ours.clone() }
+}
+
+// ── What stays ──
+
+priv fn Merger.presence(mut m: Merger) {
+    let gone_there = m.taken_away(m.theirs.clone(), m.ours.clone(), true)
+    let gone_here = m.taken_away(m.ours.clone(), m.theirs.clone(), false)
+    for id in m.ours.all_ids() { if m.theirs.knows(id) || !gone_there.contains(id) { let _ = m.stays.insert(id.clone()) } }
+    for id in m.theirs.all_ids() { if !m.stays.contains(id) && !gone_here.contains(id) { let _ = m.stays.insert(id.clone()) } }
+    if m.ours.pages.any({ p => p.id != STORE && m.stays.contains(p.id) }) || m.theirs.pages.any({ p => p.id != STORE && m.stays.contains(p.id) }) { return }
+    // Each side took away the pages of the other one, and a design needs a page.
+    let page = m.ours.shown_pages().get_cloned(0) ?? return
+    let from = if m.is_taken(Conflict { what: "page", id: page.id.clone(), title: page.name.clone(), key: "gone", ours: "changed" }) { m.theirs.clone() } else { m.ours.clone() }
+    let kept = from.shown_pages().get_cloned(0) ?? return
+    let _ = m.stays.insert(kept.id.clone())
+    for n in from.subtree(kept.id) { if m.base.knows(n.id) { let _ = m.stays.insert(n.id.clone()) } }
+}
+
+/// What goes because `other` took it away and `keeper` left it as it was. When `keeper` changed something in it, the two
+/// sides disagree about all of it.
+priv fn Merger.taken_away(mut m: Merger, other: Doc, keeper: Doc, is_ours: bool) -> Set<str> {
+    let base = m.base.clone()
+    let roots = Map.new<str, str>()
+    for id in base.all_ids() { if !other.knows(id) { roots.insert(id.clone(), base.root_without(id, other)) } }
+    let out = Set.new<str>()
+    if roots.len() == 0 { return out }
+    let changed = Map.new<str, str>()
+    for id in keeper.all_ids() {
+        if roots.get_cloned(id) is .Some(root) { if !changed.contains(root) && !base.is_alike(keeper, id) { changed.insert(root.clone(), id.clone()) } }
+        let n = keeper.nodes.get_cloned(id) ?? continue
+        let old = base.nodes.get_cloned(id) ?? Node { id: "", parent: "" }
+        // Somebody who puts a layer into a frame, or shows a component, needs it.
+        if n.parent != old.parent { if roots.get_cloned(n.parent) is .Some(root) { if !changed.contains(root) { changed.insert(root.clone(), id.clone()) } } }
+        if n.of != old.of { if roots.get_cloned(n.of) is .Some(root) { if !changed.contains(root) { changed.insert(root.clone(), id.clone()) } } }
+    }
+    let kept = Set.new<str>()
+    for root in changed.keys() {
+        let change = "changed: ${keeper.holder_title(changed.get_cloned(root) ?? root)}"
+        let taken = m.is_taken(Conflict {
+            what: if base.is_page(root) { "page" } else { "layer" }, id: root.clone(), title: base.holder_title(root), key: "gone"
+            ours: if is_ours { change.clone() } else { "" }, theirs: if is_ours { "" } else { change }
+        })
+        if taken != is_ours { let _ = kept.insert(root.clone()) }
+    }
+    for id in roots.keys_view() { if !kept.contains(roots.get_cloned(id) ?? "") { let _ = out.insert(id.clone()) } }
+    // What is new in something that goes, or shows it, goes along.
+    for id in keeper.all_ids() {
+        let n = keeper.nodes.get_cloned(id) ?? continue
+        if !base.has(id) && !other.has(id) && (out.contains(n.parent) || out.contains(n.of)) { let _ = out.insert(id.clone()) }
+    }
+    out
+}
+
+/// The outermost thing that is missing in `other` together with `id`. A version for another size belongs to its frame.
+priv fn Doc.root_without(d: Doc, id: str, other: Doc) -> str {
+    let at = id.clone()
+    for _ in 0..MOST_DEPTH * 2 {
+        let n = d.nodes.get_view(at) ?? break
+        if n.is_view() && d.has(n.of) && !other.has(n.of) { at = n.of.clone() } else if !other.knows(n.parent) { at = n.parent.clone() } else { break }
+    }
+    at
+}
+
+/// Whether a page or a layer has the same values in both designs, and is in the same frame.
+priv fn Doc.is_alike(d: Doc, other: Doc, id: str) -> bool {
+    if d.pages.find({ p => p.id == id }) is .Some(p) { return other.pages.any({ o => o.id == id && o.name == p.name }) }
+    std.json.encode(d.nodes.get_cloned(id)) == std.json.encode(other.nodes.get_cloned(id))
+}
+
+// ── Where it is ──
+
+/// Chooses what holds each layer.
+priv fn Merger.arrange(mut m: Merger) {
+    m.parents = Map.new<str, str>()
+    let all = m.ours.all_ids()
+    for id in m.theirs.all_ids() { if !m.ours.knows(id) { all.push(id.clone()) } }
+    for id in all {
+        if !m.stays.contains(id) || m.without.contains(id) || m.ours.is_page(id) || m.theirs.is_page(id) { continue }
+        let (here, there) = (m.ours.parent_of(id), m.theirs.parent_of(id))
+        let parent = if there == "" { here.clone() } else if here == "" { there.clone() } else { m.pick(m.about(id, "in", m.base.parent_of(id), here, there)) }
+        if !m.holds(parent) { parent = if m.holds(here) { here } else { there } }
+        // What was in a layer that did not fit goes with it.
+        if m.holds(parent) { m.parents.insert(id.clone(), parent) }
+    }
+    m.open_rings()
+}
+
+priv fn Merger.holds(m: Merger, id: str) -> bool { m.stays.contains(id) && !m.without.contains(id) }
+
+priv fn Merger.about(m: Merger, id: str, key: str, base: str, ours: str, theirs: str) -> Conflict {
+    Conflict { what: "layer", id: id.clone(), title: if m.ours.has(id) { m.ours.title_of(id) } else { m.theirs.title_of(id) }, key: key.clone(), base: base.clone(), ours: ours.clone(), theirs: theirs.clone() }
+}
+
+/// When each side put a frame into the frame of the other one, neither would be on a page.
+priv fn Merger.open_rings(mut m: Merger) {
+    let fine = Set.new<str>()
+    for id in m.parents.keys() {
+        let way: Vec<str> = []
+        let at = id.clone()
+        while m.parents.contains(at) && !fine.contains(at) && !way.contains(at) {
+            way.push(at.clone())
+            at = m.parents.get_cloned(at) ?? ""
+        }
+        if way.contains(at) {
+            let ring = way[(place_in(way, at) ?? 0)..].to_vec()
+            let moved = ring.find({ r => m.ours.has(r) && m.ours.parent_of(r) != (m.parents.get_cloned(r) ?? "") }) ?? at.clone()
+            let clash = m.about(moved, "in", m.base.parent_of(moved), m.ours.parent_of(moved), m.theirs.parent_of(moved))
+            if m.is_taken(clash) {
+                for r in ring { if r != moved && m.theirs.has(r) { m.parents.insert(r.clone(), m.theirs.parent_of(r)) } }
+            } else { m.parents.insert(moved.clone(), m.ours.parent_of(moved)) }
+        }
+        for w in way { let _ = fine.insert(w.clone()) }
+    }
+}
+
+// ── How it looks ──
+
+priv fn Merger.build(mut m: Merger) -> Doc {
+    let out = Doc { pages: m.pages(), tokens: m.tokens(), faces: m.faces(), nodes: Map.new<str, Node>(), kids: Map.new<str, Vec<str>>() }
+    let holders = out.pages.map({ p => p.id.clone() })
+    let filled = Set.new<str>()
+    for id in m.parents.keys() {
+        let n = m.node(id)
+        n.parent = m.parents.get_cloned(id) ?? ""
+        if filled.insert(n.parent.clone()) && !holders.contains(n.parent) { holders.push(n.parent.clone()) }
+        out.nodes.insert(id.clone(), move n)
+    }
+    for h in holders {
+        let kids = merge_order(m.inside(m.base, h), m.inside(m.ours, h), m.inside(m.theirs, h))
+        if kids.len() > 0 { out.kids.insert(h.clone(), kids) }
+    }
+    out
+}
+
+/// All values of a layer as one text, wherever the layer is.
+priv fn Node.look(n: Node) -> str { std.json.encode(Node { parent: "", ..n.clone() }) }
+
+/// The layers that are in something in a design and in the result.
+priv fn Merger.inside(m: Merger, d: Doc, holder: str) -> Vec<str> { d.children(holder).filter({ id => (m.parents.get_cloned(id) ?? "") == holder }) }
+
+priv fn Merger.node(mut m: Merger, id: str) -> Node {
+    let ours = m.ours.nodes.get_cloned(id) ?? return m.theirs.nodes.get_cloned(id) ?? Node { id: id.clone(), parent: "" }
+    let theirs = m.theirs.nodes.get_cloned(id) ?? return ours
+    let base = m.base.nodes.get_cloned(id) ?? Node { id: id.clone(), parent: "" }
+    if theirs.of == ours.of {
+        let (was, here, there) = (base.look(), ours.look(), theirs.look())
+        if there == was || there == here { return ours }
+        if here == was { return theirs }
+    }
+    let out = ours.clone()
+    if m.pick(m.about(id, "kind", kind_word(base.kind), kind_word(ours.kind), kind_word(theirs.kind))) != kind_word(ours.kind) { out.kind = theirs.kind }
+    out.origin = m.pick(m.about(id, "origin", base.origin, ours.origin, theirs.origin))
+    for key in PLAIN_KEYS {
+        let value = m.pick(m.about(id, key, base.get(key) ?? "", ours.get(key) ?? "", theirs.get(key) ?? ""))
+        // An instance does not follow the other side to a component that is not there any more.
+        if key == "of" && !m.holds(value) && m.holds(ours.of) { continue }
+        out.put(key, value)
+    }
+    out.style = m.rules(id, "style.", base.style, ours.style, theirs.style)
+    out.hover = m.rules(id, "hover.", base.hover, ours.hover, theirs.hover)
+    out.press = m.rules(id, "press.", base.press, ours.press, theirs.press)
+    out.over = m.rules(id, "over.", base.over, ours.over, theirs.over)
+    out
+}
+
+priv fn Merger.rules(mut m: Merger, id: str, head: str, base: Map<str, str>, ours: Map<str, str>, theirs: Map<str, str>) -> Map<str, str> {
+    let out = Map.new<str, str>()
+    for k in merge_order(base.keys(), ours.keys(), theirs.keys()) {
+        let value = m.pick(m.about(id, "$head$k", base.get_cloned(k) ?? "", ours.get_cloned(k) ?? "", theirs.get_cloned(k) ?? ""))
+        if value != "" { out.insert(k.clone(), value) }
+    }
+    out
+}
+
+/// The order of both sides together: what they moved or added goes behind what is in front of it with them, and at the same
+/// place ours comes first. When both moved the same thing, ours counts. Has all that one of the two sides has.
+priv fn merge_order(base: Vec<str>, ours: Vec<str>, theirs: Vec<str>) -> Vec<str> {
+    if ours == theirs { return ours.clone() }
+    let (stay_here, _) = steady(base, ours)
+    let (stay_there, _) = steady(base, theirs)
+    let known = Set.new<str>()
+    for id in theirs { let _ = known.insert(id.clone()) }
+    let out = ours.filter({ id => !(stay_here.contains(id) && known.contains(id) && !stay_there.contains(id)) })
+    let placed = Set.new<str>()
+    for id in out { let _ = placed.insert(id.clone()) }
+    let last: u64 = 0
+    for i in 0..theirs.len() { if placed.contains(theirs[i]) { last = i + 1 } }
+    let at: u64 = 0
+    for i in 0..theirs.len() {
+        let id = theirs[i].clone()
+        if placed.contains(id) {
+            let step: u64 = 0
+            while step < out.len() && out[(at + step) % out.len()] != id { step += 1 }
+            at = (at + step) % out.len() + 1
+            continue
+        }
+        if i >= last { at = out.len() }
+        while at < out.len() && !stay_here.contains(out[at]) && !known.contains(out[at]) { at += 1 }
+        let _ = try out.insert(at, id)
+        at += 1
+    }
+    out
+}
+
+priv fn Merger.pages(mut m: Merger) -> Vec<Page> {
+    let out: Vec<Page> = []
+    for id in merge_order(m.pages_in(m.base), m.pages_in(m.ours), m.pages_in(m.theirs)) {
+        let ours = page_name(if m.ours.is_page(id) { m.ours } else { m.theirs }, id)
+        let theirs = if m.theirs.is_page(id) { page_name(m.theirs, id) } else { ours.clone() }
+        out.push(Page { id: id.clone(), name: m.pick(Conflict { what: "page", id: id.clone(), title: ours.clone(), key: "name", base: page_name(m.base, id), ours, theirs }) })
+    }
+    out
+}
+
+priv fn Merger.pages_in(m: Merger, d: Doc) -> Vec<str> { d.pages.map({ p => p.id.clone() }).filter({ id => m.holds(id) }) }
+
+priv fn page_name(d: Doc, id: str) -> str { (d.pages.find({ p => p.id == id }) ?? Page { id: "", name: "" }).name.clone() }
+
+/// Whether something with a name stays that is in a list, such as a value: like a layer that nothing else is in.
+priv fn Merger.keeps(mut m: Merger, what: str, name: str, base: Option<str>, ours: Option<str>, theirs: Option<str>) -> bool {
+    match (ours, theirs) {
+        (.Some(_), .Some(_)) => true
+        (.Some(o), .None) => if base is .Some(b) { b != o && !m.is_taken(Conflict { what: what.clone(), id: name.clone(), title: name.clone(), key: "gone", ours: "changed" }) } else { true }
+        (.None, .Some(t)) => if base is .Some(b) { b != t && m.is_taken(Conflict { what: what.clone(), id: name.clone(), title: name.clone(), key: "gone", theirs: "changed" }) } else { true }
+        (.None, .None) => false
+    }
+}
+
+priv fn Doc.token_of(d: Doc, name: str) -> Option<Token> {
+    for t in d.tokens { if t.name == name { return .Some(t.clone()) } }
+    .None
+}
+
+priv fn text_of<T: std.Json>(x: Option<T>) -> Option<str> { if x is .Some(v) { .Some(std.json.encode(v)) } else { .None } }
+
+priv fn slider_of(t: Token) -> str { "${t.min} ${t.max} ${t.step}" }
+
+priv fn Merger.pick_value(mut m: Merger, name: str, key: str, base: str, ours: str, theirs: str) -> str {
+    m.pick(Conflict { what: "value", id: name.clone(), title: name.clone(), key: key.clone(), base: base.clone(), ours: ours.clone(), theirs: theirs.clone() })
+}
+
+priv fn Merger.tokens(mut m: Merger) -> Vec<Token> {
+    let out: Vec<Token> = []
+    for name in merge_order(m.base.tokens.map({ t => t.name.clone() }), m.ours.tokens.map({ t => t.name.clone() }), m.theirs.tokens.map({ t => t.name.clone() })) {
+        let (base, ours, theirs) = (m.base.token_of(name), m.ours.token_of(name), m.theirs.token_of(name))
+        if !m.keeps("value", name, text_of(base), text_of(ours), text_of(theirs)) { continue }
+        let o = if ours is .Some(t) { t.clone() } else if theirs is .Some(t) { t.clone() } else { continue }
+        let t = if theirs is .Some(t) { t.clone() } else { o.clone() }
+        let b = if base is .Some(t) { t.clone() } else { Token { name: name.clone(), value: "" } }
+        let slider = if m.pick_value(name, "range", slider_of(b), slider_of(o), slider_of(t)) == slider_of(o) { o.clone() } else { t.clone() }
+        out.push(Token {
+            name: name.clone(), value: m.pick_value(name, "value", b.value, o.value, t.value), dark: m.pick_value(name, "dark", b.dark, o.dark, t.dark)
+            kind: m.pick_value(name, "kind", b.kind, o.kind, t.kind), label: m.pick_value(name, "label", b.label, o.label, t.label)
+            min: slider.min, max: slider.max, step: slider.step
+        })
+    }
+    out
+}
+
+priv fn Doc.face_of(d: Doc, name: str) -> Option<Face> {
+    for f in d.faces { if f.title() == name { return .Some(f.clone()) } }
+    .None
+}
+
+priv fn Merger.faces(mut m: Merger) -> Vec<Face> {
+    let out: Vec<Face> = []
+    for name in merge_order(m.base.faces.map({ f => f.title() }), m.ours.faces.map({ f => f.title() }), m.theirs.faces.map({ f => f.title() })) {
+        let (base, ours, theirs) = (m.base.face_of(name), m.ours.face_of(name), m.theirs.face_of(name))
+        if !m.keeps("typeface", name, text_of(base), text_of(ours), text_of(theirs)) { continue }
+        let o = if ours is .Some(f) { f.clone() } else if theirs is .Some(f) { f.clone() } else { continue }
+        let t = if theirs is .Some(f) { f.src.clone() } else { o.src.clone() }
+        let src = m.pick(Conflict { what: "typeface", id: name.clone(), title: name.clone(), key: "src", base: if base is .Some(f) { f.src.clone() } else { "" }, ours: o.src.clone(), theirs: t })
+        out.push(Face { src, ..o.clone() })
+    }
+    out
+}
+
+// ── What does not fit ──
+
+/// Leaves out what came from theirs and makes a component show itself, or is too much. Says whether it found something.
+priv fn Merger.untangle(mut m: Merger, doc: Doc) -> bool {
+    let again = Doc.from_saved(doc.saved())
+    let found = false
+    for id in doc.nodes.keys() {
+        if again.has(id) && !(doc.nodes.get_cloned(id) is .Some(n) && n.of != "" && doc.leads(n.of, n.parent)) { continue }
+        if m.ours.has(id) || again.has(doc.parent_of(id)) == false && !doc.is_page(doc.parent_of(id)) { continue }
+        if m.is_taken(m.about(id, "fits", "", "", "a layer that cannot be here")) { continue }
+        let _ = m.without.insert(id.clone())
+        found = true
+    }
+    found
+}

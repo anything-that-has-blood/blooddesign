@@ -9,6 +9,7 @@ import {
   Columns3,
   Download,
   Ellipsis,
+  FolderSync,
   Frame,
   Hammer,
   Hand,
@@ -457,6 +458,12 @@ export function Bench(props: { s: Studio; join?: string; restart?: () => void; c
   const [fresh, setFresh] = createSignal<Fresh>()
   const [thread, setThread] = createSignal('')
   const [name, setName] = createSignal(s.opened.card.name)
+  createEffect(
+    () => s.card.see().name,
+    (called) => {
+      setName(called)
+    },
+  )
   let files: HTMLInputElement | undefined
   let bar: HTMLDivElement | undefined
   /** The names of the tools that the bar has no room for. They wrap out of sight, and are in the menu instead. */
@@ -832,6 +839,14 @@ export function Bench(props: { s: Studio; join?: string; restart?: () => void; c
             <Icon of={states[s.saving.see()].icon} size={14} />
             <Show when={s.saving.see() === 'offline'}>{states.offline.text}</Show>
           </span>
+          <Show when={s.folder.see()}>
+            {(f) => (
+              <span class="state folder" title={`In step with the folder ${f().name}`}>
+                <Icon of={FolderSync} size={14} />
+                <span>{f().branch === '' ? f().name : `${f().name}, ${f().branch}`}</span>
+              </span>
+            )}
+          </Show>
         </div>
         <div class="tools" role="toolbar" aria-label="Tools" ref={bar}>
           <For each={tools}>

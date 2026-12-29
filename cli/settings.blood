@@ -51,7 +51,7 @@ const NOT_LOCAL: Vec<str> = ["ORIGIN", "SIGNUP_ALLOW", "ADDRESS", "PROXY", "MAIL
 priv fn is_for_local(name: str) -> bool { !NOT_LOCAL.contains(name) && !(name.ends_with("_FILE") && NOT_LOCAL.contains(name[0..name.len() - "_FILE".len()])) }
 
 /// What this program sets itself, and who gets it.
-const OWN: Vec<(str, str)> = [("CHROME_BIN", "q"), ("CHROME_PROFILE", "q"), ("WORKER_KEY", "sqc"), ("SERVER", "qc"), ("PAGE", "s"), ("VERSION", "s"), ("BLOODDESIGN_KEY", ""), ("BLOODDESIGN_ADDRESS", "")]
+const MADE_HERE: Vec<(str, str)> = [("CHROME_BIN", "q"), ("CHROME_PROFILE", "q"), ("WORKER_KEY", "sqc"), ("SERVER", "qc"), ("PAGE", "s"), ("VERSION", "s"), ("BLOODDESIGN_KEY", ""), ("BLOODDESIGN_ADDRESS", "")]
 
 /// Settings that do nothing without each other, and what does not work then.
 const TOGETHER: Vec<(Vec<str>, str)> = [
@@ -91,7 +91,7 @@ priv fn read_settings(text: str, file: str) -> Vec<(str, str)> fails { Trouble }
         if !is_known(name) {
             let near = nearest(name)
             let said = if near == "" { "" } else { " Do you mean $near?" }
-            fail Trouble { why: if OWN.any({ o => o.0 == name }) { "$at: $name is made by blooddesign itself. Take the line out." } else { "$at: there is no setting \"${short(name)}\".$said" } }
+            fail Trouble { why: if MADE_HERE.any({ o => o.0 == name }) { "$at: $name is made by blooddesign itself. Take the line out." } else { "$at: there is no setting \"${short(name)}\".$said" } }
         }
         if out.any({ o => o.0 == name }) { fail Trouble { why: "$at: $name is there twice." } }
         out.push((name.clone(), value_of(line[cut + 1..].trim(), at)?))
@@ -184,7 +184,7 @@ priv fn with_files(s: Settings) -> Settings needs { std.sys.Fs } fails { Trouble
 priv fn misspelled() -> Vec<Finding> needs { std.sys.Env } {
     let out: Vec<Finding> = []
     for (name, _) in std.sys.Env.vars() {
-        if name.len() < 8 || is_known(name) || OWN.any({ o => o.0 == name }) { continue }
+        if name.len() < 8 || is_known(name) || MADE_HERE.any({ o => o.0 == name }) { continue }
         let near = nearest(name)
         if near != "" && distance(name, near) <= 2 && near.len() >= 8 { out.push(Finding { stops: false, why: "$name in the environment does nothing. Do you mean $near?" }) }
     }
@@ -202,7 +202,7 @@ priv fn from_environment() -> Vec<(str, str)> needs { std.sys.Env } {
 priv fn environment_for(who: str, s: Settings, own: Vec<(str, str)>) -> Vec<str> needs { std.sys.Env } {
     let out: Vec<str> = []
     for (name, value) in std.sys.Env.vars() {
-        if is_known(name) || OWN.any({ o => o.0 == name }) { continue }
+        if is_known(name) || MADE_HERE.any({ o => o.0 == name }) { continue }
         out.push("$name=$value")
     }
     s.values.for_each() { name, value =>
@@ -210,7 +210,7 @@ priv fn environment_for(who: str, s: Settings, own: Vec<(str, str)>) -> Vec<str>
         if gets.contains(who) { out.push("$name=$value") }
     }
     for (name, value) in own {
-        for (known, gets) in OWN { if known == name && gets.contains(who) { out.push("$name=$value") } }
+        for (known, gets) in MADE_HERE { if known == name && gets.contains(who) { out.push("$name=$value") } }
     }
     out
 }

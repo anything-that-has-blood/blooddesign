@@ -1,0 +1,311 @@
+/// Two sides that changed the same design, and what comes out.
+namespace engine
+
+priv fn after(d: Doc, ops: Vec<Op>) -> Doc fails { Refused } {
+    let out = d.clone()
+    for op in ops { let _ = out.apply(op)? }
+    out
+}
+
+priv fn set(id: str, key: str, value: str) -> Op { .Set { id: id.clone(), key: key.clone(), value: value.clone() } }
+
+priv fn frame(id: str, parent: str) -> Op { .Add { node: Node { id: id.clone(), parent: parent.clone(), name: id.clone() }, before: "" } }
+
+priv fn clashes(m: Merged) -> str { std.text.join(m.conflicts.map({ c => c.name() }), ", ") }
+
+/// What each merge has to keep: a design that opens, changes that lead to it, and the same result for each side of an answer.
+priv fn check_merge(base: Doc, ours: Doc, theirs: Doc) -> Merged needs { std.test.Asserts } {
+    let m = merge(base, ours, theirs, Set.new<str>())
+    let done = ours.clone()
+    for op in m.ops { std.test.assert_eq("refused", if (try done.apply(op)) is .Err(e) { e.why.clone() } else { "" }, "") }
+    std.test.assert_eq("changes", done.save(), m.doc.save())
+    let again = Doc.from_saved(m.doc.saved())
+    std.test.assert_eq("opens", again.save(), m.doc.save())
+    assert m.doc.shown_pages().len() > 0
+    m
+}
+
+/// Merges in both directions. Without a conflict both have to give the same layers.
+priv fn both_ways(base: Doc, one: Doc, other: Doc) -> (Merged, Merged) needs { std.test.Asserts } {
+    let (a, b) = (check_merge(base, one, other), check_merge(base, other, one))
+    std.test.assert_eq("conflicts", clashes(b), clashes(a))
+    (a, b)
+}
+
+priv fn value(d: Doc, id: str, key: str) -> str { if d.nodes.get_view(id) is .Some(n) { n.get(key) ?? "" } else { "no layer" } }
+
+test "different layers and different values come together" {
+    let d = rich()
+    let (a, b) = both_ways(d, after(d, [set("n4", "text", "Pay"), set("n3", "style.width", "400px")])?, after(d, [set("n3", "style.height", "900px"), set("n7", "style.color", "red"), set("n3", "name", "Till")])?)
+    assert a.conflicts.len() == 0 && a.doc.save() == b.doc.save()
+    assert value(a.doc, "n4", "text") == "Pay" && value(a.doc, "n3", "style.width") == "400px" && value(a.doc, "n3", "style.height") == "900px" && value(a.doc, "n7", "style.color") == "red"
+}
+
+test "the same new value is no conflict, and two are one" {
+    let d = rich()
+    let blue = after(d, [set("n7", "style.color", "blue"), set("n4", "text", "Pay")])?
+    let red = after(d, [set("n7", "style.color", "red"), set("n4", "text", "Pay")])?
+    let (a, b) = both_ways(d, blue, red)
+    std.test.assert_eq("one", clashes(a), "layer n7 style.color")
+    assert value(a.doc, "n7", "style.color") == "blue" && value(b.doc, "n7", "style.color") == "red" && value(a.doc, "n4", "text") == "Pay"
+    assert a.conflicts[0].words() == "Layer \"€24.00\", style.color: we have \"blue\", and they have \"red\""
+    let take = Set.new<str>()
+    let _ = take.insert("layer n7 style.color")
+    let taken = merge(d, blue, red, take)
+    assert taken.conflicts.len() == 0 && value(taken.doc, "n7", "style.color") == "red"
+}
+
+test "a layer that one side took away and the other one changed is a conflict" {
+    let d = rich()
+    for change in [set("n5", "style.gap", "20px"), set("n7", "text", "€30.00"), frame("x", "n5"), .Move { id: "n4", parent: "n5", before: "" }, .Move { id: "n7", parent: "n3", before: "" }] {
+        let (gone, changed) = (after(d, [.Remove { id: "n5" }])?, after(d, [change.clone()])?)
+        let (a, b) = both_ways(d, gone, changed)
+        std.test.assert_eq("gone", clashes(a), "layer n5 gone")
+        assert !a.doc.has("n5") && b.doc.has("n5") && b.doc.save() == changed.save()
+        assert a.conflicts[0].ours == "" && b.conflicts[0].theirs == ""
+        let take = Set.new<str>()
+        let _ = take.insert("layer n5 gone")
+        assert merge(d, gone, changed, take).doc.save() == changed.save()
+        assert !merge(d, changed, gone, take).doc.has("n5")
+    }
+    // What nobody else touched just goes, also when both took it away.
+    let (a, _) = both_ways(d, after(d, [.Remove { id: "n5" }])?, after(d, [set("n4", "text", "Pay")])?)
+    assert a.conflicts.len() == 0 && !a.doc.has("n5") && !a.doc.has("n7")
+    let (both, _) = both_ways(d, after(d, [.Remove { id: "n5" }])?, after(d, [.Remove { id: "n7" }])?)
+    assert both.conflicts.len() == 0 && !both.doc.has("n5") && both.doc.has("n4")
+}
+
+test "a layer that both moved to different frames is a conflict" {
+    let d = after(rich(), [frame("f", "page1"), frame("g", "page1")])?
+    let (a, b) = both_ways(d, after(d, [.Move { id: "n7", parent: "f", before: "" }])?, after(d, [.Move { id: "n7", parent: "g", before: "" }])?)
+    std.test.assert_eq("in", clashes(a), "layer n7 in")
+    assert a.doc.parent_of("n7") == "f" && b.doc.parent_of("n7") == "g"
+    // Into each other: one of the two moves has to wait.
+    let (ring, back) = (check_merge(d, after(d, [.Move { id: "f", parent: "g", before: "" }])?, after(d, [.Move { id: "g", parent: "f", before: "" }])?), check_merge(d, after(d, [.Move { id: "g", parent: "f", before: "" }])?, after(d, [.Move { id: "f", parent: "g", before: "" }])?))
+    assert ring.conflicts.len() == 1 && ring.doc.parent_of("f") == "g" && ring.doc.parent_of("g") == "page1"
+    assert back.conflicts.len() == 1 && back.doc.parent_of("g") == "f" && back.doc.parent_of("f") == "page1"
+}
+
+test "new layers at the same place are both there, ours first" {
+    let d = rich()
+    let ours = after(d, [.Add { node: Node { id: "a1", parent: "n3" }, before: "n5" }, .Add { node: Node { id: "a2", parent: "n3" }, before: "n5" }, frame("a3", "n3")])?
+    let theirs = after(d, [.Add { node: Node { id: "b1", parent: "n3" }, before: "n5" }, frame("b2", "n3")])?
+    let (a, b) = both_ways(d, ours, theirs)
+    assert a.conflicts.len() == 0
+    let old = d.children("n3")
+    std.test.assert_eq("ours", std.text.join(a.doc.children("n3"), " "), "n4 a1 a2 b1 ${std.text.join(old[1..].to_vec(), " ")} a3 b2")
+    std.test.assert_eq("theirs", std.text.join(b.doc.children("n3"), " "), "n4 b1 a1 a2 ${std.text.join(old[1..].to_vec(), " ")} b2 a3")
+}
+
+test "both sides move different layers in a frame" {
+    std.test.assert_eq("two", std.text.join(merge_order(["a", "b", "c", "d", "e"], ["b", "c", "d", "e", "a"], ["d", "a", "b", "c", "e"]), " "), "d b c e a")
+    std.test.assert_eq("one", std.text.join(merge_order(["a", "b", "c"], ["a", "b", "c"], ["c", "a", "b"]), " "), "c a b")
+    std.test.assert_eq("same", std.text.join(merge_order(["a", "b", "c"], ["c", "b", "a"], ["c", "b", "a"]), " "), "c b a")
+    std.test.assert_eq("none", std.text.join(merge_order([], ["a"], ["b"]), " "), "a b")
+}
+
+test "a component and its instances change on their own" {
+    let d = rich()
+    let id = (d.nodes.values().find({ n => n.kind == .Instance && n.size == "" }) ?? Node { id: "", parent: "" }).id.clone()
+    let (a, b) = both_ways(d, after(d, [set("n1", "style.padding-top", "20px"), set("n2", "text", "Send")])?, after(d, [set(id, "over.n2/text", "Buy"), set(id, "style.color", "blue")])?)
+    assert a.conflicts.len() == 0 && a.doc.save() == b.doc.save()
+    assert value(a.doc, "n2", "text") == "Send" && value(a.doc, id, "over.n2/text") == "Buy"
+    // A component that one side took away and the other one began to use.
+    let use_it = Op.Add { node: Node { id: "i9", kind: .Instance, parent: "n3", of: "n1" }, before: "" }
+    let (gone, used) = (after(d, [.Remove { id: "n1" }])?, after(d, [use_it])?)
+    let (c, e) = both_ways(d, gone, used)
+    std.test.assert_eq("component", clashes(c), "layer n1 gone")
+    assert !c.doc.has("n1") && !c.doc.has("i9") && e.doc.has("n1") && e.doc.has("i9")
+    // A version for another size belongs to its frame.
+    let view = d.views_of("n3")[0].id.clone()
+    let (f, g) = both_ways(d, after(d, [.Remove { id: "n3" }])?, after(d, [set(view, "style.width", "300px")])?)
+    std.test.assert_eq("size", clashes(f), "layer n3 gone")
+    assert !f.doc.has(view) && g.doc.has("n3") && value(g.doc, view, "style.width") == "300px"
+}
+
+priv fn accent(value: str, dark: str) -> Op { .SetToken { token: Token { name: "accent", value: value.clone(), dark: dark.clone() } } }
+
+test "a shared value is one conflict for light and one for dark" {
+    let d = rich()
+    let (a, b) = both_ways(d, after(d, [accent("red", "#8ab4ff")])?, after(d, [accent("#1a56db", "white")])?)
+    assert a.conflicts.len() == 0 && a.doc.tokens[0].value == "red" && a.doc.tokens[0].dark == "white" && a.doc.save() == b.doc.save()
+    let (c, _) = both_ways(d, after(d, [accent("red", "black")])?, after(d, [accent("blue", "white")])?)
+    std.test.assert_eq("both", clashes(c), "value accent value, value accent dark")
+    let (e, f) = both_ways(d, after(d, [.RemoveToken { name: "accent" }])?, after(d, [accent("blue", "white")])?)
+    std.test.assert_eq("gone", clashes(e), "value accent gone")
+    assert e.doc.tokens.len() == 1 && f.doc.tokens.len() == 2
+    let (g, _) = both_ways(d, after(d, [.RemoveToken { name: "accent" }])?, after(d, [.SetToken { token: Token { name: "ink", value: "black" } }])?)
+    assert g.conflicts.len() == 0 && std.text.join(g.doc.tokens.map({ t => t.name.clone() }), " ") == "gap ink"
+}
+
+test "pages come together, and one always stays" {
+    let d = rich()
+    let (a, _) = both_ways(d, after(d, [.RemovePage { id: "p2" }])?, after(d, [set("n4", "text", "Pay"), .AddPage { page: Page { id: "p3", name: "Third" }, before: "p2" }])?)
+    assert a.conflicts.len() == 0 && std.text.join(a.doc.pages.map({ p => p.id.clone() }), " ") == "page1 p3"
+    for change in [frame("x", "p2"), set("l1", "text", "<p>1</p>"), .NamePage { id: "p2", name: "By day" }] {
+        let (b, c) = both_ways(d, after(d, [.RemovePage { id: "p2" }])?, after(d, [change.clone()])?)
+        std.test.assert_eq("page", clashes(b), "page p2 gone")
+        assert !b.doc.is_page("p2") && c.doc.is_page("p2") && c.doc.has("l1")
+    }
+    let (e, f) = (check_merge(d, after(d, [.RemovePage { id: "p2" }])?, after(d, [.RemovePage { id: "page1" }])?), check_merge(d, after(d, [.RemovePage { id: "page1" }])?, after(d, [.RemovePage { id: "p2" }])?))
+    assert e.doc.is_page("page1") && e.doc.has("n4") && f.doc.is_page("p2") && f.doc.has("l1") && e.conflicts.len() == 1 && f.conflicts.len() == 1
+}
+
+test "a component that would show itself waits" {
+    let d = after(Doc.empty(), [.Add { node: Node { id: "k", parent: "page1", component: true } }, .Add { node: Node { id: "m", parent: "page1", component: true } }])?
+    let ours = after(d, [.Add { node: Node { id: "i", kind: .Instance, parent: "k", of: "m" } }])?
+    let theirs = after(d, [.Add { node: Node { id: "j", kind: .Instance, parent: "m", of: "k" } }, frame("x", "page1")])?
+    let (a, b) = (check_merge(d, ours, theirs), check_merge(d, theirs, ours))
+    std.test.assert_eq("ours", clashes(a), "layer j fits")
+    std.test.assert_eq("theirs", clashes(b), "layer i fits")
+    assert a.doc.has("x") && a.doc.has("i") && !a.doc.has("j")
+}
+
+test "a merge without a common beginning takes both" {
+    let (a, b) = both_ways(Doc.empty(), rich(), after(Doc.empty(), [frame("x", "page1")])?)
+    assert a.conflicts.len() == 0 && a.doc.nodes.len() == b.doc.nodes.len() && a.doc.has("x") && a.doc.has("n3")
+    let same = check_merge(Doc.empty(), rich(), rich())
+    assert same.conflicts.len() == 0 && same.ops.len() == 0
+}
+
+/// A change of one side, which touches only the layers whose number is even or odd.
+priv fn own_op(d: Doc, mut c: Dice, side: u64, fresh: str) -> Op {
+    let mine: Vec<str> = []
+    let i: u64 = 0
+    for id in rich().nodes.keys() {
+        if i % 2 == side && d.has(id) { mine.push(id.clone()) }
+        i += 1
+    }
+    let id = one_of(mut c, mine)
+    let words = one_of(mut c, ["red", "blue", "4px", "hidden", "auto", ""])
+    match roll(mut c, 8) {
+        0 | 1 => .Set { id, key: "style.${one_of(mut c, ["color", "background", "overflow", "overflow-x", "width"])}", value: words }
+        2 => .Set { id, key: one_of(mut c, ["name", "text", "theme"]), value: one_of(mut c, ["One", "dark", ""]) }
+        3 => .Add { node: Node { id: fresh.clone(), name: fresh.clone(), parent: one_of(mut c, ["page1", "p2"]) }, before: one_of(mut c, ["", id.clone()]) }
+        4 => .Move { id: id.clone(), parent: one_of(mut c, ["page1", "p2", d.parent_of(id)]), before: one_of(mut c, d.children(d.parent_of(id))) }
+        5 => if d.nodes.get_cloned(id) is .Some(n) && n.kind != .Frame { .Remove { id: n.id.clone() } } else { .Set { id, key: "hidden", value: "true" } }
+        6 => .SetToken { token: Token { name: "own-$side", value: "blue" } }
+        _ => .MoveToken { name: "own-$side", before: "accent" }
+    }
+}
+
+test "random changes of different layers never give a conflict" {
+    for seed in 0..80 {
+        let (chance, d) = (dice(seed + 900), rich())
+        let (ours, theirs) = (d.clone(), d.clone())
+        for i in 0..15 {
+            let _ = ours.apply_all([own_op(ours, mut chance, 0, "a$i")])
+            let _ = theirs.apply_all([own_op(theirs, mut chance, 1, "b$i")])
+        }
+        let (a, b) = both_ways(d, ours, theirs)
+        std.test.assert_eq("none", clashes(a), "")
+        for n in a.doc.nodes.values() { assert std.json.encode(b.doc.nodes.get_cloned(n.id)) == std.json.encode(n) }
+    }
+}
+
+test "whatever both sides do, a design comes out that opens" {
+    for seed in 0..100 {
+        let chance = dice(seed + 2000)
+        let base = rich()
+        for i in 0..5 { let _ = base.apply_all([random_op(base, mut chance, "q$i")]) }
+        let d = base.settled()?
+        let (ours, theirs) = (d.clone(), d.clone())
+        for i in 0..20 {
+            let _ = ours.apply_all([random_op(ours, mut chance, "a$i")])
+            let _ = theirs.apply_all([random_op(theirs, mut chance, "b$i")])
+        }
+        let (o, t) = (ours.settled()?, theirs.settled()?)
+        let m = check_merge(d, o, t)
+        // Decided one by one, everything of theirs that was in question comes along, and nothing is in question any more.
+        let take = Set.new<str>()
+        for round in 0..6 { for c in merge(d, o, t, take).conflicts { let _ = take.insert(c.name()) } }
+        assert merge(d, o, t, take).conflicts.len() == 0
+        assert m.conflicts.all({ c => c.key != "all" })
+        // When only one side changed something, that is the result.
+        assert merge(d, d, t, Set.new<str>()).doc.save() == t.save() && merge(d, o, d, Set.new<str>()).doc.save() == o.save()
+    }
+}
+
+// ── One file at a time ──
+
+/// Merges the folders of three designs as Git does it: each file on its own.
+priv fn merge_folders(base: Doc, ours: Doc, theirs: Doc) -> (Opened, Vec<Conflict>) fails { Flaw } {
+    let names = opened(files_of(base)).names
+    let (b, o, t) = (base.folder(label(), names, []), ours.folder(label(), names, []), theirs.folder(label(), names, []))
+    let paths = o.map({ f => f.path.clone() })
+    for f in t { if !paths.contains(f.path) { paths.push(f.path.clone()) } }
+    let (out, conflicts): (Vec<FolderFile>, Vec<Conflict>) = ([], [])
+    for path in paths {
+        let (was, here, there) = (file_in(b, path), file_in(o, path), file_in(t, path))
+        if here == "" && there == was || there == "" && here == was { continue }
+        let text = if here == "" { there } else if there == "" { here } else if path.ends_with(".html") { if here == was { there } else { here } } else {
+            let m = merge_file(path, was, here, there)?
+            for c in m.conflicts { conflicts.push(c.clone()) }
+            m.text.clone()
+        }
+        out.push(FolderFile { path: path.clone(), text })
+    }
+    (opened(out), conflicts)
+}
+
+test "each file merges on its own as the whole design does" {
+    for seed in 0..40 {
+        let (chance, d) = (dice(seed + 3000), rich())
+        let (ours, theirs) = (d.clone(), d.clone())
+        for i in 0..12 {
+            for (one, side) in [(true, 0u64), (false, 1u64)] {
+                let doc = if one { ours.clone() } else { theirs.clone() }
+                let op = own_op(doc, mut chance, side, "${if one { "a" } else { "b" }}$i")
+                // A layer that goes to another file is there twice or not at all for a merge of files, and "check" finds it.
+                if op is .Move { .. } { continue }
+                let _ = if one { ours.apply_all([op]) } else { theirs.apply_all([op]) }
+            }
+        }
+        let (got, conflicts) = merge_folders(d, ours, theirs)?
+        std.test.assert_eq("flaws", std.text.join(got.flaws.map({ f => f.words() }), "\n"), "")
+        std.test.assert_eq("same", got.doc.save(), merge(d, ours, theirs, Set.new<str>()).doc.save())
+        assert conflicts.len() == 0
+    }
+}
+
+test "a file with a conflict keeps ours, and can be read" {
+    let d = rich()
+    let (ours, theirs) = (after(d, [set("n7", "text", "€30.00"), accent("red", ""), .NamePage { id: "p2", name: "Late" }])?, after(d, [set("n7", "text", "€31.00"), accent("blue", ""), .NamePage { id: "p2", name: "Dusk" }, set("n4", "text", "Pay")])?)
+    let (got, conflicts) = merge_folders(d, ours, theirs)?
+    std.test.assert_eq("conflicts", std.text.join(conflicts.map({ c => c.name() }), ", "), "layer n7 text, value accent value, page p2 name")
+    assert got.flaws.len() == 0 && value(got.doc, "n7", "text") == "€30.00" && value(got.doc, "n4", "text") == "Pay"
+    let merged = merge_file(SHEET, "", file_in(files_of(ours), SHEET), file_in(ours.folder(Label { name: "Other" }, Map.new<str, str>(), []), SHEET))?
+    std.test.assert_eq("label", std.text.join(merged.conflicts.map({ c => c.name() }), ", "), "design  name")
+    std.test.assert_eq("kept", merged.text, file_in(files_of(ours), SHEET))
+}
+
+test "both sides made a file with the same name" {
+    let (one, other) = (rich(), after(Doc.empty(), [frame("x", "page1"), set("x", "name", "Checkout")])?)
+    let path = "screens/checkout.json"
+    let (here, there) = (file_in(files_of(one), path), file_in(files_of(other), path))
+    let m = merge_file(path, "", here, there)?
+    assert m.text == here
+    assert m.conflicts[0].words() == "File \"screens/checkout.json\", layer: we have \"Checkout (n3)\", and they have \"Checkout (x)\""
+    let changed = file_in(files_of(after(one, [set("n4", "text", "Pay")])?), path)
+    let same = merge_file(path, "", here, changed)?
+    std.test.assert_eq("same layer", std.text.join(same.conflicts.map({ c => c.name() }), ", "), "layer n4 text")
+    assert merge_file(VALUES, "", file_in(files_of(one), VALUES), file_in(files_of(other), VALUES))?.conflicts.len() == 0
+}
+
+test "a file that cannot be read is no merge" {
+    let files = files_of(rich())
+    for path in ["screens/checkout.json", "pages/page-1.json", VALUES, SHEET] {
+        let good = file_in(files, path)
+        for bad in ["{", "", "[]", "x", good.replace("\"", "'"), good[0..good.floor_char_boundary(good.len() / 2)].clone(), "<<<<<<< a\n$good=======\n>>>>>>> b\n"] {
+            for (ours, theirs) in [(good.clone(), bad.clone()), (bad.clone(), good.clone())] {
+                let got = try merge_file(path, "{}", ours, theirs)
+                match got {
+                    .Err(e) => assert e.words().starts_with("$path, ") && e.words().contains(" side")
+                    .Ok(_) => std.test.assert_eq("was merged", bad, "")
+                }
+            }
+        }
+        let same = merge_file(path, good, good, "broken")?
+        assert same.text == "broken"
+    }
+}

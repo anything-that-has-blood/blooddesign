@@ -55,6 +55,17 @@
   font-size: 12px;
 }
 
+.state.folder {
+  min-width: 0;
+  max-width: 260px;
+}
+
+.state.folder span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .tools {
   display: flex;
   align-items: center;

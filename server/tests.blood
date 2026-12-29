@@ -921,6 +921,11 @@ test "on one's own computer nobody logs in, and nobody else comes in" {
         // The page of Vite has another port, and says so in both headers.
         assert from("POST", "/api/workspaces", r#"{"name":"Second"}"#, "localhost:5190", "http://localhost:5190", token).status == 201
 
+        // So does a folder, but no other website.
+        assert from("POST", "/folder/${part(made.body, "id")}/here", "{}", here, "", "").status == 200
+        assert from("POST", "/folder/${part(made.body, "id")}/here", "{}", here, "https://evil.test", token).status == 403
+        assert from("GET", "/folder/${part(made.body, "id")}", "", "evil.test", "", "").status == 403
+
         // An agent needs no key and sees the same designs. A key that is wrong stays wrong.
         let list = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_designs","arguments":{}}}"#
         assert words_of(from("POST", "/mcp", list, here, "", "")).contains(part(made.body, "id"))
@@ -1168,6 +1173,94 @@ test "a trace names the route of a request and never its address or what is in i
             assert names.contains("GET /api/offers/{secret}") && names.contains("GET /api/guests/{key}") && names.contains("GET /s")
             for name in names { assert !name.contains("hush") }
         }
+    }
+}
+
+/// What `blooddesign sync` asks.
+priv fn by_folder(method: str, path: str, key: str, body: str) -> bl.Resp needs { bl.Web } {
+    let req = bl.Req { body: body.clone(), ..bl.Req.new(method, "/folder$path") }.with_header("content-type", "application/json").with_header("host", "yard.test")
+    bl.Web.respond(if key == "" { req } else { req.with_header("authorization", "Bearer $key") })
+}
+
+priv fn seq_in(r: bl.Resp) -> u64 { std.num.parse_u64(raw_of(r.body, "seq")) ?? 0 }
+
+test "a folder reads a design and changes all of it or nothing" {
+    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Fixed, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(TEST_SITE.clone()), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, Pantry.Memory, SqlSessions, bl.otel.Off, App("page") } {
+        let _ = sql.migrate(migrations())?
+        std.sys.Fs.make_dir_all("${TEST_SITE.data}/assets")?
+        let ada = joined("ada")
+        let bob = joined("bob")
+        let key = part(ada.send("POST", "/api/workspaces/${home_of(ada)}/keys", r#"{"name":"cli"}"#).body, "link")
+        let other = part(bob.send("POST", "/api/workspaces/${home_of(bob)}/keys", r#"{"name":"cli"}"#).body, "link")
+        let made = by_folder("POST", "", key, r#"{"name":"Ferry","system":"unknown"}"#)
+        assert made.status == 201
+        let file = part(made.body, "id")
+
+        // Only a key of this workspace gets in, and the cookie of a browser does not count.
+        for (method, path) in [("GET", ""), ("POST", ""), ("POST", "/assets"), ("POST", "/here")] {
+            assert by_folder(method, "/$file$path", other, r#"{"base":0,"data":""}"#).status == 404
+            assert by_folder(method, "/$file$path", "", r#"{"base":0,"data":""}"#).status == 401
+            assert by_folder(method, "/$file$path", "dy_wrong", r#"{"base":0,"data":""}"#).status == 401
+            assert ada.send(method, "/folder/$file$path", r#"{"base":0,"data":""}"#).status == 401
+        }
+        assert by_folder("GET", "/nothing", key, "").status == 404 && by_folder("PUT", "/$file", key, "{}").status == 404
+
+        let first = by_folder("GET", "/$file", key, "")
+        assert first.status == 200 && part(first.body, "name") == "Ferry" && raw_of(first.body, "system") == "null"
+        assert engine.Doc.load(part(first.body, "doc"))?.pages.len() == 1
+        let seq = seq_in(first)
+        let ops = r#""ops":[{"op":"add","node":{"id":"box","parent":"page1","name":"Box"}},{"op":"add","node":{"id":"in","kind":"text","parent":"box","text":"Hi"}}]"#
+        let done = by_folder("POST", "/$file", key, "{\"base\":$seq,$ops,\"name\":\"Ferry app\"}")
+        assert done.status == 200 && raw_of(done.body, "system_known") == "true"
+        let now = by_folder("GET", "/$file", key, "")
+        assert seq_in(now) == seq_in(done) && part(now.body, "name") == "Ferry app" && part(now.body, "doc").contains("Box")
+        std.test.assert_eq("asked again", seq_in(by_folder("POST", "/$file/here", key, r#"{"name":"ferry/design","branch":"main"}"#)), seq_in(now))
+
+        // Changes to an older design, and changes of which one cannot be made, change nothing.
+        assert by_folder("POST", "/$file", key, "{\"base\":$seq,$ops}").status == 409
+        let bad = by_folder("POST", "/$file", key, "{\"base\":${seq_in(now)},\"name\":\"No\",\"ops\":[{\"op\":\"set\",\"id\":\"box\",\"key\":\"name\",\"value\":\"Other\"},{\"op\":\"set\",\"id\":\"nobody\",\"key\":\"name\",\"value\":\"x\"}]}")
+        assert bad.status == 422 && bad.body.contains("one of the changes cannot be made")
+        assert by_folder("GET", "/$file", key, "").body == now.body
+
+        // A system that is not here is said and left out, one that is here is used.
+        let odd = by_folder("POST", "/$file", key, "{\"base\":${seq_in(now)},\"system\":\"unknown\"}")
+        assert odd.status == 200 && raw_of(odd.body, "system_known") == "false"
+        assert raw_of(by_folder("POST", "/$file", key, "{\"base\":${seq_in(now)},\"system\":\"workbench\"}").body, "system_known") == "true"
+        assert part(raw_of(by_folder("POST", "/$file/here", key, "{}").body, "system"), "name") == "Workbench"
+
+        // Pictures and fonts go through the same checks as from a person. A font comes once.
+        let dot = by_folder("POST", "/$file/assets", key, "{\"data\":\"$DOT\"}")
+        assert dot.status == 201 && part(dot.body, "src").starts_with("/assets/") && part(dot.body, "src").ends_with(".png")
+        assert by_folder("POST", "/$file/assets", key, r#"{"data":"QUJD"}"#).status == 422
+        let font = "{\"family\":\"Ferry Sans\",\"data\":\"${some_font()}\"}"
+        let kept = by_folder("POST", "/$file/assets", key, font)
+        assert kept.status == 201 && by_folder("POST", "/$file/assets", key, font).body == kept.body
+    }
+}
+
+priv fn naming(name: str) -> str { "\"ops\":[{\"op\":\"set\",\"id\":\"box\",\"key\":\"name\",\"value\":\"$name\"}]}" }
+
+priv fn before_folder(v: Visitor, file: str) -> u64 needs { bl.Web } { v.send("GET", "/api/files/$file/versions", "").body.split("Before a change from a folder").len() - 1 }
+
+test "what was there before a folder changed a design stays as a version" {
+    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Fixed, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(TEST_SITE.clone()), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, Pantry.Memory, SqlSessions, bl.otel.Off, App("page") } {
+        let _ = sql.migrate(migrations())?
+        let ada = joined("ada")
+        let file = part(ada.send("POST", "/api/workspaces/${home_of(ada)}/files", r#"{"name":"One"}"#).body, "id")
+        let key = part(ada.send("POST", "/api/workspaces/${home_of(ada)}/keys", r#"{"name":"cli"}"#).body, "link")
+        assert ada.ops(file, [.Add { node: engine.Node { id: "box", kind: .Frame, parent: "page1", name: "Mine" }, before: "" }]) == 200
+        let seq = seq_in(by_folder("GET", "/$file", key, ""))
+        for name in ["First", "Second"] { seq = seq_in(by_folder("POST", "/$file", key, "{\"base\":$seq,${naming(name)}")) }
+        assert before_folder(ada, file) == 1
+        // After a person, there is something to keep again.
+        assert ada.ops(file, [.Set { id: "box", key: "name", value: "Mine again" }]) == 200
+        assert by_folder("POST", "/$file", key, "{\"base\":$seq,${naming("Third")}").status == 409
+        seq = seq_in(by_folder("GET", "/$file", key, ""))
+        assert by_folder("POST", "/$file", key, "{\"base\":$seq,${naming("Third")}").status == 200
+        assert before_folder(ada, file) == 2
+        let zipped = bl.Req.get("/folder/$file").with_header("authorization", "Bearer $key").with_header("accept-encoding", "gzip")
+        let packed = bl.Web.respond(zipped)
+        assert packed.header("content-encoding") == .Some("gzip")
     }
 }
 
