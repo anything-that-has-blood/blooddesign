@@ -147,7 +147,7 @@ It is written in [Blood](https://blood-lang.org) on [Bloodline](https://github.c
 | `engine/` | The design itself: nodes, changes, undo, import and export. Runs in the server and, as WebAssembly, in the page |
 | `server/` | Accounts, workspaces, live changes, plans, and the MCP server |
 | `worker/` | Talks to models and takes pictures of designs |
-| `painter/` | Draws the canvas with WebGL, as a trial: add `?painter=webgl` to the address of a design |
+| `painter/` | Draws the canvas with WebGL |
 | `reader/` | Reads Figma files, as WebAssembly in the page |
 | `web/` | The page |
 | `cli/` | The program `blooddesign`: runs everything on your computer, and works on designs from a terminal |

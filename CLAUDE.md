@@ -29,7 +29,6 @@ what needs one, and links and files of the start page and the editor go through 
 | Play frames that give way to each other with motion | `SERVER=http://localhost:5180 node tools/try/motion.mjs` |
 | Bring in a Figma file, by hand and by an agent | `SERVER=http://localhost:5180 node tools/try/figma.mjs` |
 | Bring in web pages, also from Claude Design | `SERVER=http://localhost:5180 node tools/try/web.mjs` |
-| See a design drawn with WebGL | Add `?painter=webgl` to its address, and `?painter=dom` to go back. The tab remembers it |
 | Give designs to somebody else as a file | `SERVER=http://localhost:5180 node tools/try/share.mjs` |
 | Comment on a design, on a desktop and a phone | `SERVER=http://localhost:5180 node tools/try/talk.mjs` |
 | Compare versions, bring a part of an old one back, and decide a conflict of `sync` | `node tools/try/compare.mjs` (takes `bin/` and `web/dist`) |
@@ -83,6 +82,7 @@ what needs one, and links and files of the start page and the editor go through 
   `cli/afar.blood` is the code of `sync` on files in memory, so both ways merge alike. Nothing is pushed to the branch that a design follows, and
   no branch is forced. A message of GitHub is only a reason to look there. The first pull request brings the folder, so a copy keeps in `start` how
   the design was when the branch began. What both sides changed goes through `asked`, and `go_on_after` starts the next look.
+- WebAssembly loads through `loadCode` in `load.ts`, which tries again past the cache and says why it failed.
 - `reader/` reads Figma files and is WebAssembly of its own, `figma.wasm`: everybody loads the engine, so keep it small.
 - The page opens a design before it hears of changes. `here` answers the number of the last change, and `catchUp` in `studio.ts` loads
   the design again if one was missed. The engine is built with `--opt z`, and `tools/pack.mjs` puts a `.br` beside each file of the page.
@@ -119,13 +119,15 @@ what needs one, and links and files of the start page and the editor go through 
 - `worker/` is another process. It takes jobs from `/internal/claim`: `chat` runs a model with the tools of the MCP server,
   `look` takes a picture with Chromium, `mail` sends one. It has no database. Chromium reaches no address outside: `camera.blood` gets pictures and
   fonts for it, through a client that refuses private addresses.
-- `painter/` draws the canvas with WebGL and is off unless somebody asks for it. The browser still lays out the design: `painter.ts` reads
+- `painter/` draws the canvas with WebGL. The browser still lays out the design: `painter.ts` reads
   where elements and words are and how they look, `scene.blood` turns that into quads, `atlas.blood` finds places for words and
   drawings on textures, and `shaders.blood` has the programs. The elements stay in the page for screen readers and to type in, but their
   world has no height and clips, so the browser paints nothing of them; on touch screens they are hidden as well, because Safari kept their pictures in memory, and `Canvas.say` gives screen readers a copy of the words. A look is read again only inside of what changed (`Kept`), and a drag goes
   through `Canvas.moved` to `Scene.move_item` without reading. A gesture calls `touched` with its elements; `stale()` reads all. `decode.ts` decodes pictures beside the page.
-  What it cannot draw is in `painter.missing`. `VITE_PAINTER=webgl` makes it the default of a build.
-- `trace.ts` keeps the last steps of the painter for each tab. After a crash the page draws without it and shows them.
+  What it cannot draw is in `painter.missing`, from `Style.read` and `lacksOf`: then `Canvas.leavePainter` goes back to HTML while that design is open.
+  A property that people can newly set has to be drawn or be in one of the two. Without a graphics card the painter does not start, so a headless
+  browser shows HTML; `withCard` in `page.mjs` lets it start there.
+- `trace.ts` notices that a browser ended the page while the painter drew it. That tab then draws with HTML for a day.
 - `web/src/pages/desk.tsx` is the home: the panel and what is beside it. `designs.tsx` has the list of designs and the screens of one.
   `/api/files/ID/screens` names the screens, and `thumb?node=` draws one. A design keeps how many it has in `files.screens`, which
   `rooms.blood` counts at each change; -1 means that nobody has counted yet.

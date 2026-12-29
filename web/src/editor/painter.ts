@@ -1,11 +1,11 @@
 import { at } from '../route'
 import { loadCode } from './load'
 import { cased, levelOf } from './reading'
-import { crashed, lost, step } from './trace'
+import { begin, finish } from './trace'
 
 /**
  * The hands of the painter. `painter/` decides, in Blood, what is drawn and where; this part reads from the browser where things
- * are and how they look, and does what the painter asks of the graphics card. A trial: `?painter=webgl` turns it on.
+ * are and how they look, and does what the painter asks of the graphics card.
  */
 type Wasm = {
   memory: WebAssembly.Memory
@@ -111,15 +111,7 @@ const MOST_BYTES = 64_000_000
 /** How many pictures are decoded or wait for the card at one time. */
 const MOST_FLYING = SMALL ? 6 : Number.POSITIVE_INFINITY
 
-export const wanted = () => {
-  const asked = new URLSearchParams(location.search).get('painter')
-  if (asked) sessionStorage.setItem('painter', asked)
-  return !crashed && (sessionStorage.getItem('painter') ?? import.meta.env.VITE_PAINTER) === 'webgl'
-}
-
 export class Painter {
-  readonly sheet = document.createElement('canvas')
-  private readonly gl: WebGL2RenderingContext
   private readonly scene: bigint
   private readonly looks = new Map<string, number>()
   private readonly letters: Letters[] = []
@@ -141,29 +133,38 @@ export class Painter {
   private readonly empty: WebGLTexture
   private readonly room = [0, 0]
   private readonly pens = document.createElement('canvas')
-  /** How long the last steps took, for the trial. */
-  readonly took: Record<string, number> = {}
 
-  static async open(redraw: () => void): Promise<Painter> {
+  /** `gone` hears when the browser takes the graphics card away. */
+  static async open(redraw: () => void, gone: () => void): Promise<Painter> {
+    const sheet = document.createElement('canvas')
+    const gl = sheet.getContext('webgl2', {
+      alpha: true,
+      antialias: false,
+      premultipliedAlpha: true,
+      // Without a graphics card, the browser itself is faster.
+      failIfMajorPerformanceCaveat: true,
+    })
+    if (!gl) throw new Error('This browser has no fast WebGL 2.')
     const { exports } = await WebAssembly.instantiate(
       await loadCode(at('/painter.wasm'), 'The WebGL painter did not load'),
     )
     if (!isWasm(exports)) throw new Error('The painter does not fit this page.')
-    return new Painter(exports, redraw)
+    return new Painter(exports, sheet, gl, redraw, gone)
   }
 
   private constructor(
     private readonly wasm: Wasm,
+    readonly sheet: HTMLCanvasElement,
+    private readonly gl: WebGL2RenderingContext,
     private readonly redraw: () => void,
+    private readonly gone: () => void,
   ) {
     wasm.__wasm_call_ctors()
     this.scene = wasm.pt_new()
     this.sheet.className = 'paint'
     for (const eye of this.eyes) eye.onmessage = this.came
-    const gl = this.sheet.getContext('webgl2', { alpha: true, antialias: false, premultipliedAlpha: true })
-    if (!gl) throw new Error('This browser has no WebGL 2.')
-    this.gl = gl
-    this.sheet.addEventListener('webglcontextlost', lost)
+    this.sheet.addEventListener('webglcontextlost', gone)
+    begin()
     const program = gl.createProgram()
     for (const [kind, which] of [
       [gl.VERTEX_SHADER, 0],
@@ -205,7 +206,8 @@ export class Painter {
   end() {
     cancelAnimationFrame(this.asked)
     for (const eye of this.eyes) eye.terminate()
-    this.sheet.removeEventListener('webglcontextlost', lost)
+    this.sheet.removeEventListener('webglcontextlost', this.gone)
+    finish()
     this.gl.getExtension('WEBGL_lose_context')?.loseContext()
     this.sheet.remove()
   }
@@ -222,8 +224,13 @@ export class Painter {
   }
 
   /** What the painter cannot draw yet in this design. */
-  get missing() {
-    return this.text(2)
+  missing = ''
+
+  /** If all pictures and drawings are on the card. */
+  get settled() {
+    if (this.wants.length + this.flying + this.arrived.length > 0) return false
+    if (this.drawings.some(({ image }) => image && !image.complete)) return false
+    return [...this.pictures].every(([el, known]) => el.complete && (!el.naturalWidth || known.has?.src === known.src))
   }
 
   private list(which: number): Float32Array {
@@ -284,10 +291,8 @@ export class Painter {
     changed: Iterable<Element> | undefined,
     toDesign: (r: DOMRect) => [number, number, number, number],
   ) {
-    const from = performance.now()
     const roots = [...world.children]
     if (SMALL && this.roots.length > 0 && !roots.some((el) => this.roots.includes(el))) this.leave()
-    if (!changed) step(`reading ${world.querySelectorAll('*').length} elements`)
     const same = roots.length === this.roots.length && roots.every((el, i) => el === this.roots[i])
     const which = same && changed ? new Set<Element>() : undefined
     for (const el of which && changed ? changed : []) {
@@ -313,7 +318,6 @@ export class Painter {
     this.roots = roots
     this.items.length = roots.length
     this.wasm.pt_keep(this.scene, roots.length)
-    this.took.read = performance.now() - from
     this.loadPictures(world)
     this.build()
   }
@@ -324,6 +328,7 @@ export class Painter {
     new Uint8Array(this.wasm.memory.buffer).set(text, at)
     this.wasm.pt_styles(this.scene, at, text.length)
     this.wasm.blood_free(at, text.length || 1)
+    this.missing = this.text(2)
   }
 
   /** The look of an element: what was read before, or, when it may be another one now, what the browser says. */
@@ -354,13 +359,14 @@ export class Painter {
           ? clipOf(el, look)
           : look.getPropertyValue(name),
     ).join('\t')
-    const key = `${line}\n${font}\n${letters.space}\n${even}`
+    const lacks = lacksOf(el, look)
+    const key = `${line}\n${font}\n${letters.space}\n${even}\n${lacks}`
     let style = this.looks.get(key)
     if (style === undefined) {
       style = this.looks.size
       this.looks.set(key, style)
       this.letters.push(letters)
-      fresh.push(`${line}\t${letters.rise}\t${look.fontSize}`)
+      fresh.push(`${line}\t${letters.rise}\t${look.fontSize}\t${lacks}`)
     }
     kept.style = style
     return kept
@@ -628,9 +634,7 @@ export class Painter {
         if (performance.now() - from > 3 || dots > 3_000_000) break
         one = this.arrived.shift()
       }
-      const bytes = [...this.pictures.values()].reduce((n, it) => n + (it.has?.bytes ?? 0), 0)
       this.fetchMore()
-      step(`pictures: ${Math.round(bytes / 1e6)} MB on the card, ${this.wants.length + this.flying} to come`)
       this.redraw()
       this.askForMore()
     })
@@ -650,9 +654,7 @@ export class Painter {
   }
 
   build() {
-    const from = performance.now()
     this.wasm.pt_build(this.scene)
-    this.took.build = performance.now() - from
     void this.stamp(this.base, 4, 0, 1)
   }
 
@@ -671,7 +673,6 @@ export class Painter {
 
   /** Paints the stamps that the painter asks for, and gives their pages to the card. */
   private async stamp(texture: WebGLTexture, pagesOf: number, unit: number, scale: number) {
-    const from = performance.now()
     const jobs = this.list(JOBS)
     const { gl } = this
     const pages = this.wasm.pt_count(this.scene, pagesOf) >>> 0
@@ -679,7 +680,6 @@ export class Painter {
     gl.bindTexture(gl.TEXTURE_2D_ARRAY, texture)
     const levels = unit === 0 ? 4 : 1
     if (pages > (this.room[unit] ?? 0)) {
-      step(`${unit === 0 ? 'words' : 'sharp words'}: room for ${SMALL ? pages : pages + 1} pages`)
       // A texture cannot grow, so there is room for some more. What it had is painted again.
       const room = SMALL ? pages : pages + 1
       this.room[unit] = room
@@ -696,8 +696,6 @@ export class Painter {
     this.scales[unit] = scale
     if (jobs.length > 0) this.paint(jobs, unit)
     if (unit === 0) gl.generateMipmap(gl.TEXTURE_2D_ARRAY)
-    this.took[unit === 0 ? 'stamps' : 'sharp'] = performance.now() - from
-    if (jobs.length > 0) step(`${unit === 0 ? 'words' : 'sharp words'}: ${jobs.length / 9} painted`)
   }
   private readonly painted: Float32Array[][] = [[], []]
   private readonly scales = [1, 0]
@@ -821,8 +819,6 @@ export class Painter {
       for (let k = 0; k < ROW / 4; k++) gl.vertexAttribPointer(k, 4, gl.FLOAT, false, ROW * 4, first * ROW * 4 + k * 16)
       gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, count)
     }
-    this.took.frame = performance.now() - from
-    this.took.calls = calls.length / 3
   }
 
   /** The elements at a place of the design, the uppermost first. */
@@ -860,3 +856,53 @@ const overOf = (el: SVGSVGElement, look: CSSStyleDeclaration, [w = 0, h = 0]: nu
 /** The page itself cuts off the elements of a design, so what the design says stands in their own style. */
 const clipOf = (el: Element, look: CSSStyleDeclaration) =>
   el instanceof HTMLElement && el.classList.contains('n') ? el.style.clipPath || 'none' : look.clipPath
+
+/** Rare properties that the painter does not know, with what they are when nobody set them. */
+const PLAIN: [string, string[]][] = [
+  ['backdrop-filter', ['none']],
+  ['mask-image', ['none']],
+  ['text-shadow', ['none']],
+  ['-webkit-text-stroke-width', ['0px']],
+  ['scale', ['none', '1']],
+  ['perspective', ['none']],
+  ['writing-mode', ['horizontal-tb']],
+  ['-webkit-line-clamp', ['none']],
+  ['text-overflow', ['clip']],
+  ['border-image-source', ['none']],
+  ['image-rendering', ['auto']],
+]
+/** Asking the browser costs time, so only elements are asked whose own styles name one of these. */
+const RARE =
+  /backdrop|mask|text-shadow|-webkit-text|scale|perspective|writing-mode|clamp|text-overflow|image|object-|opacity|filter|border/
+const SIDES = ['top', 'right', 'bottom', 'left']
+
+/** What the painter cannot draw of this element, beyond what `Style.read` sees in the fields of a look. */
+const lacksOf = (el: Element, look: CSSStyleDeclaration): string => {
+  const out: string[] = []
+  if (el.matches('input, textarea, select, video, canvas, progress, meter')) out.push('form field')
+  if (!RARE.test(el.getAttribute('style') ?? '')) return out.join()
+  for (const [name, plain] of PLAIN) {
+    const value = look.getPropertyValue(name)
+    if (value && !plain.includes(value)) out.push(name)
+  }
+  const ink = look.getPropertyValue('-webkit-text-fill-color')
+  if (ink && ink !== look.color) out.push('text-fill')
+  const isImage = el instanceof HTMLImageElement
+  if (isImage && look.objectPosition !== '50% 50%') out.push('object-position')
+  if (isImage && ['none', 'scale-down'].includes(look.objectFit)) out.push('object-fit')
+  const edges = SIDES.filter((side) => Number.parseFloat(look.getPropertyValue(`border-${side}-width`)) > 0)
+  const kinds = edges.map((side) => look.getPropertyValue(`border-${side}-style`))
+  // The painter goes by the style of the upper edge.
+  if (
+    kinds.some((kind) => kind !== (kind === 'solid' && look.borderTopStyle === 'none' ? 'solid' : look.borderTopStyle))
+  )
+    out.push('border-style')
+  // Opacity and blur are for an element with all that is in it, and the painter gives them to each part.
+  const alone = isImage || el instanceof SVGSVGElement
+  const seen =
+    edges.length > 0 || look.boxShadow !== 'none' || !/^(transparent|rgba\(.*, 0\))$/.test(look.backgroundColor)
+  if (Number(look.opacity) < 1 && !alone && (el.childElementCount > 0 || (seen && el.childNodes.length > 0)))
+    out.push('opacity of a group')
+  if (look.filter !== 'none' && (alone || edges.length > 0 || el.childNodes.length > 0)) out.push('filter of a group')
+  return out.join()
+}

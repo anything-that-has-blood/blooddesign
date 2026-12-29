@@ -77,7 +77,17 @@ pub fn Style.read(line: str) -> Style {
     if f[30] != "normal" && f[30] != "\"tnum\"" { s.missing.push("font-feature-settings") }
     s.rise = number(f[31])
     s.letters = number(f[32])
+    for i in 1..4 { if st_edges_differ(s, i) { s.missing.push("border colours"); break } }
+    // What the page itself found, see `lacksOf` in `painter.ts`.
+    if f.len() > FIELDS { for one in f[33].split(",") { if one != "" { s.missing.push(one.clone()) } } }
     s
+}
+
+/// If this edge is seen in another colour than one before it. A box is drawn with one colour for all its edges.
+priv fn st_edges_differ(s: Style, i: u64) -> bool {
+    if s.border[i] <= 0.0 { return false }
+    for j in 0..i { if s.border[j] > 0.0 && s.edges[j] != s.edges[i] { return true } }
+    false
 }
 
 /// The number at the start of a text, such as of `12.5px`.

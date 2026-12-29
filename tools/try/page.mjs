@@ -45,6 +45,16 @@ const demo = async (page) => {
   await page.locator('.world >> text=Hold my seats').waitFor()
   await page.waitForFunction(() => !['', 'scale(1)'].includes(document.querySelector('.world').style.transform.match(/scale.*/)?.[0] ?? ''))
 }
+/** The browser of the CI has no graphics card, and says so. This lets the painter start all the same. */
+const withCard = async (context) => {
+  await context.addInitScript(() => {
+    const real = HTMLCanvasElement.prototype.getContext
+    HTMLCanvasElement.prototype.getContext = function (kind, wishes) {
+      return real.call(this, kind, wishes && { ...wishes, failIfMajorPerformanceCaveat: false })
+    }
+  })
+  return context
+}
 /** SHOTS names a folder for pictures, to look at. */
 const shoot = async (page, name) => process.env.SHOTS && page.screenshot({ path: `${process.env.SHOTS}/${name}.png` })
 const titles = (page) => page.locator('.line .title').allInnerTexts()
@@ -851,9 +861,54 @@ try {
     await own.close()
   })
 
+  await step('WebGL draws the design, and HTML what WebGL cannot', async () => {
+    const open = async (options) => {
+      const own = watch(await (await withCard(await browser.newContext(options))).newPage())
+      await demo(own)
+      return own
+    }
+    const wide = { viewport: { width: 1440, height: 900 } }
+    const painted = (own) => own.locator('.stage.by-painter > .paint').count()
+    const shown = (own) => own.evaluate(() => getComputedStyle(document.querySelector('.world')).overflow === 'visible')
+
+    const mine = await open(wide)
+    await until(() => painted(mine), (n) => n === 1, 'the painter')
+    await mine.locator('.stage').focus()
+    await mine.keyboard.press('Control+a')
+    if (!(await mine.getByLabel('Blend mode').isVisible())) await mine.locator('.folder', { hasText: 'Effects' }).click()
+    await mine.getByLabel('Blend mode').selectOption('multiply')
+    await until(() => mine.locator('.paint').count(), (n) => n === 0, 'HTML for a blend mode')
+    assert.ok(await shown(mine), 'the elements are seen again')
+    await mine.locator('.stage').focus()
+    await mine.keyboard.press('Control+z')
+    await mine.context().close()
+
+    const lost = await open(wide)
+    await until(() => painted(lost), (n) => n === 1, 'the painter before the card goes')
+    await lost.evaluate(() => {
+      window.same = true
+      document.querySelector('.paint').getContext('webgl2').getExtension('WEBGL_lose_context').loseContext()
+    })
+    await until(() => lost.locator('.paint').count(), (n) => n === 0, 'HTML when the card has gone')
+    assert.ok((await shown(lost)) && (await lost.evaluate(() => window.same)), 'the page goes on without loading again')
+    await lost.context().close()
+
+    // The browser ends the page, so nothing says that the painter ended well.
+    const ended = await open(wide)
+    await until(() => painted(ended), (n) => n === 1, 'the painter before the page ends')
+    await ended.evaluate(() => {
+      Storage.prototype.removeItem = () => {}
+    })
+    await ended.reload()
+    await ended.locator('.world >> text=Hold my seats').waitFor()
+    await new Promise((done) => setTimeout(done, 700))
+    assert.equal(await ended.locator('.paint').count(), 0, 'HTML after the browser ended the page')
+    await ended.context().close()
+  })
+
   await step('a screen reader on a phone, while the graphics card draws', async () => {
-    const phone = watch(await (await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })).newPage())
-    await phone.goto(`${home}/try?sample=ferry&painter=webgl`)
+    const phone = watch(await (await withCard(await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true }))).newPage())
+    await phone.goto(`${home}/try?sample=ferry`)
     const said = () => phone.locator('.read-aloud p').allTextContents()
     const words = await until(said, (all) => all.includes('Lighthouse pier'), 'the words of the design')
     // They are there to be read, and take no place.

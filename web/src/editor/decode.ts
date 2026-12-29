@@ -17,7 +17,7 @@ const decode = async ({ what, src, less }: Asked) => {
       bits = await createImageBitmap(paper, { premultiplyAlpha: 'premultiply', colorSpaceConversion: 'none' })
     }
   } catch {
-    // A picture from another server may not be read. The trial leaves it out.
+    // A picture from another server may not be read. The painter leaves it out.
   }
   if (bits) postMessage({ what, src, less, bits }, { transfer: [bits] })
   else postMessage({ what, src, less })

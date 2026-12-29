@@ -95,7 +95,9 @@ void main() {
   vec4 c = vec4(fill_.rgb, 1.0) * fill_.a;
   if (edge_.a > 0.0) {
     // The inner edge has its own middle, because the sides may differ.
-    vec2 low = -half_ + border_.wx, high = half_ - border_.yz, mid = (low + high) * 0.5;
+    // Where a side has no border it lies further out, or both edges would share the pixel at the end and leave a faint line.
+    vec2 low = -half_ + border_.wx - view.w * vec2(lessThanEqual(border_.wx, vec2(0.0)));
+    vec2 high = half_ - border_.yz + view.w * vec2(lessThanEqual(border_.yz, vec2(0.0))), mid = (low + high) * 0.5;
     float in_ = r > 0.0 ? max(r - max(at.x < mid.x ? border_.w : border_.y, at.y < mid.y ? border_.x : border_.z), 0.0) : 0.0;
     float line = 1.0 - cover(outside(at - mid, max((high - low) * 0.5, 0.0), in_));
     if (how_.y > 0.0) line *= dashes(at, half_ - border_.x * 0.5, max(r - border_.x * 0.5, 0.0), border_.x, how_.y);

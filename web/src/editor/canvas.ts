@@ -1,7 +1,7 @@
 import { type Choice, fontLink, type Patch, placed, px, type Shown } from './engine'
 import { Runner } from './live'
-import { Painter, SMALL, wanted } from './painter'
-import { crashed, report } from './trace'
+import { Painter, SMALL } from './painter'
+import { crashed } from './trace'
 
 export type Box = { x: number; y: number; w: number; h: number; turn: number }
 export type View = { x: number; y: number; z: number }
@@ -93,6 +93,9 @@ export class Canvas {
   /** Where the elements of the world are. */
   private lies: View = { x: 0, y: 0, z: 0 }
   private painter: Painter | undefined
+  /** If people see what the painter draws. Until its pictures are there, they see the elements. */
+  private front = false
+  private ended = false
   private toRead: Set<Element> | 'all' | undefined
   /** If the page has live frames, which only run where somebody sees them. */
   private live = false
@@ -112,11 +115,11 @@ export class Canvas {
     for (const at of HANDLES) make(`handle ${at}`, this.grip).dataset.handle = at
     for (const at of ['nw', 'ne', 'se', 'sw']) make(`turn ${at}`, this.grip).dataset.turn = at
     this.watcher.observe(this.stage)
-    if (wanted()) void this.bringPainter()
-    else if (crashed) requestAnimationFrame(() => report(this.stage))
+    if (!crashed) void this.bringPainter()
   }
 
   end() {
+    this.ended = true
     this.watcher.disconnect()
     document.fonts.removeEventListener('loadingdone', this.newLetters)
     this.painter?.end()
@@ -129,14 +132,56 @@ export class Canvas {
   }
 
   private async bringPainter() {
-    this.painter = await Painter.open(() => this.repaint())
-    this.world.before(this.painter.sheet)
-    this.stage.classList.add('by-painter')
+    // Without WebGL, or without a graphics card, the browser goes on drawing the elements.
+    const painter = await Painter.open(
+      () => this.repaint(),
+      () => this.leavePainter(),
+    ).catch(() => undefined)
+    if (!painter) return
+    if (this.ended) {
+      painter.end()
+      return
+    }
+    this.painter = painter
+    painter.sheet.style.visibility = 'hidden'
+    this.world.before(painter.sheet)
     document.fonts.addEventListener('loadingdone', this.newLetters)
     this.toRead = 'all'
     this.repaint(true)
-    // For the measurements of the trial.
-    Object.assign(window, { painter: this.painter })
+    this.bringFront(performance.now() + 10_000)
+  }
+
+  /** Shows what the painter draws as soon as its pictures are there, so that nothing is missing for a moment. */
+  private bringFront(latest: number) {
+    const { painter } = this
+    if (!painter || this.ended) return
+    if (this.drawn.z === 0 || this.toRead || (!painter.settled && performance.now() < latest)) {
+      setTimeout(() => this.bringFront(latest), 50)
+      return
+    }
+    this.front = true
+    this.repaint(true)
+    painter.sheet.style.visibility = ''
+    this.stage.classList.add('by-painter')
+  }
+
+  /** The browser draws the elements itself again, for as long as this design is open. */
+  private leavePainter() {
+    const { painter } = this
+    if (!painter) return
+    this.painter = undefined
+    this.front = false
+    document.fonts.removeEventListener('loadingdone', this.newLetters)
+    clearTimeout(this.brings)
+    painter.end()
+    this.stage.classList.remove('by-painter', 'mixed')
+    for (const el of this.world.querySelectorAll('.holds')) el.classList.remove('holds')
+    this.said?.remove()
+    this.said = undefined
+    this.saidOf.clear()
+    this.unsaid = undefined
+    this.toRead = undefined
+    this.bringWorld()
   }
 
   private readonly newLetters = (e: FontFaceSetLoadEvent) => {
@@ -158,6 +203,10 @@ export class Canvas {
       this.bringWorld(OWN_SIZE)
       painter.read(this.world, this.toRead === 'all' ? undefined : this.toRead, (r) => this.inDesign(r))
       this.bringWorld()
+      if (painter.missing) {
+        this.leavePainter()
+        return
+      }
       if (SMALL)
         this.unsaid =
           this.toRead === 'all' || this.unsaid === 'all' ? 'all' : new Set([...(this.unsaid ?? []), ...this.toRead])
@@ -726,9 +775,9 @@ export class Canvas {
   draw(marks: Marks) {
     const { x, y, z } = this.view
     const was = this.drawn
-    if (!this.painter || was.z === 0 || this.typing || this.live) this.bringWorld()
+    if (!this.front || was.z === 0 || this.typing || this.live) this.bringWorld()
     if (x !== was.x || y !== was.y || z !== was.z) {
-      if (!this.painter) for (const el of this.movers) el.style.willChange = 'transform'
+      if (!this.front) for (const el of this.movers) el.style.willChange = 'transform'
       this.notes.style.transform = `translate(${x}px, ${y}px)`
       this.over.style.transform = `translate(${x}px, ${y}px)`
       if (z !== was.z) this.notes.style.setProperty('--z', String(z))
