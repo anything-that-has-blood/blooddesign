@@ -81,7 +81,9 @@ what needs one, and links and files of the start page and the editor go through 
 - `server/guests.blood` has the designs of `/try` whose visitor connected an agent. A key of the kind `guest` is all that opens
   one, for the page and for the agent. Whatever such a key may reach is open to strangers: keep it bounded.
 - `server/local.blood` is the mode without a login: every request gets the session of one user, and an agent without a key is that
-  user too. `is_from_here` is all that protects it, so no route may go around it. `cli/local.blood` starts and stops the programs.
+  user too. `is_from_here` is all that protects it, so no route may go around it. There are no accounts and nobody else in it.
+- `blooddesign local` and `blooddesign serve` are one thing in `cli/serve.blood`: `run_service` starts both, and the flag `local` tells them apart. A new option or
+  setting is for both, or says in `check_options` or `NOT_LOCAL` for whom it is. `cli/programs.blood` starts, looks after and stops the programs.
 - `cli/serve.blood` is `blooddesign serve`, the service with logins, which the container runs too. `SETTINGS` in `cli/settings.blood` has each
   setting, how it is checked, and which program gets it: a new one goes there, or no program ever sees it.
 - `server/operate.blood` has what operators and `blooddesign serve status|invite|block|..` do. The commands of `cli/operate.blood` reach it over

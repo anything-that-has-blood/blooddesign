@@ -38,12 +38,6 @@ priv fn is_kept(name: str) -> bool {
     parts.len() == 2 && FOLDERS.contains(parts[0]) && is_inside(name) && !parts[1].starts_with(".")
 }
 
-/// The folder that a command means: the one of `serve`, or with --local the one of `local`.
-priv fn folder_of(flags: Map<str, str>) -> str needs { std.sys.Env, std.sys.Fs } fails { Trouble } {
-    if flags.contains("local") { return flags.get_cloned("data") ?? data_folder() }
-    ready_of(flags)?.data
-}
-
 /// Holds the folder like a server does, or nothing when one works in it.
 priv fn hold_data(data: str) -> Option<std.sys.Fs.Lock> needs { std.sys.Fs } fails { Trouble } {
     std.sys.Fs.try_lock_path("$data/designyard.db") catch { _ => fail Trouble { why: "The folder $data cannot be locked. Look whether it is yours." } }
@@ -52,12 +46,11 @@ priv fn hold_data(data: str) -> Option<std.sys.Fs.Lock> needs { std.sys.Fs } fai
 priv fn backup(file: str, flags: Map<str, str>) needs { Shell } fails { Trouble } {
     if file == "" { fail Trouble { why: "Say where to: blooddesign backup FILE.tar.gz" } }
     if is_there(file) { fail Trouble { why: "$file is there already." } }
-    let data = folder_of(flags)?
+    let data = ready_of(flags)?.data
     if !is_there("$data/designyard.db") { fail Trouble { why: "There is no data in $data." } }
     let secret = flags.contains("with-secret")
     let held = hold_data(data)?
     defer { if move held is .Some(l) { std.sys.Fs.Lock.release(move l) } }
-    if held is .None && flags.contains("local") { fail Trouble { why: "blooddesign local runs. Stop it first." } }
     let copy = if held is .None { "$data/backups/${copied(order(flags, "copy", "")?)?}" } else { "" }
     let count: Option<u64> = try { write_backup(kept_files(data, if copy == "" { "$data/designyard.db" } else { copy }, secret)?, file, secret)? }
     if copy != "" { for end in ["", "-wal"] { let _ = try std.sys.Fs.remove("$copy$end") } }
@@ -125,7 +118,7 @@ priv fn is_free(data: str) -> bool needs { std.sys.Fs } {
 
 priv fn restore(file: str, flags: Map<str, str>) needs { Machine } fails { Trouble } {
     if file == "" { fail Trouble { why: "Say what: blooddesign restore FILE.tar.gz" } }
-    let data = folder_of(flags)?
+    let data = ready_of(flags)?.data
     if !is_free(data) { fail Trouble { why: "There is data in $data already. Move it away first, or choose an empty folder with --data." } }
     make_data(data) catch { _ => fail Trouble { why: "$data cannot be made." } }
     let about = read_backup(file, data) catch {
@@ -222,7 +215,7 @@ priv fn read_backup(file: str, data: str) -> About needs { std.sys.Fs } fails { 
 
 /// `serve copy-local`: puts a copy of the designs of `blooddesign local` where `serve` looks. The first account then has them.
 priv fn copy_local(flags: Map<str, str>) needs { Machine } fails { Trouble } {
-    let from = flags.get_cloned("from") ?? data_folder()
+    let from = flags.get_cloned("from") ?? usual_data(true)
     let r = ready_of(flags)?
     if r.settings.has("SECRET") { fail Trouble { why: "SECRET is set, but the kept keys of models open only with the secret of $from. Take SECRET out of the settings first." } }
     if from == r.data { fail Trouble { why: "Both are the folder $from. Give serve another one with --data." } }

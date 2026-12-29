@@ -635,7 +635,7 @@ try {
     await source.click('.left .tabs >> text=Library')
     await source.locator('.component-list >> text=6 variants').first().waitFor()
     const picture = source.locator('.component-picture iframe').first()
-    await until(() => picture.evaluate((frame) => [frame.style.opacity, frame.contentDocument.body.innerText.trim()].join(' ')), (now) => now === '1 Save changes', 'the picture of the button')
+    await until(() => picture.evaluate((frame) => [frame.style.opacity, frame.contentDocument?.body?.innerText.trim()].join(' ')), (now) => now === '1 Save changes', 'the picture of the button')
     await shoot(source, 'source')
 
     await page.keyboard.press('Escape')

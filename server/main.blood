@@ -195,15 +195,15 @@ pub fn main() -> u8 {
                 return 1
             }
             // Nobody logs in, pays or is counted.
-            site = Site { origin, secret, worker_key, house_model: site.house_model.clone(), local_models: true, local: true, local_host: host, guests: site.guests, data: site.data.clone(), name: site.name.clone(), brand: site.brand.clone(), contact: site.contact.clone() }
+            site = Site { origin, secret, worker_key, house_model: site.house_model.clone(), local_models: true, local: true, local_host: host, guests: site.guests, data: site.data.clone(), name: site.name.clone(), brand: site.brand.clone(), contact: site.contact.clone(), version: site.version.clone(), log_requests: site.log_requests }
         }
         if !local {
             // `blooddesign serve` looks at the settings before it starts this.
             if site.secret == "" { site.secret = kept_secret(site.data) catch { _ => "" } }
-            site.owner_key = std.text.to_hex(std.sys.Random.bytes(32) catch { _ => [] })
             // Otherwise people would wait for links to log in that never come.
             if setting("MAIL_FROM", "") == "" { site.mail = false }
         }
+        site.owner_key = std.text.to_hex(std.sys.Random.bytes(32) catch { _ => [] })
         if site.secret.len() < 32 || site.worker_key.len() < 32 {
             std.sys.Stdio.eprintln("server: SECRET and WORKER_KEY need at least 32 characters")
             return 2
@@ -247,8 +247,8 @@ priv fn listen(address: [u8; 4], port: u16, site: Site, page: str) needs { std.s
     provide { bl.Log.Stderr, bl.otel.Logs(telemetry), bl.otel.Live(telemetry), sql.sqlite.Open("${site.data}/designyard.db", sql.sqlite.OpenOptions {}), http.SseHub.Memory(topics), bl.server.Sender, Settings.Of(site.clone()), bl.ratelimit.Memory, bl.Later.Memory, Rooms.Memory, Pantry.Memory, SqlSessions } {
         renew_tables(site.data, migrations())?
         end_runs() catch { _ => std.sys.Stdio.eprintln("The runs of before could not be ended.") }
+        write_control(site.data, "${if address == [0, 0, 0, 0] { "127.0.0.1" } else { "${address[0]}.${address[1]}.${address[2]}.${address[3]}" }}:$port", site.owner_key)?
         if !site.local {
-            write_control(site.data, "${if address == [0, 0, 0, 0] { "127.0.0.1" } else { "${address[0]}.${address[1]}.${address[2]}.${address[3]}" }}:$port", site.owner_key)?
             if (first_link() catch { _ => .None }) is .Some(link) { std.sys.Stdio.eprintln("There is no account yet. This link makes the first one, which runs the service. It works once, for a day:\n  $link") }
         }
         provide { App(page) } { bl.otel.run(telemetry) { bl.server.serve_later_on(address, port, limits)? } }
