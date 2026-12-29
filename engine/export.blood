@@ -9,7 +9,7 @@ pub const RESET: str = "*,*::before,*::after{box-sizing:border-box}body{margin:0
 @derive(Copy, Eq)
 pub enum Use { Code, Picture, Play, Marked }
 
-priv struct Writer {
+pub struct Writer {
     voice: Voice
     css: str
     names: Set<str>
@@ -25,6 +25,11 @@ priv struct Writer {
     /// The versions of the frame that is written now, and the rules that hold only at the size of each.
     views: Vec<Node>
     media: Vec<str>
+    /// What the React component is called, and the components of other code that it uses.
+    title: str = ""
+    imports: Vec<Import> = []
+    /// The code that each component stands for, once somebody asked.
+    codes: Map<str, Option<StandsFor>> = Map.new<str, Option<StandsFor>>()
 }
 
 /// The fonts that a design names, as one address of Google Fonts, or an empty text.
@@ -83,7 +88,7 @@ priv fn first_name(list: str) -> str {
 }
 
 /// A short class name for a node, made of its name.
-priv fn Writer.class_for(mut w: Writer, d: Doc, id: str) -> str {
+pub fn Writer.class_for(mut w: Writer, d: Doc, id: str) -> str {
     if w.classes.get_cloned(id) is .Some(c) { return c }
     let slug: str = ""
     // `id@phone` is what only a phone shows of `id`.
@@ -166,6 +171,7 @@ priv fn Writer.node(mut w: Writer, d: Doc, n: Node, path: str, inst: Option<Node
     for a in as { nowhere = nowhere && a.hidden }
     if nowhere || depth > 90 || (n.backdrop && w.use == .Code) || w.left == 0 || out.len() + w.css.len() > MOST_WRITTEN { return }
     w.left -= 1
+    if w.voice == .Jsx && w.use == .Code { if w.code_of(d, n, top) is .Some(c) { return w.linked(d, c, n, path, as, depth, top, mut out) } }
     let class = w.class_for(d, path)
     let look = written(d, n, top, top && as.len() > 0)
     w.differences(d, class, look, n.hidden, as, top)
@@ -282,9 +288,14 @@ pub fn Doc.export_react(d: Doc, asked: str) -> ReactCode {
     let id = d.original_of(asked)
     let w = Doc.writer(.Jsx, .Code)
     let body: str = ""
-    w.frame(d, id, 3, mut body)
+    let shows = if d.nodes.get_view(id) is .Some(n) { !n.hidden || d.views_of(id).any({ v => !v.hidden }) } else { false }
+    let slug = if shows { w.class_for(d, id) } else { "design" }
     let name: str = ""
-    for part in camel("-${w.classes.get_cloned(id) ?? "design"}").split("-") { name.push(part) }
-    let jsx = "import \"./$name.css\";\n\nexport function $name() {\n  return (\n    <div className=\"dy\">\n$body    </div>\n  );\n}\n"
-    ReactCode { name, jsx, css: "${d.faces_css(true)}$RESET\n${d.tokens_css(".dy")}\n${w.css}" }
+    for part in camel("-$slug").split("-") { name.push(part) }
+    w.title = name.clone()
+    w.frame(d, id, 3, mut body)
+    // The code of others brings its own look and drawings, and what makes elements neutral must not take that away.
+    let reset = if w.imports.len() == 0 { RESET.clone() } else { "@layer neutral {\n${RESET.replace(".dy svg{width", ".dy div>svg{width")}\n}" }
+    let jsx = "${import_lines(w.imports)}import \"./$name.css\";\n\nexport function $name() {\n  return (\n    <div className=\"dy\">\n$body    </div>\n  );\n}\n"
+    ReactCode { name, jsx, css: "${d.faces_css(true)}$reset\n${d.tokens_css(".dy")}\n${w.css}" }
 }

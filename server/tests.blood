@@ -391,6 +391,17 @@ test "an agent draws, edits and reads, and a person sees it" {
         assert ada.get("/api/files/$file").contains("Big card")
         assert words_of(agent(key, "get_code", "{\"design\":\"$file\",\"node\":\"$id\",\"format\":\"react\"}")).contains("BigCard")
 
+        // A component can stand for code, and only for a name in a package or a file.
+        let _ = agent(key, "make_component", "{\"design\":\"$file\",\"id\":\"$id\"}")
+        let card = std.json.encode(r#"{"from":"antd","name":"Card","text":"title"}"#)
+        let call = std.json.encode(r#"{"from":"antd","name":"Card()"}"#)
+        std.test.assert_eq("link", words_of(agent(key, "edit_nodes", "{\"design\":\"$file\",\"edits\":[{\"id\":\"$id\",\"set\":{\"stands_for\":$card}}]}")), "Done.")
+        assert words_of(agent(key, "edit_nodes", "{\"design\":\"$file\",\"edits\":[{\"id\":\"$id\",\"set\":{\"stands_for\":$call}}]}")).contains("is no name of a component in code")
+        assert words_of(agent(key, "read_design", "{\"design\":\"$file\"}")).contains("in code <Card> from antd")
+        let copy = words_of(agent(key, "draw", "{\"design\":\"$file\",\"html\":\"<div data-name='Home' style='width:300px;height:200px'><instance of='$id'></instance></div>\"}"))["Done. New: ".len()..].clone()
+        assert words_of(agent(key, "get_code", "{\"design\":\"$file\",\"node\":\"$copy\",\"format\":\"react\"}")).contains("<Card title=\"Hello\" />")
+        let _ = agent(key, "delete_nodes", "{\"design\":\"$file\",\"ids\":[\"$copy\"]}")
+
         // Frames never lie on each other, also when the agent says that all go to the same place.
         let screen = "<div style='position:absolute;left:0;top:0;width:390px;height:844px'></div>"
         let _ = agent(key, "draw", "{\"design\":\"$file\",\"html\":${std.json.encode("$screen$screen")}}")

@@ -37,7 +37,8 @@ Or [run it yourself](#run-it): one program on your own computer, or one containe
 **In and out**
 
 - **From Figma**: import a `.fig` file, or copy in Figma and paste here. Copies stay linked to their components.
-- **To code**: HTML with `@media` rules for each size, React, or a scene for Godot 4 with real `Control` nodes.
+- **To code**: HTML with `@media` rules for each size, React, or a scene for Godot 4 with real `Control` nodes. A component can
+  [name its code](docs/code.md), such as `Button` of Ant Design or a file of yours, and React uses that one.
 - **To pictures**: PNG, JPG, WebP and PDF, and drawings as SVG.
 - **To PowerPoint**: a slide for each frame, with texts and shapes that people can edit.
 - **To another blooddesign**: one or more designs as a `.blooddesign` file, with their pictures, typefaces and design system.

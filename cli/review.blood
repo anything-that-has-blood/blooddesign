@@ -237,6 +237,11 @@ pub fn Review.page(r: Review, p: Place, before: Option<Snapshot>, after: Option<
         r.page_values(r.changes.values, true, mut head)
         head.push("</section>")
     }
+    if r.behind.len() > 0 {
+        head.push("<section><h2>Code</h2><ul class=\"list\">")
+        for b in r.behind { head.push("<li>${text_of(engine.cut(b.title, 80))} ${if b.is_gone { "stands for ${code_of(b.path)}, which is not in the repository." } else { "changed in the design, and ${code_of(b.path)} did not." }}</li>") }
+        head.push("</ul></section>")
+    }
     let title = text_of(r.name())
     let has_dark = old.tokens.any({ t => t.dark != "" }) || new.tokens.any({ t => t.dark != "" })
     let button = if has_dark && shown.pairs.len() > 0 { "<button id=\"theme\" type=\"button\">Show the designs in dark</button>" } else { "" }

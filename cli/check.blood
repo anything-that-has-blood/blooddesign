@@ -64,6 +64,7 @@ priv fn key_words(d: engine.Doc, key: str) -> str {
     if key.starts_with("style.") { return key["style.".len()..].clone() }
     if key.starts_with("hover.") { return "${key["hover.".len()..]} on hover" }
     if key.starts_with("press.") { return "${key["press.".len()..]} while pressed" }
+    if key == "stands_for" { return "code" }
     if !key.starts_with("over.") { return key.replace("/", " ") }
     let out = ""
     let way = key["over.".len()..].clone()

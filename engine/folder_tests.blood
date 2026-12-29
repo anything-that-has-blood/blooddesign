@@ -101,7 +101,7 @@ priv fn figma_design() -> Doc fails { std.Malformed, Broken } {
 }
 
 test "each value of a layer has its place in the files" {
-    let all = r#"{"v":1,"pages":[{"id":"p","name":"P"}],"nodes":[{"id":"a","kind":"instance","name":"n","parent":"p","tag":"section","src":"https://a.b/c.png","link":"back","motion":"fade 200","of":"b","size":"phone","style":{"color":"red"},"hover":{"color":"red"},"press":{"color":"red"},"over":{"c/text":"x"},"family":"f","variant":"a=b","origin":"s/1","option":"b","theme":"dark","hidden":true,"locked":true,"component":true,"backdrop":true},{"id":"b","kind":"frame","parent":"p","hidden":false,"locked":false,"component":false,"backdrop":false},{"id":"c","kind":"text","parent":"b","text":"T","hidden":false,"locked":false,"component":false,"backdrop":false}]}"#
+    let all = r#"{"v":1,"pages":[{"id":"p","name":"P"}],"nodes":[{"id":"a","kind":"instance","name":"n","parent":"p","tag":"section","src":"https://a.b/c.png","link":"back","motion":"fade 200","of":"b","size":"phone","style":{"color":"red"},"hover":{"color":"red"},"press":{"color":"red"},"over":{"c/text":"x"},"family":"f","variant":"a=b","stands_for":{"from":"antd","name":"Button","props":{"a=b":{"size":"large"}},"text":"children"},"origin":"s/1","option":"b","theme":"dark","hidden":true,"locked":true,"component":true,"backdrop":true},{"id":"b","kind":"frame","parent":"p","hidden":false,"locked":false,"component":false,"backdrop":false},{"id":"c","kind":"text","parent":"b","text":"T","hidden":false,"locked":false,"component":false,"backdrop":false}]}"#
     let d = Doc.load(all)?
     let one = std.json.encode(d.nodes.get("a")?)
     // `text` is the only one that an instance has not. A new field of `Node` needs a place in `FiledLayer`, and a value here.

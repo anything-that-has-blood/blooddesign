@@ -30,6 +30,7 @@ export type DesignNode = {
   option?: string
   family?: string
   variant?: string
+  stands_for?: CodeLink
   origin?: string
 }
 export type Page = { id: string; name: string }
@@ -48,7 +49,16 @@ export type Breach = {
 export type Stray = { breach: Breach; page: string; screen: string; title: string }
 /** What is outside in a whole design. `same` counts those that the system has too, and `list` ends after some thousand. */
 export type Outside = { count: number; same: number; hints: number; list: Stray[] }
-export type Component = { id: string; name: string; family: string; variant: string; origin: string }
+/** The code that a component stands for. `props` has the properties in code for each variant, and for all with an empty name. */
+export type CodeLink = { from: string; name: string; props?: Record<string, Record<string, string>>; text?: string }
+export type Component = {
+  id: string
+  name: string
+  family: string
+  variant: string
+  origin: string
+  stands_for?: CodeLink
+}
 export type Parts = { system: string; edition: number; tokens: Token[]; nodes: DesignNode[] }
 export type Token = {
   name: string
@@ -206,6 +216,8 @@ type Methods = {
   html: [{ ids: string[]; title: string; theme: string; use: 'code' | 'picture' | 'play' }, string]
   /** The address of a link as a design keeps it, or an empty text. */
   link: [{ id: string }, string]
+  /** Why a text cannot be the link to code of a component, or an empty text. */
+  code_trouble: [{ id: string }, string]
   react: [{ id: string }, { name: string; jsx: string; css: string }]
   godot: [{ id: string; dark: boolean }, GodotScene]
   outside: [{ system: Token[] }, Outside]

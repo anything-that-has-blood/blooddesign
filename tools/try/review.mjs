@@ -168,6 +168,27 @@ try {
     git('reset', '-q', '--hard', 'HEAD^')
   })
 
+  await step('a component whose code did not change with it is named', () => {
+    const link = (from) => change('design/components/button.json', (button) => ({ ...button, stands_for: { from, name: 'Button' } }))
+    write('src/components/Button.tsx', 'export const Button = () => null\n')
+    link('src/components/Button.tsx')
+    commit('The button has code')
+    const grow = (size) => change('design/components/button.json', (button) => ({ ...button, style: { ...button.style, 'border-radius': size } }))
+    grow('12px')
+    commit('Only the design')
+    const behind = blooddesign('compare', 'HEAD^', 'HEAD', 'design')
+    assert.ok(behind.stdout.includes('### Code\n\n- Button changed in the design, and `src/components/Button.tsx` did not.\n'), behind.stdout + behind.stderr)
+    grow('14px')
+    write('src/components/Button.tsx', 'export const Button = () => undefined\n')
+    commit('Both')
+    assert.ok(!blooddesign('compare', 'HEAD^', 'HEAD', 'design').stdout.includes('### Code'))
+    link('src/components/Gone.tsx')
+    grow('16px')
+    commit('Code that is not there')
+    assert.ok(blooddesign('compare', 'HEAD^', 'HEAD', 'design').stdout.includes('- Button stands for `src/components/Gone.tsx`, which is not in the repository.\n'))
+    git('reset', '-q', '--hard', 'HEAD~4')
+  })
+
   await step('the page shows each screen before and after, and runs nothing of the design', async () => {
     const kept = ['.cache', 'Library/Caches'].map((where) => `${process.env.HOME}/${where}/ms-playwright/chromium_headless_shell-*/*/chrome-headless-shell`)
     browser = await chromium.launch({ executablePath: process.env.CHROME_BIN ?? ['/usr/bin/google-chrome', ...kept.flatMap((path) => globSync(path))].findLast((path) => globSync(path).length > 0) })

@@ -52,6 +52,7 @@ jobs:
       - run: node tools/try/sync.mjs
       - run: (cd tools/try && npm ci --no-audit --no-fund) && node tools/try/review.mjs
       - run: node tools/try/github.mjs
+      - run: (cd tools/try/code && npm ci --no-audit --no-fund) && node tools/try/code.mjs
 
       - name: Try the image
         run: |

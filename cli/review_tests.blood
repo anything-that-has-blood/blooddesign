@@ -187,3 +187,28 @@ test "a large design is compared in a moment" {
         assert r.changes.values.len() == 1 && r.changes.values[0].id == name && r.shows(name).len() > 0
     }
 }
+
+const CODE: str = "{\"from\":\"src/components/Button.tsx\",\"name\":\"Button\"}"
+
+/// The files that `compare` asks about, when a button that stands for one of them changes in this way.
+priv fn files_after(ops: Vec<engine.Op>) -> Vec<str> {
+    let linked: Vec<engine.Op> = [.Set { id: "button", key: "stands_for", value: CODE.clone() }]
+    let after = changed(linked)
+    let _ = after.apply_all(ops)
+    between(found_in(changed(linked), house(shop())), found_in(after, house(shop()))).with_files().map({ b => "${b.title} ${b.path}" })
+}
+
+test "a changed component names the file of its code" {
+    assert files_after([.Set { id: "button", key: "style.color", value: "red" }]) == ["Button src/components/Button.tsx"]
+    assert files_after([.Set { id: "label", key: "text", value: "Start" }]) == ["Button src/components/Button.tsx"]
+    // Another name, another colour of the design system and a changed screen are no work for the code of the button.
+    assert files_after([.Set { id: "button", key: "name", value: "Knob" }]).len() == 0
+    assert files_after([.SetToken { token: value("accent", "#000000", "") }]).len() == 0
+    assert files_after([.Set { id: "pay", key: "style.color", value: "red" }]).len() == 0
+    // A package is not a file of the repository.
+    assert files_after([.Set { id: "button", key: "style.color", value: "red" }, .Set { id: "button", key: "stands_for", value: "{\"from\":\"antd\",\"name\":\"Button\"}" }]).len() == 0
+
+    let r = differing([])
+    r.behind = [Behind { title: "Button", path: "src/components/Button.tsx" }, Behind { title: "Field", path: "src/Field.tsx", is_gone: true }]
+    assert r.markdown().contains("\n### Code\n\n- Button changed in the design, and `src/components/Button.tsx` did not.\n- Field stands for `src/Field.tsx`, which is not in the repository.\n")
+}
