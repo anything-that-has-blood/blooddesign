@@ -20,6 +20,8 @@ pub service Home {
     fn fresh_page() -> str from {}
     /// A picture that somebody uploaded.
     fn picture(id: str) -> Option<Vec<u8>> from {}
+    /// The code that writes down where everything is. It is a file of the page, so that both measure alike.
+    fn measuring() -> str from {}
 }
 
 pub layer Home.At(move address: str, move worker_key: str, move chrome: str): Home needs { http.Client } {
@@ -47,6 +49,12 @@ pub layer Home.At(move address: str, move worker_key: str, move chrome: str): Ho
             .Ok(r) => if r.status == 200 { .Some(r.body.clone()) } else { .None }
             .Err(_) => .None
         }
+    }
+    fn measuring() -> str {
+        try {
+            let r = http.Client.execute(http.ClientRequest.get("$address/measure.js"))?
+            if r.status == 200 { r.text()? } else { "" }
+        } catch { _ => "" }
     }
 }
 

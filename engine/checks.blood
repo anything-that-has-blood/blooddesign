@@ -1,0 +1,455 @@
+/// Finds what is wrong with how a design looks: words that are hard to read, words that do not fit, and uneven spaces. A browser
+/// says where everything is (`web/public/measure.js`), and the rules are here, so that people and agents get the same answer.
+namespace engine
+
+/// Words as a browser shows them. `own` says that their looks are those of the layer, and not of a part of the text.
+@derive(std.Json)
+pub struct ShownWords {
+    pub text: str, pub own: bool = true, pub color: Vec<f64>, pub shine: bool = false, pub size: f64, pub weight: f64 = 400.0
+    pub x: f64, pub y: f64, pub r: f64, pub b: f64, pub short: bool = false
+}
+
+/// A layer as a browser shows it. `up` is the place of the one around it in the list, or -1. They are in the order in which they lie.
+@derive(std.Json)
+pub struct ShownPart {
+    pub id: str, pub up: i64, pub x: f64, pub y: f64, pub w: f64, pub h: f64, pub alpha: f64 = 1.0, pub seen: bool = true
+    pub turned: bool = false, pub flows: bool = true, pub lays: bool = false, pub cut_x: bool = false, pub cut_y: bool = false
+    pub roll_x: bool = false, pub roll_y: bool = false, pub ground: Vec<f64> = [0.0, 0.0, 0.0, 0.0], pub line: f64 = 0.0, pub mixed: bool = false
+    pub words: Vec<ShownWords> = []
+}
+
+/// A screen that was measured, in light or dark.
+@derive(std.Json)
+pub struct Measured { pub screen: str, pub dark: bool = false, pub parts: Vec<ShownPart> }
+
+/// One thing that is wrong. The same thing in more layers is one finding.
+@derive(std.Json)
+pub struct Finding {
+    /// Stays the same as long as the fault does, so that people can ignore it.
+    pub key: str
+    /// contrast, fit or space.
+    pub rule: str
+    pub title: str
+    pub why: str
+    /// Where it is. In a copy of a component the id has the ids of both, as in `card/title`.
+    pub nodes: Vec<str>
+    pub screen: str
+    pub dark: bool = false
+    /// The value that is there now, and the one that would do. Empty when it takes a decision.
+    @std.Json(omit_empty: true) pub now: str = ""
+    @std.Json(omit_empty: true) pub better: str = ""
+    /// The better colour as it looks, for a picture of it.
+    @std.Json(omit_empty: true) pub paint: str = ""
+    /// What the better one comes to, such as `6.6 to 1`.
+    @std.Json(omit_empty: true) pub gain: str = ""
+}
+
+const TEXT_RATIO: f64 = 4.5
+const LARGE_RATIO: f64 = 3.0
+/// Less than this is no fault that anybody sees.
+const LEAST_OUT: f64 = 1.5
+/// What is paler than this is switched off on purpose.
+const LEAST_ALPHA: f64 = 0.6
+const SPACES: Vec<str> = ["padding-top", "padding-right", "padding-bottom", "padding-left", "gap", "row-gap", "column-gap"]
+
+/// How much light a colour gives, as WCAG counts it.
+priv fn glow_of(c: Rgba) -> f64 { 0.2126 * light_of(c.r) + 0.7152 * light_of(c.g) + 0.0722 * light_of(c.b) }
+
+/// How much two colours differ in light, from 1 to 21.
+pub fn contrast_of(a: Rgba, b: Rgba) -> f64 {
+    let (x, y) = (glow_of(a), glow_of(b))
+    (std.f64.max(x, y) + 0.05) / (std.f64.min(x, y) + 0.05)
+}
+
+priv fn laid_over(top: Rgba, under: Rgba) -> Rgba {
+    let k = top.a
+    Rgba { r: top.r * k + under.r * (1.0 - k), g: top.g * k + under.g * (1.0 - k), b: top.b * k + under.b * (1.0 - k), a: 1.0 }
+}
+
+priv fn paint_from(v: Vec<f64>) -> Rgba { if v.len() < 4 { Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.0 } } else { Rgba { r: v[0] / 255.0, g: v[1] / 255.0, b: v[2] / 255.0, a: v[3] } } }
+
+/// Rounded down, so that a value below the limit never reads like the limit.
+priv fn ratio_words(q: f64) -> str { number(std.f64.floor(q * 100.0) / 100.0) }
+
+priv fn hex_words(c: Rgba) -> str {
+    let digits: str = "0123456789abcdef"
+    let out = "#"
+    for v in [c.r, c.g, c.b] {
+        let n = std.f64.round(std.f64.min(std.f64.max(v, 0.0), 1.0) * 255.0).to_u64()
+        out.push(digits[n / 16..n / 16 + 1])
+        out.push(digits[n % 16..n % 16 + 1])
+    }
+    out
+}
+
+priv fn own_id(path: str) -> str {
+    let steps = path.split("/")
+    steps[steps.len() - 1].clone()
+}
+
+/// The colour under a point, from what lies below the layer `i` there. Nothing when a picture or a gradient is in between.
+priv fn ground_at(parts: Vec<ShownPart>, i: u64, x: f64, y: f64) -> Option<Rgba> {
+    let over: Vec<Rgba> = []
+    let base = Rgba { r: 1.0, g: 1.0, b: 1.0 }
+    let j = i + 1
+    while j > 0 {
+        j -= 1
+        let p = parts.get_view(j) ?? continue
+        if !p.seen || p.alpha <= 0.0 || x < p.x || x > p.x + p.w || y < p.y || y > p.y + p.h { continue }
+        if p.mixed { return .None }
+        let c = paint_from(p.ground)
+        let a = c.a * p.alpha
+        if a <= 0.0 { continue }
+        if a >= 0.999 {
+            base = c
+            break
+        }
+        over.push(Rgba { a, ..c })
+    }
+    over.reverse()
+    for c in over { base = laid_over(c, base) }
+    .Some(base)
+}
+
+priv struct Pale { path: str, title: str, screen: str, dark: bool, color: Rgba, ground: Rgba, need: f64, ratio: f64, own: bool }
+
+priv fn pale_words(m: Measured, mut out: Vec<Pale>) {
+    for i in 0..m.parts.len() {
+        let p = m.parts.get_view(i) ?? continue
+        if !p.seen || p.turned || p.alpha < LEAST_ALPHA { continue }
+        for w in p.words {
+            if w.shine { continue }
+            let ground = ground_at(m.parts, i, (w.x + w.r) / 2.0, (w.y + w.b) / 2.0) ?? continue
+            let c = paint_from(w.color)
+            let shown = laid_over(Rgba { a: c.a * p.alpha, ..c }, ground)
+            let need = if w.size >= 24.0 || (w.size >= 18.66 && w.weight >= 700.0) { LARGE_RATIO } else { TEXT_RATIO }
+            let ratio = contrast_of(shown, ground)
+            if ratio < need - 0.005 { out.push(Pale { path: p.id.clone(), title: w.text.clone(), screen: m.screen.clone(), dark: m.dark, color: shown, ground, need, ratio, own: w.own }) }
+        }
+    }
+}
+
+/// The shared colour closest to the one of these words that can be read there, as `var(--name)`. Without one, in a design that has
+/// no dark colours, the same colour made darker or lighter. `grounds` are those of all layers of the finding, with their mode.
+priv fn readable(d: Doc, p: Pale, grounds: Vec<(Rgba, bool)>) -> (str, str, str) {
+    let best: (str, f64, f64, str) = ("", 0.0, 0.0, "")
+    for t in d.tokens {
+        if t.kind != "color" { continue }
+        let least: f64 = 1000.0
+        let here = p.color
+        for (ground, dark) in grounds {
+            let c = color_of(d.plain_value("var(--${t.name})", dark)) ?? Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+            if c.a < 1.0 { least = 0.0 } else { least = std.f64.min(least, contrast_of(c, ground)) }
+            if dark == p.dark { here = c }
+        }
+        if least < p.need { continue }
+        let far = distance(here, p.color)
+        if best.0 == "" || far < best.1 { best = ("var(--${t.name})", far, least, hex_words(here)) }
+    }
+    if best.0 != "" { return (best.0.clone(), ratio_words(best.2), best.3.clone()) }
+    if d.has_dark() { return ("", "", "") }
+    let to = if glow_of(p.ground) > 0.18 { 0.0 } else { 1.0 }
+    for step in 1..51 {
+        let k = step.to_f64() / 50.0
+        let c = Rgba { r: moved(p.color.r, to, k), g: moved(p.color.g, to, k), b: moved(p.color.b, to, k) }
+        let least: f64 = 1000.0
+        for (ground, _) in grounds { least = std.f64.min(least, contrast_of(c, ground)) }
+        if least >= p.need { return (hex_words(c), ratio_words(least), hex_words(c)) }
+    }
+    ("", "", "")
+}
+
+/// A part of a colour on its way to black or white, as one of the 256 steps of a screen.
+priv fn moved(v: f64, to: f64, k: f64) -> f64 { std.f64.round((v + (to - v) * k) * 255.0) / 255.0 }
+
+/// Whether a design has colours for dark mode, so that it has to be measured there too.
+pub fn Doc.has_dark(d: Doc) -> bool { d.tokens.any({ t => t.kind == "color" && t.dark != "" && t.dark != t.value }) }
+
+/// Whether the colour of these words can be set in their layer. A copy that changes it keeps its own.
+priv fn Doc.takes_color(d: Doc, path: str) -> bool {
+    let id = own_id(path)
+    let n = d.nodes.get_view(id) ?? return false
+    // Components of a design system change there.
+    if n.kind != .Text || d.page_of(id) == STORE { return false }
+    for step in path.split("/") { if d.nodes.get_view(step) is .Some(copy) { if copy.over.contains("$id/style.color") { return false } } }
+    true
+}
+
+priv fn Doc.contrast_findings(d: Doc, all: Vec<Measured>, mut out: Vec<Finding>) {
+    let pale: Vec<Pale> = []
+    for m in all { pale_words(m, mut pale) }
+    let groups: Vec<Vec<Pale>> = []
+    let at = Map.new<str, u64>()
+    for p in pale {
+        let key = "contrast ${hex_words(p.color)} ${hex_words(p.ground)} ${number(p.need)} ${p.dark}"
+        if at.get_cloned(key) is .Some(i) { groups[i].push(p.clone()) } else {
+            at.insert(key, groups.len())
+            groups.push([p.clone()])
+        }
+    }
+    for g in groups {
+        let p = g[0].clone()
+        let ids: Vec<str> = []
+        for one in g { if !ids.contains(one.path) { ids.push(one.path.clone()) } }
+        let grounds: Vec<(Rgba, bool)> = [(p.ground, p.dark)]
+        // The same words in the other mode must not get worse there.
+        for m in all { if m.dark != p.dark {
+            for i in 0..m.parts.len() {
+                let one = m.parts.get_view(i) ?? continue
+                if !ids.contains(one.id) || one.words.len() == 0 { continue }
+                let w = one.words[0].clone()
+                if ground_at(m.parts, i, (w.x + w.r) / 2.0, (w.y + w.b) / 2.0) is .Some(c) { if !grounds.any({ o => o.0 == c && o.1 == m.dark }) { grounds.push((c, m.dark)) } }
+            }
+        } }
+        let can = g.all({ one => one.own && d.takes_color(one.path) })
+        let (better, gain, paint) = if can { readable(d, p, grounds) } else { ("", "", "") }
+        out.push(Finding { key: "contrast ${hex_words(p.color)} ${hex_words(p.ground)} ${p.dark}", rule: "contrast", title: cut(p.title, 60), why: "${ratio_words(p.ratio)} to 1, needs ${number(p.need)}${if p.dark { ", in dark mode" } else { "" }}", nodes: ids, screen: p.screen.clone(), dark: p.dark, now: hex_words(p.color), better, paint, gain: if gain == "" { "" } else { "$gain to 1" } })
+    }
+}
+
+priv fn part_name(d: Doc, p: ShownPart) -> str { cut(d.title_of(own_id(p.id)), 40) }
+
+priv struct Unfit { path: str, title: str, why: str }
+
+/// Words that something cuts off or that stick out of their box, layers that are too wide for the one around them, and words on words.
+priv fn unfit(d: Doc, m: Measured) -> Vec<Unfit> {
+    let out: Vec<Unfit> = []
+    let parts = m.parts.clone()
+    for i in 0..parts.len() {
+        let p = parts.get_view(i) ?? continue
+        if !p.seen || p.turned || p.alpha <= 0.0 { continue }
+        let told = false
+        for w in p.words {
+            let j = i
+            loop {
+                let g = parts.get_view(j) ?? break
+                let wide = std.f64.max(w.r - (g.x + g.w), g.x - w.x)
+                let high = std.f64.max(w.b - (g.y + g.h), g.y - w.y)
+                let most_high = w.size * 0.35
+                // What can be scrolled shows the rest.
+                if (g.roll_x && wide > LEAST_OUT) || (g.roll_y && high > most_high) { break }
+                let cuts = (g.cut_x && wide > LEAST_OUT) || (g.cut_y && high > most_high)
+                if cuts {
+                    // Beside a frame that shows a part of something larger, whole texts are hidden on purpose.
+                    let gone = w.x >= g.x + g.w || w.r <= g.x || w.y >= g.y + g.h || w.b <= g.y
+                    if !w.short && !gone && !told {
+                        out.push(Unfit { path: p.id.clone(), title: w.text.clone(), why: if g.cut_x && wide > LEAST_OUT { "${number(wide.round())} px cut off at the side" } else { "${number(high.round())} px cut off in height" } })
+                        told = true
+                    }
+                    break
+                }
+                let is_box = g.up >= 0 && (paint_from(g.ground).a > 0.0 || g.line > 0.0 || g.mixed)
+                if is_box && (wide > LEAST_OUT || high > most_high) {
+                    if !told { out.push(Unfit { path: p.id.clone(), title: w.text.clone(), why: "${number(std.f64.max(wide, high).round())} px outside of ${part_name(d, g)}" }) }
+                    told = true
+                    break
+                }
+                if g.up < 0 || !g.flows || is_box { break }
+                j = g.up.to_u64()
+            }
+        }
+        if !told && p.flows && p.up >= 0 {
+            let g = parts.get_view(p.up.to_u64()) ?? continue
+            let wide = p.x + p.w - (g.x + g.w)
+            if g.lays && wide > LEAST_OUT && !g.cut_x && !g.roll_x && !g.turned && p.w > 0.0 && p.h > 0.0 && !holds_told(out, parts, i) {
+                out.push(Unfit { path: p.id.clone(), title: part_name(d, p), why: "${number(wide.round())} px wider than ${part_name(d, g)}" })
+            }
+        }
+    }
+    let texts: Vec<(u64, ShownWords)> = []
+    for i in 0..parts.len() { if parts[i].seen && !parts[i].turned && parts[i].alpha > 0.0 { for w in parts[i].words { texts.push((i, w.clone())) } } }
+    // From top to bottom, so that each one meets only its neighbours.
+    texts.sort_by({ (a: (u64, ShownWords), b: (u64, ShownWords)) -> Ordering => in_order(a.1.y, b.1.y) })
+    for a in 0..texts.len() {
+        let b = a + 1
+        while b < texts.len() && texts[b].1.y < texts[a].1.b {
+            let (low, high) = if texts[a].0 < texts[b].0 { (texts[a].clone(), texts[b].clone()) } else { (texts[b].clone(), texts[a].clone()) }
+            b += 1
+            if low.0 == high.0 { continue }
+            let (x, r) = (std.f64.max(low.1.x, high.1.x), std.f64.min(low.1.r, high.1.r))
+            let (y, z) = (std.f64.max(low.1.y, high.1.y), std.f64.min(low.1.b, high.1.b))
+            if r - x <= 2.0 || z - y <= std.f64.min(low.1.size, high.1.size) * 0.5 { continue }
+            if is_cut_away(parts, low.0, x, y, r, z) || is_cut_away(parts, high.0, x, y, r, z) { continue }
+            let covered = false
+            for j in low.0 + 1..high.0 + 1 {
+                let g = parts.get_view(j) ?? continue
+                if (g.mixed || paint_from(g.ground).a * g.alpha > 0.9) && g.x <= x + 1.0 && g.x + g.w >= r - 1.0 && g.y <= y + 4.0 && g.y + g.h >= z - 4.0 { covered = true }
+            }
+            if !covered { out.push(Unfit { path: parts[high.0].id.clone(), title: high.1.text.clone(), why: "Lies on \"${cut(low.1.text, 40)}\"" }) }
+        }
+    }
+    out
+}
+
+/// Whether a part of this layer was told already: then that says what is wrong.
+priv fn holds_told(told: Vec<Unfit>, parts: Vec<ShownPart>, i: u64) -> bool {
+    for j in i + 1..parts.len() {
+        let up = parts[j].up
+        while up > i.to_i64() { up = parts[up.to_u64()].up }
+        if up != i.to_i64() { return false }
+        if told.any({ t => t.path == parts[j].id }) { return true }
+    }
+    false
+}
+
+/// Whether nobody sees this place of a layer, because one around it cuts or scrolls it away.
+priv fn is_cut_away(parts: Vec<ShownPart>, i: u64, x: f64, y: f64, r: f64, b: f64) -> bool {
+    let up = i.to_i64()
+    while up >= 0 {
+        let g = parts.get_view(up.to_u64()) ?? return false
+        if (g.cut_x || g.roll_x) && (x >= g.x + g.w - 1.0 || r <= g.x + 1.0) { return true }
+        if (g.cut_y || g.roll_y) && (y >= g.y + g.h - 1.0 || b <= g.y + 1.0) { return true }
+        up = g.up
+    }
+    false
+}
+
+priv fn Doc.fit_findings(d: Doc, all: Vec<Measured>, mut out: Vec<Finding>) {
+    let at = Map.new<str, u64>()
+    for m in all {
+        // Dark mode has the same places.
+        if m.dark && all.any({ o => o.screen == m.screen && !o.dark }) { continue }
+        for u in unfit(d, m) {
+            let key = "fit ${own_id(u.path)} ${u.why}"
+            if at.get_cloned(key) is .Some(i) {
+                if !out[i].nodes.contains(u.path) { out[i].nodes.push(u.path.clone()) }
+            } else {
+                at.insert(key.clone(), out.len())
+                out.push(Finding { key, rule: "fit", title: cut(u.title, 60), why: u.why.clone(), nodes: [u.path.clone()], screen: m.screen.clone() })
+            }
+        }
+    }
+}
+
+/// `12px` as 12, and nothing for what is not written in pixels.
+priv fn px_only(v: str) -> Option<f64> { if v.ends_with("px") && !v.contains("(") { if length_of(v) is .Some(l) { .Some(l.px) } else { .None } } else { .None } }
+
+/// Whether a space is one of the scale: steps of 4 px, the small ones below, 6, and the sizes that the design has a name for.
+priv fn is_even(n: f64, own: Vec<f64>) -> bool {
+    let m = std.f64.abs(n)
+    m <= 4.0 || m == 6.0 || m % 4.0 == 0.0 || own.contains(m)
+}
+
+/// The next step of 4 px. In the middle it is the larger one.
+priv fn even_for(n: f64) -> f64 { std.f64.floor(n / 4.0 + 0.5) * 4.0 }
+
+/// The four sides of the padding of a layer, where all of them are written in pixels.
+priv fn sides_of(style: Map<str, str>) -> Option<Vec<f64>> {
+    let all: Vec<f64> = [0.0, 0.0, 0.0, 0.0]
+    let names: Vec<str> = ["padding-top", "padding-right", "padding-bottom", "padding-left"]
+    for i in 0..names.len() { if style.get_cloned(names[i]) is .Some(v) { all[i] = px_only(v) ?? return .None } }
+    .Some(all)
+}
+
+priv fn Doc.space_findings(d: Doc, screens: Vec<str>, mut out: Vec<Finding>) {
+    let own: Vec<f64> = []
+    for t in d.tokens { if t.kind == "size" { if px_only(d.plain_value(t.value, false)) is .Some(n) { own.push(n) } } }
+    let sizes: Vec<f64> = []
+    let found: Vec<(Vec<str>, str)> = []
+    let seen = Set.new<str>()
+    for screen in screens {
+        let open: Vec<str> = [screen.clone()]
+        while open.len() > 0 {
+            let id = open.pop() ?? return
+            if !seen.insert(id.clone()) { continue }
+            let n = d.nodes.get_cloned(id) ?? continue
+            if n.hidden { continue }
+            if n.of != "" && d.page_of(n.of) != STORE { open.push(n.of.clone()) }
+            let kids = d.children(id)
+            kids.reverse()
+            for k in kids { open.push(k.clone()) }
+            let has_ground = ["background", "background-color", "border", "border-top"].any({ k => n.style.contains(k) })
+            if has_ground { if sides_of(n.style) is .Some(s) {
+                let far = std.f64.abs(s[0] - s[2])
+                if far >= 1.0 && far <= 6.0 && !(is_even(s[0], own) && is_even(s[2], own)) {
+                    let to = even_for((s[0] + s[2]) / 2.0)
+                    let why = "${number(s[0])} px above, ${number(s[2])} px below"
+                    out.push(Finding { key: "space $id $why", rule: "space", title: cut(d.title_of(id), 60), why, nodes: [id.clone()], screen: screen.clone(), now: "${number(s[0])}px ${number(s[2])}px", better: "${number(to)}px" })
+                    continue
+                }
+            } }
+            for k in SPACES {
+                let v = n.style.get_cloned(k) ?? continue
+                for w in words(v) {
+                    let size = px_only(w) ?? continue
+                    if is_even(size, own) { continue }
+                    let i = sizes.len()
+                    for j in 0..sizes.len() { if sizes[j] == size { i = j } }
+                    if i == sizes.len() {
+                        sizes.push(size)
+                        found.push(([], screen.clone()))
+                    }
+                    if !found[i].0.contains(id) { found[i].0.push(id.clone()) }
+                }
+            }
+        }
+    }
+    for i in 0..sizes.len() {
+        out.push(Finding { key: "space ${number(sizes[i])}", rule: "space", title: "${number(sizes[i])} px", why: "Not a step of 4 px, and no size of this design", nodes: found[i].0.clone(), screen: found[i].1.clone(), now: "${number(sizes[i])}px", better: "${number(even_for(sizes[i]))}px" })
+    }
+}
+
+/// The screens of a page that can be checked, with their versions for other sizes.
+pub fn Doc.screens_on(d: Doc, page: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for s in d.screens() { if s.page == page {
+        out.push(s.id.clone())
+        for v in s.sizes { out.push(v.id.clone()) }
+    } }
+    out
+}
+
+/// Everything that is wrong on these screens: what is hard to read, what does not fit, and uneven spaces.
+pub fn Doc.findings(d: Doc, all: Vec<Measured>) -> Vec<Finding> {
+    let out: Vec<Finding> = []
+    d.contrast_findings(all, mut out)
+    d.fit_findings(all, mut out)
+    let screens: Vec<str> = []
+    for m in all { if !screens.contains(m.screen) { screens.push(m.screen.clone()) } }
+    d.space_findings(screens, mut out)
+    out
+}
+
+/// The changes that give the layers of a finding its better value.
+pub fn Doc.repaired(d: Doc, f: Finding) -> Vec<Op> {
+    let out: Vec<Op> = []
+    if f.better == "" { return out }
+    let done = Set.new<str>()
+    for path in f.nodes {
+        let id = own_id(path)
+        if !done.insert(id.clone()) { continue }
+        let n = d.nodes.get_view(id) ?? continue
+        if f.rule == "contrast" {
+            out.push(.Set { id, key: "style.color", value: f.better.clone() })
+            continue
+        }
+        if f.rule != "space" { continue }
+        if f.now.contains(" ") {
+            // Above and below become the same, and what is at the sides stays.
+            for k in ["padding-top", "padding-bottom"] { out.push(.Set { id: id.clone(), key: "style.$k", value: f.better.clone() }) }
+            continue
+        }
+        for k in SPACES {
+            let v = n.style.get_cloned(k) ?? continue
+            let next = std.text.join(words(v).map({ w => if w == f.now { f.better.clone() } else { w.clone() } }), " ")
+            if next != v { out.push(.Set { id: id.clone(), key: "style.$k", value: next }) }
+        }
+    }
+    out
+}
+
+/// The findings as an agent reads them.
+pub fn finding_words(d: Doc, all: Vec<Finding>, most: u64) -> str {
+    if all.len() == 0 { return "Nothing found: the contrast of text, text that does not fit, and spaces are fine." }
+    let out = if all.len() == 1 { "1 finding:" } else { "${all.len()} findings:" }
+    for i in 0..std.num.min(all.len(), most) {
+        let f = all[i]
+        let kind = match f.rule { "contrast" => "Contrast", "fit" => "Does not fit", _ => "Spacing" }
+        let more = if f.nodes.len() > 8 { " and ${f.nodes.len() - 8} more" } else { "" }
+        let ids = std.text.join(f.nodes.slice(0, std.num.min(f.nodes.len(), 8)).map({ n => n.clone() }), ", ")
+        let use = if f.better == "" { "" } else { ". Use ${f.better} instead of ${f.now}${if f.gain == "" { "" } else { ": ${f.gain}" }}" }
+        out.push("\n- $kind: ${std.json.encode(f.title)}: ${f.why}$use. In $ids$more, on ${std.json.encode(cut(d.title_of(f.screen), 60))}")
+    }
+    if all.len() > most { out.push("\n- and ${all.len() - most} more") }
+    out
+}

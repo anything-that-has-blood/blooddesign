@@ -191,7 +191,7 @@ const PRINCIPLES: str = r#"These principles hold when you draw an interface and 
 - One thing has one name everywhere.
 
 ## Before you finish
-Look at the result on a phone and on a desktop, in light and dark. Press each button once and check that it answers."#
+In a blooddesign design, call the tool check for each screen that you changed, and correct what it finds. Look at the result on a phone and on a desktop, in light and dark. Press each button once and check that it answers."#
 
 priv fn rules() -> Vec<Skill> {
     [

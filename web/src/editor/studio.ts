@@ -23,6 +23,7 @@ import { type Brought, keepFont } from '../Typefaces'
 import { deviceName, freeColor, tell, tellWhy } from '../ui'
 import { around, type Box, bottom, Canvas, type Line, right, type View } from './canvas'
 import { type Cell, cell } from './cell'
+import { Checker } from './checker'
 import { type About, type Engine, type Layer, type Op, openEngine, type Style, type Token } from './engine'
 import type { Shapes, Sketch } from './shapes'
 import type { Words } from './words'
@@ -106,6 +107,7 @@ export class Studio {
   readonly chosen = cell<string[]>([])
   readonly draft: Cell<string>
   readonly card: Cell<Card>
+  readonly checks: Checker
   /** The styles that a gesture gives something before it ends. */
   readonly trial = cell<Style>({})
   /** The text that somebody writes in, and its selected words. */
@@ -165,6 +167,7 @@ export class Studio {
     this.canvas.choose = (shown) => this.engine('copies', shown)
     this.may = opened.role !== 'viewer'
     this.card = cell(opened.card)
+    this.checks = new Checker(this)
     const task = `task ${file}`
     this.draft = cell(sessionStorage.getItem(task) ?? '')
     sessionStorage.removeItem(task)
@@ -210,6 +213,7 @@ export class Studio {
     removeEventListener('beforeunload', this.hold)
     clearTimeout(this.again)
     this.stream?.close()
+    this.checks.end()
     clearInterval(this.pulse)
     clearInterval(this.tidying)
     this.canvas.end()

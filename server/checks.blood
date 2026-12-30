@@ -1,0 +1,24 @@
+/// What the checks of `engine/checks.blood` found in a design and people chose to ignore. It holds for everybody, agents too.
+namespace server
+
+const MOST_IGNORED: i64 = 2000
+
+@derive(sql.Row) priv struct IgnoredRow { key: str }
+
+priv fn ignored_in(file: str) -> Vec<str> needs { sql.Db } fails { bl.Fail } {
+    rows<IgnoredRow>("SELECT key FROM ignored WHERE file = ? ORDER BY at", [sql.text(file)])?.map({ r => r.key.clone() })
+}
+
+pub fn ignored_of(p: Place) -> Vec<str> needs { sql.Db } fails { bl.Fail } { ignored_in(p.file())? }
+
+/// Ignores a finding, or no longer. An empty key with `on: false` brings all of them back.
+pub fn ignore(p: Place, key: str, on: bool) -> Vec<str> needs { sql.Db, std.sys.Clock } fails { bl.Fail } {
+    p.need_edit()?
+    if key.len() > 400 { fail bl.invalid("key", "is too long") }
+    if on {
+        if key == "" { fail bl.invalid("key", "is missing") }
+        if count("SELECT count(*) FROM ignored WHERE file = ?", [sql.text(p.file())])? >= MOST_IGNORED { fail bl.invalid("key", "is one too many: a design can ignore $MOST_IGNORED findings") }
+        let _ = run("INSERT OR IGNORE INTO ignored (file, key, at) VALUES (?, ?, ?)", [sql.text(p.file()), sql.text(key), sql.int(now_ms())])?
+    } else if key == "" { let _ = run("DELETE FROM ignored WHERE file = ?", [sql.text(p.file())])? } else { let _ = run("DELETE FROM ignored WHERE file = ? AND key = ?", [sql.text(p.file()), sql.text(key)])? }
+    ignored_in(p.file())?
+}

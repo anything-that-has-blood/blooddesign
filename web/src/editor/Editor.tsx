@@ -18,6 +18,7 @@ import {
   Image,
   Layers as LayersIcon,
   LibraryBig,
+  ListChecks,
   Maximize,
   MessageCircle,
   MessagesSquare,
@@ -72,6 +73,7 @@ import { takeWaiting } from '../waiting'
 import { BuildSheet } from './Build'
 import type { Changes as ChangesView } from './Changes'
 import { Chat } from './Chat'
+import { Checks, ChecksButton } from './Checks'
 import type { Choose as ChooseView } from './Choose'
 import { isUnderTop } from './canvas'
 import * as todo from './commands'
@@ -463,7 +465,7 @@ export function Board(props: {
 }
 
 type Left = 'chat' | 'layers' | 'library'
-type Right = 'design' | 'values' | 'comments'
+type Right = 'design' | 'values' | 'comments' | 'checks'
 
 /** The whole editor. Without an account, `join` leads to one, and what needs a server is not there. */
 export function Bench(props: { s: Studio; join?: string; restart?: () => void; connect?: () => void }) {
@@ -674,6 +676,7 @@ export function Bench(props: { s: Studio; join?: string; restart?: () => void; c
       ...more,
       { text: 'Show everything', line: more.length > 0, do: () => todo.showAll(s) },
       ...lights(),
+      { text: checksText(), icon: ListChecks, do: openChecks },
       ...(s.stays ? [{ text: 'Versions', do: () => setSheet('versions') }] : []),
       ...(s.stays && me()?.repos ? [{ text: 'Repository', do: () => setSheet('github') }] : []),
       ...(s.may ? [{ text: 'Import from Figma or HTML', line: true, do: () => designs?.click() }] : []),
@@ -734,6 +737,20 @@ export function Bench(props: { s: Studio; join?: string; restart?: () => void; c
     setRight(to)
     setFront('right')
   }
+  const isChecking = () => right() === 'checks'
+  const openChecks = () => {
+    if (isChecking() && panels() && innerWidth >= 760) return showRight('design')
+    setPanels(true)
+    showRight('checks')
+  }
+  const checksText = () => {
+    const n = s.checks.left().length
+    return n > 0 ? `Checks (${n.toLocaleString('en')})` : 'Checks'
+  }
+  createEffect(
+    () => [s.beat.see(), s.about.see().page, isChecking() && panels()] as const,
+    ([, , isOpen]) => s.checks.soon(isOpen),
+  )
   const startWithAgent = () => {
     setPanels(true)
     showLeft('chat')
@@ -990,6 +1007,7 @@ export function Bench(props: { s: Studio; join?: string; restart?: () => void; c
               <Icon of={RotateCcw} />
             </button>
           </Show>
+          <ChecksButton s={s} on={isChecking() && panels()} open={openChecks} />
           <Show when={s.stays}>
             <button
               type="button"
@@ -1230,44 +1248,58 @@ export function Bench(props: { s: Studio; join?: string; restart?: () => void; c
       </main>
 
       <aside class="right">
-        <nav class="tabs" aria-label="Right side">
-          <button
-            type="button"
-            aria-pressed={right() === 'design' ? 'true' : 'false'}
-            onClick={() => showRight('design')}
-          >
-            <Icon of={SlidersHorizontal} size={15} /> Design
-          </button>
-          <button
-            type="button"
-            aria-pressed={right() === 'values' ? 'true' : 'false'}
-            onClick={() => showRight('values')}
-          >
-            <Icon of={SwatchBook} size={15} /> Values
-          </button>
-          <Show when={s.stays}>
+        <Show
+          when={!isChecking()}
+          fallback={
+            <Checks
+              s={s}
+              close={() => {
+                showRight('design')
+                if (innerWidth < 760) setPanels(false)
+              }}
+              toAgent={startWithAgent}
+            />
+          }
+        >
+          <nav class="tabs" aria-label="Right side">
             <button
               type="button"
-              aria-pressed={right() === 'comments' ? 'true' : 'false'}
-              onClick={() => showRight('comments')}
+              aria-pressed={right() === 'design' ? 'true' : 'false'}
+              onClick={() => showRight('design')}
             >
-              <Icon of={MessageCircle} size={15} /> Comments
+              <Icon of={SlidersHorizontal} size={15} /> Design
             </button>
-          </Show>
-        </nav>
-        <fieldset class="scroll" disabled={!s.may && right() !== 'comments'}>
-          <Switch>
-            <Match when={right() === 'design'}>
-              <Inspector s={s} />
-            </Match>
-            <Match when={right() === 'values'}>
-              <Values s={s} close={() => innerWidth < 760 && setPanels(false)} />
-            </Match>
-            <Match when={right() === 'comments'}>
-              <Remarks s={s} open={thread()} show={showThread} />
-            </Match>
-          </Switch>
-        </fieldset>
+            <button
+              type="button"
+              aria-pressed={right() === 'values' ? 'true' : 'false'}
+              onClick={() => showRight('values')}
+            >
+              <Icon of={SwatchBook} size={15} /> Values
+            </button>
+            <Show when={s.stays}>
+              <button
+                type="button"
+                aria-pressed={right() === 'comments' ? 'true' : 'false'}
+                onClick={() => showRight('comments')}
+              >
+                <Icon of={MessageCircle} size={15} /> Comments
+              </button>
+            </Show>
+          </nav>
+          <fieldset class="scroll" disabled={!s.may && right() !== 'comments'}>
+            <Switch>
+              <Match when={right() === 'design'}>
+                <Inspector s={s} />
+              </Match>
+              <Match when={right() === 'values'}>
+                <Values s={s} close={() => innerWidth < 760 && setPanels(false)} />
+              </Match>
+              <Match when={right() === 'comments'}>
+                <Remarks s={s} open={thread()} show={showThread} />
+              </Match>
+            </Switch>
+          </fieldset>
+        </Show>
       </aside>
 
       <nav class="drawer" aria-label="Panels">

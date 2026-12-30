@@ -127,5 +127,9 @@ ALTER TABLE files ADD COLUMN wanted INTEGER NOT NULL DEFAULT 0;
 CREATE TABLE readings (id TEXT PRIMARY KEY, workspace TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE, user TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, project TEXT NOT NULL, state TEXT NOT NULL, file TEXT NOT NULL DEFAULT '', body TEXT NOT NULL, at INTEGER NOT NULL, was INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX readings_project ON readings(workspace, project, state, at);
 "# }
+        // What the checks found and people chose to ignore, by the key of the finding.
+        sql.Migration { version: 25, name: "ignored findings", up: r#"
+CREATE TABLE ignored (file TEXT NOT NULL REFERENCES files(id) ON DELETE CASCADE, key TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (file, key));
+"# }
     ]
 }

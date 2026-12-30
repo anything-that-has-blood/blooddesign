@@ -227,7 +227,7 @@ type Methods = {
   /** Keeps the components of a design system, for `shelf_html`: one of them as a page. */
   shelf: [Parts, boolean]
   shelf_html: [{ id: string; theme: string }, string]
-  html: [{ ids: string[]; title: string; theme: string; use: 'code' | 'picture' | 'play' }, string]
+  html: [{ ids: string[]; title: string; theme: string; use: 'code' | 'picture' | 'play' | 'marked' }, string]
   /** The address of a link as a design keeps it, or an empty text. */
   link: [{ id: string }, string]
   /** Why a text cannot be the link to code of a component, or an empty text. */
@@ -239,10 +239,31 @@ type Methods = {
   outside_here: [{ system: Token[]; id: string }, Breach[]]
   /** Puts the closest value there, or without a place all that are the same, and says whether that changed something. */
   correct: [{ system: Token[]; node?: string; key?: string; value?: string }, boolean]
+  has_dark: [null, boolean]
+  /** The screens of a page and their versions for other sizes. */
+  screens_on: [{ id: string }, string[]]
+  /** What is wrong on screens, from what `measure.js` wrote down. */
+  findings: [{ screen: string; dark: boolean; parts: unknown[] }[], Finding[]]
+  /** Gives the layers of a finding its better value, and says whether that changed something. */
+  repair: [Finding, boolean]
   repeats: [null, Repeats]
   /** Gives names to what repeats, in one step, and says whether that changed something. */
   gather: [Repeats, boolean]
   save: [null, string]
+}
+/** Something that the checks found. `better` is a value that would do. */
+export type Finding = {
+  key: string
+  rule: 'contrast' | 'fit' | 'space'
+  title: string
+  why: string
+  nodes: string[]
+  screen: string
+  dark: boolean
+  now?: string
+  better?: string
+  paint?: string
+  gain?: string
 }
 /** A column or a row of a grid: a share of the room, pixels, or as large as what is in it. */
 export type Track = { kind: 'share' | 'fixed' | 'fits'; size: number }

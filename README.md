@@ -26,6 +26,7 @@ Or [run it yourself](#run-it): one program on your own computer, or one containe
 - **Phone, tablet and desktop**: versions of one frame that share its layers and keep only their differences.
 - **Components and design systems**: variants, shared values for colours and sizes, and looks that restyle a design at once.
 - **Your own typefaces**: upload them once, and use them on the canvas, in pictures and in exported code.
+- **Checks**: find text with too little contrast, text that does not fit and uneven spacing, and [correct them with one click](docs/checks.md).
 - **Play**: click through linked screens, with fades, slides and layers that move from one screen to the next. A line shows where to tap.
 
 **With agents and people**

@@ -40,6 +40,7 @@ const tools: Record<string, string> = {
   save_version: 'Saved a version',
   list_skills: 'Looked in the library',
   get_principles: 'Read the design principles',
+  check: 'Checked the design',
   get_skill: 'Read a skill',
   choose_option: 'Put an option in place',
   save_skill: 'Kept a skill',

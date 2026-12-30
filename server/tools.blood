@@ -47,6 +47,7 @@ priv fn tools() -> Vec<Tool> {
         Tool { name: "set_values", reads: false, args: "$DESIGN,${r#""values":{"type":"array","items":{"type":"object","properties":{"name":{"type":"string","description":"Lower-case with dashes, such as brand-600"},"value":{"type":"string"},"dark":{"type":"string"},"kind":{"type":"string","enum":["color","size","number","font","shadow","text"]},"label":{"type":"string"},"min":{"type":"number"},"max":{"type":"number"},"step":{"type":"number"}},"required":["name","value"]}},"remove":{"type":"array","items":{"type":"string"}}|design"#}", about: "Sets the shared values of a design, which styles use as var(--name). With min and max a value also gets a slider, so that people can try variants." }
         Tool { name: "make_component", reads: false, args: "$DESIGN,${r#""id":{"type":"string"},"on":{"type":"boolean","description":"false makes it a plain frame again"}|design,id"#}", about: "Turns a frame into a component that instances can show." }
         Tool { name: "look", reads: true, args: "$DESIGN,${r#""node":{"type":"string","description":"A frame or a page"},"scale":{"type":"number","description":"Default 1"},"marks":{"type":"boolean","description":"Put a number on each layer, with a list of the ids and places. For when you have to know which layer is which. The numbers cover a part of the design"}|design,node"#}", about: "Takes a picture of a frame or a page as people see it. Use it to check your work." }
+        Tool { name: "check", reads: true, args: "$DESIGN,${r#""node":{"type":"string","description":"A frame or a page. Default: the first page"}|design"#}", about: "Checks how a design looks, as a browser shows it: the contrast of text in light and dark mode, text that is cut off, sticks out or lies on other text, and spaces outside of the scale. Each finding has the ids of its layers and, where there is one, a value that would do. Call it after you drew or changed a screen, and correct what it finds." }
         Tool { name: "get_code", reads: true, args: "$DESIGN,${r#""node":{"type":"string"},"format":{"type":"string","enum":["html","react","godot"]},"fonts":{"type":"boolean","description":"godot: use font files. The src of such a file is the address of a style sheet that names the font"}|design,node"#}", about: "Gives a frame as code. With its versions for phone and tablet it is one responsive page: a complete HTML page, a React component with a CSS file, or JSON with a scene for Godot 4 (scene is the text of NAME.tscn, files go next to it, notes tell what differs)." }
         Tool { name: "get_selection", reads: true, args: "$DESIGN|design", about: "Tells who has the design open, and which nodes they selected. People mean those when they say \"this\"." }
         Tool { name: "list_comments", reads: true, args: "$DESIGN|design", about: "Lists the comments that people left on the design." }
@@ -348,6 +349,17 @@ priv fn in_design(caller: Caller, p: Place, name: str, a: Args, args: str) -> Go
             let job = new_job("look", p.member().workspace(), file, "", std.json.encode(Shot { closed: caller.kind == "guest", marks: a.marks, ..picture_of(doc, a.node, a.scale, "png", "mcp", promise, if a.marks { .Marked } else { .Picture }) }))?
             return .Picture((job, promise))
         }
+        "check" => {
+            let node = if a.node == "" { first.clone() } else { a.node.clone() }
+            if !doc.has(node) && !doc.is_page(node) { fail say_no("there is no node $node. Read the outline for ids") }
+            need_calm_look(caller)?
+            let ids: Vec<str> = if doc.is_page(node) { doc.screens_on(node) } else { [node.clone()] }
+            if ids.len() == 0 { return .Words("There are no screens on this page.") }
+            let promise = promised()?
+            let html = doc.export_html(ids, "", "", .Marked)
+            let job = new_job("look", p.member().workspace(), file, "", std.json.encode(Shot { html, width: 0.0, height: 0.0, scale: 1.0, format: "json", way: "check", promise: promise.clone(), closed: caller.kind == "guest", dark: doc.has_dark() }))?
+            return .Picture((job, promise))
+        }
         _ => {}
     }
     p.need_edit()?
@@ -644,7 +656,7 @@ priv fn talk(p: Place) -> str needs { sql.Db } fails { bl.Fail } {
 
 /// What the worker has to take a picture of. `way` says in which form the promise is kept.
 /// A `closed` one shows nothing from other sites but fonts: they would learn where this server is.
-@derive(std.Json) pub struct Shot { pub html: str, pub width: f64, pub height: f64, pub scale: f64, pub format: str, pub way: str, pub promise: str, pub closed: bool, pub marks: bool = false }
+@derive(std.Json) pub struct Shot { pub html: str, pub width: f64, pub height: f64, pub scale: f64, pub format: str, pub way: str, pub promise: str, pub closed: bool, pub marks: bool = false, pub dark: bool = false }
 
 priv fn picture_of(doc: engine.Doc, id: str, scale: f64, format: str, way: str, promise: str, use: engine.Use) -> Shot {
     let ids: Vec<str> = if doc.is_page(id) { doc.children(id) } else { [id.clone()] }

@@ -11,7 +11,7 @@ priv enum Route {
     Comments, Comment, Resolve, DeleteComment, Votes, Vote, Asked, AskedSides, Decide
     Chat, Ask, Stop, ClearChat
     Export, ExportDesigns, ImportDesigns, Pictures, KeepPicture, DeletePicture, Fonts, KeepFont
-    Systems, KeepSystem, DeleteSystem, FollowedSystem, UseSystem, Guard, NewSystem, Parts, Publish
+    Systems, KeepSystem, DeleteSystem, FollowedSystem, UseSystem, Guard, Ignored, Ignore, NewSystem, Parts, Publish
     WaitingCode, CodeRead, TakeCode, LeaveCode
     Library, Skills, KeepSkill, DeleteSkill, UseRules
     Models, AddModel, DeleteModel, Keys, NewKey, DeleteKey
@@ -38,7 +38,7 @@ priv const ROUTES: bl.Router<Route> = bl.Router.new<Route>()
     .get("/api/files/{f}/votes", .Votes).post("/api/files/{f}/votes", .Vote)
     .get("/api/files/{f}/asked", .Asked).get("/api/files/{f}/asked/{id}", .AskedSides).post("/api/files/{f}/asked/{id}", .Decide)
     .get("/api/files/{f}/chat", .Chat).post("/api/files/{f}/chat", .Ask).post("/api/files/{f}/chat/stop", .Stop).delete("/api/files/{f}/chat", .ClearChat)
-    .post("/api/files/{f}/export", .Export).get("/api/files/{f}/system", .FollowedSystem).post("/api/files/{f}/system", .UseSystem).post("/api/files/{f}/guard", .Guard)
+    .post("/api/files/{f}/export", .Export).get("/api/files/{f}/system", .FollowedSystem).post("/api/files/{f}/system", .UseSystem).post("/api/files/{f}/guard", .Guard).get("/api/files/{f}/ignored", .Ignored).post("/api/files/{f}/ignored", .Ignore)
     .get("/api/files/{f}/github", .Github).post("/api/files/{f}/github", .ConnectRepo).delete("/api/files/{f}/github", .EndRepo).post("/api/files/{f}/github/leave", .LeaveForRepos).post("/api/github/repos", .TakeRepos)
     .post("/api/files/{f}/github/branch", .NewBranch).post("/api/files/{f}/github/propose", .Propose).post("/api/files/{f}/github/look", .LookAtGithub)
     .get("/api/workspaces/{w}/pictures", .Pictures).post("/api/workspaces/{w}/pictures", .KeepPicture).delete("/api/workspaces/{w}/pictures/{id}", .DeletePicture)
@@ -91,6 +91,7 @@ priv fn visitor_of(req: bl.Req) -> str needs { Settings } {
 @derive(std.Json) priv struct PictureBody { name: str, data: str }
 @derive(std.Json) priv struct FontBody { family: str, weight: str = "400", italic: bool = false, data: str }
 @derive(std.Json) priv struct GuardBody { guard: str }
+@derive(std.Json) priv struct IgnoreBody { key: str = "", on: bool }
 @derive(std.Json) priv struct SystemBody { id: str = "", name: str, tokens: Vec<engine.Token>, guide: str = "" }
 @derive(std.Json) priv struct NewSystemBody { name: str, look: str = "", from: str = "", guide: str = "" }
 @derive(std.Json) priv struct IdBody { id: str }
@@ -561,6 +562,11 @@ priv fn in_file(route: Route, req: bl.Req, p: Place) -> bl.Resp needs { Shop } f
         .Guard => {
             set_guard(p, req.json<GuardBody>()?.guard)?
             bl.Resp.json(200, card_of(p)?)
+        }
+        .Ignored => bl.Resp.json(200, ignored_of(p)?)
+        .Ignore => {
+            let b = req.json<IgnoreBody>()?
+            bl.Resp.json(200, ignore(p, b.key, b.on)?)
         }
         .Github => bl.Resp.json(200, about_github(p)?)
         .LeaveForRepos => {

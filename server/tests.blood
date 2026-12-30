@@ -2043,3 +2043,34 @@ test "a project becomes a design system, and later only what people choose of it
         assert std.json.decode<ReadView>(ada.get("$space/code/${part(by_code("POST", "", key, first).body, "id")}"))?.is_new
     }
 }
+
+test "an agent hears what the checks found, and not what people ignore" {
+    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Test, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(TEST_SITE.clone()), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, Pantry.Memory, SqlSessions, bl.otel.Off, App("page") } {
+        let _ = sql.migrate(migrations())?
+        let ada = joined("ada")
+        let home = home_of(ada)
+        let file = part(ada.send("POST", "/api/workspaces/$home/files", r#"{"name":"One"}"#).body, "id")
+        let key = part(ada.send("POST", "/api/workspaces/$home/keys", r#"{"name":"cli"}"#).body, "link")
+        let ids = words_of(agent(key, "draw", "{\"design\":\"$file\",\"html\":\"<div data-name='Card' style='gap:10px'><p>Pale</p></div>\"}"))["Done. New: ".len()..].clone()
+        let measured = "[{\"screen\":\"$ids\",\"parts\":[{\"id\":\"$ids\",\"up\":-1,\"x\":0,\"y\":0,\"w\":100,\"h\":100,\"ground\":[255,255,255,1],\"words\":[{\"text\":\"Pale\",\"color\":[170,170,170,1],\"size\":14,\"x\":10,\"y\":10,\"r\":40,\"b\":30}]}]}]"
+        let asked = agent(key, "check", "{\"design\":\"$file\"}")
+        let job = worker("/internal/claim", r#"{"kinds":["look"]}"#).body
+        assert job.contains("\\\"way\\\":\\\"check\\\"") && job.contains("data-id")
+        assert worker("/internal/done", "{\"job\":\"${part(job, "id")}\",\"answer\":${std.json.encode(measured)}}").status == 204
+        let answer = match bl.Later.collect(asked.later) { .Piece { text, .. } => text, _ => "" }
+        assert answer.contains("2 findings:") && answer.contains("2.32 to 1, needs 4.5") && answer.contains("Use 12px instead of 10px")
+        let kept = ada.send("POST", "/api/files/$file/ignored", r#"{"key":"space 10","on":true}"#)
+        assert kept.status == 200 && kept.body == "[\"space 10\"]"
+        assert ada.get("/api/files/$file/ignored") == "[\"space 10\"]"
+        let again = agent(key, "check", "{\"design\":\"$file\",\"node\":\"$ids\"}")
+        let next = worker("/internal/claim", r#"{"kinds":["look"]}"#).body
+        assert worker("/internal/done", "{\"job\":\"${part(next, "id")}\",\"answer\":${std.json.encode(measured)}}").status == 204
+        let less = match bl.Later.collect(again.later) { .Piece { text, .. } => text, _ => "" }
+        assert less.contains("1 finding:") && !less.contains("10px") && less.contains("ignore 1 more")
+        assert ada.send("POST", "/api/files/$file/ignored", r#"{"on":false}"#).body == "[]"
+        // Nobody else may see or change that.
+        let bob = joined("bob")
+        assert bob.send("GET", "/api/files/$file/ignored", "").status == 404
+        assert bob.send("POST", "/api/files/$file/ignored", r#"{"key":"x","on":true}"#).status == 404
+    }
+}

@@ -3,7 +3,7 @@ namespace worker
 
 const MB: u64 = 1_048_576
 
-@derive(std.Json) priv struct Shot { html: str, scale: f64, format: str, way: str, closed: bool = false, marks: bool = false }
+@derive(std.Json) priv struct Shot { html: str, scale: f64, format: str, way: str, closed: bool = false, marks: bool = false, dark: bool = false }
 /// A layer that got a number, and where it is.
 @derive(std.Json) pub struct Marked { pub id: str, pub x: f64, pub y: f64, pub w: f64, pub h: f64 }
 
@@ -206,6 +206,9 @@ const ARRANGE: str = "(()=>{const b=document.body,wide=e=>e.getBoundingClientRec
 /// corner of its layer, or a little lower when another one is there. Numbers keep their size when the picture gets smaller.
 const NUMBER: str = r#"(k=>{const all=[...document.querySelectorAll('[data-id]')].map(e=>({e,r:e.getBoundingClientRect(),d:(d=>{for(let p=e;p=p.parentElement;)d++;return d})(0)})).filter(({e,r})=>r.width>=4&&r.height>=4&&getComputedStyle(e).visibility!=='hidden').sort((a,b)=>a.d-b.d).slice(0,80);const top=document.createElement('div');top.style.cssText='position:absolute;left:0;top:0;z-index:2147483647;pointer-events:none';const had=[],hues=['#c2185b','#1565c0','#2e7d32','#6a1b9a','#b23c00','#00695c'];const out=all.map(({e,r},i)=>{const c=hues[i%hues.length],line=document.createElement('i'),tag=document.createElement('b');line.style.cssText=`position:absolute;box-sizing:border-box;left:${r.left}px;top:${r.top}px;width:${r.width}px;height:${r.height}px;border:${k}px solid ${c}`;const w=(String(i+1).length*7+6)*k,h=14*k;let x=r.left,y=r.top;while(had.some(p=>Math.abs(p.x-x)<w&&Math.abs(p.y-y)<h))y+=h;had.push({x,y});tag.textContent=i+1;tag.style.cssText=`position:absolute;left:${x}px;top:${y}px;width:${w}px;height:${h}px;background:${c};color:#fff;font:700 ${11*k}px/${h}px Arial,sans-serif;text-align:center;letter-spacing:0`;top.append(line,tag);return{id:e.dataset.id,x:r.left,y:r.top,w:r.width,h:r.height}});document.body.append(top);return JSON.stringify(out)})"#
 
+/// Measures each screen of the page, and once more in dark mode when the design has one.
+const MEASURE: str = r#"(dark=>{const all=document.querySelector('.dy'),out=[],go=dark=>{for(const e of all.children)out.push({screen:e.dataset.id,dark,parts:blooddesignMeasure(e)})};go(false);if(dark){all.dataset.theme='dark';go(true)}return JSON.stringify(out)})"#
+
 /// The longest side of a picture, and how many pixels it has at most: Chrome holds each one in memory, four bytes of it.
 const MOST_SIDE: f64 = 16_000.0
 const MOST_PIXELS: f64 = 50_000_000.0
@@ -231,11 +234,11 @@ priv fn take_picture(input: str, mut done: Done) -> str needs { Home, std.sys.En
     page.close()
     if chrome == "" { Browser.done() }
     let data = match move made { .Ok(v) => v, .Err(e) => fail e }
-    if data.len() > MOST_ANSWER { fail Trouble { why: if shot.format == "pdf" { "This PDF is too large to send." } else { "This picture is too large to send. Choose a smaller size, or JPG or WebP." } } }
+    if data.len() > MOST_ANSWER { fail Trouble { why: if shot.way == "check" { "There is too much to check at once. Choose one screen." } else if shot.format == "pdf" { "This PDF is too large to send." } else { "This picture is too large to send. Choose a smaller size, or JPG or WebP." } } }
     data
 }
 
-priv fn Line.expose(mut l: Line, shot: Shot, server: str, mut done: Done) -> str needs { Web } fails { Trouble } {
+priv fn Line.expose(mut l: Line, shot: Shot, server: str, mut done: Done) -> str needs { Home, Web } fails { Trouble } {
     l.closed = shot.closed
     let _ = l.cmd("Fetch.enable", "{\"patterns\":[{\"urlPattern\":\"*\"}]}")?
     let _ = l.cmd("Page.enable", "{}")?
@@ -249,6 +252,14 @@ priv fn Line.expose(mut l: Line, shot: Shot, server: str, mut done: Done) -> str
     let settled = l.cmd("Runtime.evaluate", "{\"expression\":${std.json.encode(SETTLE)},\"awaitPromise\":true,\"returnByValue\":true}")?
     let size = std.json.decode<Size>(text(raw(settled, "result"), "value")) catch { _ => fail Trouble { why: "The picture did not settle." } }
     if size.w < 1.0 || size.h < 1.0 { fail Trouble { why: "There is nothing to see there: it has no size." } }
+    if shot.way == "check" {
+        let code = Home.measuring()
+        if code == "" { fail Trouble { why: "The server did not give the code that measures a design." } }
+        let measured = l.cmd("Runtime.evaluate", "{\"expression\":${std.json.encode("$code\n;$MEASURE(${shot.dark})")},\"returnByValue\":true}")?
+        let found = text(raw(measured, "result"), "value")
+        if found == "" { fail Trouble { why: "The design could not be measured." } }
+        return found
+    }
     if shot.way == "cover" {
         let _ = l.cmd("Runtime.evaluate", "{\"expression\":${std.json.encode(ARRANGE)}}")?
         return text(l.cmd("Page.captureScreenshot", "{\"format\":\"jpeg\",\"quality\":84,\"clip\":{\"x\":0,\"y\":0,\"width\":1200,\"height\":630,\"scale\":1}}")?, "data")

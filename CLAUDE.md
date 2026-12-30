@@ -31,6 +31,7 @@ what needs one, and links and files of the start page and the editor go through 
 | Bring in web pages, also from Claude Design | `SERVER=http://localhost:5180 node tools/try/web.mjs` |
 | Give designs to somebody else as a file | `SERVER=http://localhost:5180 node tools/try/share.mjs` |
 | Comment on a design, on a desktop and a phone | `SERVER=http://localhost:5180 node tools/try/talk.mjs` |
+| Check the contrast, the texts and the spaces of a design, on a desktop, a phone and as an agent | `SERVER=http://localhost:5180 node tools/try/checks.mjs` (needs the worker) |
 | Compare versions, bring a part of an old one back, and decide a conflict of `sync` | `node tools/try/compare.mjs` (takes `bin/` and `web/dist`) |
 | Make a design system from the code of a sample project, and take over later changes | `node tools/try/fromcode.mjs` (takes `bin/` and `web/dist`) |
 | Measure how much a server can take | `sh tools/build.sh`, then `node tools/try/load.mjs` (its first lines say how to measure only a part) |
@@ -156,6 +157,9 @@ what needs one, and links and files of the start page and the editor go through 
 - `engine/combine.blood` makes one drawing of several shapes, and `outline.blood` has their curves. Curves are cut as short lines, and each
   piece remembers its curve and the place on it, so that the result is made of curves again. `tracks.blood` reads and writes the columns of a grid.
 - `engine/names.blood` says from which zoom on the name above each screen has room, once for each change and not while zooming.
+- `engine/checks.blood` has the rules of the Checks panel and of the tool `check`. `web/public/measure.js` only writes down what a browser shows, and judges nothing:
+  `checker.ts` runs it in a hidden frame without scripts, and the worker in its own Chrome. `checker.ts` measures a screen again only when its HTML changed. The `key` of a
+  finding has to stay the same while the fault does, because `server/checks.blood` keeps the ignored ones by it. A rule that is often wrong is worse than none: what it cannot know, such as text on a picture, it leaves out.
 - `server/turns.blood` keeps how to take back each change of an agent, by turns, and `engine/takeback.blood` works out what still can be
   taken back. The page makes these changes as those of the person. A change of an agent gets its tag from `turn_tag`, or no turn has it.
 - `server/tools.blood` has the tools for agents. The agent in the page uses the same ones, with a key for one design.

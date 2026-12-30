@@ -217,8 +217,8 @@ priv fn Session.answer(mut s: Session, name: str, text: str) -> str fails { std.
         }
         "html" => {
             let a = std.json.decode<ExportArgs>(text)?
-            let html = s.doc.export_html(a.ids, a.title, a.theme, match a.use { "play" => .Play, "picture" => .Picture, _ => .Code })
-            std.json.encode(if a.use == "play" || a.use == "picture" { s.doc.with_own_fonts(html) } else { html })
+            let html = s.doc.export_html(a.ids, a.title, a.theme, match a.use { "play" => .Play, "picture" => .Picture, "marked" => .Marked, _ => .Code })
+            std.json.encode(if a.use == "play" || a.use == "picture" || a.use == "marked" { s.doc.with_own_fonts(html) } else { html })
         }
         "link" => std.json.encode(clean_link(std.json.decode<IdArgs>(text)?.id))
         "code_trouble" => std.json.encode(trouble_in_code(std.json.decode<IdArgs>(text)?.id))
@@ -236,6 +236,14 @@ priv fn Session.answer(mut s: Session, name: str, text: str) -> str fails { std.
             let a = std.json.decode<CorrectArgs>(text)?
             let wrong = if a.node == "" { s.doc.breaches(a.system).filter({ b => b.exact }) } else { s.doc.breaches_at(a.system, a.node).filter({ b => b.key == a.key && b.value == a.value }) }
             let ops = s.doc.corrected(a.system, wrong)
+            s.change(ops, "")
+            std.json.encode(ops.len() > 0)
+        }
+        "has_dark" => std.json.encode(s.doc.has_dark())
+        "screens_on" => std.json.encode(s.doc.screens_on(std.json.decode<IdArgs>(text)?.id))
+        "findings" => std.json.encode(s.doc.findings(std.json.decode<Vec<Measured>>(text)?))
+        "repair" => {
+            let ops = s.doc.repaired(std.json.decode<Finding>(text)?)
             s.change(ops, "")
             std.json.encode(ops.len() > 0)
         }

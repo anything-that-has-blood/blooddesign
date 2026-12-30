@@ -1,0 +1,112 @@
+/// The rules of `checks.blood`, with places as a browser gives them.
+namespace engine
+
+priv fn with_title(d: Doc, title: str) -> str { for n in d.nodes.values_view() { if d.title_of(n.id) == title { return n.id.clone() } }; "" }
+
+priv fn shown_at(id: str, up: i64, x: f64, y: f64, w: f64, h: f64) -> ShownPart { ShownPart { id: id.clone(), up, x, y, w, h } }
+
+priv fn words_at(text: str, color: Vec<f64>, x: f64, y: f64, r: f64, b: f64) -> ShownWords { ShownWords { text: text.clone(), color: color.clone(), size: 14.0, x, y, r, b } }
+
+priv fn seen_in(d: Doc, screen: str, parts: Vec<ShownPart>) -> Vec<Finding> { d.findings([Measured { screen: screen.clone(), parts: parts.clone() }]) }
+
+/// Words of 150 px in a button on a page.
+priv fn in_button(d: Doc, box: ShownPart, words: ShownWords) -> Vec<Finding> {
+    let page = with_title(d, "Page")
+    seen_in(d, page, [ShownPart { ground: WHITE, ..shown_at(page, -1, 0.0, 0.0, 400.0, 200.0) }, box.clone(), ShownPart { words: [words.clone()], ..shown_at(with_title(d, "Label"), 1, 10.0, 10.0, 150.0, 20.0) }])
+}
+
+/// Two texts in one place, with something of this colour in between.
+priv fn under_cover(d: Doc, cover: Vec<f64>) -> Vec<Finding> {
+    seen_in(d, with_title(d, "Page"), [
+        ShownPart { ground: WHITE, ..shown_at(with_title(d, "Page"), -1, 0.0, 0.0, 400.0, 200.0) }
+        ShownPart { words: [words_at("First", DARK_INK, 10.0, 10.0, 60.0, 30.0)], ..shown_at(with_title(d, "One"), 0, 10.0, 10.0, 50.0, 20.0) }
+        ShownPart { ground: cover.clone(), ..shown_at(with_title(d, "Cover"), 0, 0.0, 0.0, 400.0, 100.0) }
+        ShownPart { words: [words_at("Second", DARK_INK, 12.0, 14.0, 70.0, 34.0)], ..shown_at(with_title(d, "Two"), 0, 12.0, 14.0, 60.0, 20.0) }
+    ])
+}
+
+const WHITE: Vec<f64> = [255.0, 255.0, 255.0, 1.0]
+const PALE: Vec<f64> = [157.0, 176.0, 183.0, 1.0]
+const DARK_INK: Vec<f64> = [20.0, 37.0, 43.0, 1.0]
+
+test "contrast is what WCAG says" {
+    let black = Rgba { r: 0.0, g: 0.0, b: 0.0 }
+    let white = Rgba { r: 1.0, g: 1.0, b: 1.0 }
+    assert std.f64.abs(contrast_of(black, white) - 21.0) < 0.001
+    let grey = color_of("#767676") ?? black
+    assert ratio_words(contrast_of(grey, white)) == "4.54"
+}
+
+test "pale words get the closest shared colour that can be read" {
+    let d = drawn("<div data-name=\"Card\"><p data-name=\"One\" style=\"color:#9db0b7\">6 seats</p><p data-name=\"Two\" style=\"color:#9db0b7\">2 seats</p></div>")
+    let _ = d.apply(.SetToken { token: Token { name: "soft", value: "#4c6068" } }) catch { _ => assert false }
+    let _ = d.apply(.SetToken { token: Token { name: "ink", value: "#14252b" } }) catch { _ => assert false }
+    let _ = d.apply(.SetToken { token: Token { name: "sky", value: "#b0c4cc" } }) catch { _ => assert false }
+    let card = with_title(d, "Card")
+    let m = Measured { screen: card, parts: [
+        ShownPart { ground: WHITE, ..shown_at(card, -1, 0.0, 0.0, 200.0, 100.0) }
+        ShownPart { words: [words_at("6 seats", PALE, 10.0, 10.0, 60.0, 30.0)], ..shown_at(with_title(d, "One"), 0, 10.0, 10.0, 100.0, 20.0) }
+        ShownPart { words: [words_at("2 seats", PALE, 10.0, 40.0, 60.0, 60.0)], ..shown_at(with_title(d, "Two"), 0, 10.0, 40.0, 100.0, 20.0) }
+    ] }
+    let all = d.findings([m])
+    assert all.len() == 1 && all[0].rule == "contrast" && all[0].nodes.len() == 2
+    std.test.assert_eq("why", all[0].why, "2.25 to 1, needs 4.5")
+    std.test.assert_eq("better", all[0].better, "var(--soft)")
+    let ops = d.repaired(all[0])
+    assert ops.len() == 2
+    let _ = d.apply_all(ops)
+    assert (d.nodes.get_cloned(with_title(d, "Two")) ?? Node { id: "", parent: "" }).style.get_cloned("color") == .Some("var(--soft)")
+}
+
+test "words on a picture, faded words and dark words are no finding" {
+    let d = drawn("<div data-name=\"Card\"><p data-name=\"One\">Hello</p></div>")
+    let card = with_title(d, "Card")
+    let low = ShownPart { words: [words_at("Hello", PALE, 10.0, 10.0, 60.0, 30.0)], ..shown_at(with_title(d, "One"), 0, 10.0, 10.0, 100.0, 20.0) }
+    let top = shown_at(card, -1, 0.0, 0.0, 200.0, 100.0)
+    assert seen_in(d, card, [top.clone(), low.clone()]).len() == 1
+    assert seen_in(d, card, [ShownPart { mixed: true, ..top.clone() }, low.clone()]).len() == 0
+    assert seen_in(d, card, [top.clone(), ShownPart { alpha: 0.4, ..low.clone() }]).len() == 0
+    assert seen_in(d, card, [ShownPart { ground: DARK_INK, ..top.clone() }, low.clone()]).len() == 0
+}
+
+test "words that do not fit are found, and those that scroll or end in dots are not" {
+    let d = drawn("<div data-name=\"Page\"><button data-name=\"Book\"><p data-name=\"Label\">Book the trip</p></button></div>")
+    let book = with_title(d, "Book")
+    let box = ShownPart { ground: WHITE, ..shown_at(book, 0, 22.0, 5.0, 126.0, 30.0) }
+    let words = words_at("Book the trip", DARK_INK, 10.0, 10.0, 160.0, 30.0)
+    let out = in_button(d, box, words)
+    assert out.len() == 1 && out[0].rule == "fit"
+    std.test.assert_eq("out", out[0].why, "12 px outside of Book")
+    std.test.assert_eq("cut", in_button(d, ShownPart { cut_x: true, ..box.clone() }, words)[0].why, "12 px cut off at the side")
+    assert in_button(d, ShownPart { roll_x: true, ..box.clone() }, words).len() == 0
+    assert in_button(d, ShownPart { cut_x: true, ..box.clone() }, ShownWords { short: true, ..words.clone() }).len() == 0
+}
+
+test "words on other words are found, unless something lies in between" {
+    let d = drawn("<div data-name=\"Page\"><p data-name=\"One\">First</p><div data-name=\"Cover\"></div><p data-name=\"Two\">Second</p></div>")
+    let out = under_cover(d, [0.0, 0.0, 0.0, 0.0])
+    assert out.len() == 1 && out[0].title == "Second"
+    std.test.assert_eq("why", out[0].why, "Lies on \"First\"")
+    assert under_cover(d, WHITE).len() == 0
+}
+
+test "uneven spaces are found once for each size, and repaired" {
+    let d = drawn("<div data-name=\"Page\" style=\"gap:10px\"><div data-name=\"One\" style=\"padding:10px 16px\"></div><div data-name=\"Two\" style=\"padding:12px;gap:6px\"></div><div data-name=\"Three\" style=\"background:#fff;padding:14px 16px 18px\"></div></div>")
+    let all = seen_in(d, with_title(d, "Page"), [])
+    assert all.len() == 2
+    let ten = all.find({ f => f.title == "10 px" }) ?? fail std.NotFound {}
+    assert ten.nodes.len() == 2 && ten.better == "12px"
+    let three = all.find({ f => f.title == "Three" }) ?? fail std.NotFound {}
+    std.test.assert_eq("why", three.why, "14 px above, 18 px below")
+    let _ = d.apply_all(d.repaired(ten))
+    let _ = d.apply_all(d.repaired(three))
+    let after = (d.nodes.get_cloned(with_title(d, "Three")) ?? Node { id: "", parent: "" }).style
+    assert after.get_cloned("padding-top") == .Some("16px") && after.get_cloned("padding-bottom") == .Some("16px")
+    assert seen_in(d, with_title(d, "Page"), []).len() == 0
+}
+
+test "a size with a name belongs to the scale" {
+    let d = drawn("<div data-name=\"Page\" style=\"gap:10px\"></div>")
+    let _ = d.apply(.SetToken { token: Token { name: "gap", value: "10px", kind: "size" } }) catch { _ => assert false }
+    assert d.findings([Measured { screen: with_title(d, "Page"), parts: [] }]).len() == 0
+}

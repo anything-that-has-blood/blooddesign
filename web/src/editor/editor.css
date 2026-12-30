@@ -2050,6 +2050,182 @@
   font-size: 12px;
 }
 
+.checks-button {
+  gap: 6px;
+  padding: 0 8px;
+}
+
+.top .end > .btn.plain[aria-pressed="true"] {
+  background: var(--field);
+}
+
+.checks {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.checks > header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  height: 43px;
+  padding: 0 8px 0 16px;
+  border-bottom: 1px solid var(--line);
+}
+
+.checks h3,
+.checks h4 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.checks p,
+.checks ul {
+  margin: 0;
+}
+
+.checks-list {
+  display: grid;
+  flex: 1;
+  align-content: start;
+  gap: 16px;
+  min-height: 0;
+  padding: 16px 16px 40px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.checks-state {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 20px;
+  font-weight: 500;
+}
+
+.checks-note {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+}
+
+.checks-list ul {
+  display: grid;
+  gap: 8px;
+  padding: 0;
+  list-style: none;
+}
+
+.checks-group {
+  display: grid;
+  gap: 4px;
+}
+
+.checks-group h4 {
+  display: flex;
+  justify-content: space-between;
+}
+
+.checks-group h4 > span,
+.finding small {
+  color: var(--ink-2);
+  font-size: 13px;
+  font-weight: 400;
+}
+
+.finding {
+  margin: 0 -8px;
+  border-radius: var(--r);
+}
+
+.finding.open {
+  background: var(--field);
+}
+
+.finding-head {
+  -webkit-tap-highlight-color: transparent;
+  display: flex;
+  gap: 8px;
+  width: 100%;
+  padding: 8px;
+  border: 0;
+  border-radius: var(--r);
+  background: none;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.finding-head:hover {
+  background: var(--field);
+}
+
+.finding-head > span {
+  flex: 1;
+  min-width: 0;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.finding-head > span > small {
+  display: block;
+}
+
+.finding-head > small {
+  flex: none;
+}
+
+.finding-more {
+  display: grid;
+  gap: 8px;
+  padding: 4px 8px 12px;
+}
+
+.finding-more > p {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.finding-more > .row {
+  gap: 8px;
+}
+
+.finding-steps {
+  justify-content: space-between;
+}
+
+.checks-alert {
+  display: flex;
+  color: var(--danger);
+}
+
+@media (width < 760px) {
+  .checks .btn:not(.icon) {
+    height: 44px;
+    padding: 0 16px;
+    font-size: 14px;
+  }
+
+  .checks > header {
+    height: 48px;
+    padding-right: 4px;
+  }
+
+  .checks > header .btn {
+    width: 44px;
+    height: 44px;
+  }
+
+  .finding-head {
+    min-height: 56px;
+  }
+}
+
 .chip {
   flex: none;
   width: 16px;
