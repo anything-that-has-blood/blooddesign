@@ -362,7 +362,7 @@ docker run ... -e NAME=Paintbox -e BRAND=/app/brand -v ./brand:/app/brand:ro ghc
 ## Analytics
 
 This is optional and off until `UMAMI_SITE` is set. The page then asks each visitor, and loads nothing of Umami before a yes. People
-change their answer under "Analytics": at the bottom of the start page and of the login, and in the menu of their account.
+change their answer under "Analytics": at the bottom of the login, and in the menu of their account. The landing page and the documentation count nothing.
 
 1. Run your own Umami, and add a website there. Its id is `UMAMI_SITE`.
 2. Let your proxy send only `/u/script.js` and `/u/api/send` of `ORIGIN` to Umami, without the `/u`. The rest of Umami needs no way in.

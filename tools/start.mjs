@@ -1,24 +1,12 @@
 // Takes the pictures of the editor for the start page, light and dark, and puts them in web/public/start/.
-// They show the demo as it is: sh tools/demo.sh, then node tools/start.mjs. Run it again when the editor looks different.
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+// They show `/try` of a server: SERVER=http://localhost:5180 node tools/start.mjs. Run it again when the editor looks different.
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { extname, join } from 'node:path'
-import { createServer } from 'node:http'
+import { join } from 'node:path'
 
 const { chromium } = createRequire(new URL('./try/', import.meta.url))('playwright-core')
-const root = new URL('..', import.meta.url).pathname
-const out = join(root, 'web/public/start')
-const kinds = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.wasm': 'application/wasm', '.json': 'application/json', '.webp': 'image/webp' }
-const server = createServer((req, res) => {
-  const path = decodeURIComponent(new URL(req.url, 'http://x').pathname).replace('/blooddesign', '')
-  const file = join(root, 'web/demo', extname(path) ? path : 'index.html')
-  try {
-    res.setHeader('content-type', kinds[extname(file)] ?? 'application/octet-stream').end(readFileSync(file))
-  } catch {
-    res.writeHead(404).end()
-  }
-}).listen(0)
-const home = `http://localhost:${server.address().port}/blooddesign`
+const out = new URL('../web/public/start', import.meta.url).pathname
+const home = process.env.SERVER ?? 'http://localhost:5180'
 mkdirSync(out, { recursive: true })
 const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN })
 // The policy of the page allows no pictures from data, so an empty one turns them into WebP.
@@ -56,4 +44,3 @@ for (const [name, size] of Object.entries(sizes)) {
   }
 }
 await browser.close()
-server.close()

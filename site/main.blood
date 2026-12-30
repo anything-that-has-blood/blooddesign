@@ -1,0 +1,206 @@
+/// `site OUT pages|server`: writes the landing page and the documentation into the folder OUT. With `pages` the files are whole, for GitHub
+/// Pages. With `server` the parts that depend on who asks stay in them, and `server/front.blood` decides these.
+/// It fails when a link of the documentation leads nowhere.
+namespace site
+
+/// Where GitHub Pages has the site, and where the editor can be tried from there.
+const HOME: str = "https://anything-that-has-blood.github.io"
+const BASE: str = "/blooddesign"
+const TRY: str = "https://designyard.app/try"
+/// GitHub Pages sends no headers of ours, so this goes into the page. A server sends its own.
+const POLICY: str = "<meta http-equiv=\"content-security-policy\" content=\"default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'\">"
+
+pub struct Trouble { why: str }
+
+/// What one page of the documentation needs from the others.
+priv struct Entry { name: str, group: str, paper: Paper }
+/// A place that the search finds.
+@derive(std.Json) priv struct Found { to: str, page: str, at: str, text: str }
+
+priv struct Making { out: str, base: str, server: bool, shell: str, docs: str, icons: Vec<(str, str)>, version: str }
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args.len() != 2 || (args[1] != "pages" && args[1] != "server") {
+            let _ = std.sys.Stdio.eprintln("Use: site OUT pages|server")
+            return 2
+        }
+        match (try make(args[0], args[1] == "server")) {
+            .Ok(n) => {
+                let _ = std.sys.Stdio.eprintln("$n pages in ${args[0]}")
+                0
+            }
+            .Err(t) => {
+                let _ = std.sys.Stdio.eprintln(t.why)
+                1
+            }
+        }
+    }
+}
+
+priv fn text_of(path: str) -> str needs { std.sys.Fs } fails { Trouble } { std.sys.Fs.read_text(path) catch { _ => fail Trouble { why: "$path cannot be read" } } }
+priv fn write(path: str, data: Vec<u8>) needs { std.sys.Fs } fails { Trouble } {
+    std.sys.Fs.make_dir_all(path[0..path.rfind("/") ?? 0].clone()) catch { _ => fail Trouble { why: "The folder of $path cannot be made" } }
+    std.sys.Fs.write(path, data) catch { _ => fail Trouble { why: "$path cannot be written" } }
+}
+priv fn write_text(path: str, text: str) needs { std.sys.Fs } fails { Trouble } { write(path, std.slice.to_vec(std.bytes.of_str(text)))? }
+priv fn copy(from: str, to: str) needs { std.sys.Fs } fails { Trouble } { write(to, std.sys.Fs.read(from) catch { _ => fail Trouble { why: "$from cannot be read" } })? }
+
+/// Writes all of it, and says how many pages there are.
+pub fn make(out: str, server: bool) -> u64 needs { std.sys.Fs } fails { Trouble } {
+    let base = if server { "" } else { BASE.clone() }
+    let entries = read_all(base)?
+    check_links(entries, base)?
+    // The colours, the buttons and the menus are those of the app, so both always look the same.
+    let css = "${text_of("site/fonts.css")?}\n${text_of("web/src/base.css")?}\n${text_of("site/site.css")?}"
+    let js = text_of("site/site.js")?
+    let m = Making { out: out.clone(), base: base.clone(), server, shell: text_of("site/shell.html")?, docs: text_of("site/docs.html")?, icons: icons(text_of("site/icons.txt")?), version: "${std.hash.crc32(std.bytes.of_str("$css$js"))}" }
+    write_text("$out/site/site.css", css)?
+    write_text("$out/site/site.js", js)?
+    write_text("$out/site/search.json", std.json.encode(places(entries, base)))?
+    for (name, file) in [("geist", "geist/files/geist"), ("geist-mono", "geist-mono/files/geist-mono")] { copy("web/node_modules/@fontsource-variable/$file-latin-wght-normal.woff2", "$out/site/$name.woff2")? }
+
+    m.page("index", "{{name}}", "A design tool where you and any AI model work on the same canvas.", text_of("site/landing.html")?)?
+    m.page("docs/index", "Documentation · {{name}}", "Short guides for the editor, your agents and your code.", m.docs.replace("{{main}}", hub(entries, base)))?
+    for i in 0..entries.len() {
+        let e = entries[i]
+        m.page("docs/${e.name}", "${escaped(e.paper.title)} · {{name}}", escaped(e.paper.about), m.docs.replace("{{main}}", m.article(entries, i)?))?
+    }
+    if !server {
+        for name in ["icon.svg", "cover.jpg", "start/editor-light.webp", "start/editor-dark.webp", "start/phone-light.webp", "start/phone-dark.webp"] { copy("web/public/$name", "$out/$name")? }
+        // The editor was at this address before.
+        write_text("$out/try.html", "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><title>blooddesign</title><meta http-equiv=\"refresh\" content=\"0; url=$TRY\"><p>The editor is at <a href=\"$TRY\">$TRY</a>.</p></html>\n")?
+        m.page("404", "Not found · {{name}}", "There is no page at this address.", m.docs.replace("{{main}}", "<main class=\"lost\"><h1>There is no page at this address.</h1><p>Try the search, or go to the <a href=\"$base/docs/\">documentation</a>.</p></main>"))?
+    }
+    entries.len() + 2
+}
+
+priv fn read_all(base: str) -> Vec<Entry> needs { std.sys.Fs } fails { Trouble } {
+    let out: Vec<Entry> = []
+    for g in contents() { for name in g.pages {
+        let paper = read_paper(text_of(file_of(name))?, base)
+        if paper.title == "" || paper.lead == "" { fail Trouble { why: "${file_of(name)} needs a title and a first paragraph" } }
+        out.push(Entry { name: name.clone(), group: g.name.clone(), paper })
+    } }
+    out
+}
+
+/// Each link has to lead to a page that is there, and to a heading in it.
+priv fn check_links(entries: Vec<Entry>, base: str) fails { Trouble } {
+    let there: Vec<str> = ["$base/docs/"]
+    for e in entries {
+        there.push("$base/docs/${e.name}")
+        for p in e.paper.parts { there.push("$base/docs/${e.name}#${p.id}") }
+    }
+    let lost: Vec<str> = []
+    for e in entries { for l in e.paper.links {
+        let whole = if l.starts_with("#") { "$base/docs/${e.name}$l" } else { l.clone() }
+        if !there.contains(whole) { lost.push("${file_of(e.name)}: $l leads nowhere") }
+    } }
+    if lost.len() > 0 { fail Trouble { why: std.text.join(lost, "\n") } }
+}
+
+/// What the search looks through: each page, and each heading with the words below it.
+priv fn places(entries: Vec<Entry>, base: str) -> Vec<Found> {
+    let out: Vec<Found> = []
+    for e in entries {
+        let to = "$base/docs/${e.name}"
+        out.push(Found { to: to.clone(), page: e.paper.title.clone(), at: "", text: e.paper.about.clone() })
+        for p in e.paper.parts { out.push(Found { to: "$to#${p.id}", page: e.paper.title.clone(), at: p.title.clone(), text: p.text.clone() }) }
+    }
+    out
+}
+
+/// The icons of the file, one in a line: its name, and what is in its drawing.
+priv fn icons(text: str) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for line in text.lines() {
+        let at = line.find(" ") ?? continue
+        out.push(("icon ${line[0..at]}", "<svg viewBox=\"0 0 24 24\" aria-hidden=\"true\">${line[at + 1..]}</svg>"))
+    }
+    out
+}
+
+priv fn Making.page(m: Making, name: str, title: str, about: str, body: str) needs { std.sys.Fs } fails { Trouble } {
+    let html = m.shell.replace("{{body}}", body)
+    let values: Vec<(str, str)> = [("title", title.clone()), ("about", about.clone()), ("policy", if m.server { "" } else { POLICY.clone() })]
+    html = template.fill(html, values)
+    let more: Vec<(str, str)> = [("base", m.base.clone()), ("source", SOURCE.clone()), ("version", m.version.clone()), ("try", if m.server { "/try" } else { TRY.clone() })]
+    more.append_move(m.icons.clone())
+    if !m.server {
+        html = template.choose(html, ["pages", "outside"])
+        more.append_move([("name", "blooddesign"), ("origin", HOME.clone())])
+    }
+    write_text(if m.server { "${m.out}/site/pages/$name.html" } else { "${m.out}/$name.html" }, template.fill(html, more))?
+}
+
+priv fn hub(entries: Vec<Entry>, base: str) -> str {
+    let out = ""
+    for g in contents() {
+        out.push("<section><h2>${g.name}</h2><p>${g.about}</p><ul>")
+        for e in entries { if e.group == g.name { out.push("<li><a href=\"$base/docs/${e.name}\">${escaped(e.paper.title)}</a></li>") } }
+        out.push("</ul></section>\n")
+    }
+    let start = ""
+    let n: u64 = 0
+    for (to, title, words) in [("install", "Install", "One command, no account."), ("first-design", "Design your first screen", "By hand, or with a prompt."), ("connect-agent", "Connect your agent", "Claude Code, Codex or Cursor.")] {
+        n += 1
+        start.push("<a class=\"card\" href=\"$base/docs/$to\"><span><i>$n</i>$title</span><p>$words</p></a>\n")
+    }
+    "      <main>\n<section class=\"hero\"><h1><span>Install it. Design it.</span> <span>Ship the code.</span></h1><div class=\"pitch\"><p>Short guides for the editor, your agents and your code.</p>$SEARCH</div></section>\n<div class=\"starts\">$start</div>\n<div class=\"topics\">$out</div></main>"
+}
+
+const SEARCH: str = "<button type=\"button\" class=\"search\" data-find>{{icon search}}<span>Search the documentation</span><kbd>/</kbd></button>"
+
+priv fn Making.article(m: Making, entries: Vec<Entry>, i: u64) -> str needs { std.sys.Fs } fails { Trouble } {
+    let e = entries[i]
+    let base = m.base.clone()
+    let list = ""
+    for g in contents() {
+        list.push("<h2>${g.name}</h2><ul>")
+        for o in entries { if o.group == g.name { list.push("<li><a href=\"$base/docs/${o.name}\"${if o.name == e.name { " aria-current=\"page\"" } else { "" }}>${escaped(o.paper.title)}</a></li>") } }
+        list.push("</ul>")
+    }
+    let here = ""
+    for p in e.paper.parts { if p.level == 2 { here.push("<li><a href=\"#${p.id}\">${escaped(p.title)}</a></li>") } }
+    let turns = ""
+    if i > 0 { turns.push("<a href=\"$base/docs/${entries[i - 1].name}\" rel=\"prev\"><small>Previous</small>${escaped(entries[i - 1].paper.title)}</a>") }
+    if i + 1 < entries.len() { turns.push("<a href=\"$base/docs/${entries[i + 1].name}\" rel=\"next\"><small>Next</small>${escaped(entries[i + 1].paper.title)}</a>") }
+    let pictures: Vec<(str, str)> = []
+    for p in e.paper.pictures { pictures.push(("picture ${p.name}", m.picture(p)?)) }
+    let first = if here == "" { "" } else { "<aside class=\"on-page\" aria-label=\"On this page\"><strong>On this page</strong><ul>$here</ul></aside>" }
+    "<div class=\"page\">\n<div class=\"side\">$SEARCH<nav class=\"contents\" id=\"contents\" aria-label=\"Contents\">$list</nav></div>\n<main class=\"article\">\n<p class=\"where\"><a href=\"$base/docs/\">Docs</a>{{icon next}}<span>${e.group}</span></p>\n<h1>${escaped(e.paper.title)}</h1>\n<p class=\"lead\">${e.paper.lead}</p>\n${template.fill(e.paper.html, pictures)}\n<nav class=\"turn\" aria-label=\"More pages\">$turns</nav>\n<p class=\"edit\"><a href=\"$SOURCE/edit/main/${file_of(e.name)}\">Edit this page on GitHub</a></p>\n</main>\n$first\n</div>"
+}
+
+/// A picture with its size, so that nothing moves when it comes. When there is one with `-dark` in its name, dark pages show that.
+priv fn Making.picture(m: Making, p: Picture) -> str needs { std.sys.Fs } fails { Trouble } {
+    let dot = p.name.rfind(".") ?? fail Trouble { why: "${p.name} is no picture" }
+    let night = "${p.name[0..dot]}-dark${p.name[dot..]}"
+    let folder = p.path[0..p.path.len() - p.name.len()].clone()
+    let two = std.sys.Fs.exists("$folder$night") ?? false
+    let out = ""
+    let all: Vec<(str, str)> = [(p.name.clone(), if two { " class=\"light\"" } else { "" })]
+    if two { all.push((night, " class=\"dark\"")) }
+    for (name, look) in all {
+        let data = std.sys.Fs.read("$folder$name") catch { _ => fail Trouble { why: "$folder$name cannot be read" } }
+        let (wide, high) = size_of(data) ?? fail Trouble { why: "$folder$name is no PNG, WebP or GIF" }
+        write("${m.out}/site/pictures/$name", data)?
+        out.push("<img src=\"${m.base}/site/pictures/$name\"$look alt=\"${escaped(p.alt)}\" width=\"$wide\" height=\"$high\" loading=\"lazy\">")
+    }
+    "<figure>$out</figure>"
+}
+
+/// Width and height of a PNG, WebP or GIF file.
+pub fn size_of(data: [u8]) -> Option<(u64, u64)> {
+    if data.len() < 30 { return .None }
+    if data[1..4] == b"PNG" { return .Some((n(data, 18) * 256 + n(data, 19), n(data, 22) * 256 + n(data, 23))) }
+    if data[0..3] == b"GIF" { return .Some((n(data, 6) + n(data, 7) * 256, n(data, 8) + n(data, 9) * 256)) }
+    if data[8..12] != b"WEBP" { return .None }
+    if data[12..16] == b"VP8X" { return .Some((n(data, 24) + n(data, 25) * 256 + 1, n(data, 27) + n(data, 28) * 256 + 1)) }
+    if data[12..16] == b"VP8 " { return .Some((n(data, 26) + (n(data, 27) & 63) * 256, n(data, 28) + (n(data, 29) & 63) * 256)) }
+    if data[12..16] == b"VP8L" { return .Some((1 + n(data, 21) + (n(data, 22) & 63) * 256, 1 + (n(data, 22) >> 6) + n(data, 23) * 4 + (n(data, 24) & 15) * 1024)) }
+    .None
+}
+
+priv fn n(data: [u8], i: u64) -> u64 { data[i].to_u64() }

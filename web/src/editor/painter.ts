@@ -1,4 +1,3 @@
-import { at } from '../route'
 import { loadCode } from './load'
 import { cased, levelOf } from './reading'
 import { begin, finish } from './trace'
@@ -197,9 +196,7 @@ export class Painter {
       failIfMajorPerformanceCaveat: true,
     })
     if (!gl || inSoftware(gl)) throw new Error('This browser has no fast WebGL 2.')
-    const { exports } = await WebAssembly.instantiate(
-      await loadCode(at('/painter.wasm'), 'The WebGL painter did not load'),
-    )
+    const { exports } = await WebAssembly.instantiate(await loadCode('/painter.wasm', 'The WebGL painter did not load'))
     if (!isWasm(exports)) throw new Error('The painter does not fit this page.')
     return new Painter(exports, sheet, gl, redraw, gone)
   }

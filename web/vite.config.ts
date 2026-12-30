@@ -8,13 +8,11 @@ const server = { target: 'http://127.0.0.1:8080', changeOrigin: false }
 
 putFonts([...fonts, ...moreFonts])
 
-// The mode `demo` makes the start page and the editor for a place without a server: see tools/demo.sh.
-export default defineConfig(({ mode }) => ({
-  base: mode === 'demo' ? '/blooddesign/' : '/',
+export default defineConfig({
   plugins: [solid()],
-  build: { outDir: mode === 'demo' ? 'demo' : 'dist', assetsDir: 'built', target: 'es2024' },
+  build: { outDir: 'dist', assetsDir: 'built', target: 'es2024' },
   server: {
     port: 5180,
-    proxy: { '/api': server, '/assets': server, '/mcp': server, '/oauth': server, '/.well-known': server },
+    proxy: { '/api': server, '/assets': server, '/mcp': server, '/oauth': server, '/.well-known': server, '/docs': server, '/site': server },
   },
-}))
+})

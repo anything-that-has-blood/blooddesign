@@ -1,7 +1,6 @@
 import { ArrowLeft, ArrowRight, ChevronDown, X } from 'bloodicons/nodes'
 import { createEffect, createSignal, onSettled, Show } from 'solid-js'
 import { Icon } from '../ui'
-import { placed } from './engine'
 import { type Option, Pick } from './fields'
 import { Runner } from './live'
 import { type Ahead, canMove, canOpen, EASE, type Motion, motionOf, moveTo, prepare, type Running } from './motion'
@@ -221,7 +220,7 @@ export function Play(props: { s: Studio; first: string; close: () => void }) {
   }
 
   const htmlOf = (id: string) =>
-    placed(s.engine('html', { ids: [id], title: 'Play', theme: s.dark.now ? 'dark' : '', use: 'play' }))
+    s.engine('html', { ids: [id], title: 'Play', theme: s.dark.now ? 'dark' : '', use: 'play' })
   createEffect(trail, (all) => {
     const { id = '', scroll = 0 } = all.at(-1) ?? {}
     if (!frame || !id) return

@@ -1,4 +1,4 @@
-# Components that name their code
+# Link components to code
 
 A component of a design can say which code it stands for: a component of a library, or a file of your repository. React code of a design then uses
 that component in place of the layers.

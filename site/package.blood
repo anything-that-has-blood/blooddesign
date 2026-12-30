@@ -1,0 +1,9 @@
+/// Makes the site: the landing page and the documentation, as plain files. GitHub Pages serves them as they are, and a server fills in
+/// its own name. It needs neither a browser nor the app.
+Package {
+    name: "site"
+    entry: "site.main"
+    deps: [
+        Dep { name: "template", source: .Path { path: "template" } }
+    ]
+}

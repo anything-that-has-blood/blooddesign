@@ -1,12 +1,10 @@
 import { createSignal, onSettled, Show } from 'solid-js'
 import { type Opened, post, Refused, remove, why, words } from '../api'
-import { DEMO, SOURCE } from '../brand'
 import { ConnectSheet, type Guest } from '../editor/Connect'
 import { Bench } from '../editor/Editor'
 import { Studio } from '../editor/studio'
 import { me } from '../me'
 import { Wait } from '../opening'
-import { at } from '../route'
 import { tellWhy } from '../ui'
 import { sample, values } from './sample'
 
@@ -20,9 +18,9 @@ const keptGuest = (): Guest | undefined => {
 
 /** The travel app that the demo begins with. It is a design as the editor saves it, and its pictures lie beside it. */
 const travel = async () => {
-  const res = await fetch(at('/sample/travel.json')).catch(() => undefined)
+  const res = await fetch('/sample/travel.json').catch(() => undefined)
   if (!res?.ok) throw new Refused(res?.status ?? 0, words[res?.status ?? 0] ?? '')
-  return (await res.text()).replaceAll('"/sample/', `"${at('/sample/')}`)
+  return res.text()
 }
 
 /** The real editor without an account. The design stays in this browser, until somebody connects their agent. */
@@ -139,7 +137,7 @@ export function Try() {
         <>
           <Bench
             s={s}
-            join={DEMO ? SOURCE : me()?.open ? '/signup' : '/login'}
+            join={me()?.open ? '/signup' : '/login'}
             restart={restart}
             {...(me()?.guests ? { connect: () => setConnecting(true) } : {})}
           />

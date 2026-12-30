@@ -1,0 +1,2 @@
+/// The marks in the templates of the site. The program that makes the site and the server both read them.
+Package { name: "template" }

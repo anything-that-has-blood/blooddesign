@@ -3,7 +3,7 @@ import { Check, type IconNode, Monitor, Moon, Sun, X } from 'bloodicons/nodes'
 import type { Element as Piece } from 'solid-js'
 import { createSignal, For, onSettled, Show, untrack } from 'solid-js'
 import { why } from './api'
-import { at, leaving } from './route'
+import { leaving } from './route'
 
 export function Icon(props: { of: IconNode; size?: number }) {
   // Read here: a condition in `of` makes a memo, and Solid does not allow that in a ref.
@@ -184,7 +184,7 @@ export function Trouble(props: { of: Work }) {
 export function Way(props: { to: string; text: string; class?: string; icon?: IconNode | undefined }) {
   const busy = () => leaving() === props.to
   return (
-    <a class={props.class ?? 'btn'} href={at(props.to)} aria-busy={busy() ? 'true' : undefined}>
+    <a class={props.class ?? 'btn'} href={props.to} aria-busy={busy() ? 'true' : undefined}>
       <Doing busy={busy()} text={props.text} now="Opening" icon={props.icon} />
     </a>
   )

@@ -1,0 +1,22 @@
+/// What the documentation has, and in which order.
+namespace site
+
+pub struct Group { pub name: str, pub about: str, pub pages: Vec<str> }
+
+/// The pages by the names of their files in `docs/`, without the end. `hosting` is HOSTING.md, which lies beside the README.
+pub fn contents() -> Vec<Group> {
+    [
+        group("Get started", "Set up blooddesign, alone or for a team.", "install first-design connect-agent team")
+        group("Design", "Layouts, components, prototypes and checks.", "canvas layout text sizes components values play checks")
+        group("Agents", "Design with Claude Code, Codex or any model.", "agent tools skills")
+        group("Share", "Shared links, comments and version history.", "share versions")
+        group("Import and export", "Figma, web pages, code, images and slides.", "figma web-pages export-code pictures design-files")
+        group("Code and Git", "Design systems from code, and designs in Git.", "from-code code git github review")
+        group("Reference", "Commands, shortcuts and server settings.", "commands shortcuts folder hosting")
+    ]
+}
+
+priv fn group(name: str, about: str, pages: str) -> Group { Group { name: name.clone(), about: about.clone(), pages: pages.split(" ").map({ p => p.clone() }) } }
+
+/// The file of a page, from the root of the repository.
+pub fn file_of(page: str) -> str { if page == "hosting" { "HOSTING.md" } else { "docs/$page.md" } }

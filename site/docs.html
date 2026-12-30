@@ -1,0 +1,31 @@
+    <div class="landing docs">
+      <header>
+        <a class="brand" href="{{base}}/"><img src="{{base}}/icon.svg" alt="" width="28" height="28"> {{name}}</a>
+        <nav>
+          <a class="quiet wide-only here" href="{{base}}/docs/">Docs</a>
+          <a class="quiet wide-only" href="{{source}}/blob/main/changelogs/README.md">Changelog</a>
+          <button type="button" class="btn plain icon" title="Light or dark" aria-label="Light or dark" popovertarget="looks">{{icon look}}</button>
+          <a class="btn wide-only" href="{{source}}">GitHub</a>
+          {{#outside}}<a class="btn main wide-only" data-slow href="{{try}}">Try the editor</a>{{/outside}}
+          {{#inside}}<a class="btn main wide-only" data-slow href="/">Open your designs</a>{{/inside}}
+          <button type="button" class="btn plain icon narrow-only" data-find title="Search" aria-label="Search the documentation">{{icon search}}</button>
+          <button type="button" class="btn plain icon narrow-only" data-contents title="Contents" aria-label="Contents">{{icon menu}}</button>
+        </nav>
+      </header>
+{{main}}
+      <footer>
+        <span>MIT licence</span>
+        <a href="{{source}}">GitHub</a>
+        <a href="{{source}}/blob/main/changelogs/README.md">Changelog</a>
+      </footer>
+    </div>
+    <dialog class="drawer" id="drawer" aria-label="Contents">
+      <div class="drawer-head"><strong>Contents</strong><button type="button" class="btn plain icon" data-close title="Close" aria-label="Close the contents">{{icon x}}</button></div>
+      <div class="drawer-body"></div>
+    </dialog>
+    <dialog class="finder" id="finder" aria-label="Search the documentation">
+      <div class="finder-head">{{icon search}}<input type="search" placeholder="Search the documentation" aria-label="Search the documentation" autocomplete="off" spellcheck="false" aria-controls="found"><button type="button" class="btn plain icon" data-close title="Close" aria-label="Close the search">{{icon x}}</button></div>
+      <p class="hint finder-state" role="status"></p>
+      <ul id="found"></ul>
+      <template class="finder-next">{{icon next}}</template>
+    </dialog>

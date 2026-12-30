@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    {{policy}}
+    <title>{{title}}</title>
+    <meta name="description" content="{{about}}">
+    <meta property="og:title" content="{{title}}">
+    <meta property="og:description" content="{{about}}">
+    <meta property="og:image" content="{{origin}}{{base}}/cover.jpg">
+    <meta name="twitter:card" content="summary_large_image">
+    <link rel="icon" href="{{base}}/icon.svg" type="image/svg+xml">
+    <link rel="preload" href="{{base}}/site/geist.woff2" as="font" type="font/woff2" crossorigin>
+    <script src="{{base}}/site/site.js?v={{version}}"></script>
+    <link rel="stylesheet" href="{{base}}/site/site.css?v={{version}}">
+    {{#server}}<link rel="stylesheet" href="/brand.css">{{/server}}
+  </head>
+  <body data-base="{{base}}">
+{{body}}
+    <div class="menu" id="looks" popover>
+      <button type="button" data-look="light">{{icon sun}} Light</button>
+      <button type="button" data-look="dark">{{icon moon}} Dark</button>
+      <button type="button" data-look="system">{{icon monitor}} As the system</button>
+    </div>
+    <p class="told" role="status" id="told"></p>
+  </body>
+</html>

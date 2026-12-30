@@ -1,4 +1,4 @@
-import { type Choice, fontLink, type Patch, placed, px, type Shown } from './engine'
+import { type Choice, fontLink, type Patch, px, type Shown } from './engine'
 import { Runner } from './live'
 import { Painter, SMALL } from './painter'
 import { crashed } from './trace'
@@ -408,7 +408,7 @@ export class Canvas {
       if (el instanceof HTMLImageElement && whole(el.getAttribute('src')) !== whole(p.src))
         el.setAttribute('src', p.src ?? '')
       if (p.kind === 'live') {
-        el.dataset.doc = placed(p.html ?? '')
+        el.dataset.doc = p.html ?? ''
         this.renew(el)
         this.seer.observe(el)
       } else if (p.html != null && this.typing !== p.id && this.inner.get(p.id) !== p.html) {

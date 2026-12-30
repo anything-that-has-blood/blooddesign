@@ -1,6 +1,6 @@
 import { get, post, why } from '../api'
 import { cell } from './cell'
-import { type Finding, placed } from './engine'
+import type { Finding } from './engine'
 import { measure } from './measure'
 import type { Studio } from './studio'
 
@@ -131,7 +131,7 @@ export class Checker {
       frame.addEventListener('load', () => done(), { once: true })
       setTimeout(() => fail(new Error('This screen took too long.')), PATIENCE_MS)
     })
-    frame.srcdoc = placed(html).replace('<head>', `<head>${FIT}`)
+    frame.srcdoc = html.replace('<head>', `<head>${FIT}`)
     document.body.append(frame)
     await loaded
     const page = frame.contentDocument

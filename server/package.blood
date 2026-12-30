@@ -3,6 +3,7 @@ Package {
     name: "server"
     entry: "server.main"
     deps: [
+        Dep { name: "template", source: .Path { path: "../site/template" } }
         Dep { name: "engine", source: .Path { path: "../engine" } }
         Dep { name: "process", source: .Path { path: "../process" }, caps: [.Env, .Process, .Scheduler, .Stdio], allow_ffi: true }
         Dep {

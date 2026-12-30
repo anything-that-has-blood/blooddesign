@@ -1,0 +1,84 @@
+    <div class="landing">
+      <header>
+        <a class="brand" href="{{base}}/"><img src="{{base}}/icon.svg" alt="" width="28" height="28"> {{name}}</a>
+        <nav>
+          {{#sells}}<a class="quiet wide-only" href="#plans">Plans</a>{{/sells}}
+          <a class="quiet" href="{{base}}/docs/">Docs</a>
+          <a class="quiet wide-only" href="{{source}}/blob/main/changelogs/README.md">Changelog</a>
+          <button type="button" class="btn plain icon" title="Light or dark" aria-label="Light or dark" popovertarget="looks">{{icon look}}</button>
+          <a class="btn{{#server}} wide-only{{/server}}" href="{{source}}">GitHub</a>
+          {{#server}}<a class="btn" href="/login">Log in</a>{{/server}}
+          <a class="btn main wide-only" data-slow href="{{try}}">Try the editor</a>
+        </nav>
+      </header>
+      <main>
+        <section class="hero">
+          <h1>Ask an agent to draw it. Change every layer by hand.</h1>
+          <div class="pitch">
+            <p>A design tool where you and any AI model work on the same canvas.</p>
+            <div class="calls">
+              <a class="btn main" data-slow href="{{try}}">Try it without an account</a>
+              {{#pages}}<a class="btn" href="#run">Run it on your computer</a>{{/pages}}
+              {{#open}}<a class="btn" href="/signup">Sign up</a>{{/open}}
+              {{#invited}}<a class="btn" href="#agents">Connect your agent</a>{{/invited}}
+            </div>
+            {{#invited}}<p class="hint">New accounts are by invitation only for now.</p>{{/invited}}
+          </div>
+        </section>
+        <a class="editor-picture" data-slow="Opening the editor" href="{{try}}" aria-label="Open the editor with this design">
+          <picture class="light">
+            <source media="(width < 760px)" srcset="{{base}}/start/phone-light.webp" width="780" height="1046">
+            <img src="{{base}}/start/editor-light.webp" alt="The editor with the screens of a travel app" width="2160" height="1365">
+          </picture>
+          <picture class="dark">
+            <source media="(width < 760px)" srcset="{{base}}/start/phone-dark.webp" width="780" height="1046">
+            <img src="{{base}}/start/editor-dark.webp" alt="The editor with the screens of a travel app" width="2160" height="1365" loading="lazy">
+          </picture>
+        </a>
+        <section class="points">
+          <article><h2>Any model</h2><p>Anthropic, OpenAI, Gemini, Mistral, OpenRouter, or a model on your own computer.</p></article>
+          <article><h2>Open to your agents</h2><p>Claude Code, Codex and Cursor connect over MCP. They read, draw and check their work.</p></article>
+          <article><h2>Real layers</h2><p>What an agent draws has the same layers that you move by hand.</p></article>
+          <article><h2>Real CSS</h2><p>Take out HTML or React that looks like the canvas.</p></article>
+          <article><h2>Phone, tablet and desktop</h2><p>Versions of one frame that keep only their differences.</p></article>
+          <article><h2>Figma files</h2><p>Bring in a .fig file, with its components and text.</p></article>
+        </section>
+        {{#server}}
+        <section class="wire" id="agents">
+          <div>
+            <h2>Connect your coding agent</h2>
+            <p>One line connects it. It asks you to log in, and works in the workspace that you choose.</p>
+            {{#guests}}<a href="/try?connect">No account? Connect it to the demo</a>{{/guests}}
+          </div>
+          <div class="command"><code>claude mcp add --transport http {{handle}} {{origin}}/mcp</code><button type="button" class="btn plain icon" data-copy title="Copy" aria-label="Copy">{{icon copy}}</button></div>
+        </section>
+        {{/server}}
+        <section class="wire" id="run">
+          <div>
+            <h2>Run it on your own computer</h2>
+            <p>One program. No account, and your designs stay with you.</p>
+            <a href="{{base}}/docs/team">Or on a server, for a team</a>
+          </div>
+          <div class="command"><code>curl -fsSL {{source}}/releases/latest/download/install.sh | sh
+blooddesign local</code><button type="button" class="btn plain icon" data-copy title="Copy" aria-label="Copy">{{icon copy}}</button></div>
+        </section>
+        {{#sells}}
+        <section class="prices" id="plans">
+          <h2>Plans</h2>
+          <ul>
+            <li><h3>Free</h3><p>To find out</p><ul><li>3 designs</li><li>2 seats</li><li>25 runs a month with our model</li><li>Your own models without limit</li></ul></li>
+            <li><h3>Pro</h3><p>For daily work</p><ul><li>Designs without limit</li><li>3 seats</li><li>500 runs a month</li><li>Versions for 90 days</li></ul></li>
+            <li><h3>Team</h3><p>For a whole company</p><ul><li>Designs without limit</li><li>50 seats</li><li>2,000 runs a month</li><li>Versions for ten years</li></ul></li>
+          </ul>
+        </section>
+        {{/sells}}
+      </main>
+      <footer>
+        <span>MIT licence</span>
+        <a href="{{source}}">GitHub</a>
+        <a href="{{source}}/blob/main/changelogs/README.md">Changelog</a>
+        {{#privacy}}<a href="/privacy">Privacy</a>{{/privacy}}
+        {{#imprint}}<a href="/imprint">Impressum</a>{{/imprint}}
+        {{#contact}}<a href="mailto:{{mail}}">Contact</a>{{/contact}}
+      </footer>
+    </div>

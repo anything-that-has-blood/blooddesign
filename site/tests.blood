@@ -1,0 +1,31 @@
+/// What the documentation relies on: how Markdown becomes HTML, and where links lead.
+namespace site
+
+test "blocks become HTML" {
+    let p = read_paper("# Play it\n\nFirst **words**, `a|b`\nand more.\n\n## Link two screens\n\n1. Click **Play**.\n2. Then\n   wait.\n\n- One\n\n3. Third.\n\n**Note:** Take care.\n\n| A | B |\n|---|---|\n| `x\\|y` | <b> |\n\n```sh\nrun <me> {{icon copy}}\n```\n", "/base")
+    std.test.assert_eq("title", p.title, "Play it")
+    std.test.assert_eq("lead", p.lead, "First <strong>words</strong>, <code>a|b</code> and more.")
+    std.test.assert_eq("about", p.about, "First words, a|b and more.")
+    for part in ["<h2 id=\"link-two-screens\">Link two screens</h2>", "<ol><li>Click <strong>Play</strong>.</li><li>Then wait.</li></ol>", "<ul><li>One</li></ul>", "<ol start=\"3\"><li>Third.</li></ol>", "<p class=\"note\"><strong>Note:</strong> Take care.</p>", "<td><code>x|y</code></td><td>&lt;b&gt;</td>", "run &lt;me&gt; &#123;&#123;icon copy}}"] {
+        if !p.html.contains(part) { std.test.assert_eq("a part", p.html, part) }
+    }
+    assert p.parts.len() == 1 && p.parts[0].text.contains("Click Play.") && p.parts[0].text.contains("x|y")
+}
+
+test "links lead to the site where it has the page, and else to GitHub" {
+    std.test.assert_eq("a guide", address_of("play.md#link-two-screens", "/base"), "/base/docs/play#link-two-screens")
+    std.test.assert_eq("the server", address_of("../HOSTING.md#mail", ""), "/docs/hosting#mail")
+    std.test.assert_eq("a guide from HOSTING.md", address_of("docs/github.md", ""), "/docs/github")
+    std.test.assert_eq("a file", address_of("../engine/folder.blood", ""), "$SOURCE/blob/main/engine/folder.blood")
+    for same in ["https://example.com/a.md", "#here", "mailto:a@example.com"] { std.test.assert_eq("as it is", address_of(same, "/base"), same) }
+}
+
+test "a heading has the name that GitHub gives it" {
+    std.test.assert_eq("words", anchor_of("Take the designs of `blooddesign local` along"), "take-the-designs-of-blooddesign-local-along")
+    std.test.assert_eq("signs", anchor_of("From your other devices, with Tailscale"), "from-your-other-devices-with-tailscale")
+}
+
+test "a text cannot make HTML, and letters of more bytes stay whole" {
+    let links: Vec<str> = []
+    std.test.assert_eq("a text", inline("<script> “Zoë” … \"x\"", "", mut links), "&lt;script&gt; “Zoë” … &quot;x&quot;")
+}

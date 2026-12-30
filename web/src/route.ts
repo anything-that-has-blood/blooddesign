@@ -1,12 +1,6 @@
 import { createSignal } from 'solid-js'
 import { tell } from './ui'
 
-/** The folder that the page is in: nothing on a server of its own, and /blooddesign in the demo. */
-const root = import.meta.env.BASE_URL.slice(0, -1)
-
-/** The address of a view or a file of the page. */
-export const at = (to: string) => `${root}${to}`
-
 /** Ends a wait that has no end of its own. The work may still finish later. */
 export const within = <T>(ms: number, work: Promise<T>): Promise<T> => {
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -18,7 +12,7 @@ export const within = <T>(ms: number, work: Promise<T>): Promise<T> => {
 /** For the code of a view and of the engine. */
 export const CODE_MS = 45_000
 
-const here = () => location.pathname.slice(root.length)
+const here = () => location.pathname
 
 const [path, setPath] = createSignal(here())
 
@@ -65,19 +59,22 @@ const show = async (to: string, arrive: () => void) => {
 
 export const go = (to: string, replace = false) =>
   show(to, () => {
-    if (to !== here() + location.search) history[replace ? 'replaceState' : 'pushState'](null, '', at(to))
+    if (to !== here() + location.search) history[replace ? 'replaceState' : 'pushState'](null, '', to)
     scrollTo(0, 0)
   })
 
 addEventListener('popstate', () => show(here(), () => undefined))
+
+/** The documentation is no view of the app: the server has its pages. */
+const isOutside = (to: string) => to === '/docs' || to.startsWith('/docs/')
 
 /** Links stay in the page unless they lead out of it. */
 addEventListener('click', (e) => {
   if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
   const link = e.target instanceof Element ? e.target.closest('a') : null
   if (!link || link.target || link.hasAttribute('download') || link.origin !== location.origin) return
-  if (!link.pathname.startsWith(at('/'))) return
+  if (isOutside(link.pathname)) return
   if (link.hash && link.pathname === location.pathname) return
   e.preventDefault()
-  go(link.pathname.slice(root.length) + link.search)
+  go(link.pathname + link.search)
 })

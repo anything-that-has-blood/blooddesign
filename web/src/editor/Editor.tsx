@@ -48,11 +48,11 @@ import {
 import type { Element as Piece } from 'solid-js'
 import { createEffect, createMemo, createSignal, For, Match, onSettled, Show, Switch } from 'solid-js'
 import { patch, post, type System, why } from '../api'
-import { DEMO, NAME } from '../brand'
+import { NAME } from '../brand'
 import { track } from '../insights'
 import { me } from '../me'
 import { Wait } from '../opening'
-import { at, CODE_MS, go, within } from '../route'
+import { CODE_MS, go, within } from '../route'
 import { TypefaceSheet } from '../Typefaces'
 import {
   Act,
@@ -879,10 +879,10 @@ export function Bench(props: { s: Studio; join?: string; restart?: () => void; c
         <div class="row">
           <a
             class="btn plain icon"
-            href={s.stays ? `/w/${s.opened.card.workspace}` : at('/')}
+            href={s.stays ? `/w/${s.opened.card.workspace}` : '/'}
             aria-label={s.stays ? 'All designs' : 'Start page'}
           >
-            <img src={at('/icon.svg')} alt="" width="28" height="28" />
+            <img src="/icon.svg" alt="" width="28" height="28" />
           </a>
           <input
             class="file-name"
@@ -1070,7 +1070,7 @@ export function Bench(props: { s: Studio; join?: string; restart?: () => void; c
                   </button>
                 </Show>
                 <a class="btn main" href={props.join}>
-                  {DEMO ? 'Run your own' : me()?.open ? 'Sign up to keep it' : 'Log in'}
+                  {me()?.open ? 'Sign up to keep it' : 'Log in'}
                 </a>
               </>
             }

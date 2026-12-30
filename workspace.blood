@@ -1,5 +1,5 @@
 Workspace {
-    members: ["cli", "code", "differ", "engine", "painter", "process", "reader", "server", "worker"]
+    members: ["cli", "code", "differ", "engine", "painter", "process", "reader", "server", "site", "site/template", "worker"]
     toolchain: "0.0.26"
     grants: [
         Grant { via: ["bl.auth", "bl.db"], caps: [.Clock, .Net, .Scheduler] }

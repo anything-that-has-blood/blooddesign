@@ -2,8 +2,8 @@
 
 Run `sh tools/check.sh` before a push. The CI runs it again, then tries the finished image with `tools/try/whole.mjs` and, in a
 browser, with `tools/try/page.mjs`. From `main` it publishes the image to `ghcr.io/anything-that-has-blood/blooddesign`, and
-the demo to https://anything-that-has-blood.github.io/blooddesign/. The demo has no server: `DEMO` in `web/src/brand.ts` leaves out
-what needs one, and links and files of the start page and the editor go through `at()` in `route.ts`.
+the landing page with the documentation to https://anything-that-has-blood.github.io/blooddesign/. The editor is not there: its links lead to
+https://designyard.app/try.
 
 | To do this | Run this |
 |---|---|
@@ -21,8 +21,9 @@ what needs one, and links and files of the start page and the editor go through 
 | Compile the React code of components that stand for Ant Design | `(cd tools/try/code && npm ci)`, then `node tools/try/code.mjs` (takes `bin/`) |
 | `blooddesign serve` from the outside: settings, first account, mail, backup | `node tools/try/serve.mjs` (takes `bin/`, or the program that `BLOODDESIGN` names) |
 | `serve install` with a real systemd or launchd | `node tools/try/service.mjs dist/PROGRAM`, only on a computer of the CI: `release.yml` does it on Linux, and on macOS only with `gh workflow run release.yml` |
-| The demo on GitHub Pages | `sh tools/build.sh`, `sh tools/demo.sh`, then `node tools/try/demo.mjs` |
-| Take the pictures of the editor for the start page | `sh tools/demo.sh`, then `node tools/start.mjs` (`CHROME_BIN` names the browser) |
+| The landing page and the documentation, as on GitHub Pages | `. tools/env.sh && blood build site -o bin/site && bin/site web/pages pages`, then `node tools/try/site.mjs` (`SERVER` tries those of a server) |
+| Use the editor without an account | `SERVER=http://localhost:5180 node tools/try/trial.mjs` |
+| Take the pictures of the editor for the start page | `SERVER=http://localhost:5180 node tools/start.mjs` (`CHROME_BIN` names the browser) |
 | Use the page as people do | `(cd tools/try && npm ci)`, then `SERVER=http://localhost:5180 node tools/try/page.mjs` |
 | Try one design for phone, tablet and desktop | `SERVER=http://localhost:5180 node tools/try/sizes.mjs` |
 | Bring a typeface into a design | `SERVER=http://localhost:5180 node tools/try/fonts.mjs` |
@@ -138,6 +139,9 @@ what needs one, and links and files of the start page and the editor go through 
   A property that people can newly set has to be drawn or be in one of the two. Without a graphics card the painter does not start, so a headless
   browser shows HTML; `withCard` in `page.mjs` lets it start there.
 - `trace.ts` notices that a browser ended the page while the painter drew it. That tab then draws with HTML for a day.
+- `site/` has what people see before they come in, and `web/` only the app. `bin/site` makes plain HTML of the templates in `site/` and of the Markdown in `docs/`:
+  whole pages for GitHub Pages, and for a server pages with marks such as `{{#sells}}`, which `server/front.blood` decides. A new guide needs its name in
+  `site/contents.blood`. A dead link stops the build. Colours and buttons are in `web/src/base.css`, which both use.
 - `web/src/pages/desk.tsx` is the home: the panel and what is beside it. `designs.tsx` has all designs (`Overview`), the list in the panel, and
   the screens of one.
   `/api/files/ID/screens` names the screens, and `thumb?node=` draws one. A design keeps how many it has in `files.screens`, which
@@ -192,6 +196,8 @@ what needs one, and links and files of the start page and the editor go through 
 - Everything a browser may load is in `POLICY` in `server/main.blood`.
 - New tables and columns are a new entry in `server/schema.blood`. Never change one that was released.
 - Looks share the names of their values. A test checks that each can be read in light and dark.
+- A guide in `docs/` begins with one sentence that says what it is for. It uses sentence case, numbered steps, standard terms, and the names of buttons
+  exactly as the app has them, in **bold**. Change it together with what it describes.
 - Dependencies have exact versions.
 - Each release that people notice gets its own `changelogs/DATE-NAME.md`, with pictures in `changelogs/pictures/`, and a line in
   `changelogs/README.md`.

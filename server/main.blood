@@ -70,7 +70,7 @@ priv fn logged(req: bl.Req, next: bl.Req -> bl.Resp from { next }) -> bl.Resp ne
 priv fn route_of(req: bl.Req) -> str {
     if req.path.starts_with("/api/") { return ROUTES.pattern(req) }
     let first = "/${req.path.split("/")[1]}"
-    match first { "/mcp" | "/health" | "/figma" | "/bundle" | "/folder" | "/code" | "/oauth" | "/hooks" | "/assets" | "/built" | "/fonts" | "/s" => first, _ => "/" }
+    match first { "/mcp" | "/health" | "/figma" | "/bundle" | "/folder" | "/code" | "/oauth" | "/hooks" | "/assets" | "/built" | "/fonts" | "/s" | "/docs" | "/site" => first, _ => "/" }
 }
 
 /// The first two parts of the path, which are never a secret.
@@ -115,7 +115,9 @@ priv fn answer(req: bl.Req, page: str) -> bl.Resp needs { Shop, bl.Sessions } fa
 priv fn site(req: bl.Req, page: str) -> bl.Resp needs { sql.Db, Settings, Pantry, std.sys.Fs } fails { bl.Fail } {
     if req.path.starts_with("/fonts/") { return font(req, page)? }
     let is_file = req.path.contains(".")
-    let resp = if papers().contains(req.path[1..]) { bl.serve_file(Settings.site().brand, "${req.path[1..]}.html", req)? } else if is_file { page_file(home_of_file(req.path, page), req.path[1..], req)? } else { view(req, page)? }
+    // These still have the marks for `front`.
+    if req.path.starts_with("/site/pages/") { fail .NotFound }
+    let resp = if papers().contains(req.path[1..]) { bl.serve_file(Settings.site().brand, "${req.path[1..]}.html", req)? } else if is_file { page_file(home_of_file(req.path, page), req.path[1..], req)? } else if front(req, page) is .Some(resp) { resp } else { view(req, page)? }
     if req.path == "/live.html" || req.path == "/read.html" {
         return resp.with_header("cache-control", "no-cache").with_header("content-security-policy", LIVE_POLICY).with_header("x-frame-options", "SAMEORIGIN")
     }

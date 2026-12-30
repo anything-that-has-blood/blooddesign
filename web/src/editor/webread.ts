@@ -1,5 +1,4 @@
 import { keepPicture, Refused } from '../api'
-import { at } from '../route'
 import type { Screen, WebFile, WebPage } from '../webfile'
 import { pageOf } from './commands'
 import type { Op } from './engine'
@@ -95,7 +94,7 @@ const runPage = (args: { pick: Placed[]; [name: string]: unknown }, stopped: Abo
     }
     addEventListener('message', hear)
     stopped.addEventListener('abort', leave)
-    frame.src = at('/read.html')
+    frame.src = '/read.html'
     home.append(frame)
     document.body.append(home)
   })

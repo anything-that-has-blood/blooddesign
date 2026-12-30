@@ -1,4 +1,4 @@
-# Designs in a repository, from the browser
+# Work with GitHub
 
 A design can live in a folder of a repository at GitHub, beside the code. Developers and their agents work on the files, and you work on the canvas.
 Whoever has a clone on their computer can use [`blooddesign sync`](folder.md) instead: both read and write the same folder.

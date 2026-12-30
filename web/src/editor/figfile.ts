@@ -1,5 +1,4 @@
 import { type Picture, post, Refused } from '../api'
-import { at } from '../route'
 import { type FigmaPage, type FigmaSent, heard } from './engine'
 import type { Ask } from './figma-worker'
 import { fonts, moreFonts } from './fonts'
@@ -12,7 +11,7 @@ let memory = ''
 /** What reads Figma files is WebAssembly of its own, and comes when somebody needs it. */
 let reader: Promise<WebAssembly.Module> | undefined
 const getReader = () => {
-  reader ??= loadCode(at('/figma.wasm'), 'The part that reads Figma files did not load').catch((error) => {
+  reader ??= loadCode('/figma.wasm', 'The part that reads Figma files did not load').catch((error) => {
     reader = undefined
     throw error
   })

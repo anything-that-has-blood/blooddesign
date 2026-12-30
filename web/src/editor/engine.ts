@@ -1,4 +1,3 @@
-import { at } from '../route'
 import { loadCode } from './load'
 import { openDesk } from './wasm'
 
@@ -283,7 +282,7 @@ export type Engine = <M extends keyof Methods>(method: M, args: Methods[M][0]) =
 /** The compiled engine. The server names its version in the page, so that a browser can keep it. */
 const compile = () =>
   loadCode(
-    document.querySelector<HTMLMetaElement>('meta[name=engine]')?.content ?? at('/engine.wasm'),
+    document.querySelector<HTMLMetaElement>('meta[name=engine]')?.content ?? '/engine.wasm',
     'The editor did not load',
   )
 let code: Promise<WebAssembly.Module> | undefined = compile()
@@ -317,13 +316,9 @@ export const openEngine = async (doc: string, seq: number, me: string): Promise<
 export const fontLink = (name: string) => {
   const link = document.createElement('link')
   link.rel = 'stylesheet'
-  link.href = at(`/fonts/${encodeURIComponent(name.replaceAll(' ', '-'))}.css`)
+  link.href = `/fonts/${encodeURIComponent(name.replaceAll(' ', '-'))}.css`
   return link
 }
-
-/** The engine does not know in which folder the page is. */
-export const placed = (html: string) =>
-  at('') === '' ? html : html.replaceAll(/(href=(?:"|&quot;|&amp;quot;))\/fonts\//g, `$1${at('/fonts/')}`)
 
 export const px = (value: string | undefined): number => Number.parseFloat(value ?? '') || 0
 export const round = (n: number, steps = 1) => Math.round(n * steps) / steps

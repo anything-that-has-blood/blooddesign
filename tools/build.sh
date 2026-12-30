@@ -9,8 +9,10 @@ blood build painter --release --opt 2 --target wasm32-unknown-unknown --emit cdy
 blood build reader --release --target wasm32-unknown-unknown --emit cdylib -o web/public/figma.wasm
 blood build differ --release --opt z --target wasm32-unknown-unknown --emit cdylib -o web/public/differ.wasm
 (cd web && npm ci --no-audit --no-fund && npm run build)
-node tools/pack.mjs web/dist
 mkdir -p bin
+blood build site -o bin/site
+bin/site web/dist server
+node tools/pack.mjs web/dist
 blood build server --release -o bin/server
 blood build worker --release -o bin/worker
 blood build cli.main --release -o bin/blooddesign

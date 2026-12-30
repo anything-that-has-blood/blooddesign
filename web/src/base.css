@@ -1,0 +1,260 @@
+/* The colours, the buttons and what else the site in `site/` shares with the app. */
+/* The yard: a cutting mat for the accent, graphite for everything that should stay out of the way. */
+:root {
+  color-scheme: light;
+  --ground: #f3f2f1;
+  --panel: #ffffff;
+  --raised: #ffffff;
+  --field: #f3f2f1;
+  --field-over: #e9e8e7;
+  --line: #e3e2e1;
+  --line-strong: #cac9c8;
+  --ink: #1a1918;
+  --ink-2: #5a5958;
+  --ink-3: #676665;
+  --edge: #888786;
+  --deep: #b8122c;
+  --mat: var(--deep);
+  --mat-ink: #ffffff;
+  --mat-soft: #fde7ea;
+  --mat-text: #9c0f25;
+  --stage: #e7e6e5;
+  --dot: #d3d2d1;
+  --danger: #934600;
+  --danger-soft: #fbeddc;
+  --shade: 0 1px 2px rgb(24 18 16 / 6%), 0 8px 28px rgb(24 18 16 / 14%);
+  --lift: 0 1px 2px rgb(24 18 16 / 10%), 0 4px 14px rgb(24 18 16 / 8%);
+  --r: 7px;
+  --mono: "Geist Mono Variable", ui-monospace, monospace;
+  font-family: "Geist Variable", system-ui, sans-serif;
+  /* 19 pixels for letters of 13, so that nothing below a text stands between two pixels. */
+  line-height: 1.4615385;
+  color: var(--ink);
+  background: var(--ground);
+  -webkit-font-smoothing: antialiased;
+}
+
+:root[data-look="dark"] {
+  color-scheme: dark;
+  --ground: #171615;
+  --panel: #201f1e;
+  --raised: #292827;
+  --field: #2d2c2b;
+  --field-over: #363534;
+  --line: #323130;
+  --line-strong: #4e4d4c;
+  --ink: #f1f0ef;
+  --ink-2: #b7b6b5;
+  --ink-3: #a4a3a2;
+  --edge: #807f7e;
+  --mat: #ff4a5e;
+  --mat-ink: #140306;
+  --mat-soft: #43161d;
+  --mat-text: #ff98a4;
+  --stage: #131211;
+  --dot: #2c2b2a;
+  --danger: #ffb066;
+  --danger-soft: #3d2814;
+  --shade: 0 1px 2px rgb(0 0 0 / 40%), 0 10px 32px rgb(0 0 0 / 50%);
+  --lift: 0 1px 2px rgb(0 0 0 / 40%), 0 4px 14px rgb(0 0 0 / 40%);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  /* Not on the root: a design counts its rem from there, and has to look as its code does. */
+  font-size: 13px;
+  min-height: 100dvh;
+}
+
+h1,
+h2,
+h3,
+p,
+ul,
+ol,
+figure {
+  margin: 0;
+  padding: 0;
+}
+
+ul,
+ol {
+  list-style: none;
+}
+
+a {
+  color: inherit;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+/* Lines of whole pixels: 19 for letters of 13, 18 for 12, 16 for 11. Browsers round where letters stand, and with a part of a
+   pixel in the line they stand too high in their button. */
+button,
+input,
+select,
+.btn {
+  line-height: round(1.4615385em, 1px);
+}
+
+:where(h1, h2, h3) {
+  line-height: round(1.4615385em, 1px);
+}
+
+:focus-visible {
+  outline: 2px solid var(--mat);
+  outline-offset: 1px;
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r);
+  background: var(--panel);
+  font-weight: 500;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.btn:hover {
+  background: var(--field);
+}
+
+.btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.btn.main {
+  background: var(--mat);
+  border-color: var(--mat);
+  color: var(--mat-ink);
+}
+
+.btn.main:hover:not(:disabled) {
+  background: color-mix(in oklab, var(--mat) 88%, var(--ink));
+}
+
+.doing {
+  display: grid;
+}
+
+.doing > span {
+  grid-area: 1 / 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+/* What is at work keeps its place, and what is beside it waits. */
+.btn[aria-busy="true"] {
+  opacity: 0.75;
+  pointer-events: none;
+}
+
+:is(.acts-of, .calls, .lines li, .landing nav):has([aria-busy="true"]) .btn {
+  pointer-events: none;
+}
+
+.wrong {
+  color: var(--danger);
+}
+
+.going-there {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  background: color-mix(in oklab, var(--panel) 80%, transparent);
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.doing > .off {
+  visibility: hidden;
+}
+
+.spin {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border: 2px solid color-mix(in oklab, currentColor 25%, transparent);
+  border-top-color: currentColor;
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(1turn);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spin {
+    animation-duration: 3s;
+  }
+}
+
+.btn.plain {
+  border-color: transparent;
+  background: none;
+}
+
+.btn.plain:hover {
+  background: var(--field);
+}
+
+.btn.danger {
+  color: var(--danger);
+}
+
+.btn.small {
+  height: 26px;
+  padding: 0 8px;
+  font-size: 12px;
+}
+
+.btn.large {
+  height: 42px;
+  padding: 0 20px;
+  font-size: 15px;
+}
+
+.btn.icon {
+  width: 32px;
+  padding: 0;
+}
+
+.btn.icon.small {
+  width: 26px;
+}
+
+.btn.on {
+  background: var(--mat-soft);
+  color: var(--mat-text);
+  border-color: transparent;
+}

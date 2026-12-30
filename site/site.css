@@ -1,0 +1,1110 @@
+/* The same scale as in the app: 4 px steps, controls of 36, and of 44 for the first choice and for a finger. */
+.landing {
+  max-width: 1280px;
+  margin: 0 auto;
+  padding: 0 40px;
+  font-size: 15px;
+  line-height: 24px;
+}
+
+.landing > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 72px;
+}
+
+.landing nav {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.landing .btn {
+  height: 36px;
+  padding: 0 14px;
+  border-radius: 8px;
+  font-size: 14px;
+  font-weight: 600;
+  transition: transform 0.12s cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+.landing .btn:active {
+  transform: scale(0.97);
+}
+
+.landing .btn.icon {
+  flex: none;
+  width: 36px;
+  padding: 0;
+}
+
+.quiet {
+  padding: 0 12px;
+  font-size: 14px;
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 17px;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 432px;
+  align-items: end;
+  gap: 64px;
+  padding: 48px 0 40px;
+}
+
+.hero h1 {
+  font-size: 52px;
+  font-weight: 600;
+  line-height: 56px;
+  letter-spacing: -0.03em;
+}
+
+.pitch > p:first-child {
+  margin-bottom: 20px;
+  color: var(--ink-2);
+  font-size: 17px;
+  line-height: 28px;
+}
+
+.pitch .hint {
+  margin-top: 8px;
+  font-size: 14px;
+}
+
+.calls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.landing .calls .btn {
+  height: 44px;
+  padding: 0 18px;
+  font-size: 15px;
+}
+
+.editor-picture {
+  position: relative;
+  display: block;
+  overflow: hidden;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  background: var(--stage);
+  box-shadow: var(--lift);
+}
+
+.editor-picture img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+:root[data-look="light"] .editor-picture .dark,
+:root[data-look="dark"] .editor-picture .light {
+  display: none;
+}
+
+.points {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 32px;
+  padding: 56px 0;
+}
+
+.points h2 {
+  margin-bottom: 4px;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.points p,
+.wire p,
+.prices li p {
+  color: var(--ink-2);
+}
+
+.wire {
+  display: grid;
+  gap: 16px;
+  margin-bottom: 16px;
+  padding: 24px;
+  border-radius: 12px;
+  background: var(--panel);
+  box-shadow: var(--lift);
+  scroll-margin-top: 24px;
+}
+
+.wire h2 {
+  margin-bottom: 4px;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.command {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  padding: 4px 4px 4px 16px;
+  border-radius: 8px;
+  background: var(--field);
+}
+
+.command code {
+  flex: 1;
+  min-width: 0;
+  padding: 8px 0;
+  font-size: 13px;
+  line-height: 20px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.landing > footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 24px;
+  margin-top: 32px;
+  padding: 24px 0;
+  border-top: 1px solid var(--line);
+  color: var(--ink-2);
+  font-size: 14px;
+}
+
+.landing > footer span {
+  margin-right: auto;
+}
+
+.landing > footer a {
+  text-decoration: none;
+}
+
+@media (hover: hover) {
+  .landing > footer a:hover,
+  .quiet:hover {
+    text-decoration: underline;
+  }
+}
+
+.prices {
+  padding-top: 40px;
+}
+
+.prices h2 {
+  margin-bottom: 18px;
+  font-size: 28px;
+}
+
+.prices > ul {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 16px;
+  margin-bottom: 14px;
+}
+
+.prices > ul > li {
+  padding: 24px;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  background: var(--panel);
+}
+
+.prices h3 {
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.prices li ul {
+  display: grid;
+  gap: 5px;
+  margin-top: 16px;
+}
+
+@media (width < 1080px) {
+  .hero {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+  }
+
+  .points {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (width < 760px) {
+  .landing {
+    padding: 0 16px;
+  }
+
+  .landing > header {
+    height: 60px;
+  }
+
+  .landing .btn {
+    height: 44px;
+  }
+
+  .landing .btn.icon {
+    width: 44px;
+  }
+
+  .landing .wide-only {
+    display: none;
+  }
+
+  .hero {
+    padding: 24px 0;
+  }
+
+  .hero h1 {
+    font-size: 36px;
+    line-height: 40px;
+  }
+
+  .pitch > p:first-child {
+    margin-bottom: 16px;
+  }
+
+  .calls .btn {
+    width: 100%;
+  }
+
+  .points {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 20px;
+    padding: 32px 0;
+  }
+
+  .wire {
+    padding: 16px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .landing .btn:active {
+    transform: none;
+  }
+}
+
+/* What the app has in its parts, and this site as plain elements. */
+svg {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+svg .solid {
+  fill: currentColor;
+  stroke: none;
+}
+
+:root:not([data-choice="light"]) .is-light,
+:root:not([data-choice="dark"]) .is-dark,
+:root:is([data-choice="light"], [data-choice="dark"]) .is-system,
+:root[data-look="light"] img.dark,
+:root[data-look="dark"] img.light {
+  display: none;
+}
+
+code,
+.mono {
+  font-family: var(--mono);
+}
+
+.btn[data-done] {
+  color: var(--mat-text);
+}
+
+.menu {
+  position: fixed;
+  inset: auto;
+  min-width: 190px;
+  margin: 0;
+  padding: 5px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--raised);
+  color: var(--ink);
+  box-shadow: var(--shade);
+}
+
+.menu button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 32px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+
+.menu button:is(:hover, :focus-visible, [aria-pressed="true"]) {
+  background: var(--field);
+}
+
+.menu svg {
+  width: 16px;
+  height: 16px;
+}
+
+/* What was copied, or what failed. */
+.told {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  z-index: 90;
+  padding: 8px 14px;
+  border-radius: 8px;
+  background: var(--ink);
+  color: var(--ground);
+  opacity: 0;
+  translate: -50% 8px;
+  transition: opacity 0.16s ease, translate 0.16s cubic-bezier(0.23, 1, 0.32, 1);
+  pointer-events: none;
+}
+
+.told.on {
+  opacity: 1;
+  translate: -50% 0;
+}
+
+.narrow-only {
+  display: none;
+}
+
+.here {
+  font-weight: 600;
+}
+
+/* The documentation. */
+.search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--ink-2);
+  font-size: 14px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.search svg {
+  width: 16px;
+  height: 16px;
+}
+
+.search span {
+  flex: 1;
+}
+
+.pitch .search {
+  height: 44px;
+}
+
+kbd {
+  font: inherit;
+  color: var(--ink-3);
+}
+
+/* Nobody has a keyboard at hand on a phone. */
+@media (hover: none) and (pointer: coarse) {
+  .search kbd {
+    display: none;
+  }
+}
+
+.docs .hero h1 span {
+  white-space: nowrap;
+}
+
+.starts {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.card {
+  padding: 24px;
+  border-radius: 12px;
+  background: var(--panel);
+  box-shadow: var(--lift);
+  text-decoration: none;
+}
+
+.card span {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 8px;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.card i {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--field);
+  font-size: 13px;
+  font-style: normal;
+  line-height: 24px;
+}
+
+.card p,
+.topics p {
+  color: var(--ink-2);
+}
+
+.topics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 48px 32px;
+  padding: 56px 0;
+}
+
+.topics h2 {
+  margin-bottom: 4px;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.topics ul {
+  margin-top: 12px;
+}
+
+.topics li a {
+  display: block;
+  padding: 4px 0;
+}
+
+.docs :is(.topics, .article, .lost) a:not(.btn) {
+  color: var(--mat-text);
+  text-decoration: none;
+}
+
+.page {
+  display: grid;
+  grid-template-columns: 240px minmax(0, 1fr) 192px;
+  gap: 64px;
+  align-items: start;
+  padding: 32px 0;
+}
+
+.side,
+.on-page {
+  position: sticky;
+  top: 0;
+  max-height: 100dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.side {
+  /* Room for the line around the search when it has the focus. */
+  margin: -32px -4px 0;
+  padding: 32px 4px;
+}
+
+.on-page {
+  margin-top: -32px;
+  padding: 32px 0;
+  font-size: 14px;
+}
+
+.contents h2 {
+  margin-top: 24px;
+  padding: 4px 12px;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 24px;
+}
+
+.contents a {
+  display: block;
+  padding: 4px 12px;
+  border-radius: 7px;
+  color: var(--ink-2);
+  font-size: 14px;
+  text-decoration: none;
+}
+
+.contents a[aria-current] {
+  background: var(--field-over);
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.on-page strong {
+  font-weight: 600;
+}
+
+.on-page a {
+  display: block;
+  padding: 4px 0;
+  color: var(--ink-2);
+  text-decoration: none;
+}
+
+.on-page a[aria-current] {
+  color: var(--ink);
+  font-weight: 500;
+}
+
+@media (hover: hover) {
+  .contents a:hover {
+    background: var(--field-over);
+    color: var(--ink);
+  }
+
+  .on-page a:hover {
+    color: var(--ink);
+  }
+
+  .docs :is(.topics, .article, .lost) a:not(.btn):hover {
+    text-decoration: underline;
+  }
+}
+
+.article {
+  font-size: 16px;
+  line-height: 28px;
+}
+
+.where {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 8px;
+  color: var(--ink-2);
+  font-size: 14px;
+  line-height: 24px;
+}
+
+.docs .article .where a {
+  color: inherit;
+}
+
+.where svg {
+  width: 14px;
+  height: 14px;
+}
+
+.article h1 {
+  font-size: 40px;
+  font-weight: 600;
+  line-height: 48px;
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+}
+
+.article .lead {
+  margin: 12px 0 0;
+  color: var(--ink-2);
+  font-size: 18px;
+}
+
+.article h2 {
+  margin: 48px 0 16px;
+  font-size: 24px;
+  font-weight: 600;
+  line-height: 32px;
+  letter-spacing: -0.01em;
+  scroll-margin-top: 24px;
+}
+
+.article h3 {
+  margin: 32px 0 8px;
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 28px;
+  scroll-margin-top: 24px;
+}
+
+.article > :is(p, ul, ol, .code, .table, figure) {
+  margin-top: 16px;
+}
+
+.article > :is(h2, h3) + :is(p, ul, ol, .code, .table, figure) {
+  margin-top: 0;
+}
+
+.article > .where {
+  margin-top: 0;
+}
+
+.article > figure {
+  margin: 24px 0;
+}
+
+.article figure img {
+  max-width: 100%;
+  width: auto;
+  height: auto;
+  max-height: 640px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+}
+
+.article figure img:not(.dark, .light),
+:root[data-look="light"] .article figure img.light,
+:root[data-look="dark"] .article figure img.dark {
+  display: block;
+}
+
+.article ul {
+  list-style: disc;
+}
+
+.article ol {
+  list-style: decimal;
+}
+
+.article :is(ul, ol) {
+  padding-left: 28px;
+}
+
+.article li + li {
+  margin-top: 8px;
+}
+
+.article li::marker {
+  color: var(--ink-3);
+}
+
+.article strong {
+  font-weight: 600;
+}
+
+.article :not(pre) > code {
+  padding: 2px 5px;
+  border-radius: 5px;
+  background: var(--field-over);
+  font-size: 0.875em;
+  overflow-wrap: anywhere;
+}
+
+.article .note {
+  padding: 12px 16px;
+  border-radius: 8px;
+  background: var(--field-over);
+}
+
+.code {
+  display: flex;
+  border-radius: 8px;
+  background: var(--panel);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+
+.code pre {
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  margin: 0;
+  padding: 16px;
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.landing .code .btn {
+  margin: 8px;
+}
+
+.table {
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+}
+
+.table table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+  line-height: 24px;
+}
+
+.table :is(th, td) {
+  padding: 10px 16px;
+  text-align: left;
+  vertical-align: top;
+}
+
+.table th {
+  font-weight: 600;
+}
+
+.table td {
+  border-top: 1px solid var(--line);
+}
+
+.turn {
+  display: flex;
+  gap: 16px;
+  margin-top: 64px;
+  padding-top: 24px;
+  border-top: 1px solid var(--line);
+}
+
+.docs .article .turn a {
+  flex: 1;
+  padding: 12px 16px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 24px;
+}
+
+.docs .article .turn a[rel="next"] {
+  text-align: right;
+}
+
+.turn small {
+  display: block;
+  color: var(--ink-2);
+  font-size: 13px;
+  font-weight: 400;
+}
+
+.edit {
+  font-size: 14px;
+}
+
+.landing.docs nav.turn {
+  align-items: stretch;
+}
+
+.landing .side nav {
+  display: block;
+}
+
+.lost {
+  padding: 80px 0;
+}
+
+.lost h1 {
+  margin-bottom: 12px;
+  font-size: 32px;
+  line-height: 40px;
+}
+
+dialog {
+  color: var(--ink);
+}
+
+dialog::backdrop {
+  background: rgb(14 11 10 / 45%);
+}
+
+.finder {
+  width: min(720px, calc(100vw - 32px));
+  max-height: min(640px, calc(100dvh - 32px));
+  margin-top: min(12vh, 120px);
+  padding: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  background: var(--panel);
+  box-shadow: var(--shade);
+}
+
+.finder[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.finder-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 12px;
+  height: 56px;
+  padding: 0 8px 0 16px;
+  border-bottom: 1px solid var(--line);
+}
+
+/* 16 pixels, or an iPhone makes the whole page larger when somebody writes in it. */
+.finder input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  border: 0;
+  outline: 0;
+  background: none;
+  font-size: 16px;
+}
+
+.finder input::-webkit-search-cancel-button {
+  display: none;
+}
+
+.finder .btn.icon,
+.drawer .btn.icon {
+  width: 40px;
+  height: 40px;
+}
+
+.finder-state:not(:empty) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 16px;
+  font-size: 14px;
+}
+
+.finder ul {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.finder ul:not(:empty) {
+  padding: 8px;
+}
+
+.finder li a {
+  display: block;
+  padding: 10px 12px;
+  border-radius: 8px;
+  font-size: 14px;
+  text-decoration: none;
+}
+
+.finder li a[aria-current] {
+  background: var(--field);
+}
+
+.finder strong {
+  font-weight: 500;
+}
+
+.finder strong svg {
+  width: 13px;
+  height: 13px;
+  margin: 0 3px;
+  vertical-align: -2px;
+}
+
+.finder li p {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--ink-2);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.finder mark {
+  background: none;
+  color: var(--mat-text);
+  font-weight: 500;
+}
+
+.drawer {
+  width: min(320px, calc(100vw - 48px));
+  height: 100dvh;
+  max-height: none;
+  margin: 0 0 0 auto;
+  padding: 0;
+  border: 0;
+  background: var(--panel);
+  translate: 100% 0;
+  transition: translate 0.24s cubic-bezier(0.32, 0.72, 0, 1), overlay 0.24s allow-discrete, display 0.24s allow-discrete;
+}
+
+.drawer[open] {
+  translate: 0 0;
+}
+
+@starting-style {
+  .drawer[open] {
+    translate: 100% 0;
+  }
+}
+
+.drawer::backdrop {
+  opacity: 0;
+  transition: opacity 0.24s ease, overlay 0.24s allow-discrete, display 0.24s allow-discrete;
+}
+
+.drawer[open]::backdrop {
+  opacity: 1;
+}
+
+@starting-style {
+  .drawer[open]::backdrop {
+    opacity: 0;
+  }
+}
+
+.drawer-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 56px;
+  padding: 0 8px 0 20px;
+  background: var(--panel);
+  font-size: 16px;
+}
+
+.drawer strong {
+  font-weight: 600;
+}
+
+.drawer-body {
+  padding: 0 8px 24px;
+}
+
+.drawer .contents h2 {
+  margin-top: 16px;
+}
+
+.drawer .contents h2:first-child {
+  margin-top: 0;
+}
+
+.drawer .contents a {
+  padding: 10px 12px;
+  line-height: 24px;
+}
+
+@media (width < 1200px) {
+  .page {
+    grid-template-columns: 240px minmax(0, 1fr);
+    gap: 48px;
+  }
+
+  .on-page {
+    display: none;
+  }
+
+  .topics {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (width < 900px) {
+  .page {
+    display: block;
+    padding: 8px 0 24px;
+  }
+
+  .side {
+    display: none;
+  }
+
+  .narrow-only {
+    display: inline-flex;
+  }
+
+  .starts {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+
+  .topics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (width < 760px) {
+  .docs .hero h1 {
+    font-size: 34px;
+  }
+
+  .landing nav {
+    gap: 0;
+  }
+
+  .landing > header .btn:not(.icon) {
+    margin-left: 4px;
+  }
+
+  .card {
+    padding: 16px;
+  }
+
+  .topics {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 32px;
+    padding: 32px 0;
+  }
+
+  .topics li a {
+    padding: 10px 0;
+  }
+
+  .topics ul {
+    margin-top: 0;
+  }
+
+  .article h1 {
+    font-size: 32px;
+    line-height: 40px;
+  }
+
+  .article .lead {
+    font-size: 17px;
+  }
+
+  .landing .turn {
+    flex-direction: column;
+    gap: 8px;
+    margin-top: 48px;
+  }
+
+  .docs .article .turn a {
+    flex: none;
+  }
+
+  .finder {
+    margin-top: 16px;
+  }
+
+  .menu button {
+    min-height: 44px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .drawer {
+    translate: 0 0;
+    transition: none;
+  }
+
+  .told {
+    translate: -50% 0;
+  }
+}

@@ -1,4 +1,4 @@
-# Checks each change and tries the finished image. From `main`, the image goes to ghcr.io and the demo to GitHub Pages.
+# Checks each change and tries the finished image. From `main`, the image goes to ghcr.io and the landing page with the documentation to GitHub Pages.
 name: Checks
 
 on:
@@ -85,18 +85,20 @@ jobs:
           SERVER=http://localhost:8080 node tools/try/share.mjs
           SERVER=http://localhost:8080 node tools/try/talk.mjs
           SERVER=http://localhost:8080 node tools/try/checks.mjs
+          SERVER=http://localhost:8080 node tools/try/trial.mjs
+          SERVER=http://localhost:8080 node tools/try/site.mjs
           node tools/try/compare.mjs
           node tools/try/fromcode.mjs
 
-      - name: Build the demo and try it
+      - name: Build the landing page and the documentation, and try them
         run: |
-          sh tools/demo.sh
-          node tools/try/demo.mjs
+          bin/site web/pages pages
+          node tools/try/site.mjs
 
       - uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b # v4.0.0
         if: github.ref == 'refs/heads/main'
         with:
-          path: web/demo
+          path: web/pages
 
       - name: Publish the image
         if: github.ref == 'refs/heads/main'
@@ -105,8 +107,8 @@ jobs:
           echo "${{ github.token }}" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           for tag in latest "$GITHUB_SHA"; do docker tag blooddesign "$image:$tag" && docker push "$image:$tag"; done
 
-  # The start page and the editor without a server: https://anything-that-has-blood.github.io/blooddesign/
-  demo:
+  # The landing page and the documentation: https://anything-that-has-blood.github.io/blooddesign/
+  site:
     if: github.ref == 'refs/heads/main'
     needs: build
     runs-on: ubuntu-24.04

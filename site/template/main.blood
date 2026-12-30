@@ -1,0 +1,46 @@
+/// The marks in the templates: `{{name}}` is a value, and what is between `{{#flag}}` and `{{/flag}}` stays only when the flag is set.
+namespace template
+
+/// Keeps the blocks whose flag is in `flags`, and takes out the others.
+pub fn choose(text: str, flags: Vec<str>) -> str {
+    let out = ""
+    let left = text.clone()
+    loop {
+        let from = left.find("{{#") ?? break
+        let end = left.find_from("}}", from) ?? break
+        let flag = left[from + 3..end].clone()
+        let close = "{{/$flag}}"
+        let to = left.find_from(close, end) ?? break
+        out.push(left[0..from])
+        let inside = left[end + 2..to].clone()
+        let after = left[to + close.len()..].clone()
+        left = if flags.contains(flag) { "$inside$after" } else { after }
+    }
+    out.push(left)
+    out
+}
+
+/// Puts values in for their names. A value is never read for marks again.
+pub fn fill(text: str, values: Vec<(str, str)>) -> str {
+    let out = ""
+    let at: u64 = 0
+    loop {
+        let from = text.find_from("{{", at) ?? break
+        let end = text.find_from("}}", from) ?? break
+        out.push(text[at..from])
+        let name = text[from + 2..end].clone()
+        match values.find({ v => v.0 == name }) {
+            .Some(v) => out.push(v.1)
+            .None => out.push(text[from..end + 2])
+        }
+        at = end + 2
+    }
+    out.push(text[at..])
+    out
+}
+
+test "blocks stay with their flag, and values are put in once" {
+    let text = "a{{#x}} x {{name}}{{/x}}{{#y}} y{{/y}} b {{other}}"
+    std.test.assert_eq("with x", fill(choose(text, ["x"]), [("name", "{{other}}"), ("other", "o")]), "a x {{other}} b o")
+    std.test.assert_eq("with none", choose(text, []), "a b {{other}}")
+}

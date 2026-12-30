@@ -1,7 +1,5 @@
-import { DEMO } from './brand'
 import type { Token } from './editor/engine'
 import { trackRequest } from './insights'
-import { at } from './route'
 
 export type Role = 'viewer' | 'editor' | 'admin' | 'owner'
 export type User = { id: string; email: string; name: string }
@@ -251,12 +249,10 @@ async function reach(url: string, how: RequestInit, first: number): Promise<{ re
 
 /** Asks the server. What comes back is what the server's own types say. A blob is JSON that the engine wrote. */
 export async function ask<T>(method: string, path: string, body?: unknown, patience?: number): Promise<T> {
-  // The demo has the answers that it needs as files.
-  if (DEMO && method !== 'GET') throw new Refused(501, words[501] ?? '')
   const sent = body === undefined || body instanceof Blob ? body : JSON.stringify(body)
   const size = sent instanceof Blob ? sent.size : (sent?.length ?? 0)
   const { res, data } = await reach(
-    at(`/api${path}${DEMO ? '.json' : ''}`),
+    `/api${path}`,
     {
       method,
       headers: { 'content-type': (body instanceof Blob && body.type) || 'application/json', 'x-csrf-token': csrf },
@@ -272,7 +268,7 @@ export async function ask<T>(method: string, path: string, body?: unknown, patie
 
 /** Gets a file, with the name that the server gives it, and how much of it was gone already. */
 export async function getFile(path: string): Promise<{ name: string; data: Blob; missing: number }> {
-  const { res, data } = await reach(at(`/api${path}`), {}, SLOW_MS)
+  const { res, data } = await reach(`/api${path}`, {}, SLOW_MS)
   if (!res.ok) throw new Refused(res.status, said(res.status, await data.text()))
   const name = res.headers.get('content-disposition')?.match(/filename="([^"]+)"/)?.[1] ?? 'Design'
   return { name, data, missing: Number(res.headers.get('x-missing') ?? 0) }

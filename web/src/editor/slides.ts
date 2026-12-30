@@ -2,7 +2,7 @@ import { track } from '../insights'
 import { download } from '../ui'
 import { zip } from '../zip'
 import { rgbaOf } from './color'
-import { placed, px, type Screen } from './engine'
+import { px, type Screen } from './engine'
 import {
   type Box,
   type Corners,
@@ -609,7 +609,7 @@ const slideOf = async (s: Studio, screen: Screen, pictures: PictureShelf, notes:
   frame.style.cssText = `position:fixed;left:-99999px;top:0;border:0;width:${Math.ceil(screen.w)}px;height:${Math.ceil(screen.h) || 900}px`
   const theme = s.dark.now ? 'dark' : ''
   const loaded = new Promise((done) => frame.addEventListener('load', done, { once: true }))
-  frame.srcdoc = placed(s.engine('html', { ids: [screen.id], title: screen.title, theme, use: 'picture' }))
+  frame.srcdoc = s.engine('html', { ids: [screen.id], title: screen.title, theme, use: 'picture' })
   document.body.append(frame)
   try {
     await loaded

@@ -1,0 +1,246 @@
+/// Turns the Markdown of `docs/` into HTML. It knows what these files use: headings, paragraphs, lists, tables, code, pictures and links.
+/// The files are ours, but every text still goes through `escaped`, which also keeps `{{` of a text from being taken for one of the marks
+/// in the templates.
+namespace site
+
+const SOURCE: str = "https://github.com/anything-that-has-blood/blooddesign"
+
+/// A heading with the words below it, for the list beside a page and for the search.
+pub struct Part { pub level: u64, pub id: str, pub title: str, pub text: str }
+
+/// A picture, by the name of its file and where that is in the repository.
+pub struct Picture { pub name: str, pub path: str, pub alt: str }
+
+/// A page. `lead` is its first paragraph, which says what the page is about.
+pub struct Paper { pub title: str = "", pub lead: str = "", pub about: str = "", pub html: str = "", pub parts: Vec<Part> = [], pub links: Vec<str> = [], pub pictures: Vec<Picture> = [] }
+
+pub fn escaped(text: str) -> str { text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("{{", "&#123;&#123;") }
+
+/// The name of a heading in an address, as GitHub makes it.
+pub fn anchor_of(title: str) -> str {
+    let out = ""
+    let name = plain(title).lower()
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_' { out.push(name[i..i + 1]) } else if c == ' ' { out.push("-") }
+    }
+    out
+}
+
+/// Where a link of a Markdown file leads on the site. What the site does not have is at GitHub.
+pub fn address_of(url: str, base: str) -> str {
+    if url.starts_with("https://") || url.starts_with("http://") || url.starts_with("#") || url.starts_with("mailto:") { return url.clone() }
+    let cut = url.find("#") ?? url.len()
+    let (path, part) = (url[0..cut].clone(), url[cut..].clone())
+    let name = last_of(path)
+    if name.ends_with(".md") {
+        let page = if name == "HOSTING.md" { "hosting" } else { name[0..name.len() - 3].clone() }
+        if contents().any({ g => g.pages.contains(page) }) { return "$base/docs/$page$part" }
+    }
+    let clean = path.replace("../", "")
+    "$SOURCE/blob/main/$clean$part"
+}
+
+priv fn last_of(path: str) -> str {
+    let steps = path.split("/")
+    steps[steps.len() - 1].clone()
+}
+
+/// The words of a line without the marks of Markdown.
+pub fn plain(line: str) -> str {
+    let out = ""
+    let i: u64 = 0
+    while i < line.len() {
+        let rest = line[i..]
+        if rest.starts_with("**") { i += 2 } else if rest.starts_with("`") { i += 1 } else if rest.starts_with("\\") && rest.len() > 1 { i += 1; out.push(first(line[i..])); i += first(line[i..]).len() } else if link_at(rest) is .Some(l) {
+            out.push(plain(l.words))
+            i += l.len
+        } else {
+            let c = first(rest)
+            out.push(c)
+            i += c.len()
+        }
+    }
+    out
+}
+
+priv fn first(text: str) -> str {
+    let end: u64 = 1
+    while end < text.len() && !text.is_char_boundary(end) { end += 1 }
+    text[0..std.num.min(end, text.len())].clone()
+}
+
+priv struct Link { words: str, url: str, len: u64, picture: bool }
+
+priv fn link_at(rest: str) -> Option<Link> {
+    let picture = rest.starts_with("![")
+    if !picture && !rest.starts_with("[") { return .None }
+    let from: u64 = if picture { 2 } else { 1 }
+    let mid = rest.find("](") ?? return .None
+    let end = rest.find_from(")", mid) ?? return .None
+    if rest[from..mid].contains("[") { return .None }
+    .Some(Link { words: rest[from..mid].clone(), url: rest[mid + 2..end].clone(), len: end + 1, picture })
+}
+
+/// The HTML of the words of a line.
+pub fn inline(line: str, base: str, mut links: Vec<str>) -> str {
+    let out = ""
+    let bold = false
+    let i: u64 = 0
+    while i < line.len() {
+        let rest = line[i..]
+        if rest.starts_with("**") {
+            out.push(if bold { "</strong>" } else { "<strong>" })
+            bold = !bold
+            i += 2
+        } else if rest.starts_with("`") {
+            let end = rest.find_from("`", 1) ?? rest.len() - 1
+            let code = rest[1..end].clone().replace("\\|", "|").clone()
+            out.push("<code>${escaped(code)}</code>")
+            i += end + 1
+        } else if rest.starts_with("\\") && rest.len() > 1 {
+            let c = first(line[i + 1..])
+            out.push(escaped(c))
+            i += 1 + c.len()
+        } else if link_at(rest) is .Some(l) {
+            let to = address_of(l.url, base)
+            if to.starts_with("$base/docs/") || to.starts_with("#") { links.push(to.clone()) }
+            out.push("<a href=\"${escaped(to)}\">${inline(l.words, base, mut links)}</a>")
+            i += l.len
+        } else {
+            let c = first(rest)
+            out.push(escaped(c))
+            i += c.len()
+        }
+    }
+    out
+}
+
+/// The cells of a row of a table. `\|` is no border.
+priv fn cells(line: str) -> Vec<str> {
+    let row = line.trim()
+    let out: Vec<str> = []
+    let now = ""
+    let i: u64 = 1
+    while i < row.len() {
+        let rest = row[i..]
+        if rest.starts_with("\\|") {
+            now.push("\\|")
+            i += 2
+        } else if rest.starts_with("|") {
+            out.push(now.trim().clone())
+            now = ""
+            i += 1
+        } else {
+            let c = first(rest)
+            now.push(c)
+            i += c.len()
+        }
+    }
+    out
+}
+
+/// How the mark of a list item is long, or 0 when the line begins none.
+priv fn item_mark(line: str) -> u64 {
+    if line.starts_with("- ") { return 2 }
+    let i: u64 = 0
+    while i < line.len() && line.byte(i) >= '0' && line.byte(i) <= '9' { i += 1 }
+    if i > 0 && line[i..].starts_with(". ") { i + 2 } else { 0 }
+}
+
+priv fn begins_block(line: str) -> bool { line.trim() == "" || line.starts_with("#") || line.starts_with("```") || line.starts_with("|") || line.starts_with("![") || item_mark(line) > 0 }
+
+const COPY: str = "<button type=\"button\" class=\"btn plain icon\" data-copy title=\"Copy\" aria-label=\"Copy\">{{icon copy}}</button>"
+
+pub fn read_paper(text: str, base: str) -> Paper {
+    let p = Paper {}
+    let lines = text.lines()
+    let i: u64 = 0
+    while i < lines.len() {
+        let line = lines[i].clone()
+        i += 1
+        if line.trim() == "" { continue }
+        if line.starts_with("```") {
+            let code = ""
+            while i < lines.len() && !lines[i].starts_with("```") {
+                code.push(lines[i])
+                code.push("\n")
+                i += 1
+            }
+            i += 1
+            p.html.push("<div class=\"code\"><pre tabindex=\"0\"><code>${escaped(code)}</code></pre>$COPY</div>\n")
+        } else if line.starts_with("# ") { p.title = line[2..].trim().clone() } else if line.starts_with("#") {
+            let level: u64 = 0
+            while line[level..].starts_with("#") { level += 1 }
+            let title = line[level..].trim().clone()
+            let id = anchor_of(title)
+            p.parts.push(Part { level, id: id.clone(), title: plain(title), text: "" })
+            p.html.push("<h$level id=\"$id\">${inline(title, base, mut p.links)}</h$level>\n")
+        } else if line.starts_with("|") {
+            let rows: Vec<Vec<str>> = [cells(line)]
+            while i < lines.len() && lines[i].starts_with("|") {
+                rows.push(cells(lines[i]))
+                i += 1
+            }
+            p.html.push("<div class=\"table\" tabindex=\"0\"><table><thead><tr>")
+            for c in rows[0] { p.html.push("<th>${inline(c, base, mut p.links)}</th>") }
+            p.html.push("</tr></thead><tbody>")
+            for r in 2..rows.len() {
+                p.html.push("<tr>")
+                for c in rows[r] {
+                    p.html.push("<td>${inline(c, base, mut p.links)}</td>")
+                    p.tell(c)
+                }
+                p.html.push("</tr>")
+            }
+            p.html.push("</tbody></table></div>\n")
+        } else if item_mark(line) > 0 {
+            let tag = if line.starts_with("- ") { "ul" } else { "ol" }
+            // A list that goes on after a piece of code goes on counting.
+            let from = if tag == "ol" { line[0..item_mark(line) - 2].clone() } else { "1" }
+            p.html.push(if from == "1" { "<$tag>" } else { "<$tag start=\"$from\">" })
+            let item = line[item_mark(line)..].clone()
+            loop {
+                while i < lines.len() && lines[i].starts_with("  ") && lines[i].trim() != "" {
+                    item.push(" ")
+                    item.push(lines[i].trim())
+                    i += 1
+                }
+                p.html.push("<li>${inline(item, base, mut p.links)}</li>")
+                p.tell(item)
+                if i >= lines.len() || item_mark(lines[i]) == 0 { break }
+                item = lines[i][item_mark(lines[i])..].clone()
+                i += 1
+            }
+            p.html.push("</$tag>\n")
+        } else if line.starts_with("![") {
+            let .Some(l) = link_at(line) else { continue }
+            let name = last_of(l.url)
+            p.html.push("{{picture $name}}\n")
+            p.pictures.push(Picture { name, path: if l.url.starts_with("../") { l.url[3..].clone() } else { "docs/${l.url}" }, alt: l.words.clone() })
+        } else {
+            let words = line.trim().clone()
+            while i < lines.len() && !begins_block(lines[i]) {
+                words.push(" ")
+                words.push(lines[i].trim())
+                i += 1
+            }
+            if p.lead == "" && p.parts.len() == 0 && p.html == "" {
+                p.lead = inline(words, base, mut p.links)
+                p.about = plain(words)
+            } else {
+                p.html.push("<p${if words.starts_with("**Note:**") { " class=\"note\"" } else { "" }}>${inline(words, base, mut p.links)}</p>\n")
+                p.tell(words)
+            }
+        }
+    }
+    p
+}
+
+/// Adds words to the last heading, for the search.
+priv fn Paper.tell(mut p: Paper, words: str) {
+    if p.parts.len() == 0 { return }
+    let at = p.parts.len() - 1
+    if p.parts[at].text != "" { p.parts[at].text.push(" ") }
+    p.parts[at].text.push(plain(words))
+}

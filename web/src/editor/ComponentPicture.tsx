@@ -1,5 +1,4 @@
 import { createEffect, createSignal, onSettled } from 'solid-js'
-import { placed } from './engine'
 import type { Studio } from './studio'
 
 /** As wide as a phone, for a component that fills its parent. */
@@ -17,7 +16,7 @@ export function ComponentPicture(props: { s: Studio; html: () => string }) {
   let shown = ''
   let later = 0
   const show = () => {
-    const html = placed(props.html())
+    const html = props.html()
     if (!frame || html === shown) return
     shown = html
     frame.style.width = `${PAGE_WIDTH}px`

@@ -4,15 +4,14 @@ import { Opening, Wait } from './opening'
 import '@fontsource-variable/geist'
 import '@fontsource-variable/geist-mono'
 import { why } from './api'
-import { DEMO } from './brand'
+import './base.css'
 import './look.css'
 import { me, refresh } from './me'
 import { AskInsights } from './pages/ask-insights'
 import { Consent } from './pages/consent'
 import { Desk } from './pages/desk'
-import { Landing } from './pages/landing'
 import { ComeBack, ComeBackWithRepos, Enter, Sign, Start } from './pages/sign'
-import { at as address, CODE_MS, go, loadsLater, path, within } from './route'
+import { CODE_MS, go, loadsLater, path, within } from './route'
 import { Menus, Toasts } from './ui'
 
 const editor = () => import('./editor/Editor')
@@ -36,11 +35,15 @@ const FromCode = lazy(() =>
 loadsLater('d', editor)
 loadsLater('try', trial)
 
+/** Where this page was loaded. The server answers `/` with the landing page for whoever has no session, so the app sees that address
+ * without a user only where the server has no landing page. */
+const landed = location.pathname
+const FRONT = 'the landing page'
+
 function App() {
   const [trouble, setTrouble] = createSignal('')
   const at = createMemo(() => path().split('/').filter(Boolean))
-  // The demo has no more than these two.
-  const first = () => (DEMO && at().length > 0 && at()[0] !== 'try' ? 'nothing' : (at()[0] ?? ''))
+  const first = () => at()[0] ?? ''
   const second = () => at()[1] ?? ''
   const load = () => refresh().catch((error) => setTrouble(why(error)))
   onSettled(() => {
@@ -56,10 +59,12 @@ function App() {
       if (now.local && ['login', 'signup', 'forgot'].includes(first())) return '/'
       const home = now.workspaces[0]
       if (first() === '' && now.user && home) return `/w/${home.id}`
+      if (first() === '' && !now.user) return landed === '/' ? '/login' : FRONT
       return ''
     },
     (to) => {
-      if (to) go(to, true)
+      if (to === FRONT) location.replace('/')
+      else if (to) go(to, true)
     },
   )
   return (
@@ -76,14 +81,11 @@ function App() {
             fallback={
               <div class="wait">
                 <p>
-                  There is nothing here. <a href={address('/')}>Go to the start</a>
+                  There is nothing here. <a href="/">Go to the start</a>
                 </p>
               </div>
             }
           >
-            <Match when={first() === '' && !me()?.user}>
-              <Landing />
-            </Match>
             <Match when={first() === ''}>
               <div class="wait" />
             </Match>

@@ -805,6 +805,28 @@ test "a design keeps versions while people work" {
     }
 }
 
+test "the landing page is for who has no session, and the documentation for all" {
+    let site = Site { name: "Paint & Co", signup_allow: "ada@yard.test", contact: "", guests: 2, stripe_key: "", ..TEST_SITE.clone() }
+    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Test, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(site), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, Pantry.Memory, SqlSessions, bl.otel.Off, App("page") } {
+        let _ = sql.migrate(migrations())?
+        std.sys.Fs.make_dir_all("page/site/pages/docs")?
+        std.sys.Fs.write("page/index.html", std.slice.to_vec(b"<head><title>blooddesign</title></head>"))?
+        std.sys.Fs.write("page/site/pages/index.html", std.slice.to_vec(b"{{name}} {{handle}}{{#open}} open{{/open}}{{#invited}} invited{{/invited}}{{#sells}} plans{{/sells}}{{#guests}} guests{{/guests}}{{#imprint}} imprint{{/imprint}}"))?
+        std.sys.Fs.write("page/site/pages/docs/index.html", std.slice.to_vec(b"docs{{#inside}} inside{{/inside}}{{#outside}} outside{{/outside}}"))?
+        std.sys.Fs.write("page/site/pages/docs/play.html", std.slice.to_vec(b"about play"))?
+        let guest = Visitor { cookie: "", csrf: "" }
+        std.test.assert_eq("the landing page", guest.get("/"), "Paint &amp; Co paint-co invited guests")
+        std.test.assert_eq("the documentation", guest.get("/docs/"), "docs outside")
+        std.test.assert_eq("a page of it", guest.get("/docs/play"), "about play")
+        assert (guest.send("GET", "/", "").header("vary") ?? "").contains("cookie")
+        for other in ["/docs/none", "/docs/index", "/docs/Play", "/login"] { assert guest.get(other).contains("<title>") }
+        assert guest.send("GET", "/site/pages/index.html", "").status == 404
+        let ada = joined("ada")
+        assert ada.get("/").contains("<title>")
+        std.test.assert_eq("the documentation inside", ada.get("/docs"), "docs inside")
+    }
+}
+
 test "another name and logo take the place of ours" {
     let site = Site { name: "Paint & Co", brand: "brand", umami: "a-website", ..TEST_SITE.clone() }
     provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Test, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(site), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, Pantry.Memory, SqlSessions, bl.otel.Off, App("page") } {

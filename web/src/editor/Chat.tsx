@@ -2,7 +2,6 @@ import { ArrowUp, Check, Eraser, LibraryBig, Paperclip, Square, TriangleAlert, U
 import type { Element as Piece } from 'solid-js'
 import { createEffect, createMemo, createSignal, For, Show } from 'solid-js'
 import { type AgentTurn, keepPicture, type Message, type Part, post, remove, type Skill } from '../api'
-import { DEMO } from '../brand'
 import { Act, colorOf, Icon, Trouble, tellWhy, useWork } from '../ui'
 import { choose, loadShelf, rulesOf, search, unchoose } from './skills'
 import { joined, partsOf, type Studio } from './studio'
@@ -206,15 +205,13 @@ export function Chat(props: { s: Studio; toLibrary: () => void; connect?: () => 
                 ? 'Connect an AI model'
                 : props.connect
                   ? 'Let your own agent draw here'
-                  : DEMO
-                    ? 'The agent is not in the demo'
-                    : 'The agent needs an account'}
+                  : 'The agent needs an account'}
             </h3>
             <p class="hint">
               {props.connect
                 ? 'Claude Code, Codex and others can work on this canvas while you watch. With an account you bring any model.'
                 : !s.stays
-                  ? `${DEMO ? 'On your own computer' : 'With an account'} you bring any model, and it draws on this canvas with you.`
+                  ? 'With an account you bring any model, and it draws on this canvas with you.'
                   : manages(s)
                     ? 'Use a key of your own, or connect the coding agent that you have.'
                     : 'This workspace has no model yet. An admin of the workspace can add one.'}

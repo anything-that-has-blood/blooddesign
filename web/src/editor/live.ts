@@ -1,5 +1,3 @@
-import { at } from '../route'
-
 /** What a live frame says to the page around it. All else that its code may send is left alone. */
 type Said = 'blooddesign:ready' | 'blooddesign:leave'
 export type Code = { code: string; theme: string }
@@ -27,7 +25,7 @@ export class Runner {
     this.all.set(frame, code)
     frame.setAttribute('sandbox', 'allow-scripts')
     frame.removeAttribute('srcdoc')
-    frame.src = at('/live.html')
+    frame.src = '/live.html'
   }
 
   /** Gives a frame its code again. It starts anew only if more than values has changed. */

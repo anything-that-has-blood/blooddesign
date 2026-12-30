@@ -1,4 +1,4 @@
-# A design as a folder
+# Files of a design folder
 
 `blooddesign` can keep a design as a folder of text files, so that it lies in Git beside the code. This page describes the form.
 [`engine/folder.blood`](../engine/folder.blood) writes and reads it.

@@ -1,0 +1,39 @@
+/// What people see before they come in: the landing page, and the documentation. `site/` makes both, and this fills in what depends
+/// on the server and on who asks. The app is only loaded behind them.
+namespace server
+
+/// The page of the site at this address. None when the app answers it: a design tool is no place for a landing page once somebody is in.
+priv fn front(req: bl.Req, page: str) -> Option<bl.Resp> needs { Settings, std.sys.Fs } {
+    let inside = req.session.is_some()
+    let name = if req.path == "/" && !inside { "index" } else if req.path == "/docs" || req.path == "/docs/" { "docs/index" } else if req.path.starts_with("/docs/") && is_page(req.path["/docs/".len()..]) { req.path[1..].clone() } else { return .None }
+    // Somebody who builds only the app has no such pages.
+    let raw = std.sys.Fs.read("$page/site/pages/$name.html") catch { _ => return .None }
+    let its = Settings.site()
+    let flags: Vec<str> = ["server", if inside { "inside" } else { "outside" }, if is_open(its.signup_allow) { "open" } else { "invited" }]
+    if its.stripe_key != "" { flags.push("sells") }
+    if its.guests > 0 { flags.push("guests") }
+    if its.contact != "" { flags.push("contact") }
+    flags.append_move(papers())
+    let values: Vec<(str, str)> = [("name", engine.escape_attr(its.name)), ("handle", handle_of(its.name)), ("origin", engine.escape_attr(its.origin)), ("mail", engine.escape_attr(its.contact))]
+    let html = template.fill(template.choose(std.text.from_utf8_lossy(raw), flags), values)
+    let resp = if takes_gzip(req) { bl.Resp.bytes(200, std.compress.gzip.compress_level(std.bytes.of_str(html), 3), "text/html; charset=utf-8").with_header("content-encoding", "gzip") } else { bl.Resp.html(200, html) }
+    .Some(resp.with_header("vary", "accept-encoding, cookie"))
+}
+
+/// Whether this is the name of a page, and nothing that leads to another file.
+priv fn is_page(name: str) -> bool {
+    let letters: [u8] = name
+    for c in letters { if !((c >= 'a' && c <= 'z') || c == '-') { return false } }
+    name != "" && name != "index"
+}
+
+/// The name for a command, which takes no spaces. The app has the same in `brand.ts`.
+priv fn handle_of(name: str) -> str {
+    let out = ""
+    let low = name.lower()
+    for i in 0..low.len() {
+        let c = low.byte(i)
+        if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') { out.push(low[i..i + 1]) } else if !out.ends_with("-") { out.push("-") }
+    }
+    out
+}
