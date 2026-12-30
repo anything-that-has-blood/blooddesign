@@ -1,12 +1,19 @@
 namespace painter
 
-const PLAIN: str = "rgb(255, 255, 255)\t0px\t0px\t0px\t0px\trgb(0, 0, 0)\trgb(0, 0, 0)\trgb(0, 0, 0)\trgb(0, 0, 0)\t0px\t0px\t0px\t0px\tnone\t1\tvisible\tnone\tnone\tnone\tcover\trgb(17, 17, 17)\tnone\tnormal\tnone\tnone\tsolid\tnone\t0px\trgb(0, 0, 0)\t0px\tnormal\t50% 50%\tnone\tauto\t0% 0%\trepeat\tborder-box\t9\t12px"
+const PLAIN: str = "rgb(255, 255, 255)\t0px\t0px\t0px\t0px\trgb(0, 0, 0)\trgb(0, 0, 0)\trgb(0, 0, 0)\trgb(0, 0, 0)\t0px\t0px\t0px\t0px\tnone\t1\tvisible\tnone\tnone\tnone\tcover\trgb(17, 17, 17)\tnone\tnormal\tnone\tnone\tsolid\tnone\t0px\trgb(0, 0, 0)\t0px\tnormal\t50% 50%\tnone\tauto\t0% 0%\trepeat\tborder-box\tnone\t9\t12px"
 
 fn sample() -> Scene {
     let s = Scene.new()
     s.styles.push(Style.read(PLAIN))
     s.styles.push(Style.read(PLAIN.replace("visible", "hidden").replace("\t1\t", "\t0.5\t")))
     s
+}
+
+/// The calls that draw: the first quad, how many, and the picture.
+fn drawn(s: Scene) -> Vec<f32> {
+    let out: Vec<f32> = []
+    for i in 0..s.calls.len() / CALL { if s.calls[i * CALL] == 0.0 { for k in 1..4u64 { out.push(s.calls[i * CALL + k]) } } }
+    out
 }
 
 /// One quad of the screen as it goes to the card.
@@ -36,11 +43,11 @@ test "only what is in view is drawn, and pictures part the calls" {
     s.set_picture(5, 100.0, 100.0)
     s.build()
     s.frame(EVERYWHERE)
-    assert s.calls == [0.0, 5.0, 5.0, 5.0, 2.0, 6.0]
+    assert drawn(s) == [0.0, 5.0, 5.0, 5.0, 2.0, 6.0]
     // Cover: all of the width, and the middle half of the height.
     assert row(s, 4)[28..32].to_vec() == [0.0, 0.25, 1.0, 0.75]
     s.frame(Rect { left: 900.0, top: -10.0, right: 1100.0, bottom: 10.0 })
-    assert s.calls == [1.0, 1.0, 0.0]
+    assert drawn(s) == [1.0, 1.0, 0.0]
 }
 
 test "a word is painted once, and again sharp for the zoom" {
@@ -161,4 +168,36 @@ test "the shadows of a line of words lie below all of them" {
     assert s.quads.len() == 5 * ROW && row(s, 1)[12] == 1.0 && row(s, 2)[12] == 1.0 && row(s, 3)[12] < 0.1
     // Two words, and both once more blurred.
     assert s.jobs.len() == 40 && s.jobs[9] + s.jobs[19] + s.jobs[29] + s.jobs[39] == 4.0
+}
+
+/// The look of the sample with other values: half seen as a whole, and blurred as a whole.
+fn with_wholes() -> Scene {
+    let s = sample()
+    s.styles.push(Style.read("${PLAIN.replace("\t1\tvisible", "\t0.5\tvisible")}\twhole"))
+    s.styles.push(Style.read("${PLAIN.replace("none\tnone\tnone\tcover", "none\tnone\tblur(10px)\tcover")}\twhole"))
+    s
+}
+
+test "what is seen through as a whole is drawn beside the canvas" {
+    let s = with_wholes()
+    // A half seen box with another one in it, and one beside it.
+    s.set_screen(0, [0.0, -1.0, 0.0, 0.0, 200.0, 100.0, 400.0, 200.0, 0.0, 0.0, 2.0, 0.0, 100.0, 50.0, 50.0, 50.0, 0.0, 1.0, 0.0, 0.0, 120.0, 50.0, 30.0, 30.0, 0.0, 0.0, 0.0, 0.0, 300.0, 50.0, 20.0, 20.0])
+    s.build()
+    s.frame(EVERYWHERE)
+    let kinds: Vec<f32> = []
+    for i in 0..s.calls.len() / CALL { kinds.push(s.calls[i * CALL]) }
+    assert kinds == [0.0, 1.0, 0.0, 2.0, 0.0] && drawn(s) == [0.0, 1.0, 0.0, 2.0, 2.0, 0.0, 4.0, 1.0, 0.0]
+    // The result has the opacity, and its parts have none.
+    assert row(s, 1)[36] == WHOLE_OF && row(s, 1)[39] == 0.5 && row(s, 2)[39] == 1.0 && row(s, 3)[39] == 1.0
+    s.frame(Rect { left: 290.0, top: 40.0, right: 310.0, bottom: 60.0 })
+    assert drawn(s) == [0.0, 1.0, 0.0, 4.0, 1.0, 0.0]
+}
+
+test "what moves in a whole stays in it" {
+    let s = with_wholes()
+    s.set_screen(0, [0.0, -1.0, 3.0, 0.0, 100.0, 50.0, 50.0, 50.0, 0.0, 0.0, 0.0, 0.0, 100.0, 50.0, 30.0, 30.0])
+    s.build()
+    let was = row(s, 0)
+    assert was[2] == 25.0 + 60.0 + 30.0
+    assert s.move_item(0, 1, 500.0, 0.0) && row(s, 0)[0] + row(s, 0)[2] >= 615.0 && row(s, 2)[0] == 600.0
 }

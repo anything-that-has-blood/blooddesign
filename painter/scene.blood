@@ -20,6 +20,17 @@ const HOLLOW: f32 = 5.0
 const LINEAR: f32 = 6.0
 const RADIAL: f32 = 7.0
 const CONIC: f32 = 8.0
+/// What has been drawn beside the canvas, and what lies behind an element.
+const WHOLE_OF: f32 = 9.0
+const GLASS: f32 = 10.0
+
+/// What a call asks for: quads, to begin and to end what is drawn beside the canvas, and to change what lies behind.
+const DRAW: u32 = 0
+const BEGIN: u32 = 1
+const END: u32 = 2
+const BEHIND: u32 = 3
+/// How many numbers a call has: what, the first quad, how many or the style, the picture, and the place.
+pub const CALL: u64 = 8
 
 /// An element, or a word in it. `parent` is an item before it on the same screen, or -1. The middle and the size are those before a turn.
 /// `what` is the number of a word, a picture or a drawing.
@@ -36,15 +47,16 @@ fn Rect.holds(a: Rect, x: f32, y: f32) -> bool { x >= a.left && x < a.right && y
 
 /// What an item passes on to those in it.
 @derive(Copy)
-priv struct Around { turn: Turn = Turn {}, opacity: f32 = 1.0, clip: Rect = EVERYWHERE, round: Rect = EVERYWHERE, bend: f32 = 0.0, under: Line = Line {}, through: Line = Line {} }
+priv struct Around { turn: Turn = Turn {}, opacity: f32 = 1.0, clip: Rect = EVERYWHERE, paint: Rect = EVERYWHERE, round: Rect = EVERYWHERE, bend: f32 = 0.0, under: Line = Line {}, through: Line = Line {} }
 
 /// A line along the words, in the colour and the size of the element that asks for it.
 @derive(Copy)
 priv struct Line { ink: Colour = Colour {}, letters: f32 = 0.0 }
 
-/// Quads that go to the card together, because they need the same picture. 0 is none.
+/// Quads that go to the card together, because they need the same picture. 0 is none. One of another kind has the quad that shows
+/// the result as its first, and as its count the style with the steps.
 @derive(Copy)
-priv struct Batch { first: u64, count: u64, picture: u32 }
+priv struct Batch { first: u64, count: u64, picture: u32, kind: u32 = 0 }
 
 /// A word or a drawing on the canvas, and the quad that shows it.
 @derive(Copy)
@@ -225,6 +237,25 @@ pub fn Scene.move_item(mut s: Scene, at: u64, item: u64, x: f32, y: f32) -> bool
             }
         }
         s.touch(one.first + from, one.first + to)
+        // What is drawn beside the canvas around it has to hold it still.
+        let up = holder
+        let far = reach
+        while up >= 0 {
+            let k = up.to_u64()
+            let st = s.styles.get_view(one.items[k].style)
+            if st is .Some(look) && look.whole {
+                let quad = one.starts[k] + if look.glass.len() > 0 { 1u64 } else { 0u64 }
+                let by = spread_of(look.steps)
+                far = Rect { left: far.left - by, top: far.top - by, right: far.right + by, bottom: far.bottom + by }
+                let at = quad * ROW
+                let old = Rect { left: one.quads[at] - one.quads[at + 2], top: one.quads[at + 1] - one.quads[at + 3], right: one.quads[at] + one.quads[at + 2], bottom: one.quads[at + 1] + one.quads[at + 3] }
+                far = far.with(old)
+                one.stretch(quad, far)
+                for n in 0..4u64 { s.quads[(one.first + quad) * ROW + n] = one.quads[at + n] }
+                s.touch(one.first + quad, one.first + quad + 1)
+            }
+            up = one.items[k].parent
+        }
     }
     s.screens[at] = move one
     fits
@@ -260,9 +291,12 @@ priv fn Scene.fill(s: Scene, mut one: Screen, mut rows: Rows, at: u64) {
 
 /// Makes the quads of some items, and says how far they reach. What holds them has been made before.
 priv fn Scene.fill_part(s: Scene, mut one: Screen, mut rows: Rows, at: u64, from: u64, end: u64) -> Rect {
-    let reach = Rect { left: 1000000000.0, top: 1000000000.0, right: -1000000000.0, bottom: -1000000000.0 }
+    let reach = NOWHERE
+    // What is drawn beside the canvas and is not closed yet: the item, its quad, and how far all in it reaches.
+    let open: Vec<Whole> = []
     for i in from..end {
         let it = one.items[i]
+        while open.len() > 0 && it.parent < open[open.len() - 1].item.to_i64() { reach = one.close(mut open, reach, s.styles) }
         one.start(i)
         let out = if it.parent < 0 { Around {} } else { one.around[it.parent.to_u64()] }
         if it.kind == WORD || it.style >= s.styles.len() {
@@ -272,7 +306,7 @@ priv fn Scene.fill_part(s: Scene, mut one: Screen, mut rows: Rows, at: u64, from
                 if s.styles[it.style].glows.len() > 0 && !one.goes_on(i) { one.glow(i, s.styles[it.style], out, at) }
                 one.mark(stamp, it, out, s.styles[it.style].ink, at)
                 one.underline(i, out, s.styles[it.style].rise)
-                reach = widen(reach, it, out.turn)
+                if open.len() > 0 { open[open.len() - 1].reach = widen(open[open.len() - 1].reach, it, out.turn) } else { reach = widen(reach, it, out.turn) }
             }
             continue
         }
@@ -280,6 +314,20 @@ priv fn Scene.fill_part(s: Scene, mut one: Screen, mut rows: Rows, at: u64, from
         let own = Around { turn: if st.turn.is_none() { out.turn } else { out.turn.then(st.turn) }, opacity: out.opacity * st.opacity, ..out }
         if st.under { own.under = Line { ink: st.ink, letters: st.letters } }
         if st.through { own.through = Line { ink: st.ink, letters: st.letters } }
+        if st.glass.len() > 0 && own.opacity > 0.0 && it.w > 0.0 && it.h > 0.0 {
+            one.batches.push(Batch { first: one.quads.len() / ROW, count: it.style, picture: 0, kind: BEHIND })
+            one.add(Quad { x: it.x, y: it.y, w: it.w, h: it.h, radii: corners(st.radii.clone(), it.w, it.h, 0.0), way: GLASS }, own)
+        }
+        if st.whole {
+            let quad = one.quads.len() / ROW
+            one.batches.push(Batch { first: quad, count: it.style, picture: 0, kind: BEGIN })
+            // As large as all that is in it, which is known at the end.
+            one.add(Quad { x: it.x, y: it.y, w: 0.0, h: 0.0, way: WHOLE_OF, soft: st.blend }, Around { turn: Turn {}, ..own })
+            open.push(Whole { item: i, quad, style: it.style, reach: NOWHERE })
+            own.opacity = if own.opacity > 0.0 { 1.0 } else { 0.0 }
+            own.paint = EVERYWHERE
+            own.bend = 0.0
+        }
         if own.opacity > 0.0 && it.w > 0.0 && it.h > 0.0 {
             one.shade(it, st, own)
             one.paint_box(it, st, own, mut rows)
@@ -290,11 +338,12 @@ priv fn Scene.fill_part(s: Scene, mut one: Screen, mut rows: Rows, at: u64, from
                 let width: Vec<f32> = [st.outline, st.outline, st.outline, st.outline]
                 one.push(Quad { x: it.x, y: it.y, w: it.w + more * 2.0, h: it.h + more * 2.0, radii: corners(st.radii.clone(), it.w, it.h, more), border: width, edge: st.outline_edge, way: FLAT }, own)
             }
-            reach = widen(reach, it, own.turn)
+            if open.len() > 0 { open[open.len() - 1].reach = shaded(widen(open[open.len() - 1].reach, it, own.turn), it, st) } else { reach = widen(reach, it, own.turn) }
         }
         if st.clips && own.turn.is_none() {
             let inner = Rect { left: it.x - it.w / 2.0 + st.border[3], top: it.y - it.h / 2.0 + st.border[0], right: it.x + it.w / 2.0 - st.border[1], bottom: it.y + it.h / 2.0 - st.border[2] }
             own.clip = own.clip.common(inner)
+            own.paint = own.paint.common(inner)
             let bend = std.num.max(st.radii[0], std.num.max(st.radii[1], std.num.max(st.radii[2], st.radii[3]))) - st.border[0]
             if bend > 0.0 {
                 own.round = inner
@@ -303,7 +352,45 @@ priv fn Scene.fill_part(s: Scene, mut one: Screen, mut rows: Rows, at: u64, from
         }
         one.pass_on(i, own)
     }
+    while open.len() > 0 { reach = one.close(mut open, reach, s.styles) }
     reach
+}
+
+const NOWHERE: Rect = Rect { left: 1000000000.0, top: 1000000000.0, right: -1000000000.0, bottom: -1000000000.0 }
+
+@derive(Copy)
+priv struct Whole { item: u64, quad: u64, style: u64, reach: Rect }
+
+fn Rect.with(a: Rect, b: Rect) -> Rect { Rect { left: std.num.min(a.left, b.left), top: std.num.min(a.top, b.top), right: std.num.max(a.right, b.right), bottom: std.num.max(a.bottom, b.bottom) } }
+
+/// Ends the last one that is open, and says how far the one around it reaches now.
+priv fn Screen.close(mut s: Screen, mut open: Vec<Whole>, reach: Rect, styles: view Vec<Style>) -> Rect {
+    let w = open.pop() ?? return reach
+    s.batches.push(Batch { first: w.quad, count: w.style, picture: 0, kind: END })
+    if w.reach.right <= w.reach.left { return reach }
+    let far = spread_of(styles[w.style].steps)
+    let r = Rect { left: w.reach.left - far, top: w.reach.top - far, right: w.reach.right + far, bottom: w.reach.bottom + far }
+    s.stretch(w.quad, r)
+    if open.len() == 0 { return reach.with(r) }
+    let last = open.len() - 1
+    open[last].reach = open[last].reach.with(r)
+    reach
+}
+
+priv fn Screen.stretch(mut s: Screen, quad: u64, r: Rect) {
+    let at = quad * ROW
+    s.quads[at] = (r.left + r.right) / 2.0
+    s.quads[at + 1] = (r.top + r.bottom) / 2.0
+    s.quads[at + 2] = (r.right - r.left) / 2.0
+    s.quads[at + 3] = (r.bottom - r.top) / 2.0
+}
+
+/// With its shadows, which may reach further than what is allowed for others.
+priv fn shaded(r: Rect, it: Item, st: view Style) -> Rect {
+    let far: f32 = 0.0
+    for d in st.shadows { far = std.num.max(far, std.num.max(d.x.abs(), d.y.abs()) + d.blur * 1.5 + d.spread) }
+    if far <= 60.0 { return r }
+    r.with(Rect { left: it.x - it.w / 2.0 - far, top: it.y - it.h / 2.0 - far, right: it.x + it.w / 2.0 + far, bottom: it.y + it.h / 2.0 + far })
 }
 
 priv fn Screen.pass_on(mut s: Screen, i: u64, a: Around) { if i < s.around.len() { s.around[i] = a } else { s.around.push(a) } }
@@ -326,16 +413,21 @@ priv fn Screen.push(mut s: Screen, q: Quad, a: Around) {
     let at = s.quads.len() / ROW
     let last = s.batches.len()
     // Quads without a picture go along with any.
-    if last > 0 && (q.picture == 0 || s.batches[last - 1].picture == q.picture || s.batches[last - 1].picture == 0) {
+    if last > 0 && s.batches[last - 1].kind == DRAW && (q.picture == 0 || s.batches[last - 1].picture == q.picture || s.batches[last - 1].picture == 0) {
         s.batches[last - 1].count += 1
         if q.picture != 0 { s.batches[last - 1].picture = q.picture }
     } else { s.batches.push(Batch { first: at, count: 1, picture: q.picture }) }
+    s.add(q, a)
+}
+
+/// A quad that no call draws by itself.
+priv fn Screen.add(mut s: Screen, q: Quad, a: Around) {
     for v in [q.x, q.y, q.w / 2.0, q.h / 2.0, a.turn.a, a.turn.b, a.turn.c, a.turn.d] { s.quads.push(v) }
     for v in q.radii { s.quads.push(v) }
     for v in [q.fill.r, q.fill.g, q.fill.b, q.fill.a] { s.quads.push(v) }
     for v in q.border { s.quads.push(v) }
     for v in [q.edge.r, q.edge.g, q.edge.b, q.edge.a] { s.quads.push(v) }
-    for r in [a.clip, q.uv, a.round] { for v in [r.left, r.top, r.right, r.bottom] { s.quads.push(v) } }
+    for r in [a.paint, q.uv, a.round] { for v in [r.left, r.top, r.right, r.bottom] { s.quads.push(v) } }
     for v in [q.way, q.soft, a.bend, a.opacity] { s.quads.push(v) }
 }
 
@@ -551,20 +643,36 @@ pub fn Scene.sharpen(mut s: Scene, scale: f32, view: Rect) -> bool {
 
 // ── Each frame ──
 
-/// What the card has to draw for a view: the first quad, how many, and the picture, three numbers for each call.
+/// What the card has to do for a view, `CALL` numbers for each call.
 pub fn Scene.frame(mut s: Scene, view: Rect) {
     s.calls.clear()
     for i in 0..s.screens.len() {
         if !s.screens[i].reach.meets(view) { continue }
         let first = s.screens[i].first
+        // While what is drawn beside the canvas is out of view, all in it is left out.
+        let hidden: Option<u64> = .None
         for b in s.screens[i].batches {
+            if hidden is .Some(quad) {
+                if b.kind == END && b.first == quad { hidden = .None }
+                continue
+            }
             let from = (first + b.first).to_f32()
+            if b.kind != DRAW {
+                let q = (first + b.first) * ROW
+                let r = Rect { left: s.quads[q] - s.quads[q + 2], top: s.quads[q + 1] - s.quads[q + 3], right: s.quads[q] + s.quads[q + 2], bottom: s.quads[q + 1] + s.quads[q + 3] }
+                if !r.meets(view) {
+                    if b.kind == BEGIN { hidden = .Some(b.first) }
+                    continue
+                }
+                for v in [b.kind.to_f32(), from, b.count.to_f32(), 0.0, r.left, r.top, r.right, r.bottom] { s.calls.push(v) }
+                continue
+            }
             let n = s.calls.len()
-            let joins = n > 0 && s.calls[n - 3] + s.calls[n - 2] == from && (b.picture == 0 || s.calls[n - 1] == 0.0 || s.calls[n - 1] == b.picture.to_f32())
+            let joins = n > 0 && s.calls[n - CALL] == 0.0 && s.calls[n - CALL + 1] + s.calls[n - CALL + 2] == from && (b.picture == 0 || s.calls[n - CALL + 3] == 0.0 || s.calls[n - CALL + 3] == b.picture.to_f32())
             if joins {
-                s.calls[n - 2] += b.count.to_f32()
-                if b.picture != 0 { s.calls[n - 1] = b.picture.to_f32() }
-            } else { for v in [from, b.count.to_f32(), b.picture.to_f32()] { s.calls.push(v) } }
+                s.calls[n - CALL + 2] += b.count.to_f32()
+                if b.picture != 0 { s.calls[n - CALL + 3] = b.picture.to_f32() }
+            } else { for v in [0.0f32, from, b.count.to_f32(), b.picture.to_f32(), 0.0, 0.0, 0.0, 0.0] { s.calls.push(v) } }
         }
     }
 }

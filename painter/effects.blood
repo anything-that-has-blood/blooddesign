@@ -1,0 +1,102 @@
+/// Filters and blend modes: what is done to an element together with all that is in it. It is drawn beside the canvas first.
+namespace painter
+
+/// The kinds of a step.
+const COLOURS: f32 = 0.0
+const BLUR: f32 = 1.0
+const DROP: f32 = 2.0
+/// How many numbers a step has: its kind, and then a matrix of colours with four lines of five, or how far it is blurred, or a
+/// shadow with its shift, its blur and its colour.
+pub const STEP: u64 = 24
+
+const BLENDS: Vec<str> = ["normal", "multiply", "screen", "overlay", "darken", "lighten", "color-dodge", "color-burn", "hard-light", "soft-light", "difference", "exclusion", "hue", "saturation", "color", "luminosity"]
+
+/// The number of a blend mode in the shader. 0 is none.
+fn blend_of(name: str) -> Option<f32> {
+    for i in 0..BLENDS.len() { if BLENDS[i] == name { return .Some(i.to_f32()) } }
+    .None
+}
+
+/// The steps of a filter, one after the other. None if one of them is not known.
+fn steps_of(text: str) -> Option<Vec<Vec<f32>>> {
+    let out: Vec<Vec<f32>> = []
+    if text == "none" || text == "" { return .Some(out) }
+    for one in functions(text) {
+        let open = one.find("(") ?? return .None
+        let inner = one[open + 1..one.len() - 1].trim().clone()
+        let v: f32 = if inner == "" { 1.0 } else if inner.ends_with("%") { number(inner) / 100.0 } else { number(inner) }
+        let step: Vec<f32> = match one[0..open].clone() {
+            "blur" => [BLUR, if inner == "" { 0.0 } else { v }]
+            "drop-shadow" => {
+                let close = inner.find(")") ?? return .None
+                let c = colour_of(inner[0..close + 1].clone()) ?? return .None
+                let n = inner[close + 1..].trim().split(" ").map({ p => number(p) })
+                if n.len() < 2 { return .None }
+                [DROP, n[0], n[1], if n.len() > 2 { n[2] } else { 0.0 }, c.r * c.a, c.g * c.a, c.b * c.a, c.a]
+            }
+            "brightness" => plain(v, 0.0)
+            "contrast" => plain(v, 0.5 - 0.5 * v)
+            "invert" => plain(1.0 - 2.0 * std.num.min(v, 1.0), std.num.min(v, 1.0))
+            "saturate" => mixed(0.213, 0.715, 0.072, v)
+            "grayscale" => mixed(0.2126, 0.7152, 0.0722, 1.0 - std.num.min(v, 1.0))
+            "opacity" => [COLOURS, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, std.num.min(v, 1.0), 0.0]
+            "sepia" => {
+                let k = 1.0 - std.num.min(v, 1.0)
+                matrix([0.393 + 0.607 * k, 0.769 - 0.769 * k, 0.189 - 0.189 * k, 0.349 - 0.349 * k, 0.686 + 0.314 * k, 0.168 - 0.168 * k, 0.272 - 0.272 * k, 0.534 - 0.534 * k, 0.131 + 0.869 * k], 0.0)
+            }
+            "hue-rotate" => {
+                let (c, s) = ((v * 0.017453292).cos(), (v * 0.017453292).sin())
+                matrix([0.213 + c * 0.787 - s * 0.213, 0.715 - c * 0.715 - s * 0.715, 0.072 - c * 0.072 + s * 0.928, 0.213 - c * 0.213 + s * 0.143, 0.715 + c * 0.285 + s * 0.140, 0.072 - c * 0.072 - s * 0.283, 0.213 - c * 0.213 - s * 0.787, 0.715 - c * 0.715 + s * 0.715, 0.072 + c * 0.928 + s * 0.072], 0.0)
+            }
+            _ => return .None
+        }
+        while step.len() < STEP - 1 { step.push(0.0) }
+        out.push(step)
+    }
+    .Some(out)
+}
+
+/// The functions of a text such as `blur(4px) drop-shadow(rgb(0, 0, 0) 0px 2px 4px)`.
+priv fn functions(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let from: u64 = 0
+    let depth: i64 = 0
+    let b: [u8] = text
+    for i in 0..b.len() {
+        if b[i] == '(' { depth += 1 }
+        if b[i] != ')' { continue }
+        depth -= 1
+        if depth == 0 {
+            out.push(text[from..i + 1].trim().clone())
+            from = i + 1
+        }
+    }
+    out
+}
+
+/// Nine numbers for red, green and blue, and what is added to each.
+priv fn matrix(m: Vec<f32>, add: f32) -> Vec<f32> { [COLOURS, m[0], m[1], m[2], 0.0, add, m[3], m[4], m[5], 0.0, add, m[6], m[7], m[8], 0.0, add, 0.0, 0.0, 0.0, 1.0, 0.0] }
+
+priv fn plain(by: f32, add: f32) -> Vec<f32> { matrix([by, 0.0, 0.0, 0.0, by, 0.0, 0.0, 0.0, by], add) }
+
+/// Between grey, which is made of these parts, and the full colour.
+priv fn mixed(r: f32, g: f32, b: f32, s: f32) -> Vec<f32> {
+    let k = 1.0 - s
+    matrix([r * k + s, g * k, b * k, r * k, g * k + s, b * k, r * k, g * k, b * k + s], 0.0)
+}
+
+/// How far the steps carry something over its edge.
+fn spread_of(steps: view Vec<Vec<f32>>) -> f32 {
+    let far: f32 = 0.0
+    for s in steps { if s[0] == BLUR { far += s[1] * 3.0 } else if s[0] == DROP { far += std.num.max(s[1].abs(), s[2].abs()) + s[3] * 3.0 } }
+    far
+}
+
+test "a filter is read step by step" {
+    let s = steps_of("brightness(1.5) drop-shadow(rgba(0, 0, 0, 0.5) 0px 14px 6px) blur(4px)") ?? []
+    assert s.len() == 3 && s.all({ x => x.len() == STEP - 1 }) && s[0][1] == 1.5 && s[1][0..4].to_vec() == [DROP, 0.0, 14.0, 6.0] && s[1][7] == 0.5 && s[2][1] == 4.0
+    assert spread_of(s) == 44.0 && (steps_of("none") ?? [[1.0]]).len() == 0
+    assert steps_of("url(#x)") is .None && steps_of("brightness(2) wave(3)") is .None
+    let grey = (steps_of("grayscale(100%)") ?? [])[0].clone()
+    assert grey[1] == grey[6] && blend_of("multiply") is .Some(m) && m == 1.0 && blend_of("plus-lighter") is .None
+}

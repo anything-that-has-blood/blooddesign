@@ -95,11 +95,11 @@ pub fn pt_at(scene: u64, x: f32, y: f32) {
     }
 }
 
-/// How long a list is: 0 the quads, 1 stamps to paint, 2 calls of a frame, 3 what is at a place, 4 and 5 the pages of the stamps, 6 the quads that the card lacks, 7 the colours of the gradients.
+/// How long a list is: 0 the quads, 1 stamps to paint, 2 calls of a frame, 3 what is at a place, 4 and 5 the pages of the stamps, 6 the quads that the card lacks, 7 the colours of the gradients, 8 the steps of the looks, each after the number of its look.
 @export("pt_count")
 pub fn pt_count(scene: u64, list: u32) -> u32 {
     std.hot.try_with_box_mut<Scene, u32>(scene) { mut s =>
-        match list { 0 => s.quads.len().to_u32(), 1 => s.jobs.len().to_u32(), 2 => s.calls.len().to_u32(), 3 => s.hits.len().to_u32(), 4 => s.base.pages.to_u32(), 5 => s.sharp.pages.to_u32(), 7 => s.rows.numbers.len().to_u32(), _ => ((s.sent.to - s.sent.from) * ROW).to_u32() }
+        match list { 0 => s.quads.len().to_u32(), 1 => s.jobs.len().to_u32(), 2 => s.calls.len().to_u32(), 3 => s.hits.len().to_u32(), 4 => s.base.pages.to_u32(), 5 => s.sharp.pages.to_u32(), 7 => s.rows.numbers.len().to_u32(), 8 => s.steps().len().to_u32(), _ => ((s.sent.to - s.sent.from) * ROW).to_u32() }
     } ?? 0
 }
 
@@ -112,6 +112,10 @@ pub fn pt_out(scene: u64, list: u32, mut out: [f32]) {
         2 => if s.calls.len() == out.len() { let _ = std.slice.copy_from(mut out, s.calls) }
         6 => if (s.sent.to - s.sent.from) * ROW == out.len() { let _ = std.slice.copy_from(mut out, s.quads[s.sent.from * ROW..s.sent.to * ROW]) }
         7 => if s.rows.numbers.len() == out.len() { let _ = std.slice.copy_from(mut out, s.rows.numbers) }
+        8 => {
+            let steps = s.steps()
+            if steps.len() == out.len() { let _ = std.slice.copy_from(mut out, steps) }
+        }
         _ => if s.hits.len() == out.len() { let _ = std.slice.copy_from(mut out, s.hits) }
     }
     std.hot.box_put(scene, move s)
@@ -120,9 +124,25 @@ pub fn pt_out(scene: u64, list: u32, mut out: [f32]) {
 /// What the painter cannot draw yet in the looks of this design, with how many looks need it.
 @export("pt_text")
 pub fn pt_text(scene: u64, which: u32, mut out: [u8]) -> u32 {
-    let text = match which { 0 => VERTEX.clone(), 1 => FRAGMENT.clone(), _ => std.hot.try_with_box_mut<Scene, str>(scene) { mut s => s.missing() } ?? "" }
+    let text = match which { 0 => VERTEX.clone(), 1 => FRAGMENT.clone(), 2 => EFFECT_VERTEX.clone(), 3 => EFFECT.clone(), _ => std.hot.try_with_box_mut<Scene, str>(scene) { mut s => s.missing() } ?? "" }
     if text.len() <= out.len() { let _ = std.slice.copy_from(mut out[0..text.len()], std.bytes.of_str(text)) }
     text.len().to_u32()
+}
+
+/// What is behind an element has steps too. Its look counts as one below zero.
+fn Scene.steps(s: Scene) -> Vec<f32> {
+    let out: Vec<f32> = []
+    for i in 0..s.styles.len() {
+        for step in s.styles[i].steps {
+            out.push(i.to_f32())
+            out.append_cloned(step)
+        }
+        for step in s.styles[i].glass {
+            out.push(-1.0 - i.to_f32())
+            out.append_cloned(step)
+        }
+    }
+    out
 }
 
 fn Scene.missing(s: Scene) -> str {

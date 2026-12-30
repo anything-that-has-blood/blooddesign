@@ -30,6 +30,12 @@ pub struct Style {
     clips: bool = false
     turn: Turn = Turn {}
     blur: f32 = 0.0
+    /// If it is drawn beside the canvas with all that is in it, and what is done to that.
+    whole: bool = false
+    steps: Vec<Vec<f32>> = []
+    blend: f32 = 0.0
+    /// What is done to all that lies behind it.
+    glass: Vec<Vec<f32>> = []
     fit: str = ""
     /// Where a picture lies in its box.
     left: Length = Length { part: 0.5 }
@@ -50,8 +56,11 @@ pub struct Style {
     missing: Vec<str> = []
 }
 
+/// With this the page says that opacity or a blur is for an element with all that is in it, and not for each part.
+const WHOLE: str = "whole"
+
 /// The fields of a style in the order in which the page writes them, with a tab between.
-const FIELDS: u64 = 39
+const FIELDS: u64 = 40
 
 pub fn Style.read(line: str) -> Style {
     let f = line.split("\t")
@@ -68,11 +77,14 @@ pub fn Style.read(line: str) -> Style {
     s.opacity = number(f[14])
     s.clips = f[15] == "hidden" || f[15] == "clip" || f[15] == "auto" || f[15] == "scroll"
     s.read_turn(f[16], f[17])
-    if f[18].starts_with("blur(") && f[18].split("(").len() == 2 { s.blur = number(f[18][5..]) } else if f[18] != "none" { s.missing.push("filter") }
+    let alone = !f[FIELDS..].any({ x => x.contains(WHOLE) })
+    if alone && f[18].starts_with("blur(") && f[18].split("(").len() == 2 { s.blur = number(f[18][5..]) } else if steps_of(f[18]) is .Some(steps) { s.steps = steps } else { s.missing.push("filter") }
+    if steps_of(f[37]) is .Some(glass) { s.glass = glass } else { s.missing.push("backdrop-filter") }
     s.fit = f[19].clone()
     s.ink = s.colour(f[20])
     s.read_gradients(f[21], f[33], f[34], f[35], f[36])
-    if f[22] != "normal" { s.missing.push("mix-blend-mode") }
+    if blend_of(f[22]) is .Some(mode) { s.blend = mode } else { s.missing.push("mix-blend-mode") }
+    s.whole = !alone || s.steps.len() > 0 || s.blend > 0.0
     if f[23] != "none" { s.missing.push("clip-path") }
     s.under = f[24].contains("underline")
     s.through = f[24].contains("line-through")
@@ -93,11 +105,11 @@ pub fn Style.read(line: str) -> Style {
         } else { s.missing.push("object-position") }
     }
     s.read_shadows(f[32], true)
-    s.rise = number(f[37])
-    s.letters = number(f[38])
+    s.rise = number(f[38])
+    s.letters = number(f[39])
     for i in 1..4 { if st_edges_differ(s, i) { s.missing.push("border colours"); break } }
     // What the page itself found, see `lacksOf` in `painter.ts`.
-    if f.len() > FIELDS { for one in f[FIELDS].split(",") { if one != "" { s.missing.push(one.clone()) } } }
+    if f.len() > FIELDS { for one in f[FIELDS].split(",") { if one != "" && one != WHOLE { s.missing.push(one.clone()) } } }
     s
 }
 
@@ -194,7 +206,7 @@ pub fn Turn.then(t: Turn, u: Turn) -> Turn {
 pub fn Turn.is_none(t: Turn) -> bool { t.a == 1.0 && t.b == 0.0 && t.c == 0.0 && t.d == 1.0 }
 
 priv fn line_with(changes: Vec<(u64, str)>) -> str {
-    let f: Vec<str> = ["rgba(0, 0, 0, 0)", "0px", "0px", "0px", "0px", "rgb(0, 0, 0)", "rgb(0, 0, 0)", "rgb(0, 0, 0)", "rgb(0, 0, 0)", "0px", "0px", "0px", "0px", "none", "1", "visible", "none", "none", "none", "fill", "rgb(17, 17, 17)", "none", "normal", "none", "none", "solid", "none", "0px", "rgb(0, 0, 0)", "0px", "normal", "50% 50%", "none", "auto", "0% 0%", "repeat", "border-box", "15", "16px"]
+    let f: Vec<str> = ["rgba(0, 0, 0, 0)", "0px", "0px", "0px", "0px", "rgb(0, 0, 0)", "rgb(0, 0, 0)", "rgb(0, 0, 0)", "rgb(0, 0, 0)", "0px", "0px", "0px", "0px", "none", "1", "visible", "none", "none", "none", "fill", "rgb(17, 17, 17)", "none", "normal", "none", "none", "solid", "none", "0px", "rgb(0, 0, 0)", "0px", "normal", "50% 50%", "none", "auto", "0% 0%", "repeat", "border-box", "none", "15", "16px"]
     for c in changes { f[c.0] = c.1.clone() }
     std.text.join(f, "\t")
 }
@@ -205,7 +217,7 @@ test "a look is read as browsers write it" {
     assert s.shadows.len() == 2 && s.shadows[0].spread == -2.0 && s.shadows[1].colour == Colour { r: 1.0, a: 0.5 } && s.missing.len() == 0
     let odd = Style.read(line_with([(0, "oklch(0.7 0.1 30)"), (13, "rgb(0, 0, 0) 0px 0px 4px 0px inset"), (18, "blur(4px)"), (21, "linear-gradient(rgb(0, 0, 0), rgb(9, 9, 9)), url(x)"), (31, "50% 70%"), (32, "rgb(1, 1, 1) 4px 0px 2px")]))
     assert odd.missing == ["colour", "background-image"] && odd.blur == 4.0 && odd.inner.len() == 1 && odd.gradients.len() == 1 && odd.top.part == 0.7 && odd.glows[0].x == 4.0
-    let line = Style.read(line_with([(24, "underline"), (25, "dashed"), (26, "solid"), (27, "2px"), (29, "1px"), (37, "12")]))
+    let line = Style.read(line_with([(24, "underline"), (25, "dashed"), (26, "solid"), (27, "2px"), (29, "1px"), (38, "12")]))
     assert line.under && !line.through && line.broken == 1.0 && line.outline == 2.0 && line.outline_off == 1.0 && line.rise == 12.0 && line.letters == 16.0
     assert Style.read("nothing").missing.len() == 0
 }

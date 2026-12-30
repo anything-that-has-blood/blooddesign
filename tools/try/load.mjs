@@ -257,13 +257,13 @@ const parts = {
     let long = 0
     const alone = await together([{ file, people: people.slice(1, 3) }], async () => {
       const begin = performance.now()
-      await owner.call('POST', `/api/files/${large}/changes`, { tag: 'large', ops: layers(20_000) })
+      await owner.call('POST', `/api/files/${large}/changes`, { tag: 'large', ops: layers(50_000) })
       long = performance.now() - begin
     })
-    say(`2 people, while somebody adds 20,000 layers to another design in ${inMs(long)}`, alone)
+    say(`2 people, while somebody adds 50,000 layers to another design in ${inMs(long)}`, alone)
   },
   async memory() {
-    for (const count of [1000, 10_000, 20_000]) {
+    for (const count of [1000, 10_000, 50_000]) {
       const files = []
       for (let i = 0; i < 5; i++) files.push(await design(count))
       await stop()

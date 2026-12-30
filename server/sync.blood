@@ -5,7 +5,7 @@ namespace server
 
 const FOLDER_TAG: str = "folder"
 /// A design with everything in it, taken away and drawn anew.
-const MOST_FOLDER_OPS: u64 = 50_000
+const MOST_FOLDER_OPS: u64 = engine.MOST_NODES * 5 / 2
 
 @derive(std.Json) priv struct FolderSystem { id: str, name: str }
 @derive(std.Json) priv struct FolderAnswer { name: str, system: Option<FolderSystem>, seq: u64, values: Vec<engine.Token>, asked: str = "" }

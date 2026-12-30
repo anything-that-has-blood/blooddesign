@@ -88,13 +88,13 @@ pub struct Saved {
     pub nodes: Vec<Node> = []
 }
 
-pub const MOST_NODES: u64 = 20_000
+pub const MOST_NODES: u64 = 50_000
 pub const MOST_TOKENS: u64 = 400
 const MOST_DEPTH: u64 = 64
 /// The page for components that came from design systems. People see them in the library and not among the pages.
 pub const STORE: str = "store"
 /// How much is written for one design. Components in components can stand for far more than the design holds.
-const MOST_SHOWN: u64 = 20_000
+const MOST_SHOWN: u64 = 50_000
 const MOST_WRITTEN: u64 = 24_000_000
 /// How many bytes of code a live frame holds.
 pub const MOST_CODE: u64 = 400_000

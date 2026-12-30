@@ -461,8 +461,9 @@ This is how long a change takes to reach the others, in the best of several runs
   the place of the model. Each worker takes 6 MB, and Chromium for their pictures up to 130 MB. For people beside 16 agents, 95% of the
   changes arrived within 12 to 148 ms.
 - **Memory**: an open design with 1,000 layers takes 3 MB, one with 10,000 layers 26 MB, and one with 20,000 layers 50 MB.
-- **Large changes**: while somebody adds 20,000 layers at once, everybody else waits once: about 0.3 seconds, and 3 seconds when
-  other programs kept the processor busy.
+  A design holds at most 50,000 layers, which is about 125 MB at the same rate.
+- **Large changes**: while somebody adds 50,000 layers at once, which takes 0.3 seconds, the changes of everybody else arrive
+  within 0.14 seconds, measured on a Mac mini. When other programs keep the processor busy, it takes several times as long.
 - **Start**: the server checks the whole database before it answers. With 1 GB that took 0.3 seconds, and up to 9 while other
   programs kept the computer busy. With 10 GB it took from 11 to 26 seconds.
   Uploaded pictures are not in the database.

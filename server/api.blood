@@ -440,7 +440,7 @@ priv fn in_file(route: Route, req: bl.Req, p: Place) -> bl.Resp needs { Shop } f
             p.need_edit()?
             need_calm("change", p.member().user(), 200, 1500)?
             let b = req.json<ChangeBody>()?
-            if b.ops.len() == 0 || b.ops.len() > 25_000 || b.tag.len() > 80 { fail .BadRequest }
+            if b.ops.len() == 0 || b.ops.len() > engine.MOST_NODES * 5 / 4 || b.tag.len() > 80 { fail .BadRequest }
             bl.Resp.json(200, SeqAnswer { seq: Rooms.change(p.file(), b.tag, p.member().user(), b.ops)? })
         }
         .Here => {

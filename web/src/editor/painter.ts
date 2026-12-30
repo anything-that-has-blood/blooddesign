@@ -38,8 +38,15 @@ const CALLS = 2
 const HITS = 3
 const CHANGED = 6
 const STOPS = 7
+const STEPS = 8
 const PAGE = 2048
 const ROW = 40
+/** How many numbers a call of a frame and a step of a filter have, see `scene.blood` and `effects.blood`. */
+const CALL = 8
+const STEP = 24
+/** The kinds of a call. */
+const BEGIN = 1
+const END = 2
 /** How many numbers say what to paint for a stamp. */
 const JOB = 10
 
@@ -82,6 +89,7 @@ const LOOK = [
   'background-position',
   'background-repeat',
   'background-clip',
+  'backdrop-filter',
 ]
 /** `even` is for digits that are all as wide. A canvas cannot do that, so they are placed one by one. */
 type Letters = { font: string; space: string; even: boolean; rise: number }
@@ -134,6 +142,10 @@ type Known = {
   texture?: WebGLTexture
 }
 type View = { x: number; y: number; z: number }
+/** A sheet beside the canvas. */
+type Beside = { texture: WebGLTexture; frame: WebGLFramebuffer; w: number; h: number }
+/** Pixels of the card: left, below, how wide and how high. */
+type Region = [number, number, number, number]
 
 /** Browsers of phones end a page that takes too much memory. There, only pictures near the view are kept, as large as they show. */
 export const SMALL = matchMedia('(pointer: coarse)').matches
@@ -170,6 +182,7 @@ export class Painter {
   private readonly sharp: WebGLTexture
   private readonly empty: WebGLTexture
   private readonly stops: WebGLTexture
+  private readonly main: WebGLProgram
   private readonly room = [0, 0]
   private readonly pens = document.createElement('canvas')
 
@@ -204,23 +217,12 @@ export class Painter {
     for (const eye of this.eyes) eye.onmessage = this.came
     this.sheet.addEventListener('webglcontextlost', gone)
     begin()
-    const program = gl.createProgram()
-    for (const [kind, which] of [
-      [gl.VERTEX_SHADER, 0],
-      [gl.FRAGMENT_SHADER, 1],
-    ] as const) {
-      const shader = gl.createShader(kind)
-      if (!shader) throw new Error('The graphics card gives nothing.')
-      gl.shaderSource(shader, this.text(which))
-      gl.compileShader(shader)
-      if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(shader) ?? 'shader')
-      gl.attachShader(program, shader)
-    }
-    gl.linkProgram(program)
+    const program = this.program(0, 1)
+    this.main = program
     gl.useProgram(program)
     this.view = gl.getUniformLocation(program, 'view')
     this.size = gl.getUniformLocation(program, 'size')
-    for (const [i, name] of ['photo', 'base', 'sharp', 'stops'].entries())
+    for (const [i, name] of ['photo', 'base', 'sharp', 'stops', 'under'].entries())
       gl.uniform1i(gl.getUniformLocation(program, name), i)
     this.buffer = gl.createBuffer()
     gl.bindBuffer(gl.ARRAY_BUFFER, this.buffer)
@@ -248,6 +250,24 @@ export class Painter {
     gl.bindTexture(gl.TEXTURE_2D, this.empty)
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4))
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST)
+  }
+
+  private program(vertex: number, fragment: number): WebGLProgram {
+    const { gl } = this
+    const program = gl.createProgram()
+    for (const [kind, which] of [
+      [gl.VERTEX_SHADER, vertex],
+      [gl.FRAGMENT_SHADER, fragment],
+    ] as const) {
+      const shader = gl.createShader(kind)
+      if (!shader) throw new Error('The graphics card gives nothing.')
+      gl.shaderSource(shader, this.text(which))
+      gl.compileShader(shader)
+      if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(shader) ?? 'shader')
+      gl.attachShader(program, shader)
+    }
+    gl.linkProgram(program)
+    return program
   }
 
   end() {
@@ -383,7 +403,8 @@ export class Painter {
     new Uint8Array(this.wasm.memory.buffer).set(text, at)
     this.wasm.pt_styles(this.scene, at, text.length)
     this.wasm.blood_free(at, text.length || 1)
-    this.missing = this.text(2)
+    this.missing = this.text(4)
+    this.steps = undefined
   }
 
   /** The look of an element: what was read before, or, when it may be another one now, what the browser says. */
@@ -414,7 +435,9 @@ export class Painter {
             .replace('matrix(1, 0, 0, 1, 0, 0)', 'none')
         : name === 'clip-path'
           ? clipOf(el, look)
-          : look.getPropertyValue(name),
+          : look.getPropertyValue(name) ||
+            // Safari had it under this name for long.
+            (name === 'backdrop-filter' ? look.getPropertyValue('-webkit-backdrop-filter') || 'none' : ''),
     ).join('\t')
     const lacks = lacksOf(el, look)
     const key = `${line}\n${font}\n${letters.space}\n${even}\n${lacks}`
@@ -977,12 +1000,180 @@ export class Painter {
     gl.bindBuffer(gl.ARRAY_BUFFER, this.buffer)
     this.upload()
     gl.activeTexture(gl.TEXTURE0)
-    for (let i = 0; i < calls.length; i += 3) {
-      const [first = 0, count = 0, picture = 0] = calls.subarray(i, i + 3)
-      if (picture > 0) gl.bindTexture(gl.TEXTURE_2D, this.textures[picture - 1] ?? this.empty)
+    const quads = (first: number, count: number) => {
       for (let k = 0; k < ROW / 4; k++) gl.vertexAttribPointer(k, 4, gl.FLOAT, false, ROW * 4, first * ROW * 4 + k * 16)
       gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, count)
     }
+    /** What is drawn beside the canvas now, the innermost last. */
+    const open: Beside[] = []
+    for (let i = 0; i < calls.length; i += CALL) {
+      const [kind = 0, first = 0, count = 0, picture = 0, ...place] = calls.subarray(i, i + CALL)
+      if (kind === 0) {
+        if (picture > 0) gl.bindTexture(gl.TEXTURE_2D, this.textures[picture - 1] ?? this.empty)
+        quads(first, count)
+        continue
+      }
+      if (kind === BEGIN) {
+        open.push(this.beside(w, h))
+        continue
+      }
+      const scale = view.z * dots
+      const [l = 0, t = 0, r = 0, b = 0] = place
+      const left = Math.max(0, Math.floor((l - 2) * scale + view.x * dots))
+      const right = Math.min(w, Math.ceil((r + 2) * scale + view.x * dots))
+      const top = Math.max(0, Math.floor((t - 2) * scale + view.y * dots))
+      const low = Math.min(h, Math.ceil((b + 2) * scale + view.y * dots))
+      const region: Region = [left, h - low, Math.max(0, right - left), Math.max(0, low - top)]
+      const done = kind === END ? open.pop() : this.copied(w, h, undefined)
+      const below = open.at(-1)?.frame ?? null
+      if (!done) continue
+      const shown = this.filtered(done, this.stepsOf(kind === END ? count : -1 - count), region, scale, w, h)
+      // What lies below it, for a blend mode.
+      gl.bindFramebuffer(gl.FRAMEBUFFER, below)
+      const under = kind === END ? this.copied(w, h, region) : undefined
+      gl.useProgram(this.main)
+      if (under) {
+        gl.activeTexture(gl.TEXTURE4)
+        gl.bindTexture(gl.TEXTURE_2D, under.texture)
+        gl.activeTexture(gl.TEXTURE0)
+      }
+      gl.bindTexture(gl.TEXTURE_2D, shown.texture)
+      quads(first, 1)
+      // The card refuses to draw to what it could read at the same time.
+      gl.bindTexture(gl.TEXTURE_2D, this.empty)
+      if (under) {
+        gl.activeTexture(gl.TEXTURE4)
+        gl.bindTexture(gl.TEXTURE_2D, this.empty)
+        gl.activeTexture(gl.TEXTURE0)
+        this.spare.push(under)
+      }
+      this.spare.push(shown)
+    }
+  }
+
+  // ── Beside the canvas ──
+
+  private spare: Beside[] = []
+
+  /** A clear sheet as large as the canvas, which is drawn on from now on. */
+  private beside(w: number, h: number): Beside {
+    const { gl } = this
+    let one = this.spare.pop()
+    while (one && (one.w !== w || one.h !== h)) {
+      gl.deleteTexture(one.texture)
+      gl.deleteFramebuffer(one.frame)
+      one = this.spare.pop()
+    }
+    if (!one) {
+      one = { texture: gl.createTexture(), frame: gl.createFramebuffer(), w, h }
+      gl.bindTexture(gl.TEXTURE_2D, one.texture)
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null)
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+      gl.bindFramebuffer(gl.FRAMEBUFFER, one.frame)
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, one.texture, 0)
+      gl.bindTexture(gl.TEXTURE_2D, this.empty)
+    }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, one.frame)
+    gl.clear(gl.COLOR_BUFFER_BIT)
+    return one
+  }
+
+  /** What has been drawn until now where it is drawn. */
+  private copied(w: number, h: number, region: Region | undefined): Beside {
+    const { gl } = this
+    const from = gl.getParameter(gl.FRAMEBUFFER_BINDING)
+    const one = this.beside(w, h)
+    gl.bindFramebuffer(gl.FRAMEBUFFER, from)
+    gl.bindTexture(gl.TEXTURE_2D, one.texture)
+    const [x, y, wide, high] = region ?? [0, 0, w, h]
+    if (wide > 0 && high > 0) gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, x, y, x, y, wide, high)
+    gl.bindTexture(gl.TEXTURE_2D, this.empty)
+    return one
+  }
+
+  private steps: Map<number, Float32Array[]> | undefined
+  private stepsOf(look: number): Float32Array[] {
+    if (!this.steps) {
+      this.steps = new Map()
+      const all = this.list(STEPS)
+      for (let i = 0; i < all.length; i += STEP) {
+        const of = all[i] ?? 0
+        this.steps.set(of, [...(this.steps.get(of) ?? []), all.subarray(i + 1, i + STEP)])
+      }
+    }
+    return this.steps.get(look) ?? []
+  }
+
+  private effect: { program: WebGLProgram; at: (name: string) => WebGLUniformLocation | null } | undefined
+
+  /** Does the steps of a filter, each from one sheet to the next. */
+  private filtered(start: Beside, steps: Float32Array[], region: Region, scale: number, w: number, h: number): Beside {
+    if (steps.length === 0) return start
+    const { gl } = this
+    if (!this.effect) {
+      const program = this.program(2, 3)
+      this.effect = { program, at: (name) => gl.getUniformLocation(program, name) }
+    }
+    const { program, at } = this.effect
+    gl.useProgram(program)
+    gl.uniform1i(at('from'), 0)
+    gl.uniform1i(at('soft'), 4)
+    gl.disable(gl.BLEND)
+    const pass = (from: Beside, kind: number, give?: () => void): Beside => {
+      const to = this.beside(w, h)
+      gl.bindTexture(gl.TEXTURE_2D, from.texture)
+      gl.uniform1i(at('kind'), kind)
+      give?.()
+      gl.enable(gl.SCISSOR_TEST)
+      gl.scissor(...region)
+      gl.drawArrays(gl.TRIANGLES, 0, 3)
+      gl.disable(gl.SCISSOR_TEST)
+      gl.bindTexture(gl.TEXTURE_2D, this.empty)
+      return to
+    }
+    const blur = (from: Beside, sigma: number, x: number, y: number): Beside => {
+      const along = (dx: number, dy: number, sx: number, sy: number) => () => {
+        gl.uniform1f(at('sigma'), sigma * scale)
+        gl.uniform2f(at('along'), dx, dy)
+        gl.uniform2f(at('shift'), sx, sy)
+      }
+      const half = pass(from, 1, along(1, 0, -x * scale, y * scale))
+      const all = pass(half, 1, along(0, 1, 0, 0))
+      this.spare.push(half)
+      return all
+    }
+    let now = start
+    for (const [kind = 0, ...n] of steps) {
+      let next: Beside
+      if (kind === 0)
+        next = pass(now, 0, () => {
+          // Each line is four parts and what is added.
+          const lines = [0, 5, 10, 15].flatMap((k) => n.slice(k, k + 4))
+          gl.uniformMatrix4fv(at('colours'), false, lines)
+          gl.uniform4f(at('add'), n[4] ?? 0, n[9] ?? 0, n[14] ?? 0, n[19] ?? 0)
+        })
+      else if (kind === 1) next = blur(now, n[0] ?? 0, 0, 0)
+      else {
+        const [x = 0, y = 0, sigma = 0, r = 0, g = 0, b = 0, a = 0] = n
+        const soft = blur(now, sigma, x, y)
+        next = pass(now, 2, () => {
+          gl.activeTexture(gl.TEXTURE4)
+          gl.bindTexture(gl.TEXTURE_2D, soft.texture)
+          gl.activeTexture(gl.TEXTURE0)
+          gl.uniform4f(at('add'), r, g, b, a)
+        })
+        gl.activeTexture(gl.TEXTURE4)
+        gl.bindTexture(gl.TEXTURE_2D, this.empty)
+        gl.activeTexture(gl.TEXTURE0)
+        this.spare.push(soft)
+      }
+      this.spare.push(now)
+      now = next
+    }
+    gl.enable(gl.BLEND)
+    return now
   }
 
   /** The elements at a place of the design, the uppermost first. */
@@ -1031,7 +1222,6 @@ const clipOf = (el: Element, look: CSSStyleDeclaration) =>
 
 /** Rare properties that the painter does not know, with what they are when nobody set them. */
 const PLAIN: [string, string[]][] = [
-  ['backdrop-filter', ['none']],
   ['mask-image', ['none']],
   ['-webkit-text-stroke-width', ['0px']],
   ['scale', ['none', '1']],
@@ -1041,7 +1231,7 @@ const PLAIN: [string, string[]][] = [
   ['image-rendering', ['auto']],
 ]
 /** Asking the browser costs time, so only elements are asked whose own styles name one of these. */
-const RARE = /backdrop|mask|-webkit-text|scale|perspective|writing-mode|image|object-|opacity|filter|border/
+const RARE = /mask|-webkit-text|scale|perspective|writing-mode|image|object-|opacity|filter|border/
 const SIDES = ['top', 'right', 'bottom', 'left']
 
 /** What the painter cannot draw of this element, beyond what `Style.read` sees in the fields of a look. */
@@ -1065,12 +1255,12 @@ const lacksOf = (el: Element, look: CSSStyleDeclaration): string => {
     kinds.some((kind) => kind !== (kind === 'solid' && look.borderTopStyle === 'none' ? 'solid' : look.borderTopStyle))
   )
     out.push('border-style')
-  // Opacity and blur are for an element with all that is in it, and the painter gives them to each part.
+  // Opacity and a filter are for an element with all that is in it. Where it is only one part, the painter need not draw it apart.
   const alone = isImage || el instanceof SVGSVGElement
   const seen =
     edges.length > 0 || look.boxShadow !== 'none' || !/^(transparent|rgba\(.*, 0\))$/.test(look.backgroundColor)
   if (Number(look.opacity) < 1 && !alone && (el.childElementCount > 0 || (seen && el.childNodes.length > 0)))
-    out.push('opacity of a group')
-  if (look.filter !== 'none' && (alone || edges.length > 0 || el.childNodes.length > 0)) out.push('filter of a group')
+    out.push('whole')
+  else if (look.filter !== 'none' && (alone || edges.length > 0 || el.childNodes.length > 0)) out.push('whole')
   return out.join()
 }

@@ -121,7 +121,8 @@ what needs one, and links and files of the start page and the editor go through 
   fonts for it, through a client that refuses private addresses.
 - `painter/` draws the canvas with WebGL. The browser still lays out the design: `painter.ts` reads
   where elements and words are and how they look, `scene.blood` turns that into quads, `atlas.blood` finds places for words and
-  drawings on textures, and `shaders.blood` has the programs. The elements stay in the page for screen readers and to type in, but their
+  drawings on textures, `gradient.blood` and `effects.blood` read gradients, filters and blend modes, and `shaders.blood` has the programs.
+  An element with a filter, a blend mode or opacity over several parts is drawn beside the canvas first: `Scene` gives calls of the kinds BEGIN and END for it. The elements stay in the page for screen readers and to type in, but their
   world has no height and clips, so the browser paints nothing of them; on touch screens they are hidden as well, because Safari kept their pictures in memory, and `Canvas.say` gives screen readers a copy of the words. A look is read again only inside of what changed (`Kept`), and a drag goes
   through `Canvas.moved` to `Scene.move_item` without reading. A gesture calls `touched` with its elements; `stale()` reads all. `decode.ts` decodes pictures beside the page.
   What it cannot draw is in `painter.missing`, from `Style.read` and `lacksOf`: then `Canvas.leavePainter` goes back to HTML while that design is open.
