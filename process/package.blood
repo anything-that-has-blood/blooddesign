@@ -1,0 +1,6 @@
+/// What the programs of blooddesign need of the system beyond `std.sys.spawn_io`: a larger stack, pipes at 3 and 4, and an end together
+/// with the program that started them. The calls to the C library are here and nowhere else.
+Package {
+    name: "process"
+    ffi: .Some { value: Ffi { symbols: ["getrlimit", "setrlimit"] } }
+}

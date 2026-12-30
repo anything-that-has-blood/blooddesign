@@ -5,6 +5,7 @@ Package {
     deps: [
         Dep { name: "code", source: .Path { path: "../code" } }
         Dep { name: "engine", source: .Path { path: "../engine" } }
+        Dep { name: "process", source: .Path { path: "../process" }, caps: [.Env, .Process, .Scheduler, .Stdio], allow_ffi: true }
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "tar", source: .Blood }
     ]

@@ -114,6 +114,9 @@ what needs one, and links and files of the start page and the editor go through 
   what opens an account is for the computer only, see `.Operate` in `api.blood`.
 - `cli/backup.blood` copies a data folder. A new file or folder in there has to be in `kept_files`, or a restore loses it.
 - `cli/install.blood` has the files for systemd and launchd. For root, settings and data are those of the system.
+- `process/` has the calls to the C library for the programs that blooddesign starts, so no shell is between them: a larger stack, which they inherit, the pipes 3 and 4
+  of Chrome, and `with_parent`, which ends a server or worker when the program that started it is gone. `END_WITH_PARENT` turns the last one on. A new thread in the server has to begin
+  after `Signals.open`, or on Linux the signal to stop ends the server before it closes its database: `tools/try/one.sh` looks at that.
 - `worker/browser.blood` starts Chrome and speaks to it over pipes. With `CHROME=host:port` it uses one that runs already.
 - `worker/smtp.blood` sends mail to a mail server. `SECURITY.md` lists threats with answers: correct it when an answer changes.
 - A release is one file for each system: `tools/release.sh` attaches the server, the worker and the page to the end of the program, and

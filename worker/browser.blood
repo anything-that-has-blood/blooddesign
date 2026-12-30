@@ -3,8 +3,6 @@
 /// close and Chrome ends too.
 namespace worker
 
-/// Chrome reads from 3 and writes to 4. Between two messages is a zero.
-const PIPES: str = "exec \"$0\" \"$@\" 3<&0 4>&1 0</dev/null 1>/dev/null"
 /// It begins anew after so many pictures, because its memory grows.
 const MOST_PICTURES: u64 = 500
 /// How long it may take to read a message.
@@ -110,8 +108,9 @@ priv fn drop_started(kept: std.sync.Mutex<Option<Started>>) needs { std.sys.Proc
 priv fn start(program: str, profile: str, sandbox: bool) -> Option<Started> needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
     // One that was killed leaves a mark there that stops the next one.
     std.sys.Fs.remove_tree(profile) ?? ()
-    let command = std.sys.command("/bin/sh")
-    command.args = ["-c", PIPES.clone(), program.clone()]
+    // Chrome reads from 3 and writes to 4. This program itself makes these out of its input and output, see `process`.
+    let command = std.sys.command(std.sys.Process.self_path() catch { _ => return .None })
+    command.args = [process.PIPED.clone(), program.clone()]
     for a in chrome_args(profile, sandbox) { command.args.push(a.clone()) }
     let env: Vec<str> = []
     for name in CHROME_ENV { if std.sys.Env.var_non_empty(name) is .Some(v) { env.push("$name=$v") } }

@@ -5,6 +5,7 @@
 ///   worker mail TO    sends one mail to see whether that works
 ///   worker quick      takes pictures, and talks to Stripe, Google and GitHub
 ///   worker post       sends mail, on its own because a mail server may take its time
+///   worker piped ..   runs Chrome with its pipes, for a worker that takes pictures
 ///
 /// The environment has SERVER, WORKER_KEY, CHROME_BIN and CHROME_PROFILE, or CHROME (host and port of the debugger of one that runs), and the settings that cli/settings.blood gives it.
 namespace worker
@@ -56,27 +57,30 @@ pub layer Home.At(move address: str, move worker_key: str, move chrome: str): Ho
 pub struct Trouble { pub why: str }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup } {
+    provide { std.sys.Host, std.sys.Threads.Live, std.sys.ProcSys, std.tasks.PoolTasks, http.DnsLookup } {
         let mode = std.os.args().get_cloned(0) ?? ""
+        if mode == process.PIPED { return process.run_piped(std.os.args().get_cloned(1) ?? "", std.os.args().slice(2, std.os.args().len())) }
         if mode == "mail" { return try_mail(std.os.args().get_cloned(1) ?? "") }
         if mode == "see" { return try_chrome() }
         let kinds = match mode { "chat" => "[\"chat\"]", "quick" => "[\"look\",\"shrink\",\"stripe\",\"social\",\"github\"]", "post" => "[\"mail\"]", _ => {
             std.sys.Stdio.eprintln("usage: worker chat | quick | post | see | mail TO")
             return 2
         } }
-        let near = http.ClientReactorConfig { allow_http: true, allow_private_ips: true, idle_pool_timeout_ms: 2000 }
-        // Addresses of models come from the people who use the service. They must not lead into the network that it runs in.
-        let far = http.ClientReactorConfig { allow_http: setting("LOCAL_MODELS") == "1", allow_private_ips: setting("LOCAL_MODELS") == "1", idle_pool_timeout_ms: 2000 }
-        provide { http.Client.Reactor(near) } {
-            provide { Home.At(setting("SERVER"), setting("WORKER_KEY"), setting("CHROME")) } {
-                provide { http.Client.Reactor(http.ClientReactorConfig {}) } {
-                    provide { Outside.Web, Browser.Piped(setting("CHROME_BIN"), setting("CHROME_PROFILE"), setting("CHROME_SANDBOX") != "0") } {
-                        provide { http.Client.Reactor(far) } { work(kinds) }
+        process.with_parent(false, { =>
+            let near = http.ClientReactorConfig { allow_http: true, allow_private_ips: true, idle_pool_timeout_ms: 2000 }
+            // Addresses of models come from the people who use the service. They must not lead into the network that it runs in.
+            let far = http.ClientReactorConfig { allow_http: setting("LOCAL_MODELS") == "1", allow_private_ips: setting("LOCAL_MODELS") == "1", idle_pool_timeout_ms: 2000 }
+            provide { http.Client.Reactor(near) } {
+                provide { Home.At(setting("SERVER"), setting("WORKER_KEY"), setting("CHROME")) } {
+                    provide { http.Client.Reactor(http.ClientReactorConfig {}) } {
+                        provide { Outside.Web, Browser.Piped(setting("CHROME_BIN"), setting("CHROME_PROFILE"), setting("CHROME_SANDBOX") != "0") } {
+                            provide { http.Client.Reactor(far) } { work(kinds) }
+                        }
                     }
                 }
             }
-        }
-        0
+            0
+        })
     }
 }
 

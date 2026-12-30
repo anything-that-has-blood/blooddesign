@@ -44,5 +44,37 @@ pid=$!
 wait_for
 ./blooddesign list | grep -q Boat
 test "$(ls -d "$HOME"/.cache/blooddesign/*/ | wc -l)" -eq 1
-kill -INT "$pid"; wait "$pid"; pid=""
 echo "once more: ok"
+# SQLite takes this file away only when the server closes the database, and not when something cuts it off.
+closed() { test ! -e "$HOME/.local/share/blooddesign/designyard.db-wal" || { echo "the server did not close its database"; exit 1; }; }
+# The programs that it started and that still run. Small images of Linux have no ps, and there one that ended may stay in the list as Z.
+running() {
+  if [ -r /proc/self/status ]; then
+    for one in /proc/[0-9]*; do
+      state="$(awk '/^State:/ { s = $2 } /^PPid:/ { p = $2 } END { print p, s }' "$one/status" 2> /dev/null || true)"
+      case "$state" in *Z | "") ;; *) echo "${one#/proc/} ${state% *} $(tr '\0' ' ' < "$one/cmdline" 2> /dev/null || true)" ;; esac
+    done
+  else ps -ax -o pid=,ppid=,args=; fi
+}
+helpers() { running | awk -v of="$pid" -v what="$1" '$2 == of && index($0, what) { print $1 }'; }
+gone() { i=0; while running | awk '{ print $1 }' | grep -qx "$1"; do i=$((i + 1)); [ $i -lt 50 ] || return 1; sleep 0.2; done; }
+# A worker that ends comes back.
+chat="$(helpers "worker chat" | head -1)"
+kill -9 "$chat"
+i=0; until [ "$(helpers "worker chat" | wc -l)" -eq 2 ] && ! helpers "worker chat" | grep -qx "$chat"; do i=$((i + 1)); [ $i -lt 50 ] || { echo "the worker does not come back"; exit 1; }; sleep 0.2; done
+echo "a worker that ended: ok"
+# When it is killed, the programs that it started end too, and leave the port and the folder.
+all="$(helpers /server; helpers /worker)"
+test "$(echo "$all" | wc -l)" -ge 4
+kill -9 "$pid"; wait "$pid" 2> /dev/null || true; pid=""
+for one in $all; do gone "$one" || { echo "$one is still there"; exit 1; }; done
+closed
+./blooddesign local --port "$port" > "$t/log" 2>&1 &
+pid=$!
+wait_for
+./blooddesign list | grep -q Boat
+server="$(helpers /server)"
+kill -INT "$pid"; wait "$pid"; pid=""
+gone "$server"
+closed
+echo "killed, and started again: ok"

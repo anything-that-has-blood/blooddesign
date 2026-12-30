@@ -2,15 +2,6 @@
 /// for pictures. They come out of this program, or from where tools/build.sh puts them, and are started, looked after and stopped here.
 namespace cli
 
-/// The three shell scripts of blooddesign, two here and `PIPES` in `worker/browser.blood`, do what `std.sys.SpawnOptions` cannot: set the
-/// stack limit, pass on the pipes 3 and 4, and end a program with its parent. Each is constant and gets the program and its arguments
-/// as "$0" and "$@", so nothing from outside becomes a part of a script.
-/// Runs a program with a larger stack where the system allows it: deep designs need it.
-const WITH_STACK: str = r#"ulimit -s 65520 2>/dev/null; exec "$0" "$@""#
-/// The same for one that `look_after` keeps running. What it reads from comes from this program and says nothing. It ends when this program
-/// does, also when somebody kills it, and then the shell in the back stops the one it started: otherwise a server would stay and keep the
-/// port and the folder. Without such a pipe it would stop at once.
-const WHILE_WE_RUN: str = r#"ulimit -s 65520 2>/dev/null; exec 3<&0 </dev/null; (read -r _ <&3; kill -TERM $$ 2>/dev/null) >/dev/null 2>&1 & exec "$0" "$@" 3<&-"#
 /// How often it looks after the programs, how long one that ended stays away, and how long they may take to stop.
 const LOOK_MS: u64 = 250
 const PAUSE_MS: u64 = 2000
@@ -86,9 +77,8 @@ priv fn chrome_of(named: str) -> Option<str> needs { std.sys.Env, std.sys.Fs } {
 const NO_CHROME: str = "There is no Chrome or Chromium, so designs have no pictures and no PNG or PDF. CHROME_BIN names one."
 
 priv fn helper(program: str, args: Vec<str>, env: Vec<str>) -> Helper {
-    let command = std.sys.command("/bin/sh")
-    command.args = ["-c", WITH_STACK.clone(), program.clone()]
-    for a in args { command.args.push(a.clone()) }
+    let command = std.sys.command(program)
+    command.args = args.clone()
     command.env = .Some(env.clone())
     command.stdout = .Inherit
     command.stderr = .Inherit
@@ -113,7 +103,12 @@ priv fn supervise(move helpers: Vec<Helper>) needs { Machine } fails { Trouble }
 priv fn look_after(mut helpers: Vec<Helper>) -> bool needs { Machine } fails { std.sys.IoError } {
     let signals = std.sys.Signals.open([std.sys.Signal.Int, std.sys.Signal.Term, std.sys.Signal.Hup])?
     defer { std.sys.SignalWatcher.close(move signals) ?? () }
-    for i in 0..helpers.len() { helpers[i].command.args[1] = WHILE_WE_RUN.clone() }
+    // They end when this program does, also when somebody kills it: otherwise a server would stay and keep the port and the folder.
+    for i in 0..helpers.len() {
+        let env = helpers[i].command.env.clone() ?? []
+        env.push("${process.WITH_PARENT}=1")
+        helpers[i].command.env = .Some(env)
+    }
     let stopping: Option<u64> = .None
     let wanted = false
     loop {
@@ -175,8 +170,6 @@ priv fn is_taken(port: u16) -> bool needs { std.sys.Net } {
     std.sys.Net.close_quiet(move conn)
     true
 }
-
-test "the shell in the back names the program that it stops" { assert WHILE_WE_RUN.contains(r#"kill -TERM $$ "#) && WHILE_WE_RUN.contains(r#"exec "$0" "$@""#) }
 
 test "the port is 8080, or a number" {
     assert port_of("")? == 8080
