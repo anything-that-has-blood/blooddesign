@@ -12,11 +12,14 @@ const MOST_SIDE: f32 = 1000.0
 
 /// `part` is where the first letter stands between two pixels, in quarters.
 @derive(Copy)
-struct Stamp { kind: u32, what: u32, style: u32, w: f32, h: f32, part: u32 = 0 }
+struct Stamp { kind: u32, what: u32, style: u32, w: f32, h: f32, part: u32 = 0, blur: f32 = 0.0 }
+
+/// The space around a stamp at this scale. What is blurred reaches further.
+priv fn Stamp.space(s: Stamp, by: f32) -> f32 { PAD + (s.blur * by * 1.5).ceil() }
 
 /// The same word in the same style is as large everywhere, but a drawing is not. What a drawing looks like is all in itself.
 fn Stamp.key(s: Stamp, sharp: u32, part: u32) -> str {
-    if s.kind == WORD { "${s.what} ${s.style} $sharp $part" } else { "d${s.what} $sharp $part ${s.w.round().to_i64()} ${s.h.round().to_i64()}" }
+    if s.kind == WORD { "${s.what} ${s.style} $sharp $part ${s.blur}" } else { "d${s.what} $sharp $part ${s.w.round().to_i64()} ${s.h.round().to_i64()}" }
 }
 
 /// Where a stamp lies on its page, with the space around it.
@@ -27,8 +30,8 @@ struct Atlas { spots: Map<str, Spot> = Map.new<str, Spot>(), pages: u64 = 0, x: 
 
 fn Atlas.has(a: Atlas, s: Stamp) -> bool { a.spots.contains(s.key(0, 0)) || a.spots.contains(s.key(1, s.part)) }
 
-/// Finds places in rows, the highest first, and asks for the stamps to be painted there. A job has nine numbers: kind, what,
-/// style, where its upper left corner is, the page, the scale, and the size before the scale.
+/// Finds places in rows, the highest first, and asks for the stamps to be painted there. A job has ten numbers: kind, what,
+/// style, where its upper left corner is, the page, the scale, the size before the scale, and how much it is blurred.
 fn Atlas.add(mut a: Atlas, move wanted: Vec<Stamp>, scale: f32, mut jobs: Vec<f32>) {
     wanted.sort_by({ (p: Stamp, q: Stamp) -> Ordering => if q.h < p.h { Ordering.Less } else if q.h > p.h { Ordering.Greater } else { Ordering.Equal } })
     let sharp: u32 = if scale == 1.0 { 0 } else { 1 }
@@ -36,8 +39,10 @@ fn Atlas.add(mut a: Atlas, move wanted: Vec<Stamp>, scale: f32, mut jobs: Vec<f3
         let key = s.key(sharp, s.part)
         if a.spots.contains(key) { continue }
         let by = if sharp == 1 { scale } else { std.num.min(1.0, MOST_SIDE / std.num.max(s.w, s.h)) }
-        let w = (s.w * by).ceil() + PAD * 2.0 + 1.0
-        let h = (s.h * by).ceil() + PAD * 2.0 + 1.0
+        let space = s.space(by)
+        let w = (s.w * by).ceil() + space * 2.0 + 1.0
+        let h = (s.h * by).ceil() + space * 2.0 + 1.0
+        if w > PAGE || h > PAGE { continue }
         if a.pages == 0 || a.x + w > PAGE {
             a.x = 0.0
             a.y += a.high
@@ -52,7 +57,7 @@ fn Atlas.add(mut a: Atlas, move wanted: Vec<Stamp>, scale: f32, mut jobs: Vec<f3
         let spot = Spot { x: a.x, y: a.y, w, h, page: a.pages - 1, scale: by }
         a.x += w
         a.high = std.num.max(a.high, h)
-        for v in [s.kind.to_f32(), s.what.to_f32(), s.style.to_f32(), spot.x + PAD + s.part.to_f32() / 4.0, spot.y + PAD, spot.page.to_f32(), by, s.w, s.h] { jobs.push(v) }
+        for v in [s.kind.to_f32(), s.what.to_f32(), s.style.to_f32(), spot.x + space + s.part.to_f32() / 4.0, spot.y + space, spot.page.to_f32(), by, s.w, s.h, s.blur] { jobs.push(v) }
         a.spots.insert(key, spot)
     }
 }

@@ -35,6 +35,7 @@ pub fn pt_keep(scene: u64, count: u32) {
 pub fn pt_forget(scene: u64) {
     let _ = std.hot.try_with_box_mut<Scene, u32>(scene) { mut s =>
         s.styles.clear()
+        s.rows = Rows {}
         s.base = Atlas {}
         s.sharp = Atlas {}
         s.sharp_scale = 0.0
@@ -94,11 +95,11 @@ pub fn pt_at(scene: u64, x: f32, y: f32) {
     }
 }
 
-/// How long a list is: 0 the quads, 1 stamps to paint, 2 calls of a frame, 3 what is at a place, 4 and 5 the pages of the stamps, 6 the quads that the card lacks.
+/// How long a list is: 0 the quads, 1 stamps to paint, 2 calls of a frame, 3 what is at a place, 4 and 5 the pages of the stamps, 6 the quads that the card lacks, 7 the colours of the gradients.
 @export("pt_count")
 pub fn pt_count(scene: u64, list: u32) -> u32 {
     std.hot.try_with_box_mut<Scene, u32>(scene) { mut s =>
-        match list { 0 => s.quads.len().to_u32(), 1 => s.jobs.len().to_u32(), 2 => s.calls.len().to_u32(), 3 => s.hits.len().to_u32(), 4 => s.base.pages.to_u32(), 5 => s.sharp.pages.to_u32(), _ => ((s.sent.to - s.sent.from) * ROW).to_u32() }
+        match list { 0 => s.quads.len().to_u32(), 1 => s.jobs.len().to_u32(), 2 => s.calls.len().to_u32(), 3 => s.hits.len().to_u32(), 4 => s.base.pages.to_u32(), 5 => s.sharp.pages.to_u32(), 7 => s.rows.numbers.len().to_u32(), _ => ((s.sent.to - s.sent.from) * ROW).to_u32() }
     } ?? 0
 }
 
@@ -110,6 +111,7 @@ pub fn pt_out(scene: u64, list: u32, mut out: [f32]) {
         1 => if s.jobs.len() == out.len() { let _ = std.slice.copy_from(mut out, s.jobs) }
         2 => if s.calls.len() == out.len() { let _ = std.slice.copy_from(mut out, s.calls) }
         6 => if (s.sent.to - s.sent.from) * ROW == out.len() { let _ = std.slice.copy_from(mut out, s.quads[s.sent.from * ROW..s.sent.to * ROW]) }
+        7 => if s.rows.numbers.len() == out.len() { let _ = std.slice.copy_from(mut out, s.rows.numbers) }
         _ => if s.hits.len() == out.len() { let _ = std.slice.copy_from(mut out, s.hits) }
     }
     std.hot.box_put(scene, move s)

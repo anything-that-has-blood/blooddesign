@@ -1,0 +1,297 @@
+/// Gradients as browsers write them, and the numbers with which the card draws them.
+namespace painter
+
+/// A place along the gradient: a part of its length, or pixels. Those that say nothing are spread between their neighbours.
+@derive(Copy)
+priv struct Stop { colour: Colour, at: f32 = 0.0, pixels: bool = false, known: bool = false }
+
+/// A length of CSS: a part of the whole, and pixels.
+@derive(Copy)
+struct Length { part: f32 = 0.0, pixels: f32 = 0.0 }
+fn Length.of(l: Length, whole: f32) -> f32 { l.part * whole + l.pixels }
+
+fn Length.read(text: str) -> Option<Length> {
+    let t = text.trim().clone()
+    if t == "left" || t == "top" { return .Some(Length {}) }
+    if t == "center" { return .Some(Length { part: 0.5 }) }
+    if t == "right" || t == "bottom" { return .Some(Length { part: 1.0 }) }
+    if t.contains("(") { return .None }
+    if t.ends_with("%") { return .Some(Length { part: number(t) / 100.0 }) }
+    if t.ends_with("px") || t == "0" { return .Some(Length { pixels: number(t) }) }
+    .None
+}
+
+pub struct Gradient {
+    way: f32 = LINEAR
+    again: bool = false
+    stops: Vec<Stop> = []
+    /// In radians, clockwise from above.
+    angle: f32 = 3.14159265
+    /// The corner to which it goes, when it goes to one.
+    corner: Option<(f32, f32)> = .None
+    circle: bool = false
+    /// Where a radial one ends, such as `closest-side`, or its own radii.
+    extent: str = "farthest-corner"
+    radii: Vec<Length> = []
+    x: Length = Length { part: 0.5 }
+    y: Length = Length { part: 0.5 }
+    /// The size of a tile. None is as large as the box.
+    wide: Option<Length> = .None
+    high: Option<Length> = .None
+    left: Length = Length {}
+    top: Length = Length {}
+    repeat_x: bool = true
+    repeat_y: bool = true
+}
+
+/// The parts of a text between commas that are not inside of brackets.
+fn listed(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let from: u64 = 0
+    let depth: i64 = 0
+    let b: [u8] = text
+    for i in 0..b.len() {
+        if b[i] == '(' { depth += 1 }
+        if b[i] == ')' { depth -= 1 }
+        if b[i] == ',' && depth == 0 {
+            out.push(text[from..i].trim().clone())
+            from = i + 1
+        }
+    }
+    let last = text[from..].trim().clone()
+    if last != "" { out.push(last) }
+    out
+}
+
+priv fn turned(text: str) -> Option<f32> { if text.trim().ends_with("deg") { .Some(number(text.trim().clone()) * 0.017453292) } else { .None } }
+
+priv fn is_colour(text: str) -> bool { text.starts_with("rgb") || text.starts_with("color(") }
+
+/// None if there is something in it that is not known here.
+pub fn Gradient.read(text: str) -> Option<Gradient> {
+    let g = Gradient {}
+    let open = text.find("(") ?? return .None
+    if !text.ends_with(")") { return .None }
+    let name = text[0..open].clone()
+    if name.starts_with("repeating-") {
+        g.again = true
+        name = name.replace("repeating-", "")
+    }
+    g.way = match name { "linear-gradient" => LINEAR, "radial-gradient" => RADIAL, "conic-gradient" => CONIC, _ => return .None }
+    let parts = listed(text[open + 1..text.len() - 1].clone())
+    if parts.len() == 0 { return .None }
+    if !is_colour(parts[0]) {
+        if !g.read_head(parts[0]) { return .None }
+        parts = parts[1..].to_vec()
+    }
+    for p in parts {
+        if !is_colour(p) { return .None }
+        let close = p.find(")") ?? return .None
+        let colour = colour_of(p[0..close + 1].clone()) ?? return .None
+        let places = p[close + 1..].trim().split(" ").filter({ w => w != "" })
+        if places.len() == 0 { g.stops.push(Stop { colour }) }
+        for w in places {
+            if w.ends_with("deg") {
+                g.stops.push(Stop { colour, at: number(w) / 360.0, known: true })
+                continue
+            }
+            let l = Length.read(w) ?? return .None
+            if l.pixels != 0.0 { g.stops.push(Stop { colour, at: l.pixels, pixels: true, known: true }) } else { g.stops.push(Stop { colour, at: l.part, known: true }) }
+        }
+    }
+    if g.stops.len() == 0 || g.stops.len() > MOST_STOPS { return .None }
+    .Some(g)
+}
+
+/// What stands before the colours: where it goes, or where its middle is and how far it reaches.
+priv fn Gradient.read_head(mut g: Gradient, head: str) -> bool {
+    if head.contains(" in ") || head.starts_with("in ") { return false }
+    if g.way == LINEAR {
+        if turned(head) is .Some(a) {
+            g.angle = a
+            return true
+        }
+        if !head.starts_with("to ") { return false }
+        let x: f32 = if head.contains("left") { -1.0 } else if head.contains("right") { 1.0 } else { 0.0 }
+        let y: f32 = if head.contains("top") { -1.0 } else if head.contains("bottom") { 1.0 } else { 0.0 }
+        if x != 0.0 && y != 0.0 { g.corner = .Some((x, y)) } else { g.angle = if x > 0.0 { 1.57079633 } else if x < 0.0 { 4.71238898 } else if y < 0.0 { 0.0 } else { 3.14159265 } }
+        return true
+    }
+    let shape = head.clone()
+    let halves = " $head".split(" at ")
+    if halves.len() == 2 {
+        shape = halves[0].trim().clone()
+        let at = halves[1].trim().split(" ").filter({ w => w != "" })
+        if at.len() != 2 { return false }
+        g.x = Length.read(at[0]) ?? return false
+        g.y = Length.read(at[1]) ?? return false
+    }
+    if g.way == CONIC {
+        g.angle = 0.0
+        if shape == "" { return true }
+        if !shape.starts_with("from ") { return false }
+        g.angle = turned(shape[5..].clone()) ?? return false
+        return true
+    }
+    for w in shape.split(" ") {
+        if w == "" || w == "ellipse" { continue }
+        if w == "circle" { g.circle = true } else if w.ends_with("-side") || w.ends_with("-corner") { g.extent = w.clone() } else {
+            let l = Length.read(w) ?? return false
+            g.radii.push(l)
+        }
+    }
+    if g.radii.len() == 1 { g.circle = true }
+    g.radii.len() <= 2
+}
+
+/// How this one lies in its box, from the lists of all: the size of a tile, its place, and if it repeats.
+pub fn Gradient.lay(mut g: Gradient, size: str, position: str, repeat: str) -> bool {
+    let s = size.split(" ").filter({ w => w != "" })
+    if s.len() > 0 && s[0] != "auto" && s[0] != "cover" && s[0] != "contain" { g.wide = .Some(Length.read(s[0]) ?? return false) }
+    if s.len() > 1 && s[1] != "auto" { g.high = .Some(Length.read(s[1]) ?? return false) }
+    let p = position.split(" ").filter({ w => w != "" })
+    if p.len() > 2 { return false }
+    if p.len() > 0 { g.left = Length.read(p[0]) ?? return false }
+    if p.len() > 1 { g.top = Length.read(p[1]) ?? return false }
+    match repeat {
+        "repeat" | "" => {}
+        "no-repeat" => {
+            g.repeat_x = false
+            g.repeat_y = false
+        }
+        "repeat-x" => { g.repeat_y = false }
+        "repeat-y" => { g.repeat_x = false }
+        _ => return false
+    }
+    true
+}
+
+/// A gradient in a box of this size, as the shader needs it. `line` has how the place becomes a part of the way, and `tile` where
+/// the middle of the first tile is, from the middle of the box, and its size.
+pub struct Laid { line: Vec<f32>, tile: Vec<f32>, more: Vec<f32>, row: Vec<f32> }
+
+pub fn Gradient.laid(g: Gradient, w: f32, h: f32) -> Option<Laid> {
+    let tw = if g.wide is .Some(l) { l.of(w) } else { w }
+    let th = if g.high is .Some(l) { l.of(h) } else { h }
+    if tw <= 0.0 || th <= 0.0 { return .None }
+    let x = g.left.part * (w - tw) + g.left.pixels + (tw - w) / 2.0
+    let y = g.top.part * (h - th) + g.top.pixels + (th - h) / 2.0
+    let (line, long) = if g.way == LINEAR { g.along(tw, th) } else { g.around(tw, th) }
+    if long <= 0.0 { return .None }
+    .Some(Laid { line, tile: [x, y, tw, th], more: [g.angle, one_if(g.repeat_x), one_if(g.repeat_y), 0.0], row: g.row(long) })
+}
+
+priv fn one_if(on: bool) -> f32 { if on { 1.0 } else { 0.0 } }
+
+/// For a linear one: how fast it goes on along both axes, and how long it is.
+priv fn Gradient.along(g: Gradient, w: f32, h: f32) -> (Vec<f32>, f32) {
+    let (dx, dy) = if g.corner is .Some(c) {
+        // The line in the middle goes through the other two corners.
+        let long = (w * w + h * h).sqrt()
+        (c.0 * h / long, c.1 * w / long)
+    } else { (g.angle.sin(), -g.angle.cos()) }
+    let long = (w * dx).abs() + (h * dy).abs()
+    if long <= 0.0 { return ([], 0.0) }
+    ([dx / long, dy / long, 0.5, 0.0], long)
+}
+
+/// For the others: the middle, and both radii.
+priv fn Gradient.around(g: Gradient, w: f32, h: f32) -> (Vec<f32>, f32) {
+    let (x, y) = (g.x.of(w), g.y.of(h))
+    let middle: (f32, f32) = (x - w / 2.0, y - h / 2.0)
+    if g.way == CONIC { return ([middle.0, middle.1, 1.0, 1.0], 1.0) }
+    let far = g.extent.starts_with("farthest")
+    let (l, r, t, b) = (x.abs(), (w - x).abs(), y.abs(), (h - y).abs())
+    let rx = if far { std.num.max(l, r) } else { std.num.min(l, r) }
+    let ry = if far { std.num.max(t, b) } else { std.num.min(t, b) }
+    if g.radii.len() > 0 {
+        rx = g.radii[0].of(w)
+        ry = if g.radii.len() > 1 { g.radii[1].of(h) } else { rx }
+    } else if g.circle {
+        rx = if g.extent.ends_with("corner") { (rx * rx + ry * ry).sqrt() } else if far { std.num.max(rx, ry) } else { std.num.min(rx, ry) }
+        ry = rx
+    } else if g.extent.ends_with("corner") {
+        rx *= 1.41421356
+        ry *= 1.41421356
+    }
+    ([middle.0, middle.1, std.num.max(rx, 0.001), std.num.max(ry, 0.001)], std.num.max(rx, 0.001))
+}
+
+/// The colours for the card: how many and if they repeat, and then for each its colour and its place.
+priv fn Gradient.row(g: Gradient, long: f32) -> Vec<f32> {
+    let at = g.stops.map({ s => if s.pixels { s.at / long } else { s.at } })
+    let known = g.stops.map({ s => s.known })
+    let n = at.len()
+    if !known[0] { at[0] = 0.0 }
+    if !known[n - 1] { at[n - 1] = 1.0 }
+    known[0] = true
+    known[n - 1] = true
+    // None stands before one that comes earlier.
+    let most = at[0]
+    for i in 0..n {
+        if !known[i] { continue }
+        most = std.num.max(most, at[i])
+        at[i] = most
+    }
+    let from: u64 = 0
+    for i in 1..n {
+        if !known[i] { continue }
+        for k in from + 1..i { at[k] = at[from] + (at[i] - at[from]) * (k - from).to_f32() / (i - from).to_f32() }
+        from = i
+    }
+    let out: Vec<f32> = [n.to_f32(), if g.again { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    for i in 0..n {
+        let c = g.stops[i].colour
+        for v in [c.r * c.a, c.g * c.a, c.b * c.a, c.a, at[i], 0.0, 0.0, 0.0] { out.push(v) }
+    }
+    while out.len() < STOPS_ROW { out.push(0.0) }
+    out
+}
+
+/// The colours of all gradients on the canvas, one row for each different one.
+pub struct Rows { known: Map<str, u64> = Map.new<str, u64>(), numbers: Vec<f32> = [] }
+
+fn Rows.add(mut r: Rows, row: Vec<f32>) -> f32 {
+    let key = std.text.join(row.map({ v => "$v" }), " ")
+    if r.known.get_cloned(key) is .Some(at) { return at.to_f32() }
+    let at = r.numbers.len() / STOPS_ROW
+    if at >= MOST_ROWS { return 0.0 }
+    r.numbers.append_cloned(row)
+    r.known.insert(key, at)
+    at.to_f32()
+}
+
+const MOST_STOPS: u64 = 31
+/// The numbers of a row: 64 places of four.
+pub const STOPS_ROW: u64 = 256
+const MOST_ROWS: u64 = 2048
+
+/// For the tests: an empty one where there is none.
+priv fn read_of(text: str) -> Gradient { Gradient.read(text) ?? Gradient {} }
+priv fn Gradient.in_box(g: Gradient, w: f32, h: f32) -> Laid { g.laid(w, h) ?? Laid { line: [], tile: [], more: [], row: [] } }
+
+test "a gradient is read as browsers write it" {
+    let g = read_of("linear-gradient(90deg, rgb(255, 0, 0), rgba(0, 0, 255, 0.5) 40px, rgb(0, 0, 0) 100%)")
+    let l = g.in_box(200.0, 50.0)
+    assert (l.line[0] - 0.005).abs() < 0.00001 && l.line[1].abs() < 0.00001 && l.row[0] == 3.0
+    // The second colour stands at 40 of 200 pixels, and is written with its opacity in it.
+    assert l.row[16 + 2] == 0.5 && l.row[16 + 4] == 0.2 && l.row[24 + 4] == 1.0
+    let r = read_of("radial-gradient(circle at 25% 50%, rgb(0, 0, 0) 0%, rgb(9, 9, 9) 30%, rgb(1, 1, 1), rgb(2, 2, 2) 70%)")
+    let c = r.in_box(100.0, 60.0)
+    assert c.line[0] == -25.0 && (c.line[2] - 80.7775).abs() < 0.01 && (c.row[24 + 4] - 0.5).abs() < 0.0001
+    let dots = read_of("radial-gradient(rgb(0, 0, 0) 1px, rgba(0, 0, 0, 0) 1px)")
+    assert dots.lay("16px 16px", "0% 0%", "repeat") && dots.in_box(160.0, 80.0).tile == [-72.0, -32.0, 16.0, 16.0]
+    assert read_of("conic-gradient(from 90deg at 50% 50%, rgb(0, 0, 0), rgb(9, 9, 9) 180deg)").stops[1].at == 0.5
+}
+
+test "a gradient to a corner has its middle line through the other two" {
+    let l = read_of("linear-gradient(to right top, rgb(0, 0, 0), rgb(9, 9, 9))").in_box(200.0, 100.0).line
+    // From the upper left to the lower right corner it is the half everywhere.
+    assert (l[0] * -100.0 + l[1] * -50.0).abs() < 0.0001 && (l[0] * 100.0 + l[1] * -50.0 - 0.5).abs() < 0.0001
+}
+
+test "what is not known is not drawn wrongly" {
+    for text in ["url(\"x.png\")", "linear-gradient(in oklab, rgb(0, 0, 0), rgb(9, 9, 9))", "linear-gradient(rgb(0, 0, 0), 30%, rgb(9, 9, 9))", "linear-gradient(red, blue)", "linear-gradient", "linear-gradient()"] { assert Gradient.read(text) is .None }
+    let g = read_of("linear-gradient(rgb(0, 0, 0), rgb(9, 9, 9))")
+    assert !g.lay("calc(100% - 4px) auto", "0% 0%", "repeat") && g.laid(0.0, 10.0) is .None
+}

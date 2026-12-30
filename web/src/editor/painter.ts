@@ -37,8 +37,11 @@ const JOBS = 1
 const CALLS = 2
 const HITS = 3
 const CHANGED = 6
+const STOPS = 7
 const PAGE = 2048
 const ROW = 40
+/** How many numbers say what to paint for a stamp. */
+const JOB = 10
 
 /** The fields of a look, in the order in which `painter/style.blood` reads them. */
 const LOOK = [
@@ -73,13 +76,39 @@ const LOOK = [
   'outline-color',
   'outline-offset',
   'font-feature-settings',
+  'object-position',
+  'text-shadow',
+  'background-size',
+  'background-position',
+  'background-repeat',
+  'background-clip',
 ]
 /** `even` is for digits that are all as wide. A canvas cannot do that, so they are placed one by one. */
 type Letters = { font: string; space: string; even: boolean; rise: number }
 
 /** What was read of an element. It holds until the element, or one that holds it, changes. Asking the browser for it takes most of
  *  the time, and asking where things are takes little. */
-type Kept = { style: number; hidden: boolean; laid: boolean; level: number; turned: boolean; cased: string }
+type Kept = {
+  style: number
+  hidden: boolean
+  laid: boolean
+  level: number
+  turned: boolean
+  cased: string
+  ends?: Ends
+  inline: boolean
+}
+/** Texts that end in "…": where their line is full, or in this line at the latest. */
+type Ends = { line: number }
+/** An element whose texts end in "…". `lines` are those that it has, from above. */
+type Cut = {
+  limit: number
+  dots: number
+  /** It holds for blocks in the element too. */
+  deep: boolean
+  lines: { y: number; high: number; full: boolean; done: boolean; end: number }[]
+  tails: [number, number, number, number][]
+}
 
 type Reading = {
   numbers: number[]
@@ -89,6 +118,7 @@ type Reading = {
   toDesign: (r: DOMRect) => [number, number, number, number]
   /** Without it, all of the page is read anew. */
   changed: Set<Element> | undefined
+  cut: Cut | undefined
 }
 
 type Arrived = { what: number; src: string; less: number; bits?: ImageBitmap }
@@ -139,6 +169,7 @@ export class Painter {
   private readonly base: WebGLTexture
   private readonly sharp: WebGLTexture
   private readonly empty: WebGLTexture
+  private readonly stops: WebGLTexture
   private readonly room = [0, 0]
   private readonly pens = document.createElement('canvas')
 
@@ -189,7 +220,8 @@ export class Painter {
     gl.useProgram(program)
     this.view = gl.getUniformLocation(program, 'view')
     this.size = gl.getUniformLocation(program, 'size')
-    for (const [i, name] of ['photo', 'base', 'sharp'].entries()) gl.uniform1i(gl.getUniformLocation(program, name), i)
+    for (const [i, name] of ['photo', 'base', 'sharp', 'stops'].entries())
+      gl.uniform1i(gl.getUniformLocation(program, name), i)
     this.buffer = gl.createBuffer()
     gl.bindBuffer(gl.ARRAY_BUFFER, this.buffer)
     for (let i = 0; i < ROW / 4; i++) {
@@ -204,6 +236,13 @@ export class Painter {
     this.base = gl.createTexture()
     this.sharp = gl.createTexture()
     this.pens.width = this.pens.height = PAGE
+    this.stops = gl.createTexture()
+    gl.activeTexture(gl.TEXTURE3)
+    gl.bindTexture(gl.TEXTURE_2D, this.stops)
+    // Numbers as they are: they are never mixed.
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST)
+    gl.activeTexture(gl.TEXTURE0)
     // What stands for a picture until it comes: nothing to see.
     this.empty = gl.createTexture()
     gl.bindTexture(gl.TEXTURE_2D, this.empty)
@@ -280,6 +319,7 @@ export class Painter {
     this.painted[1] = []
     this.rises.clear()
     this.widths.clear()
+    this.coloured = 0
     this.looks.clear()
     this.kept = new WeakMap()
     this.letters.length = 0
@@ -313,7 +353,14 @@ export class Painter {
       if (which && !which.has(root)) return
       const numbers: number[] = []
       const items: Element[] = []
-      const reading = { numbers, items, fresh, toDesign, changed: changed ? new Set(changed) : undefined }
+      const reading = {
+        numbers,
+        items,
+        fresh,
+        toDesign,
+        changed: changed ? new Set(changed) : undefined,
+        cut: undefined,
+      }
       const anew = !reading.changed || reading.changed.has(root)
       this.readInto(root, -1, anew, this.look(root, anew, false, fresh), reading)
       this.items[i] = items
@@ -351,6 +398,8 @@ export class Painter {
       level: levelOf(look, laid),
       turned: !/^(none|matrix\(1, 0, 0, 1, .*)$/.test(look.transform) || look.rotate !== 'none',
       cased: look.textTransform,
+      ends: endsOf(el, look),
+      inline: look.display === 'inline',
     }
     this.kept.set(el, kept)
     if (kept.hidden) return kept
@@ -412,10 +461,85 @@ export class Painter {
       return { child, fresh, own, level: own?.level ?? 0 }
     })
     if (all.some((one) => one.level !== 0)) all.sort((a, b) => a.level - b.level)
+    const around = to.cut
+    const cut = kept.ends && !kept.laid ? this.cutOf(el, kept.ends, style, to) : undefined
+    if (cut || (to.cut && !to.cut.deep && !kept.inline)) to.cut = cut
     for (const { child, fresh, own } of all) {
       if (child instanceof Element && own) this.readInto(child, at, fresh, own, to)
       else if (child instanceof Text) this.readWords(child, el, kept.cased, at, style, to)
     }
+    to.cut = around
+    if (!cut) return
+    for (const line of cut.lines)
+      if (line.full && !line.done && Number.isFinite(line.end))
+        cut.tails.push([line.end + cut.dots / 2, line.y, cut.dots, line.high])
+    for (const place of cut.tails) {
+      numbers.push(1, at, style, this.word('…'), ...place)
+      items.push(el)
+    }
+  }
+
+  /** Which lines of an element are too long, and so end in "…". The browser says only where all of the text is. */
+  private cutOf(el: Element, { line: most }: Ends, style: number, to: Reading): Cut | undefined {
+    const range = document.createRange()
+    const boxes: DOMRect[] = []
+    const texts = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+    for (let text = texts.nextNode(); text; text = texts.nextNode()) {
+      let up = text.parentElement
+      while (most === 0 && up && up !== el && getComputedStyle(up).display === 'inline') up = up.parentElement
+      if (most === 0 && up !== el) continue
+      range.selectNodeContents(text)
+      boxes.push(...range.getClientRects())
+    }
+    const lines: Cut['lines'] = []
+    const look = getComputedStyle(el)
+    const [x, , w] = to.toDesign(el.getBoundingClientRect())
+    const limit = x + w / 2 - Number.parseFloat(look.borderRightWidth) - Number.parseFloat(look.paddingRight)
+    for (const box of boxes) {
+      if (box.width === 0) continue
+      const [bx, y, bw, high] = to.toDesign(box)
+      const full = bx + bw / 2 > limit + 0.5
+      const line = lines.find((one) => Math.abs(one.y - y) < Math.max(one.high, high) / 2)
+      if (line) line.full ||= full
+      else lines.push({ y, high, full, done: false, end: Number.NaN })
+    }
+    lines.sort((a, b) => a.y - b.y)
+    const last = most > 0 && lines.length > most ? lines[most - 1] : undefined
+    if (last) last.full = true
+    if (!lines.some((one) => one.full)) return
+    const pen = this.pens.getContext('2d')
+    const letters = this.letters[style]
+    if (!pen || !letters) return
+    pen.font = letters.font
+    pen.letterSpacing = '0px'
+    return { limit, dots: pen.measureText('…').width, deep: most > 0, lines, tails: [] }
+  }
+
+  /** How many letters of a part of a text stay on a line that ends in "…". All of them where the line does not. */
+  private stay(cut: Cut, text: Text, from: number, long: number, [x, y, w]: number[], to: Reading): number {
+    const line = cut.lines.find((one) => Math.abs(one.y - (y ?? 0)) < one.high / 2)
+    if (!line) return long
+    if (line.done) return 0
+    const [left, right] = [(x ?? 0) - (w ?? 0) / 2, (x ?? 0) + (w ?? 0) / 2]
+    const room = cut.limit - cut.dots + 0.01
+    if (!line.full || right <= room) {
+      line.end = right
+      return long
+    }
+    const range = document.createRange()
+    range.setStart(text, from)
+    let stays = 0
+    let end = left <= room || Number.isNaN(line.end) ? left : line.end
+    for (let n = 1; n <= long; n++) {
+      range.setEnd(text, from + n)
+      const [bx, , bw] = to.toDesign(range.getBoundingClientRect())
+      if (bx + bw / 2 > room) break
+      stays = n
+      end = bx + bw / 2
+    }
+    line.done = true
+    cut.tails.push([end + cut.dots / 2, line.y, cut.dots, line.high])
+    return stays
   }
 
   private readWords(text: Text, el: Element, how: string, parent: number, style: number, to: Reading) {
@@ -434,11 +558,19 @@ export class Painter {
           range.setStart(text, from)
           range.setEnd(text, from + part.length)
         }
+        const start = from
         from += part.length
         const box = parts.length > 1 ? range.getBoundingClientRect() : boxes[0]
         if (!box || box.width === 0) continue
-        const [x, y, w, h] = to.toDesign(box)
-        to.numbers.push(1, parent, style, this.word(cased(part, how)), x, y, w, h)
+        let [x, y, w, h] = to.toDesign(box)
+        const stays = to.cut ? this.stay(to.cut, text, start, part.length, [x, y, w], to) : part.length
+        if (stays === 0) continue
+        if (stays < part.length) {
+          range.setStart(text, start)
+          range.setEnd(text, start + stays)
+          ;[x, y, w, h] = to.toDesign(range.getBoundingClientRect())
+        }
+        to.numbers.push(1, parent, style, this.word(cased(part.slice(0, stays), how)), x, y, w, h)
         to.items.push(el)
       }
     }
@@ -675,7 +807,17 @@ export class Painter {
     else if (this.wasm.pt_count(this.scene, CHANGED) > 0)
       gl.bufferSubData(gl.ARRAY_BUFFER, from * ROW * 4, this.list(CHANGED))
     this.sent = all
+    const colours = this.wasm.pt_count(this.scene, STOPS) >>> 0
+    if (colours !== this.coloured && colours > 0) {
+      gl.activeTexture(gl.TEXTURE3)
+      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false)
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, 64, colours / 256, 0, gl.RGBA, gl.FLOAT, this.list(STOPS))
+      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true)
+    }
+    this.coloured = colours
   }
+  /** How many numbers of gradients the card has. */
+  private coloured = 0
   /** How many numbers the card has. */
   private sent = -1
 
@@ -714,7 +856,8 @@ export class Painter {
     const pen = this.pens.getContext('2d')
     if (!pen) return
     const byPage = new Map<number, number[]>()
-    for (let i = 0; i < jobs.length; i += 9) byPage.set(jobs[i + 5] ?? 0, [...(byPage.get(jobs[i + 5] ?? 0) ?? []), i])
+    for (let i = 0; i < jobs.length; i += JOB)
+      byPage.set(jobs[i + 5] ?? 0, [...(byPage.get(jobs[i + 5] ?? 0) ?? []), i])
     for (const [page, all] of byPage) {
       pen.setTransform(1, 0, 0, 1, 0, 0)
       pen.clearRect(0, 0, PAGE, PAGE)
@@ -722,11 +865,16 @@ export class Painter {
       let low = 0
       let last = -1
       for (const i of all) {
-        const [kind = 0, what = 0, style = 0, x = 0, y = 0, , scale = 1, w = 0, h = 0] = jobs.subarray(i, i + 9)
-        top = Math.min(top, Math.floor(y) - 6)
-        low = Math.max(low, Math.ceil(y + h * scale) + 7)
+        const [kind = 0, what = 0, style = 0, x = 0, y = 0, , scale = 1, w = 0, h = 0, blur = 0] = jobs.subarray(
+          i,
+          i + JOB,
+        )
+        const more = Math.ceil(blur * scale * 1.5)
+        top = Math.min(top, Math.floor(y) - 6 - more)
+        low = Math.max(low, Math.ceil(y + h * scale) + 7 + more)
         pen.setTransform(scale, 0, 0, scale, x, y)
         if (kind === 3) {
+          pen.shadowColor = 'transparent'
           this.draw(pen, what, w, h, () => this.again(unit))
           last = -1
           continue
@@ -742,7 +890,15 @@ export class Painter {
         const word = this.words[what] ?? ''
         if (unit === 0) this.widths.set(`${style} ${what}`, pen.measureText(word).width)
         const inset = letters?.even && /^\d$/.test(word) ? (w - pen.measureText(word).width) / 2 : 0
-        pen.fillText(word, inset, Math.round((letters?.rise ?? 0) * scale) / scale)
+        // Safari has no filters here, but shadows. The word itself stands beside the page.
+        pen.shadowColor = blur > 0 ? '#fff' : 'transparent'
+        pen.shadowBlur = blur * scale
+        pen.shadowOffsetX = blur > 0 ? 2 * PAGE : 0
+        pen.fillText(
+          word,
+          inset - (blur > 0 ? (2 * PAGE) / scale : 0),
+          Math.round((letters?.rise ?? 0) * scale) / scale,
+        )
       }
       top = Math.max(0, top)
       low = Math.min(PAGE, low)
@@ -861,6 +1017,14 @@ const overOf = (el: SVGSVGElement, look: CSSStyleDeclaration, [w = 0, h = 0]: nu
   return reach > 0.05 ? Math.min(200, Math.ceil(reach) + 1) : 0
 }
 
+/** Only elements whose own style says so are asked. */
+const endsOf = (el: Element, look: CSSStyleDeclaration): Ends | undefined => {
+  if (!/text-overflow|line-clamp/.test(el.getAttribute('style') ?? '')) return
+  const line = Number.parseInt(look.getPropertyValue('-webkit-line-clamp'), 10) || 0
+  if (line > 0 && look.overflowY !== 'visible') return { line }
+  if (look.textOverflow === 'ellipsis' && look.overflowX !== 'visible') return { line: 0 }
+}
+
 /** The page itself cuts off the elements of a design, so what the design says stands in their own style. */
 const clipOf = (el: Element, look: CSSStyleDeclaration) =>
   el instanceof HTMLElement && el.classList.contains('n') ? el.style.clipPath || 'none' : look.clipPath
@@ -869,25 +1033,22 @@ const clipOf = (el: Element, look: CSSStyleDeclaration) =>
 const PLAIN: [string, string[]][] = [
   ['backdrop-filter', ['none']],
   ['mask-image', ['none']],
-  ['text-shadow', ['none']],
   ['-webkit-text-stroke-width', ['0px']],
   ['scale', ['none', '1']],
   ['perspective', ['none']],
   ['writing-mode', ['horizontal-tb']],
-  ['-webkit-line-clamp', ['none']],
-  ['text-overflow', ['clip']],
   ['border-image-source', ['none']],
   ['image-rendering', ['auto']],
 ]
 /** Asking the browser costs time, so only elements are asked whose own styles name one of these. */
-const RARE =
-  /backdrop|mask|text-shadow|-webkit-text|scale|perspective|writing-mode|clamp|text-overflow|image|object-|opacity|filter|border/
+const RARE = /backdrop|mask|-webkit-text|scale|perspective|writing-mode|image|object-|opacity|filter|border/
 const SIDES = ['top', 'right', 'bottom', 'left']
 
 /** What the painter cannot draw of this element, beyond what `Style.read` sees in the fields of a look. */
 const lacksOf = (el: Element, look: CSSStyleDeclaration): string => {
   const out: string[] = []
   if (el.matches('input, textarea, select, video, canvas, progress, meter')) out.push('form field')
+  if (el instanceof HTMLImageElement && /[1-9]/.test(look.padding)) out.push('padding of a picture')
   if (!RARE.test(el.getAttribute('style') ?? '')) return out.join()
   for (const [name, plain] of PLAIN) {
     const value = look.getPropertyValue(name)
@@ -896,7 +1057,6 @@ const lacksOf = (el: Element, look: CSSStyleDeclaration): string => {
   const ink = look.getPropertyValue('-webkit-text-fill-color')
   if (ink && ink !== look.color) out.push('text-fill')
   const isImage = el instanceof HTMLImageElement
-  if (isImage && look.objectPosition !== '50% 50%') out.push('object-position')
   if (isImage && ['none', 'scale-down'].includes(look.objectFit)) out.push('object-fit')
   const edges = SIDES.filter((side) => Number.parseFloat(look.getPropertyValue(`border-${side}-width`)) > 0)
   const kinds = edges.map((side) => look.getPropertyValue(`border-${side}-style`))

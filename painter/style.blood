@@ -6,7 +6,7 @@ namespace painter
 pub struct Colour { r: f32 = 0.0, g: f32 = 0.0, b: f32 = 0.0, a: f32 = 0.0 }
 
 @derive(Copy, Eq)
-pub struct Shadow { colour: Colour, x: f32, y: f32, blur: f32, spread: f32 }
+pub struct Shadow { colour: Colour, x: f32, y: f32, blur: f32, spread: f32 = 0.0 }
 
 /// The numbers of a matrix without its shift: where the axes go.
 @derive(Copy, Eq)
@@ -20,11 +20,20 @@ pub struct Style {
     /// From the upper left corner clockwise.
     radii: Vec<f32> = [0.0, 0.0, 0.0, 0.0]
     shadows: Vec<Shadow> = []
+    /// Those that fall into the box.
+    inner: Vec<Shadow> = []
+    /// Those of the words.
+    glows: Vec<Shadow> = []
+    /// The first lies above the others.
+    gradients: Vec<Gradient> = []
     opacity: f32 = 1.0
     clips: bool = false
     turn: Turn = Turn {}
     blur: f32 = 0.0
     fit: str = ""
+    /// Where a picture lies in its box.
+    left: Length = Length { part: 0.5 }
+    top: Length = Length { part: 0.5 }
     ink: Colour = Colour {}
     /// A line under the words, and one through them.
     under: bool = false
@@ -42,7 +51,7 @@ pub struct Style {
 }
 
 /// The fields of a style in the order in which the page writes them, with a tab between.
-const FIELDS: u64 = 33
+const FIELDS: u64 = 39
 
 pub fn Style.read(line: str) -> Style {
     let f = line.split("\t")
@@ -55,14 +64,14 @@ pub fn Style.read(line: str) -> Style {
         s.edges.push(edge)
         s.radii[i] = number(f[9 + i])
     }
-    s.read_shadows(f[13])
+    s.read_shadows(f[13], false)
     s.opacity = number(f[14])
     s.clips = f[15] == "hidden" || f[15] == "clip" || f[15] == "auto" || f[15] == "scroll"
     s.read_turn(f[16], f[17])
     if f[18].starts_with("blur(") && f[18].split("(").len() == 2 { s.blur = number(f[18][5..]) } else if f[18] != "none" { s.missing.push("filter") }
     s.fit = f[19].clone()
     s.ink = s.colour(f[20])
-    if f[21] != "none" { s.missing.push("background-image") }
+    s.read_gradients(f[21], f[33], f[34], f[35], f[36])
     if f[22] != "normal" { s.missing.push("mix-blend-mode") }
     if f[23] != "none" { s.missing.push("clip-path") }
     s.under = f[24].contains("underline")
@@ -75,11 +84,20 @@ pub fn Style.read(line: str) -> Style {
         s.outline_off = number(f[29])
     }
     if f[30] != "normal" && f[30] != "\"tnum\"" { s.missing.push("font-feature-settings") }
-    s.rise = number(f[31])
-    s.letters = number(f[32])
+    if f[31] != "" {
+        let at = f[31].split(" ")
+        let (left, top) = (Length.read(at[0]), if at.len() == 2 { Length.read(at[1]) } else { Option<Length>.None })
+        if left is .Some(x) && top is .Some(y) {
+            s.left = x
+            s.top = y
+        } else { s.missing.push("object-position") }
+    }
+    s.read_shadows(f[32], true)
+    s.rise = number(f[37])
+    s.letters = number(f[38])
     for i in 1..4 { if st_edges_differ(s, i) { s.missing.push("border colours"); break } }
     // What the page itself found, see `lacksOf` in `painter.ts`.
-    if f.len() > FIELDS { for one in f[33].split(",") { if one != "" { s.missing.push(one.clone()) } } }
+    if f.len() > FIELDS { for one in f[FIELDS].split(",") { if one != "" { s.missing.push(one.clone()) } } }
     s
 }
 
@@ -112,36 +130,49 @@ priv fn inside(text: str) -> Vec<f32> {
 
 /// Browsers give colours as `rgb()`, and those of newer ways to write them as `color(srgb ..)`.
 priv fn Style.colour(mut s: Style, text: str) -> Colour {
-    let n = inside(text)
-    let a: f32 = if n.len() > 3 { n[3] } else { 1.0 }
-    if n.len() >= 3 && text.starts_with("rgb") { return Colour { r: n[0] / 255.0, g: n[1] / 255.0, b: n[2] / 255.0, a } }
-    if n.len() >= 3 && text.starts_with("color(srgb ") { return Colour { r: n[0], g: n[1], b: n[2], a } }
+    if colour_of(text) is .Some(c) { return c }
     if text != "" && text != "transparent" { s.missing.push("colour") }
     Colour {}
 }
 
+fn colour_of(text: str) -> Option<Colour> {
+    let n = inside(text)
+    let a: f32 = if n.len() > 3 { n[3] } else { 1.0 }
+    if n.len() >= 3 && text.starts_with("rgb") { return .Some(Colour { r: n[0] / 255.0, g: n[1] / 255.0, b: n[2] / 255.0, a }) }
+    if n.len() >= 3 && text.starts_with("color(srgb ") { return .Some(Colour { r: n[0], g: n[1], b: n[2], a }) }
+    .None
+}
+
 /// Shadows are `rgba(0, 0, 0, 0.2) 0px 6px 18px 0px, ..`, the first above the others.
-priv fn Style.read_shadows(mut s: Style, text: str) {
+priv fn Style.read_shadows(mut s: Style, text: str, of_words: bool) {
     if text == "none" || text == "" { return }
-    let from: u64 = 0
-    let depth: i64 = 0
-    let b: [u8] = text
-    for i in 0..b.len() + 1 {
-        if i < b.len() {
-            if b[i] == '(' { depth += 1 }
-            if b[i] == ')' { depth -= 1 }
-            if b[i] != ',' || depth > 0 { continue }
-        }
-        let one = text[from..i].trim().clone()
-        from = i + 1
-        if one.ends_with("inset") {
-            s.missing.push("inset shadow")
-            continue
-        }
+    for one in listed(text) {
         let close = one.find(")") ?? continue
         let sizes = one[close + 1..].trim().split(" ").map({ p => number(p) })
         let colour = s.colour(one[0..close + 1].clone())
-        if sizes.len() >= 4 && colour.a > 0.0 { s.shadows.push(Shadow { colour, x: sizes[0], y: sizes[1], blur: sizes[2], spread: sizes[3] }) }
+        if colour.a == 0.0 || sizes.len() < 3 { continue }
+        let d = Shadow { colour, x: sizes[0], y: sizes[1], blur: sizes[2] }
+        if of_words {
+            s.glows.push(d)
+            continue
+        }
+        if sizes.len() < 4 { continue }
+        d.spread = sizes[3]
+        if one.ends_with("inset") { s.inner.push(d) } else { s.shadows.push(d) }
+    }
+}
+
+priv fn nth(all: view Vec<str>, i: u64) -> str { if all.len() == 0 { "" } else { all[i % all.len()].clone() } }
+
+/// The background, with lists that go along: how large, where, if they repeat, and what cuts them off.
+priv fn Style.read_gradients(mut s: Style, text: str, sizes: str, places: str, repeats: str, clips: str) {
+    if text == "none" || text == "" { return }
+    let (size, place, again) = (listed(sizes), listed(places), listed(repeats))
+    if clips.contains("text") || (clips.contains("padding") || clips.contains("content")) && s.border.any({ b => b > 0.0 }) { s.missing.push("background-clip") }
+    let all = listed(text)
+    for i in 0..all.len() {
+        let g = Gradient.read(all[i])
+        if g is .Some(one) && one.lay(nth(size, i), nth(place, i), nth(again, i)) { s.gradients.push(one) } else { s.missing.push("background-image") }
     }
 }
 
@@ -163,7 +194,7 @@ pub fn Turn.then(t: Turn, u: Turn) -> Turn {
 pub fn Turn.is_none(t: Turn) -> bool { t.a == 1.0 && t.b == 0.0 && t.c == 0.0 && t.d == 1.0 }
 
 priv fn line_with(changes: Vec<(u64, str)>) -> str {
-    let f: Vec<str> = ["rgba(0, 0, 0, 0)", "0px", "0px", "0px", "0px", "rgb(0, 0, 0)", "rgb(0, 0, 0)", "rgb(0, 0, 0)", "rgb(0, 0, 0)", "0px", "0px", "0px", "0px", "none", "1", "visible", "none", "none", "none", "fill", "rgb(17, 17, 17)", "none", "normal", "none", "none", "solid", "none", "0px", "rgb(0, 0, 0)", "0px", "normal", "15", "16px"]
+    let f: Vec<str> = ["rgba(0, 0, 0, 0)", "0px", "0px", "0px", "0px", "rgb(0, 0, 0)", "rgb(0, 0, 0)", "rgb(0, 0, 0)", "rgb(0, 0, 0)", "0px", "0px", "0px", "0px", "none", "1", "visible", "none", "none", "none", "fill", "rgb(17, 17, 17)", "none", "normal", "none", "none", "solid", "none", "0px", "rgb(0, 0, 0)", "0px", "normal", "50% 50%", "none", "auto", "0% 0%", "repeat", "border-box", "15", "16px"]
     for c in changes { f[c.0] = c.1.clone() }
     std.text.join(f, "\t")
 }
@@ -172,9 +203,9 @@ test "a look is read as browsers write it" {
     let s = Style.read(line_with([(0, "rgb(255, 0, 51)"), (1, "1.5px"), (9, "8px"), (13, "rgba(0, 0, 0, 0.2) 0px 6px 18px -2px, color(srgb 1 0 0 / 0.5) 1px 2px 3px 4px"), (15, "hidden")]))
     assert s.fill == Colour { r: 1.0, g: 0.0, b: 0.2, a: 1.0 } && s.border[0] == 1.5 && s.radii[0] == 8.0 && s.clips
     assert s.shadows.len() == 2 && s.shadows[0].spread == -2.0 && s.shadows[1].colour == Colour { r: 1.0, a: 0.5 } && s.missing.len() == 0
-    let odd = Style.read(line_with([(0, "oklch(0.7 0.1 30)"), (13, "rgb(0, 0, 0) 0px 0px 4px 0px inset"), (18, "blur(4px)"), (21, "linear-gradient(red, blue)")]))
-    assert odd.missing == ["colour", "inset shadow", "background-image"] && odd.blur == 4.0
-    let line = Style.read(line_with([(24, "underline"), (25, "dashed"), (26, "solid"), (27, "2px"), (29, "1px"), (31, "12")]))
+    let odd = Style.read(line_with([(0, "oklch(0.7 0.1 30)"), (13, "rgb(0, 0, 0) 0px 0px 4px 0px inset"), (18, "blur(4px)"), (21, "linear-gradient(rgb(0, 0, 0), rgb(9, 9, 9)), url(x)"), (31, "50% 70%"), (32, "rgb(1, 1, 1) 4px 0px 2px")]))
+    assert odd.missing == ["colour", "background-image"] && odd.blur == 4.0 && odd.inner.len() == 1 && odd.gradients.len() == 1 && odd.top.part == 0.7 && odd.glows[0].x == 4.0
+    let line = Style.read(line_with([(24, "underline"), (25, "dashed"), (26, "solid"), (27, "2px"), (29, "1px"), (37, "12")]))
     assert line.under && !line.through && line.broken == 1.0 && line.outline == 2.0 && line.outline_off == 1.0 && line.rise == 12.0 && line.letters == 16.0
     assert Style.read("nothing").missing.len() == 0
 }

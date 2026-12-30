@@ -15,6 +15,11 @@ const SOFT: f32 = 1.0
 const INKED: f32 = 2.0
 const PHOTO: f32 = 3.0
 const STAMPED: f32 = 4.0
+/// A shadow that falls into the box.
+const HOLLOW: f32 = 5.0
+const LINEAR: f32 = 6.0
+const RADIAL: f32 = 7.0
+const CONIC: f32 = 8.0
 
 /// An element, or a word in it. `parent` is an item before it on the same screen, or -1. The middle and the size are those before a turn.
 /// `what` is the number of a word, a picture or a drawing.
@@ -71,6 +76,7 @@ pub struct Scene {
     hits: Vec<f32> = []
     /// The quads that the card does not have yet.
     changed: Span = Span {}
+    rows: Rows = Rows {}
     /// Those that `pt_out` gives away.
     sent: Span = Span {}
 }
@@ -112,6 +118,7 @@ pub fn Scene.build(mut s: Scene) {
     s.jobs.clear()
     let wanted: Vec<Stamp> = []
     let again: Vec<u64> = []
+    let rows = std.mem.replace(mut s.rows, Rows {})
     // While something is dragged, one screen is new and as long as before. Then the others stay as they are.
     let same = s.placed == s.screens.len() && s.screens.len() > 0
     for i in 0..s.screens.len() {
@@ -119,7 +126,7 @@ pub fn Scene.build(mut s: Scene) {
         again.push(i)
         let one = std.mem.replace(mut s.screens[i], Screen {})
         let (long, many, first, first_mark) = (one.long, one.many, one.first, one.first_mark)
-        s.fill(mut one, i)
+        s.fill(mut one, mut rows, i)
         for m in one.marks { if !s.base.has(m.stamp) { wanted.push(m.stamp) } }
         if long != one.quads.len() || many != one.marks.len() { same = false }
         one.long = one.quads.len()
@@ -128,6 +135,7 @@ pub fn Scene.build(mut s: Scene) {
         one.first_mark = first_mark
         s.screens[i] = move one
     }
+    s.rows = move rows
     s.base.add(wanted, 1.0, mut s.jobs)
     if same {
         for i in again { s.put(i) }
@@ -181,7 +189,9 @@ pub fn Scene.move_item(mut s: Scene, at: u64, item: u64, x: f32, y: f32) -> bool
     let to = if end < one.starts.len() { one.starts[end] } else { one.quads.len() / ROW }
     // Only these are made again, and there are as many as before.
     let part = Screen { items: std.mem.take(mut one.items), around: std.mem.take(mut one.around), starts: std.mem.take(mut one.starts) }
-    let reach = s.fill_part(mut part, at, item, end)
+    let rows = std.mem.replace(mut s.rows, Rows {})
+    let reach = s.fill_part(mut part, mut rows, at, item, end)
+    s.rows = move rows
     one.items = std.mem.take(mut part.items)
     one.around = std.mem.take(mut part.around)
     one.starts = std.mem.take(mut part.starts)
@@ -237,7 +247,7 @@ priv fn Scene.put(mut s: Scene, i: u64) {
     s.touch(first, first + s.screens[i].quads.len() / ROW)
 }
 
-priv fn Scene.fill(s: Scene, mut one: Screen, at: u64) {
+priv fn Scene.fill(s: Scene, mut one: Screen, mut rows: Rows, at: u64) {
     one.fresh = false
     one.quads.clear()
     one.marks.clear()
@@ -245,11 +255,11 @@ priv fn Scene.fill(s: Scene, mut one: Screen, at: u64) {
     one.around.clear()
     one.starts.clear()
     let end = one.items.len()
-    one.reach = s.fill_part(mut one, at, 0, end)
+    one.reach = s.fill_part(mut one, mut rows, at, 0, end)
 }
 
 /// Makes the quads of some items, and says how far they reach. What holds them has been made before.
-priv fn Scene.fill_part(s: Scene, mut one: Screen, at: u64, from: u64, end: u64) -> Rect {
+priv fn Scene.fill_part(s: Scene, mut one: Screen, mut rows: Rows, at: u64, from: u64, end: u64) -> Rect {
     let reach = Rect { left: 1000000000.0, top: 1000000000.0, right: -1000000000.0, bottom: -1000000000.0 }
     for i in from..end {
         let it = one.items[i]
@@ -259,6 +269,7 @@ priv fn Scene.fill_part(s: Scene, mut one: Screen, at: u64, from: u64, end: u64)
             one.pass_on(i, out)
             if it.style < s.styles.len() && it.w > 0.0 {
                 let stamp = Stamp { kind: WORD, what: it.what, style: it.style.to_u32(), w: it.w, h: it.h }
+                if s.styles[it.style].glows.len() > 0 && !one.goes_on(i) { one.glow(i, s.styles[it.style], out, at) }
                 one.mark(stamp, it, out, s.styles[it.style].ink, at)
                 one.underline(i, out, s.styles[it.style].rise)
                 reach = widen(reach, it, out.turn)
@@ -271,7 +282,7 @@ priv fn Scene.fill_part(s: Scene, mut one: Screen, at: u64, from: u64, end: u64)
         if st.through { own.through = Line { ink: st.ink, letters: st.letters } }
         if own.opacity > 0.0 && it.w > 0.0 && it.h > 0.0 {
             one.shade(it, st, own)
-            one.paint_box(it, st, own)
+            one.paint_box(it, st, own, mut rows)
             if it.kind == PICTURE && s.sizes.get_cloned(it.what) is .Some(size) { one.paint_picture(it, st, own, size) }
             if it.kind == DRAWING { one.mark(Stamp { kind: DRAWING, what: it.what, style: it.style.to_u32(), w: it.w, h: it.h }, it, own, st.ink, at) }
             if st.outline > 0.0 && st.outline_edge.a > 0.0 {
@@ -345,34 +356,100 @@ priv fn Screen.shade(mut s: Screen, it: Item, st: view Style, a: Around) {
     }
 }
 
-priv fn Screen.paint_box(mut s: Screen, it: Item, st: view Style, a: Around) {
+priv fn Screen.paint_box(mut s: Screen, it: Item, st: view Style, a: Around, mut rows: Rows) {
     let edge = Colour {}
     for i in 0..4 { if st.border[i] > 0.0 && edge.a == 0.0 && i < st.edges.len() { edge = st.edges[i] } }
-    if st.fill.a == 0.0 && edge.a == 0.0 { return }
+    let layers = st.gradients.len() > 0 || st.inner.len() > 0
+    if st.fill.a == 0.0 && edge.a == 0.0 && !layers { return }
     let radii = corners(st.radii.clone(), it.w, it.h, 0.0)
     if st.blur > 0.0 {
         s.push(Quad { x: it.x, y: it.y, w: it.w, h: it.h, radii, fill: st.fill, way: SOFT, soft: st.blur }, a)
         return
     }
-    s.push(Quad { x: it.x, y: it.y, w: it.w, h: it.h, radii, fill: st.fill, border: st.border.clone(), edge, way: FLAT, soft: st.broken }, a)
+    if !layers {
+        s.push(Quad { x: it.x, y: it.y, w: it.w, h: it.h, radii, fill: st.fill, border: st.border.clone(), edge, way: FLAT, soft: st.broken }, a)
+        return
+    }
+    // What lies between the colour and the border goes in between.
+    if st.fill.a > 0.0 { s.push(Quad { x: it.x, y: it.y, w: it.w, h: it.h, radii: radii.clone(), fill: st.fill, way: FLAT }, a) }
+    let b = st.border.clone()
+    // The box without its border.
+    let (w, h) = (it.w - b[1] - b[3], it.h - b[0] - b[2])
+    let (x, y) = (it.x + (b[3] - b[1]) / 2.0, it.y + (b[0] - b[2]) / 2.0)
+    let bent = within(radii.clone(), b.clone())
+    let i = st.gradients.len()
+    while i > 0 && w > 0.0 && h > 0.0 {
+        i -= 1
+        let g = st.gradients.get_view(i) ?? continue
+        let l = g.laid(w, h) ?? continue
+        let row = rows.add(l.row)
+        // Under a border that lets it shine through it goes on, as in browsers.
+        s.push(Quad { x: it.x, y: it.y, w: it.w, h: it.h, radii: radii.clone(), fill: Colour { r: l.tile[0] + x - it.x, g: l.tile[1] + y - it.y, b: l.tile[2], a: l.tile[3] }, border: l.more, uv: Rect { left: l.line[0], top: l.line[1], right: l.line[2], bottom: l.line[3] }, way: g.way, soft: row }, a)
+    }
+    i = st.inner.len()
+    while i > 0 && w > 0.0 && h > 0.0 {
+        i -= 1
+        let d = st.inner[i]
+        s.push(Quad { x, y, w, h, radii: bent.clone(), fill: d.colour, border: [d.x, d.y, d.spread, 0.0], way: HOLLOW, soft: std.num.max(d.blur / 2.0, 0.01) }, a)
+    }
+    if edge.a > 0.0 { s.push(Quad { x: it.x, y: it.y, w: it.w, h: it.h, radii, border: b, edge, way: FLAT, soft: st.broken }, a) }
 }
 
-priv fn Screen.paint_picture(mut s: Screen, it: Item, st: view Style, a: Around, size: (f32, f32)) {
+/// The corners inside of a border.
+priv fn within(radii: Vec<f32>, b: Vec<f32>) -> Vec<f32> {
+    let edge = [std.num.max(b[0], b[3]), std.num.max(b[0], b[1]), std.num.max(b[2], b[1]), std.num.max(b[2], b[3])]
+    let out: Vec<f32> = []
+    for i in 0..4 { out.push(std.num.max(radii[i] - edge[i], 0.0)) }
+    out
+}
+
+priv fn Screen.paint_picture(mut s: Screen, whole: Item, st: view Style, a: Around, size: (f32, f32)) {
+    // It lies inside of its border.
+    let b = st.border.clone()
+    let it = Item { x: whole.x + (b[3] - b[1]) / 2.0, y: whole.y + (b[0] - b[2]) / 2.0, w: whole.w - b[1] - b[3], h: whole.h - b[0] - b[2], ..whole }
+    if it.w <= 0.0 || it.h <= 0.0 { return }
     let uv = Rect { left: 0.0, top: 0.0, right: 1.0, bottom: 1.0 }
     let (w, h) = (it.w, it.h)
+    let (x, y) = (it.x, it.y)
     if st.fit == "cover" || st.fit == "contain" {
         let (over, up) = (it.w / size.0, it.h / size.1)
-        if st.fit == "cover" {
-            let by = std.num.max(over, up)
-            let (x, y) = (it.w / (size.0 * by) / 2.0, it.h / (size.1 * by) / 2.0)
-            uv = Rect { left: 0.5 - x, top: 0.5 - y, right: 0.5 + x, bottom: 0.5 + y }
-        } else {
-            let by = std.num.min(over, up)
-            w = size.0 * by
-            h = size.1 * by
+        let by = if st.fit == "cover" { std.num.max(over, up) } else { std.num.min(over, up) }
+        let (wide, high) = (size.0 * by, size.1 * by)
+        // Where the picture begins in the box, and the part of it that the box shows.
+        let left = st.left.of(it.w - wide)
+        let top = st.top.of(it.h - high)
+        let (from_x, to_x) = (std.num.max(left, 0.0), std.num.min(left + wide, it.w))
+        let (from_y, to_y) = (std.num.max(top, 0.0), std.num.min(top + high, it.h))
+        if to_x <= from_x || to_y <= from_y { return }
+        w = to_x - from_x
+        h = to_y - from_y
+        x = it.x - it.w / 2.0 + (from_x + to_x) / 2.0
+        y = it.y - it.h / 2.0 + (from_y + to_y) / 2.0
+        uv = Rect { left: (from_x - left) / wide, top: (from_y - top) / high, right: (to_x - left) / wide, bottom: (to_y - top) / high }
+    }
+    s.push(Quad { x, y, w, h, radii: within(corners(st.radii.clone(), whole.w, whole.h, 0.0), b), uv, way: PHOTO, picture: it.what + 1 }, a)
+}
+
+/// If this word stands behind another one on the same line of the same text.
+priv fn Screen.goes_on(s: Screen, i: u64) -> bool {
+    if i == 0 { return false }
+    let (it, last) = (s.items[i], s.items[i - 1])
+    last.kind == WORD && last.parent == it.parent && last.style == it.style && (last.y - it.y).abs() < 1.0
+}
+
+/// The shadows of all words of a line lie below all of its words.
+priv fn Screen.glow(mut s: Screen, from: u64, st: view Style, a: Around, at: u64) {
+    let k = st.glows.len()
+    while k > 0 {
+        k -= 1
+        let d = st.glows[k]
+        let i = from
+        while i < s.items.len() && (i == from || s.goes_on(i)) {
+            let it = s.items[i]
+            if it.w > 0.0 { s.mark(Stamp { kind: WORD, what: it.what, style: it.style.to_u32(), w: it.w, h: it.h, blur: d.blur }, Item { x: it.x + d.x * a.turn.a + d.y * a.turn.c, y: it.y + d.x * a.turn.b + d.y * a.turn.d, ..it }, a, d.colour, at) }
+            i += 1
         }
     }
-    s.push(Quad { x: it.x, y: it.y, w, h, radii: corners(st.radii.clone(), it.w, it.h, 0.0), uv, way: PHOTO, picture: it.what + 1 }, a)
 }
 
 /// The lines along a word, which go on to the next word of the same line.
@@ -418,7 +495,7 @@ priv fn Scene.show_base(mut s: Scene, m: Mark) {
 /// quarter, and its line on whole ones.
 priv fn Scene.sharp_place(s: Scene, m: Mark) -> Option<(Stamp, f32, f32)> {
     let scale = s.sharp_scale
-    if scale <= 1.0 || m.turned || m.stamp.w * scale > PAGE - 80.0 || m.stamp.h * scale > PAGE - 80.0 { return .None }
+    if scale <= 1.0 || m.turned || m.stamp.blur > 0.0 || m.stamp.w * scale > PAGE - 80.0 || m.stamp.h * scale > PAGE - 80.0 { return .None }
     let step = ((m.x - m.stamp.w / 2.0) * scale * 4.0).round()
     let whole = (step / 4.0).floor()
     // What counts is where the line of the letters lies, not the top of the word.

@@ -1,6 +1,6 @@
 namespace painter
 
-const PLAIN: str = "rgb(255, 255, 255)\t0px\t0px\t0px\t0px\trgb(0, 0, 0)\trgb(0, 0, 0)\trgb(0, 0, 0)\trgb(0, 0, 0)\t0px\t0px\t0px\t0px\tnone\t1\tvisible\tnone\tnone\tnone\tcover\trgb(17, 17, 17)\tnone\tnormal\tnone\tnone\tsolid\tnone\t0px\trgb(0, 0, 0)\t0px\tnormal\t9\t12px"
+const PLAIN: str = "rgb(255, 255, 255)\t0px\t0px\t0px\t0px\trgb(0, 0, 0)\trgb(0, 0, 0)\trgb(0, 0, 0)\trgb(0, 0, 0)\t0px\t0px\t0px\t0px\tnone\t1\tvisible\tnone\tnone\tnone\tcover\trgb(17, 17, 17)\tnone\tnormal\tnone\tnone\tsolid\tnone\t0px\trgb(0, 0, 0)\t0px\tnormal\t50% 50%\tnone\tauto\t0% 0%\trepeat\tborder-box\t9\t12px"
 
 fn sample() -> Scene {
     let s = Scene.new()
@@ -17,7 +17,7 @@ test "a screen becomes quads, and what is cut off is not hit" {
     // A frame that cuts off, a box that reaches out of it, and a word.
     s.set_screen(0, [0.0, -1.0, 1.0, 0.0, 50.0, 50.0, 100.0, 100.0, 0.0, 0.0, 0.0, 0.0, 100.0, 50.0, 60.0, 20.0, 1.0, 1.0, 0.0, 7.0, 90.0, 50.0, 30.0, 12.0])
     s.build()
-    assert s.quads.len() == 3 * ROW && s.jobs.len() == 9 && s.base.pages == 1
+    assert s.quads.len() == 3 * ROW && s.jobs.len() == 10 && s.base.pages == 1
     let box = row(s, 1)
     assert box[0..4].to_vec() == [100.0, 50.0, 30.0, 10.0] && box[26] == 100.0 && box[39] == 0.5
     assert row(s, 2)[36] == INKED
@@ -47,9 +47,9 @@ test "a word is painted once, and again sharp for the zoom" {
     let s = sample()
     s.set_screen(0, [1.0, -1.0, 0.0, 7.0, 50.0, 10.0, 30.0, 12.0, 1.0, -1.0, 0.0, 7.0, 50.0, 40.0, 30.0, 12.0])
     s.build()
-    assert s.jobs.len() == 9
+    assert s.jobs.len() == 10
     let all = Rect { left: 0.0, top: 0.0, right: 100.0, bottom: 100.0 }
-    assert s.sharpen(2.0, all) && s.jobs.len() == 9 && s.jobs[6] == 2.0
+    assert s.sharpen(2.0, all) && s.jobs.len() == 10 && s.jobs[6] == 2.0
     // 60 by 24 pixels with the space around them, and one more for the quarters.
     assert row(s, 0)[2] == 73.0 / 4.0 && row(s, 0)[9] == 1.0
     // The same zoom again needs nothing new, and another one begins anew.
@@ -129,4 +129,36 @@ test "a word stays sharp while its screen changes or moves" {
     s.set_screen(0, [1.0, -1.0, 0.0, 7.0, 50.0, 10.0, 30.0, 12.0])
     s.build()
     assert row(s, 0)[9] == 1.0 && row(s, 0)[0] == x && s.sharpened == [0]
+}
+
+test "a picture lies inside of its border, and where its look says" {
+    let s = sample()
+    s.styles.push(Style.read(PLAIN.replace("rgb(255, 255, 255)\t0px\t0px\t0px\t0px", "rgb(255, 255, 255)\t2px\t2px\t2px\t2px").replace("50% 50%", "50% 0%").replace("0px\t0px\t0px\t0px\tnone", "8px\t8px\t8px\t8px\tnone")))
+    s.set_picture(4, 100.0, 100.0)
+    s.set_screen(0, [2.0, -1.0, 2.0, 4.0, 52.0, 27.0, 104.0, 54.0])
+    s.build()
+    let picture = row(s, 1)
+    assert picture[0..4].to_vec() == [52.0, 27.0, 50.0, 25.0] && picture[8] == 6.0
+    // The upper half of it.
+    assert picture[28..32].to_vec() == [0.0, 0.0, 1.0, 0.5]
+}
+
+test "a gradient lies between the colour and the border" {
+    let s = sample()
+    s.styles.push(Style.read(PLAIN.replace("rgb(255, 255, 255)\t0px", "rgb(255, 255, 255)\t2px").replace("rgb(17, 17, 17)\tnone", "rgb(17, 17, 17)\tlinear-gradient(rgb(0, 0, 0), rgb(9, 9, 9))")))
+    s.set_screen(0, [0.0, -1.0, 2.0, 0.0, 50.0, 50.0, 100.0, 40.0, 0.0, -1.0, 2.0, 0.0, 250.0, 50.0, 100.0, 40.0])
+    s.build()
+    assert s.quads.len() == 6 * ROW && row(s, 0)[36] == FLAT && row(s, 1)[36] == LINEAR && row(s, 2)[23] == 1.0
+    // Both have the same colours, so the card gets them once.
+    assert s.rows.numbers.len() == STOPS_ROW && row(s, 4)[37] == 0.0
+}
+
+test "the shadows of a line of words lie below all of them" {
+    let s = sample()
+    s.styles.push(Style.read(PLAIN.replace("50% 50%\tnone", "50% 50%\trgb(255, 0, 0) 4px 0px 2px")))
+    s.set_screen(0, [0.0, -1.0, 0.0, 0.0, 50.0, 10.0, 100.0, 20.0, 1.0, 0.0, 2.0, 7.0, 20.0, 10.0, 30.0, 12.0, 1.0, 0.0, 2.0, 8.0, 60.0, 10.0, 30.0, 12.0])
+    s.build()
+    assert s.quads.len() == 5 * ROW && row(s, 1)[12] == 1.0 && row(s, 2)[12] == 1.0 && row(s, 3)[12] < 0.1
+    // Two words, and both once more blurred.
+    assert s.jobs.len() == 40 && s.jobs[9] + s.jobs[19] + s.jobs[29] + s.jobs[39] == 4.0
 }

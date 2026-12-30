@@ -16,15 +16,15 @@ layout(location=9) in vec4 how;     // way, softness, bend of the round clip, op
 uniform vec4 view;                  // shift and zoom in pixels, one pixel in the design
 uniform vec2 size;
 out vec2 at; out vec2 spot; out vec2 tex;
-flat out vec2 half_; flat out vec4 radii_; flat out vec4 fill_; flat out vec4 border_; flat out vec4 edge_; flat out vec4 clip_; flat out vec4 round_; flat out vec4 how_;
+flat out vec2 half_; flat out vec4 radii_; flat out vec4 fill_; flat out vec4 border_; flat out vec4 edge_; flat out vec4 clip_; flat out vec4 round_; flat out vec4 how_; flat out vec4 tex_;
 void main() {
   vec2 corner = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2.0 - 1.0;
-  float more = how.x == 1.0 ? how.y * 3.0 + view.w : (how.x == 0.0 || how.x == 3.0) ? view.w : 0.0;
+  float more = how.x == 1.0 ? how.y * 3.0 + view.w : (how.x == 2.0 || how.x == 4.0) ? 0.0 : view.w;
   vec2 reach = place.zw + more;
   at = corner * reach;
   spot = place.xy + vec2(turn.x * at.x + turn.z * at.y, turn.y * at.x + turn.w * at.y);
   tex = mix(uv.xy, uv.zw, at / place.zw * 0.5 + 0.5);
-  half_ = place.zw; radii_ = radii; fill_ = fill; border_ = border; edge_ = edge; clip_ = clip; round_ = round; how_ = how;
+  half_ = place.zw; radii_ = radii; fill_ = fill; border_ = border; edge_ = edge; clip_ = clip; round_ = round; how_ = how; tex_ = uv;
   vec2 p = (spot * view.z + view.xy) / size * 2.0 - 1.0;
   gl_Position = vec4(p.x, -p.y, 0.0, 1.0);
 }"#
@@ -33,11 +33,12 @@ pub const FRAGMENT: str = r#"#version 300 es
 precision highp float;
 precision highp sampler2DArray;
 in vec2 at; in vec2 spot; in vec2 tex;
-flat in vec2 half_; flat in vec4 radii_; flat in vec4 fill_; flat in vec4 border_; flat in vec4 edge_; flat in vec4 clip_; flat in vec4 round_; flat in vec4 how_;
+flat in vec2 half_; flat in vec4 radii_; flat in vec4 fill_; flat in vec4 border_; flat in vec4 edge_; flat in vec4 clip_; flat in vec4 round_; flat in vec4 how_; flat in vec4 tex_;
 uniform vec4 view;
 uniform sampler2D photo;
 uniform sampler2DArray base;
 uniform sampler2DArray sharp;
+uniform sampler2D stops;
 out vec4 color;
 float corner(vec2 p, vec4 r) { return p.y < 0.0 ? (p.x < 0.0 ? r.x : r.y) : (p.x < 0.0 ? r.w : r.z); }
 float outside(vec2 p, vec2 b, float r) { vec2 q = abs(p) - b + r; return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r; }
@@ -77,6 +78,32 @@ float dashes(vec2 p, vec2 b, float r, float w, float dot_) {
   float at_ = mod(s.x, dash + gap);
   return cover(max(-at_, at_ - dash));
 }
+// The colour at a place of the way. px is how much of the way one pixel takes, so that hard edges are smooth.
+vec4 ramp(float t, float px) {
+  int row = int(how_.y);
+  vec4 info = texelFetch(stops, ivec2(0, row), 0);
+  int n = int(info.x);
+  float from = texelFetch(stops, ivec2(3, row), 0).x, end = texelFetch(stops, ivec2(n * 2 + 1, row), 0).x;
+  if (info.y > 0.0 && end > from) t = from + mod(t - from, end - from);
+  vec4 c = texelFetch(stops, ivec2(2, row), 0);
+  for (int k = 1; k < n; k++) {
+    float to = texelFetch(stops, ivec2(k * 2 + 3, row), 0).x;
+    c = mix(c, texelFetch(stops, ivec2(k * 2 + 2, row), 0), clamp((t - (from + to) * 0.5) / max(to - from, px) + 0.5, 0.0, 1.0));
+    from = to;
+  }
+  return c;
+}
+vec4 gradient() {
+  // fill_ is the first tile, border_ has the angle and if it repeats.
+  vec2 p = at - fill_.xy, tile = fill_.zw;
+  float a = 1.0;
+  if (border_.y > 0.0) p.x = mod(p.x + tile.x * 0.5, tile.x) - tile.x * 0.5; else a *= cover(abs(p.x) - tile.x * 0.5);
+  if (border_.z > 0.0) p.y = mod(p.y + tile.y * 0.5, tile.y) - tile.y * 0.5; else a *= cover(abs(p.y) - tile.y * 0.5);
+  if (how_.x == 6.0) return ramp(dot(p, tex_.xy) + tex_.z, view.w * (abs(tex_.x) + abs(tex_.y))) * a;
+  p -= tex_.xy;
+  if (how_.x == 7.0) return ramp(length(p / tex_.zw), view.w / min(tex_.z, tex_.w)) * a;
+  return ramp(fract((atan(p.x, -p.y) - border_.x) / 6.28318531), view.w / (6.28318531 * max(length(p), view.w))) * a;
+}
 void main() {
   vec2 lo = clamp((spot - clip_.xy) / view.w + 0.5, 0.0, 1.0), hi = clamp((clip_.zw - spot) / view.w + 0.5, 0.0, 1.0);
   float a = lo.x * lo.y * hi.x * hi.y * how_.w;
@@ -92,6 +119,13 @@ void main() {
   float d = outside(at, half_, r);
   float whole = cover(d) * a;
   if (how_.x == 3.0) { color = texture(photo, tex) * whole; return; }
+  if (how_.x == 5.0) {
+    vec2 hole = half_ - border_.z, p = at - border_.xy;
+    float light = min(hole.x, hole.y) > 0.0 ? clamp(soft_box(p, hole, how_.y, max(corner(p, radii_) - border_.z, 0.0)), 0.0, 1.0) : 0.0;
+    color = vec4(fill_.rgb, 1.0) * fill_.a * (1.0 - light) * whole;
+    return;
+  }
+  if (how_.x > 5.0) { color = gradient() * whole; return; }
   vec4 c = vec4(fill_.rgb, 1.0) * fill_.a;
   if (edge_.a > 0.0) {
     // The inner edge has its own middle, because the sides may differ.
