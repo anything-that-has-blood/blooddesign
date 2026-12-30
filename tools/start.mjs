@@ -23,7 +23,8 @@ for (const [name, size] of Object.entries(sizes)) {
     await first.waitFor()
     await page.waitForLoadState('networkidle')
     if (name === 'editor') {
-      await first.click()
+      // The painter lies over the words, so the click goes to the place and not to the element.
+      await first.click({ force: true, timeout: 10000 })
       await page.waitForTimeout(400)
       // The list scrolled to its end. The window grows by what is cut of the row at the top.
       const cut = await page.locator('.lines-box').evaluate((list) => list.scrollTop % list.querySelector('.line').offsetHeight)
