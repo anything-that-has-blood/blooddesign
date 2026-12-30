@@ -286,6 +286,9 @@
             walk(rule.cssRules, layerOf(rule.name || `${layers.size}`), dark, around)
           } else if (self.CSSNestedDeclarations && rule instanceof CSSNestedDeclarations) {
             for (const selector of split(around, ',')) take(selector, rule.style, layer, dark)
+          } else if (self.CSSPropertyRule && rule instanceof CSSPropertyRule) {
+            // It has a value everywhere, also where nobody sets it.
+            scoped.add(rule.name)
           } else if (self.CSSContainerRule && rule instanceof CSSContainerRule) note('styles for the size of a container')
         }
       }

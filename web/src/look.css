@@ -26,7 +26,6 @@
   --r: 7px;
   --mono: "Geist Mono Variable", ui-monospace, monospace;
   font-family: "Geist Variable", system-ui, sans-serif;
-  font-size: 13px;
   /* 19 pixels for letters of 13, so that nothing below a text stands between two pixels. */
   line-height: 1.4615385;
   color: var(--ink);
@@ -67,6 +66,8 @@
 
 body {
   margin: 0;
+  /* Not on the root: a design counts its rem from there, and has to look as its code does. */
+  font-size: 13px;
   min-height: 100dvh;
 }
 
