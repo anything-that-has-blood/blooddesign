@@ -2,6 +2,9 @@
 /// for pictures. They come out of this program, or from where tools/build.sh puts them, and are started, looked after and stopped here.
 namespace cli
 
+/// The three shell scripts of blooddesign, two here and `PIPES` in `worker/browser.blood`, do what `std.sys.SpawnOptions` cannot: set the
+/// stack limit, pass on the pipes 3 and 4, and end a program with its parent. Each is constant and gets the program and its arguments
+/// as "$0" and "$@", so nothing from outside becomes a part of a script.
 /// Runs a program with a larger stack where the system allows it: deep designs need it.
 const WITH_STACK: str = r#"ulimit -s 65520 2>/dev/null; exec "$0" "$@""#
 /// The same for one that `look_after` keeps running. What it reads from comes from this program and says nothing. It ends when this program

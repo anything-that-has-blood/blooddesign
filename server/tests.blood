@@ -1,7 +1,7 @@
 /// The service as a browser and an agent see it, with a real database in memory.
 namespace server
 
-const TEST_SITE: Site = Site { origin: "https://yard.test", secret: "0123456789abcdef0123456789abcdef", worker_key: "worker-0123456789abcdef0123456789", stripe_key: "sk_test", stripe_hook: "whsec", price_pro: "price_pro", price_team: "price_team", signup_allow: "ada@yard.test, bob@yard.test, eve@yard.test, a@yard.test, @yard.test, One@other.test", house_model: "openai|House|https://models.test/v1|sk|big|vision" }
+const TEST_SITE: Site = Site { origin: "https://yard.test", secret: "example-secret-of-the-tests-only", worker_key: "worker-0123456789abcdef0123456789", stripe_key: "sk_test", stripe_hook: "whsec", price_pro: "price_pro", price_team: "price_team", signup_allow: "ada@yard.test, bob@yard.test, eve@yard.test, a@yard.test, @yard.test, One@other.test", house_model: "openai|House|https://models.test/v1|sk|big|vision" }
 
 /// Somebody with a browser: keeps the cookie and the token.
 priv struct Visitor { cookie: str, csrf: str }
