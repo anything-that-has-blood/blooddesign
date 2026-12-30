@@ -1,7 +1,7 @@
 // Uses the landing page and the documentation. `bin/site web/pages pages` makes them, and this serves them as GitHub Pages does.
 // With SERVER it uses those of a server, or the ones that are out there: SERVER=https://anything-that-has-blood.github.io/blooddesign.
 import assert from 'node:assert/strict'
-import { existsSync, globSync, readFileSync } from 'node:fs'
+import { existsSync, globSync, readFileSync, statSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { extname } from 'node:path'
 import { chromium } from 'playwright-core'
@@ -53,6 +53,8 @@ const wide = { viewport: { width: 1440, height: 900 }, colorScheme: 'light' }
 const small = { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, colorScheme: 'light' }
 
 try {
+  // A server and GitHub Pages read them as another user.
+  if (!process.env.SERVER) assert.deepEqual(globSync(`${folder}**/*`).filter((f) => statSync(f).isFile() && (statSync(f).mode & 0o044) !== 0o044), [], 'files that only their owner can read')
   const page = await open({ ...wide, permissions: ['clipboard-read', 'clipboard-write'] })
   await step('the landing page, and the way to the documentation', async () => {
     await page.goto(`${home}/`)
