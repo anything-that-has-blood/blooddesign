@@ -18,7 +18,7 @@ A design tool where you and any AI model work on the same canvas. Ask for a page
 
 Or [run it yourself](#run-it): one program on your own computer, or one container on a server.
 
-[![The editor with two phone screens of a ferry app](docs/editor.png)](https://designyard.app/try)
+[![The editor with the start page of a travel website, its headline selected](docs/editor.jpg)](https://designyard.app/try)
 
 ## Run it
 
