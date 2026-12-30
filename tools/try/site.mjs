@@ -9,7 +9,7 @@ import { chromium } from 'playwright-core'
 const folder = new URL('../../web/pages/', import.meta.url).pathname
 const kinds = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml',
-  '.jpg': 'image/jpeg', '.png': 'image/png', '.gif': 'image/gif', '.woff2': 'font/woff2', '.webp': 'image/webp',
+  '.ico': 'image/x-icon', '.jpg': 'image/jpeg', '.png': 'image/png', '.gif': 'image/gif', '.woff2': 'font/woff2', '.webp': 'image/webp',
 }
 const server = createServer((req, res) => {
   const path = new URL(req.url, 'http://x').pathname
@@ -55,6 +55,12 @@ const small = { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch:
 try {
   // A server and GitHub Pages read them as another user.
   if (!process.env.SERVER) assert.deepEqual(globSync(`${folder}**/*`).filter((f) => statSync(f).isFile() && (statSync(f).mode & 0o044) !== 0o044), [], 'files that only their owner can read')
+  // Safari on an iPhone shows no SVG as an icon.
+  const start = await (await fetch(`${home}/`)).text()
+  for (const [rel, kind] of [['apple-touch-icon', 'image/png'], ['icon', 'image/']]) {
+    const answer = await fetch(new URL(start.match(new RegExp(`<link rel="${rel}" href="([^"]+)`))[1], home))
+    assert.ok(answer.ok && answer.headers.get('content-type').startsWith(kind), `${rel}: ${answer.status} ${answer.headers.get('content-type')}`)
+  }
   const page = await open({ ...wide, permissions: ['clipboard-read', 'clipboard-write'] })
   await step('the landing page, and the way to the documentation', async () => {
     await page.goto(`${home}/`)

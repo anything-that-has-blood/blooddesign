@@ -152,7 +152,9 @@ priv fn font(req: bl.Req, page: str) -> bl.Resp needs { Pantry, std.sys.Fs } fai
 /// The folder of a file of the page: the one in BRAND, when that has it.
 priv fn home_of_file(path: str, page: str) -> str needs { Settings, std.sys.Fs } {
     let brand = Settings.site().brand
-    let is_ours = path == "/icon.svg" || path == "/cover.jpg" || path == "/brand.css"
+    // Whoever has a logo of their own never shows ours, so without these two in the folder there are none.
+    if (path == "/favicon.ico" || path == "/apple-touch-icon.png") && brand != "" && (std.sys.Fs.exists("$brand/icon.svg") ?? false) { return brand }
+    let is_ours = path == "/favicon.ico" || path == "/apple-touch-icon.png" || path == "/icon.svg" || path == "/cover.jpg" || path == "/brand.css"
     if is_ours && brand != "" && (std.sys.Fs.exists("$brand$path") ?? false) { brand } else { page.clone() }
 }
 

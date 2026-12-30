@@ -75,7 +75,7 @@ pub fn make(out: str, server: bool) -> u64 needs { std.sys.Fs } fails { Trouble 
         m.page("docs/${e.name}", "${escaped(e.paper.title)} · {{name}}", escaped(e.paper.about), m.docs.replace("{{main}}", m.article(entries, i)?))?
     }
     if !server {
-        for name in ["icon.svg", "cover.jpg", "start/editor-light.webp", "start/editor-dark.webp", "start/phone-light.webp", "start/phone-dark.webp"] { copy("web/public/$name", "$out/$name")? }
+        for name in ["icon.svg", "favicon.ico", "apple-touch-icon.png", "cover.jpg", "start/editor-light.webp", "start/editor-dark.webp", "start/phone-light.webp", "start/phone-dark.webp"] { copy("web/public/$name", "$out/$name")? }
         // The editor was at this address before.
         write_text("$out/try.html", "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><title>blooddesign</title><meta http-equiv=\"refresh\" content=\"0; url=$TRY\"><p>The editor is at <a href=\"$TRY\">$TRY</a>.</p></html>\n")?
         m.page("404", "Not found · {{name}}", "There is no page at this address.", m.docs.replace("{{main}}", "<main class=\"lost\"><h1>There is no page at this address.</h1><p>Try the search, or go to the <a href=\"$base/docs/\">documentation</a>.</p></main>"))?

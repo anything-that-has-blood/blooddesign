@@ -344,6 +344,7 @@ Put a [proxy](#a-proxy-with-tls) in front, and set `PROXY`. Without them, all vi
 | File in `BRAND` | What |
 |---|---|
 | `icon.svg` | The logo |
+| `apple-touch-icon.png`, `favicon.ico` | The logo for Safari on an iPhone, 180 x 180 without transparency, and for older browsers. With your own `icon.svg` and without these, there are none |
 | `cover.jpg` | The picture of a shared link, 1200 x 630 |
 | `privacy.html`, `imprint.html` | What you do with the data of people, and who you are. They are at `/privacy` and `/imprint`, and the start page and the login link them. Google asks for the first one, and Germany for both |
 | `brand.css` | Colours. It comes after our styles, so it can change all of them |

@@ -833,13 +833,16 @@ test "another name and logo take the place of ours" {
         let _ = sql.migrate(migrations())?
         for folder in ["page", "brand"] { std.sys.Fs.make_dir_all(folder)? }
         std.sys.Fs.write("page/index.html", std.slice.to_vec(b"<head><title>blooddesign</title></head>"))?
-        for name in ["icon.svg", "brand.css"] { std.sys.Fs.write("page/$name", std.slice.to_vec(b"ours"))? }
+        for name in ["icon.svg", "brand.css", "favicon.ico", "apple-touch-icon.png"] { std.sys.Fs.write("page/$name", std.slice.to_vec(b"ours"))? }
         std.sys.Fs.write("brand/icon.svg", std.slice.to_vec(b"theirs"))?
         let guest = Visitor { cookie: "", csrf: "" }
         let html = guest.get("/")
         assert html.contains("<title>Paint &amp; Co</title>") && html.contains("og:site_name\" content=\"Paint &amp; Co\"") && !html.contains("blooddesign")
         std.test.assert_eq("the logo", guest.get("/icon.svg"), "theirs")
         std.test.assert_eq("the colours", guest.get("/brand.css"), "ours")
+        assert guest.send("GET", "/favicon.ico", "").status == 404
+        std.sys.Fs.write("brand/apple-touch-icon.png", std.slice.to_vec(b"theirs"))?
+        std.test.assert_eq("the logo on a phone", guest.get("/apple-touch-icon.png"), "theirs")
         assert raw_of(guest.get("/api/me"), "contact") == "\"\"" && raw_of(guest.get("/api/me"), "papers") == "[]" && guest.get("/imprint") == html
         assert raw_of(guest.get("/api/me"), "umami") == "\"a-website\""
         std.sys.Fs.write("brand/imprint.html", std.slice.to_vec(b"Paint Street 1"))?

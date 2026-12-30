@@ -24,6 +24,7 @@ https://designyard.app/try.
 | The landing page and the documentation, as on GitHub Pages | `. tools/env.sh && blood build site -o bin/site && bin/site web/pages pages`, then `node tools/try/site.mjs` (`SERVER` tries those of a server) |
 | Use the editor without an account | `SERVER=http://localhost:5180 node tools/try/trial.mjs` |
 | Take the pictures of the editor for the start page | `SERVER=http://localhost:5180 node tools/start.mjs` (`CHROME_BIN` names the browser) |
+| Make `favicon.ico` and the icon for iPhones from `icon.svg` | `node tools/icons.mjs` (`CHROME_BIN` names the browser) |
 | Use the page as people do | `(cd tools/try && npm ci)`, then `SERVER=http://localhost:5180 node tools/try/page.mjs` |
 | Try one design for phone, tablet and desktop | `SERVER=http://localhost:5180 node tools/try/sizes.mjs` |
 | Bring a typeface into a design | `SERVER=http://localhost:5180 node tools/try/fonts.mjs` |
