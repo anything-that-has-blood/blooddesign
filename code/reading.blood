@@ -1,0 +1,406 @@
+/// What a project has, as a design: a component for each variant, linked to its file, and a list for people to choose from.
+namespace code
+
+/// Components of one file that belong together, such as a card with its title. `state` is `whole`, `part` or `none`, and `why` says
+/// what is missing. `roots` are their layers in the design, the one that shows them best first.
+@derive(std.Json)
+pub struct Item { id: str, name: str, file: str, about: str, state: str, why: str = "", roots: Vec<str> = [] }
+
+@derive(std.Json)
+pub struct Reading {
+    project: str
+    name: str
+    /// What is behind everything in the app.
+    paper: str = ""
+    doc: engine.Saved
+    items: Vec<Item>
+}
+
+const MOST_VARIANTS: u64 = 48
+/// Parts in which nobody writes.
+const WORDLESS: Vec<str> = ["Separator", "Divider", "Overlay", "Backdrop", "Skeleton", "Image", "Rail", "Thumb", "Track", "Indicator", "Progress", "Spinner", "Scrollbar"]
+const MOST_ITEMS: u64 = 150
+/// How wide a component is that takes all the room there is.
+const ROOM: str = "320px"
+
+/// Reads the files of a project. `sheets` are its style sheets, and `project` is what tells it from others.
+pub fn read(project: str, name: str, sources: Vec<Source>, sheets: Vec<str>) -> Reading {
+    let p = Project { files: files_of(sources), theme: theme_of(sheets) }
+    let d = engine.Doc.empty()
+    let _ = d.apply_all([.NamePage { id: "page1", name: "Components" }])
+    let _ = d.apply_all(p.theme.own.map({ o => engine.Op.SetToken { token: o.clone() } }))
+    let items: Vec<Item> = []
+    let top: u64 = 0
+    for g in p.groups() {
+        if items.len() >= MOST_ITEMS { break }
+        let (item, high) = p.item(g, mut d, top)
+        if item.state != "none" { top += high + 80 }
+        items.push(item)
+    }
+    for (path, lost, line) in p.files.lost { items.push(Item { id: short("$path $lost"), name: spoken(lost), file: path.clone(), about: "", state: "none", why: "Line $line cannot be read." }) }
+    Reading { project: project.clone(), name: large_first(name), paper: p.paper(), doc: d.saved(), items }
+}
+
+priv fn Project.paper(p: Project) -> str {
+    let l = p.theme.letters
+    let said = l.get_cloned("background-color") ?? l.get_cloned("background") ?? p.theme.look(p.page_classes(), "").base.get_cloned("background-color") ?? ""
+    let out = p.theme.known(tidy_length(said))
+    if is_unknown(out) { "" } else { out }
+}
+
+/// The classes that `body` applies.
+priv fn Project.page_classes(p: Project) -> Vec<str> {
+    let out: Vec<str> = []
+    for k in p.theme.letters.keys() { if k.starts_with(".") { out.push(k[1..].clone()) } }
+    out
+}
+
+priv fn short(text: str) -> str {
+    let sum = std.crypto.sha256(text)
+    "c${std.enc.hex_str(sum[0..5])}"
+}
+
+pub struct Group { head: str, path: str, parts: Vec<Part> }
+
+/// Whether `name` is `head` with a word after it.
+priv fn is_of(name: str, head: str) -> bool { name == head || (name.starts_with(head) && name.byte(head.len()) >= 'A' && name.byte(head.len()) <= 'Z') }
+
+pub fn Project.groups(p: Project) -> Vec<Group> {
+    let out: Vec<Group> = []
+    for part in p.files.parts {
+        if !p.is_drawn(part) { continue }
+        let head = part.name.clone()
+        for o in p.files.parts { if o.path == part.path && is_of(head, o.name) { head = o.name.clone() } }
+        for o in p.files.empty.items_view() { if is_of(head, o) && p.files.from.contains("${part.path} ${o}") == false { head = o.clone() } }
+        let at = out.len()
+        for i in 0..out.len() { if out[i].head == head && out[i].path == part.path { at = i } }
+        if at == out.len() { out.push(Group { head, path: part.path.clone(), parts: [] }) }
+        out[at].parts.push(part.clone())
+    }
+    out.sort_by({ a, b => a.head.cmp(b.head) })
+    out
+}
+
+/// Whether a component has a look of its own. The root of a dialog has none: it only holds what others draw.
+priv fn Project.is_drawn(p: Project, part: Part) -> bool {
+    let why: Vec<str> = []
+    p.drawn(part, Map.new<str, Value>(), [Piece { tag: "", look: Look.new(), words: "" }], "", "", 0, mut why).any({ x => x.has_look() }) || p.files.parts.count({ o => o.path == part.path && is_of(o.name, part.name) }) == 1
+}
+
+priv fn Group.find(g: Group, word: str) -> Option<Part> { for o in g.parts { if o.name == "${g.head}$word" { return .Some(o.clone()) } }; .None }
+
+/// The part that shows the whole: the component itself, or what opens.
+priv fn Group.main(g: Group) -> Part {
+    for word in ["", "Content", "List", "Trigger"] { if g.find(word) is .Some(o) { return o } }
+    g.parts[0].clone()
+}
+
+/// Which parts people put into another one.
+priv fn Group.inside(g: Group, word: str) -> Vec<str> {
+    let is_main = g.main().name == "${g.head}$word"
+    let is_table = g.find("Cell").is_some()
+    let wanted: Vec<str> = match word {
+        "Header" => if is_table { ["Row"] } else { if g.find("Footer").is_some() { ["Title", "Description"] } else { ["Title", "Description", "Action"] } }
+        "Body" => ["Row", "Row"]
+        "Row" => ["Cell", "Cell"]
+        "List" => ["Trigger", "Trigger", "Item", "Item"]
+        "Footer" => if is_table { [] } else { ["Cancel", "Action"] }
+        "Group" => ["Label", "Item", "Item"]
+        _ => if is_main { if g.find("Header").is_some() { ["Header", "Body", "Content", "Footer"] } else if g.find("Title").is_some() && g.find("Trigger").is_none() { ["Title", "Description", "Content", "Footer"] } else { ["Fallback", "Title", "Description", "Label", "Item", "Item", "Separator", "Item", "Footer", "List"] } } else { [] }
+    }
+    wanted.filter({ w => w != word && g.find(w).is_some() })
+}
+
+priv fn Project.filling(p: Project, g: Group, part: Part, head: bool, deep: u64, mut why: Vec<str>) -> Vec<Piece> {
+    let word = part.name[g.head.len()..].clone()
+    let out: Vec<Piece> = []
+    let first = true
+    if deep < 5 {
+        for w in g.inside(word) {
+            let wanted = if head && w == "Cell" && g.find("Head").is_some() { "Head" } else { w.clone() }
+            let .Some(o) = g.find(wanted) else { continue }
+            let state = if w == "Trigger" && first { p.state_of(o) } else { "" }
+            first = false
+            for x in p.drawn(o, p.usual(o), p.filling(g, o, word == "Header" || head, deep + 1, mut why), if state == "checked" { "" } else { state }, "", 0, mut why) {
+                let one = x.clone()
+                if (w == "Cell" || w == "Head") && one.tag != "" && !one.look.base.contains("flex") { one.look.base.insert("flex", "1 1 0%") }
+                out.push(one)
+            }
+        }
+    }
+    if out.len() == 0 && !WORDLESS.any({ w => part.name.ends_with(w) }) { out.push(Piece { tag: "", look: Look.new(), words: if word == "Fallback" { "AB" } else { spoken(if word == "" { part.name } else { word }) } }) }
+    out
+}
+
+/// `checked`, `active` or `on`, when a component looks different then.
+priv fn Project.state_of(p: Project, part: Part) -> str {
+    let texts: Vec<str> = []
+    for b in part.make.body { b.push_texts(mut texts) }
+    for s in ["checked", "active", "on"] { if texts.any({ t => t.contains("data-[state=$s]:") || t.contains("data-$s:") || t.contains("data-[$s]:") }) { return s.clone() } }
+    ""
+}
+
+/// Its choices as they usually are.
+priv fn Project.usual(p: Project, part: Part) -> Map<str, Value> {
+    let out = Map.new<str, Value>()
+    for (name, options) in p.axes_of(part) { out.insert(name.clone(), as_value(options[0])) }
+    out
+}
+
+/// The properties that choose how a component looks, each with its values, the usual one first.
+priv fn Project.axes_of(p: Project, part: Part) -> Vec<(str, Vec<str>)> {
+    let out: Vec<(str, Vec<str>)> = []
+    let calls: Vec<Ex> = []
+    for b in part.make.body { b.push_calls(mut calls) }
+    for l in part.make.locals { l.value.push_calls(mut calls) }
+    for c in calls {
+        if c.kind == "call" {
+            let k = p.files.kinds.get_cloned("${part.path} ${c.text}") ?? p.files.kinds.get_cloned(c.text) ?? continue
+            let asked = if c.kids.len() > 0 { c.kids[0].clone() } else { continue }
+            for a in k.axes {
+                // One that is set to something here is no choice.
+                let .Some(e) = asked.get(a.name) else { continue }
+                if e.kind != "name" || !part.make.names.contains(e.text) { continue }
+                let own = if part.make.get(e.text) is .Some(v) { v.text.clone() } else { "" }
+                push_axis(mut out, e.text, a.options.map({ o => o.0.clone() }), if own != "" { own } else { k.usual.get_cloned(a.name) ?? "" })
+            }
+        } else if c.kind == "index" && c.kids[1].kind == "name" && part.make.names.contains(c.kids[1].text) && c.kids[0].kind == "name" {
+            let list = p.files.values.get_cloned("${part.path} ${c.kids[0].text}") ?? continue
+            if list.is_list_of_classes() { push_axis(mut out, c.kids[1].text, list.names, if part.make.get(c.kids[1].text) is .Some(v) { v.text.clone() } else { "" }) }
+        }
+    }
+    // `checked ? "bg-primary" : "bg-input"` makes two variants.
+    let asked: Vec<str> = []
+    for b in part.make.body { b.push_switches(mut asked) }
+    for name in asked { if part.make.names.contains(name) && !USUAL.contains(name) && out.len() < 4 { push_axis(mut out, name, ["false", "true"], if part.make.get(name) is .Some(v) && v.kind == "yes" { "true" } else { "false" }) } }
+    out
+}
+
+/// The names that choose between classes by being there or not.
+priv fn Ex.push_switches(e: Ex, mut out: Vec<str>) {
+    let is_choice = (e.kind == "if" && e.kids[1].kind == "text" && (e.kids[2].kind == "text" || e.kids[2].kind == "nothing")) || (e.kind == "op" && e.text == "&&" && e.kids[1].kind == "text")
+    if is_choice {
+        let on = if e.kids[0].kind == "op" && e.kids[0].text == "!" { e.kids[0].kids[0].clone() } else { e.kids[0].clone() }
+        if on.kind == "name" && !out.contains(on.text) { out.push(on.text.clone()) }
+    }
+    for k in e.kids { k.push_switches(mut out) }
+    for k in e.body { k.push_switches(mut out) }
+}
+
+priv fn push_axis(mut out: Vec<(str, Vec<str>)>, name: str, options: Vec<str>, usual: str) {
+    if options.len() < 2 || out.any({ o => o.0 == name }) { return }
+    let all: Vec<str> = []
+    if options.contains(usual) { all.push(usual.clone()) }
+    for o in options { if o != usual { all.push(o.clone()) } }
+    out.push((name.clone(), all))
+}
+
+/// Each value with each other one, or when these are too many, each value with the usual ones.
+priv fn combinations(axes: Vec<(str, Vec<str>)>) -> Vec<Vec<(str, str)>> {
+    let n: u64 = 1
+    for a in axes { n = n * a.1.len() }
+    let out: Vec<Vec<(str, str)>> = [[]]
+    if n <= MOST_VARIANTS {
+        for (name, options) in axes {
+            let next: Vec<Vec<(str, str)>> = []
+            for had in out { for o in options {
+                let one = had.clone()
+                one.push((name.clone(), o.clone()))
+                next.push(one)
+            } }
+            out = next
+        }
+        return out
+    }
+    let usual = axes.map({ a => (a.0.clone(), a.1[0].clone()) })
+    out = [usual.clone()]
+    for i in 0..axes.len() { for o in axes[i].1 {
+        if o == axes[i].1[0] || out.len() >= MOST_VARIANTS { continue }
+        let one = usual.clone()
+        one[i] = (axes[i].0.clone(), o.clone())
+        out.push(one)
+    } }
+    out
+}
+
+priv fn as_value(text: str) -> Value { match text { "true" => .Yes, "false" => .No, _ => .Text(text.clone()) } }
+
+/// Draws the components of a group side by side, and says how much came of it, and how high it is.
+priv fn Project.item(p: Project, g: Group, mut d: engine.Doc, top: u64) -> (Item, u64) {
+    let why: Vec<str> = []
+    let main = g.main()
+    let order: Vec<Part> = [main.clone()]
+    for o in g.parts { if o.name != main.name { order.push(o.clone()) } }
+    let roots: Vec<str> = []
+    let left: u64 = 0
+    let high: u64 = 0
+    let about: Vec<str> = []
+    let is_seen = false
+    for part in order {
+        let axes = p.axes_of(part)
+        if part.name == main.name { for (name, options) in axes { about.push(if options.contains("true") && options.contains("false") { "$name on and off" } else { "${options.len()} $name${if name.ends_with("s") { "" } else { "s" }}" }) } }
+        let state = p.state_of(part)
+        let drawn = Set.new<str>()
+        let states: Vec<str> = [""]
+        if state != "" { states.push(state.clone()) }
+        for one in combinations(axes) { for now in states {
+            let given = Map.new<str, Value>()
+            for (name, value) in one { given.insert(name.clone(), as_value(value)) }
+            let all = p.drawn(part, given, p.filling(g, part, false, 0, mut why), now, "", 0, mut why)
+            if all.len() == 0 { continue }
+            // Several beside each other, such as a dialog and what is behind it: the last one is on top.
+            let piece = all[all.len() - 1].lifted()
+            if piece.tag == "" || !piece.has_look() { continue }
+            let words = one.map({ v => "${v.0}=${v.1}" })
+            if state != "" { words.push("state=${if now == "" { "default" } else { now }}") }
+            let variant = engine.tidy_variant(std.text.join(words, ", "))
+            p.settle(mut piece)
+            piece.fit(part.name)
+            if !piece.is_seen() { continue }
+            let look: str = ""
+            piece.push_html("", ("", ""), mut look)
+            // A state that changes nothing is none.
+            if now != "" && drawn.contains(look) { continue }
+            let _ = drawn.insert(look)
+            is_seen = true
+            let tall = piece.height()
+            piece.look.base.insert("left", "${left}px")
+            piece.look.base.insert("top", "${top}px")
+            let link = std.json.encode(engine.StandsFor { from: part.path.clone(), name: part.name.clone(), text: if piece.takes_words() { "children" } else { "" }, props: links(axes, state) })
+            let html: str = ""
+            let title = if variant == "" { spoken(part.name) } else { "${spoken(part.name)}, $variant" }
+            piece.push_html(" data-component=\"true\" data-name=\"${engine.escape_attr(title)}\" data-family=\"${engine.escape_attr(spoken(part.name))}\" data-variant=\"${engine.escape_attr(variant)}\" data-stands-for=\"${engine.escape_attr(link)}\"", ("", ""), mut html)
+            let ids = engine.Ids { prefix: "${short("${part.path} ${part.name} $variant")}-" }
+            let made = d.draw(html, "page1", "", "", mut ids)
+            if made.ops.len() == 0 { continue }
+            if made.ops[0] is .Add { node, .. } { roots.push(node.id.clone()) }
+            let _ = d.apply_all(made.ops)
+            left += 360
+            high = std.num.max(high, tall)
+        } }
+    }
+    let state = if !is_seen { "none" } else if why.any({ w => w != "dark" }) { "part" } else { "whole" }
+    let words = if g.parts.len() > 1 { "${g.parts.len()} parts" } else if about.len() > 0 { std.text.join(about, ", ") } else { "1 variant" }
+    (Item { id: short("${g.path} ${g.head}"), name: spoken(g.head), file: g.path.clone(), about: large_first(words), state, why: if is_seen { reasons(why) } else { "It has no look of its own that can be read." }, roots }, high)
+}
+
+/// The properties in code for each value that is not the usual one.
+priv fn links(axes: Vec<(str, Vec<str>)>, state: str) -> Map<str, Map<str, str>> {
+    let out = Map.new<str, Map<str, str>>()
+    for (name, options) in axes { for i in 1..options.len() {
+        let one = Map.new<str, str>()
+        one.insert(name.clone(), options[i].clone())
+        out.insert("$name=${options[i]}", one)
+    } }
+    if state == "checked" {
+        let one = Map.new<str, str>()
+        one.insert("checked", "true")
+        out.insert("state=checked", one)
+    }
+    out
+}
+
+/// The reasons in words, the first two of them.
+priv fn reasons(why: Vec<str>) -> str {
+    let out: Vec<str> = []
+    let names: Vec<str> = []
+    for w in why {
+        if w == "dark" { out.push("Its own colours for dark mode are left out.") } else if w == "branches" { out.push("It can give back different things. You get the last one.") } else if w == "a list" { out.push("It repeats a part for each entry of a list. You get one.") } else if w.starts_with("the icon ") { out.push("The icon ${w[9..]} is not known. You get a circle.") } else if w.starts_with("the class ") { out.push("The class ${w[10..]} is not known.") } else { names.push(w.clone()) }
+    }
+    let all: Vec<str> = []
+    if names.len() > 0 { all.push("It looks different with ${std.text.join(names.slice(0, std.num.min(names.len(), 3)).map({ n => "\"$n\"" }), ", ")}. You get it without.") }
+    for o in out { if all.len() < 2 { all.push(o.clone()) } }
+    std.text.join(all, " ")
+}
+
+/// A square button has an icon, and what is as thin as a line has nothing in it.
+/// An input shows its name, and something empty without a height gets one.
+priv fn Piece.fit(mut x: Piece, name: str) {
+    if x.tag == "input" || x.tag == "textarea" { if x.hint == "" { x.hint = spoken(name) } }
+    if x.tag == "select" {
+        x.tag = "div"
+        x.kids = [Piece { tag: "", look: Look.new(), words: spoken(name) }]
+        for (side, value) in [("display", "flex"), ("align-items", "center")] { x.look.base.insert(side.clone(), value.clone()) }
+    }
+    if x.kids.len() == 0 && x.tag != "svg" && x.tag != "input" && !x.look.base.contains("height") && !x.look.base.contains("min-height") { x.look.base.insert("height", "40px") }
+    let high = engine.px(x.look.base.get_cloned("height") ?? "", 0.0)
+    let wide = engine.px(x.look.base.get_cloned("width") ?? "", 0.0)
+    if x.kids.len() == 0 || !x.kids.all({ k => k.tag == "" }) { return }
+    if x.tag == "button" && high == wide && high >= 16.0 && high <= 64.0 {
+        let look = Look.new()
+        let size = if x.look.icon != "" { x.look.icon.clone() } else { "16px" }
+        for side in ["width", "height"] { look.put("base", side, size) }
+        x.kids = [Piece { tag: "svg", look, svg: ICON_HEAD.clone(), hint: icon_named("Plus").0 }]
+    } else if (high > 0.0 && high <= 6.0) || (wide > 0.0 && wide <= 6.0) { x.kids = [] }
+}
+
+/// Whether there is anything to see.
+priv fn Piece.is_seen(x: Piece) -> bool {
+    if x.tag == "" { return x.words.trim() != "" }
+    if x.tag == "svg" { return x.hint.contains("=\"") }
+    if x.look.base.get_cloned("opacity") == .Some("0") { return false }
+    x.paints() || x.hint != "" || x.kids.any({ k => k.is_seen() })
+}
+
+/// Whether the layer itself shows, without what is in it.
+priv fn Piece.paints(x: Piece) -> bool {
+    let s = x.look.base
+    s.keys().any({ k => (k.starts_with("border") && !k.contains("radius") && !k.contains("color") && s.get_cloned(k) != .Some("0px") && s.get_cloned(k) != .Some("none")) || k == "box-shadow" || k == "background-image" || (k == "background-color" && s.get_cloned(k) != .Some("transparent")) || k == "background" })
+}
+
+priv fn Piece.is_floating(x: Piece) -> bool { x.look.base.get_cloned("position") == .Some("fixed") || x.look.base.get_cloned("position") == .Some("absolute") }
+
+/// Without the layers around it that only hold it in its place over an app.
+priv fn Piece.lifted(x: Piece) -> Piece {
+    let out = x.clone()
+    for _ in 0..6 {
+        if out.paints() || out.kids.len() == 0 { break }
+        let last = out.kids[out.kids.len() - 1].clone()
+        if !last.is_floating() || out.kids.any({ k => !k.is_floating() && k.is_seen() }) { break }
+        for k in ["color", "font-family"] { if out.look.base.get_cloned(k) is .Some(v) { if !last.look.base.contains(k) { last.look.base.insert(k.clone(), v) } } }
+        out = last
+    }
+    out
+}
+
+pub fn Piece.has_look(x: Piece) -> bool { x.look.base.len() > 0 || x.tag == "svg" || x.kids.any({ k => k.has_look() }) }
+priv fn Piece.takes_words(x: Piece) -> bool { x.kids.len() == 1 && x.kids[0].tag == "" || (x.kids.len() > 0 && x.kids.any({ k => k.tag == "" })) }
+
+/// How high it will be, roughly, so that nothing lies on something else.
+priv fn Piece.height(x: Piece) -> u64 {
+    let own = engine.px(x.look.base.get_cloned("height") ?? "", 0.0)
+    let sum: u64 = 0
+    let most: u64 = 0
+    for k in x.kids {
+        let h = k.height()
+        sum += h
+        most = std.num.max(most, h)
+    }
+    let pad = engine.px(x.look.base.get_cloned("padding-top") ?? "", 0.0) + engine.px(x.look.base.get_cloned("padding-bottom") ?? "", 0.0)
+    let is_row = (x.look.base.get_cloned("display") ?? "").contains("flex") && (x.look.base.get_cloned("flex-direction") ?? "row") == "row"
+    let within = std.num.max(if is_row { most } else { sum + x.kids.len() * 8 }, 24) + std.f64.max(pad, 0.0).to_u64()
+    std.num.max(within, std.f64.max(own, 0.0).to_u64())
+}
+
+/// A component stands on the page by itself: without the place that it has in an app, and with the letters of the page.
+priv fn Project.settle(p: Project, mut x: Piece) {
+    let s = x.look.base.clone()
+    if x.is_floating() { for k in ["position", "top", "right", "bottom", "left", "translate", "z-index"] { let _ = x.look.base.shift_remove(k) } }
+    for k in ["margin-top", "margin-right", "margin-bottom", "margin-left"] { let _ = x.look.base.shift_remove(k) }
+    let display = s.get_cloned("display") ?? ""
+    let width = s.get_cloned("width") ?? ""
+    let most = s.get_cloned("max-width") ?? ""
+    if width.ends_with("%") || width.starts_with("100v") || (width == "" && x.tag != "button" && !display.starts_with("inline")) { x.look.base.insert("width", if most.ends_with("px") && engine.px(most, 0.0) > 320.0 { most } else { ROOM.clone() }) } else if width == "" { x.look.base.insert("width", "fit-content") }
+    let tall = s.get_cloned("height") ?? ""
+    if tall.ends_with("%") { x.look.base.insert("height", if x.kids.len() > 0 && x.kids[0].tag != "" { "480px" } else { "40px" }) }
+    for k in ["height", "min-height", "max-height"] { if (s.get_cloned(k) ?? "").ends_with("vh") { x.look.base.insert(k.clone(), "480px") } }
+    if x.tag == "svg" { return }
+    let page = p.theme.look(p.page_classes(), "").base
+    for k in ["color", "font-family"] {
+        let v = p.theme.letters.get_cloned(k) ?? page.get_cloned(k) ?? continue
+        if !x.look.base.contains(k) { x.look.base.insert(k.clone(), p.theme.known(tidy_length(v))) }
+    }
+}
+
+/// The same text with a large first letter.
+priv fn large_first(text: str) -> str { if text.len() == 0 { "" } else { "${upper(text[0..1].clone())}${text[1..]}" } }

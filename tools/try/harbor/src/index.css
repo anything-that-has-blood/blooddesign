@@ -1,0 +1,51 @@
+@import "tailwindcss";
+@custom-variant dark (&:is(.dark *));
+
+:root {
+  --radius: 0.625rem;
+  --background: #fafafa;
+  --foreground: #1c1c1f;
+  --card: #ffffff;
+  --muted: #f1f1f4;
+  --muted-foreground: #62626b;
+  --primary: #1d52e9;
+  --primary-foreground: #ffffff;
+  --danger: #c02b2b;
+  --border: #dcdce2;
+}
+
+.dark {
+  --background: #141416;
+  --foreground: #f4f4f6;
+  --card: #1d1d21;
+  --muted: #26262b;
+  --muted-foreground: #a4a4ae;
+  --primary: #6d92ff;
+  --primary-foreground: #10131f;
+  --danger: #ff7a7a;
+  --border: #34343b;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-danger: var(--danger);
+  --color-border: var(--border);
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+  body {
+    @apply bg-background text-foreground;
+  }
+}

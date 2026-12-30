@@ -28,6 +28,7 @@ Each component has one link, and the variants of a family share it.
 - **By hand**: pick the component and open **Code** in the inspector.
 - **By an agent**: `edit_nodes` takes the link as text in `stands_for`. `read_design` and `get_design_system` show it. The task **From code** for a new
   design system asks for the links too.
+- **From your project**: [`blooddesign from-code`](from-code.md) sets the link of each component that it reads.
 
 The link goes with the component: into the editions of its design system, `.blooddesign` files and [folders](folder.md).
 

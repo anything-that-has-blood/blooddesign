@@ -1,0 +1,6 @@
+/// Reads the theme and the components of a project without running any of it, and makes a design of them. It gets texts and gives a
+/// design, so it needs neither a disk nor a server.
+Package {
+    name: "code"
+    deps: [Dep { name: "engine", source: .Path { path: "../engine" } }]
+}

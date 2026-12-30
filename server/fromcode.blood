@@ -1,0 +1,415 @@
+/// `/code`: what `blooddesign from-code` read in a project. People choose in the page what a design system gets of it, and later which
+/// changes of their code it takes over. A key only hands over and asks. Everything that it sends is a stranger's, so it has bounds, and
+/// the design goes through the same checks as a drawing.
+namespace server
+
+const MOST_READING: u64 = 12_000_000
+const MOST_READ_ITEMS: u64 = 200
+const MOST_READ_ROOTS: u64 = 1500
+const READING_DAYS: i64 = 30
+/// How much room a row of components gets below another one.
+const READ_ROW: i64 = 560
+/// How many looks of a component its picture shows.
+const MOST_LOOKS: u64 = 2
+
+/// Components of one file. `state` is `whole`, `part` or `none`, and `roots` are its layers in the design, the best one first.
+@derive(std.Json)
+pub struct ReadItem { id: str, name: str, file: str = "", about: str = "", state: str, why: str = "", roots: Vec<str> = [] }
+
+@derive(std.Json)
+pub struct ReadBody { project: str, name: str, paper: str = "", doc: engine.Saved, items: Vec<ReadItem>, skipped: Vec<str> = [] }
+
+/// `was` is when the design system last got something from this project, and 0 when it is new.
+@derive(sql.Row) priv struct ReadRow { id: str, project: str, state: str, file: str, body: str, at: i64, was: i64 }
+@derive(std.Json) priv struct ReadAnswer { id: str, path: str, state: str, name: str, file: str, changes: u64 }
+
+/// Something that differs from the last time. `id` is `value NAME` or `part ID`, and `on` says whether it is usual to take it over.
+@derive(std.Json)
+pub struct CodeChange { id: str, name: str, what: str, kind: str, about: str, before: str = "", after: str = "", on: bool = true }
+
+@derive(std.Json) priv struct ReadPiece { id: str, name: str, file: str, about: str, state: str, why: str, html: str }
+@derive(std.Json) priv struct ReadView { id: str, name: str, state: str, file: str, system: str, is_new: bool, was: i64, paper: str, values: Vec<engine.Token>, items: Vec<ReadPiece>, changes: Vec<CodeChange> }
+@derive(std.Json) priv struct ReadChoice { items: Vec<str> = [], values: Vec<str> = [], changes: Vec<str> = [] }
+
+const READ: str = "SELECT id, project, state, file, body, at, was FROM readings"
+
+/// Answers in words when something does not work, because a person reads them in a terminal.
+priv fn answer_code(req: bl.Req) -> bl.Resp needs { Shop } fails { bl.Fail } {
+    let key = req.header("authorization") ?? ""
+    let who = if key == "" && Settings.site().local { try local_caller(req) } else { try caller_of(if key.starts_with("Bearer ") { key[7..].clone() } else { "" }) }
+    if who is .Err(_) {
+        need_calm("mcp-in", visitor_of(req), 30, 30)?
+        return bl.Resp.text(401, "The key does not work any more.")
+    }
+    let caller = who?
+    if caller.kind != "api" { return bl.Resp.text(403, "This key is for something else. Make one on the page “MCP and keys”.") }
+    match (try code_request(req, caller.member)) {
+        .Ok(resp) => resp.clone()
+        .Err(.Conflict) => bl.Resp.text(409, "Somebody decided about this already.")
+        .Err(.NotFound) => bl.Resp.text(404, "This is not there any more. Run the command again.")
+        .Err(.Forbidden) => bl.Resp.text(403, "You can only look at this workspace. Ask for the role of an editor.")
+        .Err(.TooManyRequests) => bl.Resp.text(429, "That was too much at once. Wait a minute.")
+        .Err(.PayloadTooLarge) => bl.Resp.text(413, "These are more than ${MOST_READING / 1_000_000} MB of components. Name a smaller folder.")
+        .Err(.Validation(all)) => bl.Resp.text(422, std.text.join(all.map({ f => "${f.field} ${f.message}." }), " "))
+        .Err(e) => bl.Resp.text(422, wrong(e).why.clone())
+    }
+}
+
+priv fn code_request(req: bl.Req, m: Member) -> bl.Resp needs { Shop } fails { bl.Fail } {
+    let steps = req.path.split("/")
+    if steps.len() == 2 {
+        if req.method != "POST" { fail .MethodNotAllowed("POST") }
+        need_calm("code", m.user(), 20, 10)?
+        if req.bytes().len() > MOST_READING { fail .PayloadTooLarge }
+        let r = take_reading(m, req.json<ReadBody>()?)?
+        if (req.query("all") ?? "") == "1" && r.state == "open" { r = decide_reading(m, r.id, usual_choice(m, r)?)? }
+        return bl.Resp.json(200, answer_of(m, r)?)
+    }
+    if req.method != "GET" { fail .MethodNotAllowed("GET") }
+    need_calm("code-wait", m.user(), 120, 120)?
+    bl.Resp.json(200, answer_of(m, reading_of(m, steps[2])?)?)
+}
+
+priv fn answer_of(m: Member, r: ReadRow) -> ReadAnswer needs { sql.Db } fails { bl.Fail } {
+    let changes = if r.state == "open" && r.was > 0 { if last_reading(m, r.project)? is .Some(l) { changes_in(l.open()?, r.open()?).len() } else { 0 } } else { 0 }
+    ReadAnswer { id: r.id.clone(), path: "/w/${m.workspace()}/from-code/${r.id}", state: r.state.clone(), name: if r.body == "" { "" } else { r.open()?.name }, file: r.file.clone(), changes }
+}
+
+/// Only of the person who sent it: what somebody read on their computer is not for others before it is chosen.
+priv fn reading_of(m: Member, id: str) -> ReadRow needs { sql.Db } fails { bl.Fail } {
+    row<ReadRow>("$READ WHERE workspace = ? AND user = ? AND id = ?", [sql.text(m.workspace()), sql.text(m.user()), sql.text(id)])?
+}
+
+priv fn ReadRow.open(r: ReadRow) -> ReadBody fails { bl.Fail } { std.json.decode<ReadBody>(r.body) catch { _ => fail .Internal } }
+
+/// What the design system of a project got the last time, while the design in which it is made is still there.
+priv fn last_reading(m: Member, project: str) -> Option<ReadRow> needs { sql.Db } fails { bl.Fail } {
+    maybe<ReadRow>("SELECT r.id, r.project, r.state, r.file, r.body, r.at, r.was FROM readings r JOIN files f ON f.id = r.file AND f.trashed = 0 JOIN systems s ON s.file = f.id WHERE r.workspace = ? AND r.project = ? AND r.state = 'done' ORDER BY r.at DESC, r.id LIMIT 1", [sql.text(m.workspace()), sql.text(project)])?
+}
+
+/// The one that waits for this person, for the page that is open while the command runs.
+priv fn waiting_reading(m: Member) -> str needs { sql.Db, std.sys.Clock } fails { bl.Fail } {
+    m.need(.Editor)?
+    if maybe<ReadRow>("$READ WHERE workspace = ? AND user = ? AND state = 'open' AND at > ? ORDER BY at DESC, id LIMIT 1", [sql.text(m.workspace()), sql.text(m.user()), sql.int(now_ms() - DAY)])? is .Some(r) { r.id.clone() } else { "" }
+}
+
+/// Keeps what the command sent until somebody decides. The same as the last time needs no decision.
+priv fn take_reading(m: Member, b: ReadBody) -> ReadRow needs { sql.Db, std.sys.Random, std.sys.Clock } fails { bl.Fail } {
+    m.need(.Editor)?
+    let clean = checked_reading(b)?
+    let last = last_reading(m, clean.project)?
+    let now = now_ms()
+    if last is .Some(l) {
+        if changes_in(l.open()?, clean).len() == 0 { return ReadRow { state: "same", ..l.clone() } }
+        clean.skipped = l.open()?.skipped.clone()
+    }
+    let _ = run("DELETE FROM readings WHERE (at < ? AND state <> 'done') OR (workspace = ? AND user = ? AND project = ? AND state <> 'done')", [sql.int(now - READING_DAYS * DAY), sql.text(m.workspace()), sql.text(m.user()), sql.text(clean.project)])?
+    let id = new_id(12)?
+    let _ = run("INSERT INTO readings (id, workspace, user, project, state, file, body, at, was) VALUES (?, ?, ?, ?, 'open', ?, ?, ?, ?)", [sql.text(id), sql.text(m.workspace()), sql.text(m.user()), sql.text(clean.project), sql.text(if last is .Some(l) { l.file.clone() } else { "" }), sql.text(std.json.encode(clean)), sql.int(now), sql.int(if last is .Some(l) { std.num.max(l.at, 1) } else { 0 })])?
+    reading_of(m, id)?
+}
+
+/// The design is built anew from what was sent, and only components that are really in it stay.
+priv fn checked_reading(b: ReadBody) -> ReadBody fails { bl.Fail } {
+    if b.project.trim() == "" || b.project.len() > 400 { fail bl.invalid("project", "needs a name") }
+    if b.items.len() > MOST_READ_ITEMS { fail bl.invalid("items", "are more than $MOST_READ_ITEMS") }
+    let d = engine.Doc.from_saved(engine.Saved { faces: [], ..b.doc.clone() })
+    let items: Vec<ReadItem> = []
+    let known = Set.new<str>()
+    let n: u64 = 0
+    for i in b.items {
+        if i.id == "" || i.id.len() > 80 || !known.insert(i.id.clone()) { continue }
+        let roots = i.roots.filter({ r => if d.nodes.get_view(r) is .Some(x) { x.component && d.is_page(x.parent) } else { false } }).map({ r => r.clone() })
+        n += roots.len()
+        items.push(ReadItem { id: i.id.clone(), name: tidy(i.name, "Component"), file: engine.cut(i.file, 300), about: engine.cut(i.about, 200), state: if roots.len() == 0 { "none" } else if i.state == "whole" { "whole" } else { "part" }, why: engine.cut(i.why, 400), roots })
+    }
+    if n > MOST_READ_ROOTS { fail bl.invalid("components", "are too many: at most $MOST_READ_ROOTS with their variants") }
+    if d.tokens.len() == 0 && n == 0 { fail bl.invalid("project", "has neither values nor components that can be read") }
+    ReadBody { project: b.project.clone(), name: tidy(b.name, "Design system"), paper: safe_color(b.paper), doc: d.saved(), items }
+}
+
+/// A colour goes through the checks of a value, or it is none.
+priv fn safe_color(text: str) -> str {
+    let d = engine.Doc.empty()
+    if text == "" || (try d.apply(.SetToken { token: engine.Token { name: "paper", value: text.clone() } })) is .Err(_) || d.tokens.len() == 0 { "" } else { d.tokens[0].value.clone() }
+}
+
+// ── What is new ──
+
+/// How a component looks, without its place on the page.
+priv fn look_of(d: engine.Doc, root: str) -> str {
+    let all = d.subtree(root)
+    if all.len() == 0 { return "" }
+    for side in ["left", "top"] { let _ = all[0].style.shift_remove(side) }
+    std.json.encode(all)
+}
+
+priv fn count_of(n: u64, one: str) -> str { "$n $one${if n == 1 { "" } else { "s" }}" }
+
+/// What differs between the last time and now: values first, then components in the order of their names.
+priv fn changes_in(was: ReadBody, now: ReadBody) -> Vec<CodeChange> {
+    let a = engine.Doc.from_saved(was.doc.clone())
+    let b = engine.Doc.from_saved(now.doc.clone())
+    let out: Vec<CodeChange> = []
+    let written: Vec<str> = []
+    for i in now.items { for r in i.roots { written.push(look_of(b, r)) } }
+    for t in b.tokens {
+        let users = now.items.filter({ i => i.roots.any({ r => look_of(b, r).contains("var(--${t.name})") }) }).len()
+        let about = if users == 0 { "No component uses it" } else { "Used by ${count_of(users, "component")}" }
+        if a.tokens.find({ o => o.name == t.name }) is .Some(o) {
+            if o.value != t.value || o.dark != t.dark { out.push(CodeChange { id: "value ${t.name}", name: t.name.clone(), what: t.kind.clone(), kind: "changed", about, before: o.value.clone(), after: t.value.clone() }) }
+        } else if !was.skipped.contains("value ${t.name}") { out.push(CodeChange { id: "value ${t.name}", name: t.name.clone(), what: t.kind.clone(), kind: "new", about, after: t.value.clone() }) }
+    }
+    for t in a.tokens { if !b.tokens.any({ n => n.name == t.name }) { out.push(CodeChange { id: "value ${t.name}", name: t.name.clone(), what: t.kind.clone(), kind: "gone", about: "", before: t.value.clone(), on: false }) } }
+    for i in now.items {
+        if i.roots.len() == 0 { continue }
+        let .Some(o) = was.items.find({ x => x.id == i.id }) else {
+            if !was.skipped.contains("part ${i.id}") { out.push(CodeChange { id: "part ${i.id}", name: i.name.clone(), what: "component", kind: "new", about: "${i.about}, ${last_part(i.file)}" }) }
+            continue
+        }
+        let more = i.roots.filter({ r => !o.roots.contains(r) })
+        let less = o.roots.filter({ r => !i.roots.contains(r) })
+        let other = i.roots.filter({ r => o.roots.contains(r) && look_of(a, r) != look_of(b, r) })
+        if more.len() + less.len() + other.len() == 0 { continue }
+        let words: Vec<str> = []
+        if other.len() > 0 { words.push(if i.roots.len() == 1 { "It looks different" } else { "${other.len()} of ${i.roots.len()} look different" }) }
+        if more.len() > 0 { words.push("New: ${variant_of(b, more[0].clone())}${if more.len() > 1 { " and ${more.len() - 1} more" } else { "" }}") }
+        if less.len() > 0 { words.push("Not there any more: ${variant_of(a, less[0].clone())}${if less.len() > 1 { " and ${less.len() - 1} more" } else { "" }}") }
+        out.push(CodeChange { id: "part ${i.id}", name: i.name.clone(), what: "component", kind: "changed", about: std.text.join(words, ". ") })
+    }
+    for o in was.items { if o.roots.len() > 0 && !now.items.any({ i => i.id == o.id && i.roots.len() > 0 }) { out.push(CodeChange { id: "part ${o.id}", name: o.name.clone(), what: "component", kind: "gone", about: "", on: false }) } }
+    out
+}
+
+priv fn last_part(path: str) -> str { path[(path.rfind("/") ?? 0)..].clone().replace("/", "") }
+
+priv fn variant_of(d: engine.Doc, root: str) -> str {
+    let .Some(n) = d.nodes.get_view(root) else { return "" }
+    if n.variant != "" { n.variant.clone() } else { n.name.clone() }
+}
+
+/// The layers of a component that say most about a change: those that differ first.
+priv fn telling(a: engine.Doc, b: engine.Doc, mine: Vec<str>, other: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for r in mine { if !other.contains(r) || look_of(a, r) != look_of(b, r) { out.push(r.clone()) } }
+    if out.len() == 0 { mine.slice(0, std.num.min(mine.len(), 1)).map({ r => r.clone() }) } else { out.slice(0, 1).map({ r => r.clone() }) }
+}
+
+priv fn look_as_html(d: engine.Doc, roots: Vec<str>) -> str { if roots.len() == 0 { "" } else { d.with_own_fonts(d.export_html(roots, "", "", .Play)) } }
+
+/// The first of a component and one that looks different, such as another tone and not another size.
+priv fn best_looks(d: engine.Doc, i: ReadItem) -> Vec<str> {
+    if i.roots.len() == 0 { return [] }
+    let out: Vec<str> = [i.roots[0].clone()]
+    let .Some(first) = d.nodes.get_view(i.roots[0]) else { return out }
+    if first.variant == "" { return out }
+    for r in i.roots {
+        if out.len() >= MOST_LOOKS { break }
+        let .Some(n) = d.nodes.get_view(r) else { continue }
+        if n.family == first.family && n.style.get_cloned("background-color") != first.style.get_cloned("background-color") && n.style.get_cloned("height") == first.style.get_cloned("height") { out.push(r.clone()) }
+    }
+    out
+}
+
+/// All that the page shows of a reading.
+priv fn view_reading(m: Member, r: ReadRow) -> ReadView needs { sql.Db } fails { bl.Fail } {
+    if r.state == "left" {
+        return ReadView { id: r.id.clone(), name: "", state: "left", file: "", system: "", is_new: false, was: 0, paper: "", values: [], items: [], changes: [] }
+    }
+    let b = r.open()?
+    let d = engine.Doc.from_saved(b.doc.clone())
+    let changes: Vec<CodeChange> = []
+    let system = if r.file == "" { "" } else { card_of(open_place(m.user(), r.file)?)?.source }
+    if r.state == "open" && r.was > 0 {
+        if last_reading(m, r.project)? is .Some(l) {
+            let was = l.open()?
+            let a = engine.Doc.from_saved(was.doc.clone())
+            for c in changes_in(was, b) {
+                let one = c.clone()
+                if c.what == "component" {
+                    let id = c.id[5..].clone()
+                    let old = if was.items.find({ i => i.id == id }) is .Some(i) { i.roots.clone() } else { [] }
+                    let new = if b.items.find({ i => i.id == id }) is .Some(i) { i.roots.clone() } else { [] }
+                    one.before = look_as_html(a, if old.len() == 0 { [] } else if c.kind == "changed" { telling(a, d, old, new).filter({ x => old.contains(x) }) } else { [old[0].clone()] })
+                    one.after = look_as_html(d, if new.len() == 0 { [] } else if c.kind == "changed" { telling(a, d, new, old) } else { [new[0].clone()] })
+                    if c.kind == "gone" { one.about = told_users(users_of(m, system, r.file, old)?) }
+                } else if c.kind == "gone" { one.about = "It stays until you remove it" }
+                changes.push(one)
+            }
+        }
+    }
+    ReadView {
+        id: r.id.clone(), name: b.name.clone(), state: r.state.clone(), file: r.file.clone(), system, is_new: r.was == 0, was: r.was, paper: b.paper.clone(), values: d.tokens.clone(), changes
+        items: b.items.map({ i => ReadPiece { id: i.id.clone(), name: i.name.clone(), file: i.file.clone(), about: i.about.clone(), state: i.state.clone(), why: i.why.clone(), html: if r.was > 0 && r.state == "open" { "" } else { look_as_html(d, best_looks(d, i)) } } })
+    }
+}
+
+priv fn told_users(n: i64) -> str {
+    if n == 0 { "No design uses it. It stays until you remove it" } else if n == 1 { "1 design still uses it. It stays until you remove it" } else { "$n designs still use it. It stays until you remove it" }
+}
+
+/// How many other designs have one of these components from the design system.
+priv fn users_of(m: Member, system: str, file: str, roots: Vec<str>) -> i64 needs { sql.Db } fails { bl.Fail } {
+    if system == "" || roots.len() == 0 { return 0 }
+    let some = roots.slice(0, std.num.min(roots.len(), 20))
+    let values: Vec<sql.Val> = [sql.text(m.workspace()), sql.text(file)]
+    for r in some { values.push(sql.text("\"${engine.adopted(system, r)}\"")) }
+    count("SELECT count(*) FROM files WHERE workspace = ? AND id <> ? AND trashed = 0 AND (${std.text.join(some.map({ _ => "instr(doc, ?) > 0" }), " OR ")})", values)?
+}
+
+// ── What people decide ──
+
+/// Everything, or of the changes those that it is usual to take over.
+priv fn usual_choice(m: Member, r: ReadRow) -> ReadChoice needs { sql.Db } fails { bl.Fail } {
+    let b = r.open()?
+    if r.was == 0 { return ReadChoice { items: b.items.map({ i => i.id.clone() }), values: b.doc.tokens.map({ t => t.name.clone() }) } }
+    let .Some(l) = last_reading(m, r.project)? else { fail .Conflict }
+    ReadChoice { changes: changes_in(l.open()?, b).filter({ c => c.on }).map({ c => c.id.clone() }) }
+}
+
+priv fn decide_reading(m: Member, id: str, c: ReadChoice) -> ReadRow needs { sql.Db, Settings, Rooms, bl.Live, std.sys.Random, std.sys.Clock } fails { bl.Fail } {
+    m.need(.Editor)?
+    let r = reading_of(m, id)?
+    if r.state != "open" { fail .Conflict }
+    if r.was == 0 { begin_from_code(m, r, c)? } else { take_over(m, r, c)? }
+    reading_of(m, id)?
+}
+
+priv fn leave_reading(m: Member, id: str) needs { sql.Db } fails { bl.Fail } {
+    let _ = run("UPDATE readings SET state = 'left', body = '' WHERE id = ? AND state = 'open'", [sql.text(reading_of(m, id)?.id)])?
+}
+
+/// The names of the values that some layers use, with those that these stand on.
+priv fn used_values(nodes: Vec<engine.Node>, all: Vec<engine.Token>) -> Set<str> {
+    let out = Set.new<str>()
+    let text = std.json.encode(nodes)
+    for t in all { if text.contains("var(--${t.name})") { let _ = out.insert(t.name.clone()) } }
+    for _ in 0..4 { for t in all { if out.contains(t.name) { for o in all { if t.value.contains("var(--${o.name})") || t.dark.contains("var(--${o.name})") { let _ = out.insert(o.name.clone()) } } } } }
+    out
+}
+
+/// The place of a layer on its page.
+priv fn top_of(d: engine.Doc, root: str) -> i64 {
+    let .Some(n) = d.nodes.get_view(root) else { return 0 }
+    std.f64.to_i64(engine.px(n.style.get_cloned("top") ?? "", 0.0))
+}
+
+priv fn rules_from_code(b: ReadBody) -> str {
+    let out = "The values and components of this design system come from the code of ${b.name}. Use its components instead of drawing new ones, and its values by their names.\n"
+    for i in b.items { if i.roots.len() > 0 { out.push("\n- ${i.name}: `${i.file}`") } }
+    engine.cut(out, 20_000)
+}
+
+/// A design system with what was chosen, and the design in which it is made.
+priv fn begin_from_code(m: Member, r: ReadRow, c: ReadChoice) needs { sql.Db, Settings, Rooms, bl.Live, std.sys.Random, std.sys.Clock } fails { bl.Fail } {
+    let b = r.open()?
+    let d = engine.Doc.from_saved(b.doc.clone())
+    let skipped: Vec<str> = []
+    let items: Vec<ReadItem> = []
+    let nodes: Vec<engine.Node> = []
+    // Rows move up to where the ones before them are not.
+    let rows_in = b.items.filter({ i => i.roots.len() > 0 })
+    let at: i64 = 0
+    for n in 0..rows_in.len() {
+        let i = rows_in[n].clone()
+        let top = top_of(d, i.roots[0])
+        if !c.items.contains(i.id) {
+            skipped.push("part ${i.id}")
+            continue
+        }
+        for root in i.roots { push_placed(mut nodes, d.subtree(root), at) }
+        items.push(i)
+        at += if n + 1 < rows_in.len() { std.num.max(top_of(d, rows_in[n + 1].roots[0]) - top, 0) } else { READ_ROW }
+    }
+    let used = used_values(nodes, d.tokens)
+    let tokens: Vec<engine.Token> = []
+    for t in d.tokens { if c.values.contains(t.name) || used.contains(t.name) { tokens.push(t.clone()) } else { skipped.push("value ${t.name}") } }
+    if tokens.len() == 0 && items.len() == 0 { fail bl.invalid("choice", "is empty: choose at least one value or component") }
+    need_file(m)?
+    let made = engine.Doc.from_saved(engine.Saved { pages: d.pages.clone(), tokens, nodes })
+    let kept = ReadBody { doc: made.saved(), items, skipped, ..b.clone() }
+    let p = add_file(m, b.name, made, "", "", "")?
+    let s = keep_system(m, "", b.name, [], rules_from_code(kept))?
+    make_source(p, s.id)?
+    let _ = publish(p)?
+    done_reading(m, r, p, kept)?
+}
+
+/// Layers with the first one at another height.
+priv fn push_placed(mut out: Vec<engine.Node>, some: Vec<engine.Node>, top: i64) {
+    for i in 0..some.len() {
+        let n = some[i].clone()
+        if i == 0 { n.style.insert("top", "${top}px") }
+        out.push(n)
+    }
+}
+
+/// Brings the chosen changes into the design in which the system is made. What people changed there stays, unless the code changed the
+/// same: then the code counts, because they chose it. There is a version from before.
+priv fn take_over(m: Member, r: ReadRow, c: ReadChoice) needs { sql.Db, Settings, Rooms, bl.Live, std.sys.Random, std.sys.Clock } fails { bl.Fail } {
+    let b = r.open()?
+    let .Some(l) = last_reading(m, r.project)? else { fail .Conflict }
+    let was = l.open()?
+    let chosen = changes_in(was, b).filter({ x => c.changes.contains(x.id) })
+    if chosen.len() == 0 { fail bl.invalid("choice", "is empty: choose at least one change") }
+    let p = open_place(m.user(), l.file)?
+    p.need_edit()?
+    let a = engine.Doc.from_saved(was.doc.clone())
+    let d = engine.Doc.from_saved(b.doc.clone())
+    let (ours, _) = Rooms.read(p.file())?
+    // The code as it is with the chosen changes, from what it was the last time.
+    let items = was.items.clone()
+    let nodes = was.doc.nodes.clone()
+    let tokens = was.doc.tokens.clone()
+    let low: i64 = 0
+    let is_empty = true
+    for page in ours.pages { for kid in ours.children(page.id) {
+        low = std.num.max(low, top_of(ours, kid))
+        is_empty = false
+    } }
+    let below = if is_empty { 0 } else { low + READ_ROW }
+    for x in chosen {
+        let name = x.id[x.id.find(" ") ?? 0..].trim().clone()
+        if x.what != "component" {
+            tokens = tokens.filter({ t => t.name != name || x.kind == "changed" }).map({ t => t.clone() })
+            if d.tokens.find({ t => t.name == name }) is .Some(new) { if x.kind == "changed" { tokens = tokens.map({ t => if t.name == name { new.clone() } else { t.clone() } }) } else { tokens.push(new.clone()) } }
+            continue
+        }
+        let old = was.items.find({ i => i.id == name })
+        let gone = Set.new<str>()
+        if old is .Some(o) { for root in o.roots { for n in a.subtree(root) { let _ = gone.insert(n.id.clone()) } } }
+        nodes = nodes.filter({ n => !gone.contains(n.id) }).map({ n => n.clone() })
+        items = items.filter({ i => i.id != name }).map({ i => i.clone() })
+        if b.items.find({ i => i.id == name }) is .Some(new) { if new.roots.len() > 0 {
+            let top = if old is .Some(o) { if o.roots.len() > 0 { top_of(a, o.roots[0]) } else { below } } else { below }
+            for root in new.roots { push_placed(mut nodes, d.subtree(root), top) }
+            if old is .None { below += READ_ROW }
+            items.push(new.clone())
+        } }
+    }
+    // A component that comes needs its values, whatever was chosen of them.
+    let used = used_values(nodes, d.tokens)
+    for t in d.tokens { if used.contains(t.name) && !tokens.any({ o => o.name == t.name }) { tokens.push(t.clone()) } }
+    let theirs = engine.Doc.from_saved(engine.Saved { pages: was.doc.pages.clone(), tokens, nodes })
+    let take = Set.new<str>()
+    for one in engine.merge(a, ours, theirs, Set.new<str>()).conflicts { if !one.key.ends_with("left") && !one.key.ends_with("top") { let _ = take.insert(one.name()) } }
+    let merged = engine.merge(a, ours, theirs, take)
+    if merged.ops.len() > 0 {
+        let _ = save_version(p, "Before the changes from your code")?
+        let _ = Rooms.change(p.file(), "code", m.user(), merged.ops)?
+    }
+    let _ = publish(p)?
+    // What is gone in the code and stays here is nobody's question any more.
+    let skipped = was.skipped.clone()
+    for x in changes_in(was, b) { if x.kind == "gone" && !c.changes.contains(x.id) {
+        items = items.filter({ i => "part ${i.id}" != x.id }).map({ i => i.clone() })
+        if x.what != "component" { theirs = engine.Doc.from_saved(engine.Saved { tokens: theirs.tokens.filter({ t => "value ${t.name}" != x.id }).map({ t => t.clone() }), ..theirs.saved() }) }
+    } }
+    done_reading(m, r, p, ReadBody { doc: theirs.saved(), items, skipped, ..b.clone() })?
+}
+
+/// From now on this is what the code of the project was the last time.
+priv fn done_reading(m: Member, r: ReadRow, p: Place, kept: ReadBody) needs { sql.Db, std.sys.Clock } fails { bl.Fail } {
+    let _ = run("UPDATE readings SET state = 'done', file = ?, body = ?, at = ? WHERE id = ?", [sql.text(p.file()), sql.text(std.json.encode(kept)), sql.int(now_ms()), sql.text(r.id)])?
+    let _ = run("DELETE FROM readings WHERE workspace = ? AND project = ? AND file = ? AND state = 'done' AND id <> ?", [sql.text(m.workspace()), sql.text(r.project), sql.text(p.file()), sql.text(r.id)])?
+}

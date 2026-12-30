@@ -1961,3 +1961,85 @@ test "without accounts the owner of the folder can look and copy, and nothing el
         assert bl.Web.respond(bl.Req.post("/internal/operate", r#"{"what":"status"}"#)).status == 404
     }
 }
+
+/// What `blooddesign from-code` asks.
+priv fn by_code(method: str, path: str, key: str, body: str) -> bl.Resp needs { bl.Web } {
+    let req = bl.Req { body: body.clone(), ..bl.Req.new(method, "/code$path") }.with_header("content-type", "application/json").with_header("host", "yard.test")
+    bl.Web.respond(if key == "" { req } else { req.with_header("authorization", "Bearer $key") })
+}
+
+/// A project of a harbor with buttons and a badge. Texts take the places of the values.
+priv fn harbor(blue: str, round: str, more: str, items: str) -> str {
+    let button = "{\"id\":\"b-1\",\"kind\":\"frame\",\"name\":\"Button, tone=main\",\"parent\":\"page1\",\"component\":true,\"family\":\"Button\",\"variant\":\"tone=main\",\"style\":{\"left\":\"0px\",\"top\":\"0px\",\"width\":\"120px\",\"height\":\"36px\",\"border-radius\":\"$round\",\"background-color\":\"var(--primary)\"}},{\"id\":\"b-2\",\"kind\":\"text\",\"parent\":\"b-1\",\"text\":\"Button\"}"
+    let badge = "{\"id\":\"g-1\",\"kind\":\"frame\",\"name\":\"Badge\",\"parent\":\"page1\",\"component\":true,\"style\":{\"left\":\"0px\",\"top\":\"116px\",\"width\":\"60px\",\"height\":\"20px\",\"background-color\":\"var(--quiet)\"}}"
+    "{\"project\":\"harbor/app\",\"name\":\"Harbor\",\"paper\":\"#fafafa\",\"doc\":{\"pages\":[{\"id\":\"page1\",\"name\":\"Components\"}],\"tokens\":[{\"name\":\"primary\",\"value\":\"$blue\",\"kind\":\"color\"},{\"name\":\"quiet\",\"value\":\"#eeeeee\",\"kind\":\"color\"},{\"name\":\"spare\",\"value\":\"#123456\",\"kind\":\"color\"}],\"nodes\":[$button$more${if items.contains("badge") { ",$badge" } else { "" }}]},\"items\":[{\"id\":\"button\",\"name\":\"Button\",\"file\":\"ui/button.tsx\",\"about\":\"1 tone\",\"state\":\"whole\",\"roots\":[\"b-1\",\"gone\"${if more == "" { "" } else { ",\"b-3\"" }}]}${if items.contains("badge") { ",{\"id\":\"badge\",\"name\":\"Badge\",\"file\":\"ui/badge.tsx\",\"state\":\"part\",\"why\":\"One reason.\",\"roots\":[\"g-1\"]}" } else { "" }}]}"
+}
+
+const QUIET_BUTTON: str = r#",{"id":"b-3","kind":"frame","name":"Button, tone=quiet","parent":"page1","component":true,"family":"Button","variant":"tone=quiet","style":{"left":"360px","top":"0px","width":"120px","height":"36px"}}"#
+
+test "a project becomes a design system, and later only what people choose of its changes" {
+    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Fixed, bl.Log.Off, bl.Live.Off, sql.sqlite.Memory, Settings.Of(TEST_SITE.clone()), bl.ratelimit.Off, bl.Later.Memory, Rooms.Memory, Pantry.Memory, SqlSessions, bl.otel.Off, App("page") } {
+        let _ = sql.migrate(migrations())?
+        let ada = joined("ada")
+        let bob = joined("bob")
+        let space = "/api/workspaces/${home_of(ada)}"
+        let key = part(ada.send("POST", "$space/keys", r#"{"name":"cli"}"#).body, "link")
+        let other = part(bob.send("POST", "/api/workspaces/${home_of(bob)}/keys", r#"{"name":"cli"}"#).body, "link")
+        let first = harbor("#1d52e9", "8px", "", "badge")
+        assert by_code("POST", "", "", first).status == 401
+        assert by_code("POST", "", key, "{\"project\":\"\",\"name\":\"\",\"doc\":{\"pages\":[]},\"items\":[]}").status == 422
+        assert part(ada.get("$space/code"), "id") == ""
+
+        // It waits for the person who sent it, and nobody else sees it.
+        let sent = by_code("POST", "", key, first)
+        assert sent.status == 200 && part(sent.body, "state") == "open" && part(sent.body, "name") == "Harbor"
+        let id = part(sent.body, "id")
+        assert part(sent.body, "path") == "/w/${home_of(ada)}/from-code/$id" && part(ada.get("$space/code"), "id") == id
+        assert by_code("GET", "/$id", other, "").status == 404 && bob.send("GET", "$space/code/$id", "").status == 404
+        let seen = std.json.decode<ReadView>(ada.get("$space/code/$id"))?
+        assert seen.is_new && seen.values.len() == 3 && seen.items.len() == 2 && seen.paper == "#fafafa" && seen.items[0].html.contains("Button") && seen.items[1].why == "One reason."
+        assert ada.send("POST", "$space/code/$id", "{}").status == 422
+
+        // Values that a chosen component uses come along, and the others only when somebody chose them.
+        let made = std.json.decode<ReadView>(ada.send("POST", "$space/code/$id", r#"{"items":["button"],"values":["quiet"]}"#).body)?
+        assert made.state == "done" && made.file != "" && made.system != ""
+        let (doc, _) = Rooms.read(made.file)?
+        assert std.text.join(doc.tokens.map({ t => t.name.clone() }), " ") == "primary quiet" && doc.has("b-1") && !doc.has("g-1")
+        assert ada.get("$space/systems").contains("\"size\":1") && ada.send("POST", "$space/code/$id", r#"{"items":["button"]}"#).status == 409
+        assert part(by_code("GET", "/$id", key, "").body, "state") == "done"
+
+        // The same again, and what nobody wanted, is no question.
+        assert part(by_code("POST", "", key, first).body, "state") == "same"
+
+        // Somebody changed the button by hand, and the code changed other things.
+        let _ = Rooms.change(made.file, "hand", "ada", [.Set { id: "b-1", key: "style.opacity", value: "0.9" }])?
+        let next = by_code("POST", "", key, harbor("#1746c7", "18px", QUIET_BUTTON, "badge"))
+        assert part(next.body, "state") == "open" && raw_of(next.body, "changes") == "2"
+        let again = std.json.decode<ReadView>(ada.get("$space/code/${part(next.body, "id")}"))?
+        assert !again.is_new && again.changes.len() == 2
+        assert again.changes[0].id == "value primary" && again.changes[0].before == "#1d52e9" && again.changes[0].after == "#1746c7" && again.changes[0].about == "Used by 1 component"
+        std.test.assert_eq("about", again.changes[1].about, "1 of 2 look different. New: tone=quiet")
+        assert again.changes[1].before.contains("8px") && again.changes[1].after.contains("18px")
+        assert ada.send("POST", "$space/code/${part(next.body, "id")}", r#"{"changes":["part button"]}"#).status == 200
+        let (now, _) = Rooms.read(made.file)?
+        let style = (now.nodes.get_cloned("b-1") ?? fail bl.Fail.NotFound).style
+        assert style.get_cloned("border-radius") == .Some("18px") && style.get_cloned("opacity") == .Some("0.9") && now.has("b-3")
+        assert now.tokens.any({ t => t.name == "primary" && t.value == "#1d52e9" })
+
+        // What was not taken over is asked again, and `--yes` takes it without a question.
+        let last = by_code("POST", "?all=1", key, harbor("#1746c7", "18px", QUIET_BUTTON, "badge"))
+        assert part(last.body, "state") == "done" && part(last.body, "file") == made.file
+        assert Rooms.read(made.file)?.0.tokens.any({ t => t.name == "primary" && t.value == "#1746c7" })
+
+        // Whoever leaves gets nothing, and is asked again the next time.
+        let more = part(by_code("POST", "", key, harbor("#000000", "18px", QUIET_BUTTON, "")).body, "id")
+        assert ada.send("DELETE", "$space/code/$more", "{}").status == 200 && part(by_code("GET", "/$more", key, "").body, "state") == "left"
+        assert Rooms.read(made.file)?.0.tokens.any({ t => t.name == "primary" && t.value == "#1746c7" }) && part(ada.get("$space/code"), "id") == ""
+
+        assert std.json.decode<ReadView>(ada.get("$space/code/$more"))?.state == "left"
+
+        // Without its design it begins anew.
+        let _ = run("UPDATE files SET trashed = 1 WHERE id = ?", [sql.text(made.file)])?
+        assert std.json.decode<ReadView>(ada.get("$space/code/${part(by_code("POST", "", key, first).body, "id")}"))?.is_new
+    }
+}

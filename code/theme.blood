@@ -1,0 +1,253 @@
+/// The values of a project: what its style sheets say in `@theme`, `:root` and `.dark`, and the classes that it makes itself.
+namespace code
+
+pub struct Theme {
+    /// All values without their dashes, those of Tailwind, too.
+    values: Map<str, str>
+    /// The values that the design gets, by day and by night, in the order of the project.
+    own: Vec<engine.Token> = []
+    /// What the project writes for a class of its own.
+    classes: Map<str, str>
+    /// The colour of borders that say none, and what `body` says about letters.
+    border: str = "currentcolor"
+    letters: Map<str, str>
+}
+
+/// A block of a style sheet: what is before the bracket, and what is in it.
+priv struct Block { head: str, body: str }
+
+/// Names that belong to a kind of value. A class such as `bg-brand` finds `color-brand`.
+const SPACES: Vec<str> = ["color-", "font-", "text-", "tracking-", "leading-", "radius-", "shadow-", "spacing", "container-", "blur-", "inset-shadow-", "drop-shadow-", "text-shadow-", "font-weight-"]
+/// They are for Tailwind and the browser, and say nothing about how something looks.
+const NOT_LOOKS: Vec<str> = ["animate-", "ease-", "breakpoint-", "tw-", "default-", "aspect-", "perspective-"]
+
+pub fn theme_of(sheets: Vec<str>) -> Theme {
+    let t = Theme { values: Map.new<str, str>(), classes: Map.new<str, str>(), letters: Map.new<str, str>() }
+    for (name, value) in custom(DEFAULTS) { t.values.insert(name.clone(), value.clone()) }
+    let day = Map.new<str, str>()
+    let night = Map.new<str, str>()
+    // What `@theme` only passes on is no value of its own.
+    let named = Map.new<str, str>()
+    for sheet in sheets { t.read(sheet, false, mut day, mut night, mut named) }
+    for name in named.keys() { if !day.contains(name) { day.insert(name.clone(), named.get_cloned(name) ?? "") } }
+    for name in day.keys() {
+        let value = tidy_length(day.get_cloned(name) ?? "")
+        t.values.insert(name.clone(), value.clone())
+        let is_name = named.contains(name) && value.starts_with("var(") && !value.contains(" ")
+        if is_name || NOT_LOOKS.any({ n => name.starts_with(n) }) || value.contains("env(") || value.contains("calc(") { continue }
+        let kind = kind_of(name, value)
+        if kind == "" { continue }
+        t.own.push(engine.Token { name: name.clone(), value, dark: tidy_length(night.get_cloned(name) ?? ""), kind })
+    }
+    // The design may hold fewer than the project has, or say one differently.
+    let d = engine.Doc.empty()
+    let _ = d.apply_all(t.own.map({ o => engine.Op.SetToken { token: o.clone() } }))
+    t.own = d.tokens.clone()
+    t
+}
+
+/// What a value is, or nothing when a design has no use for it.
+priv fn kind_of(name: str, value: str) -> str {
+    if engine.color_of(value).is_some() || value.starts_with("color-mix(") || value.starts_with("oklch(") || value.starts_with("hsl(") || value.starts_with("oklab(") || value.starts_with("lab(") || value.starts_with("lch(") { return "color" }
+    if name.starts_with("font-weight-") || name.starts_with("leading-") { return "number" }
+    if name.starts_with("font-") { return "font" }
+    if name.contains("shadow") { return "shadow" }
+    if is_length(value) { return "size" }
+    ""
+}
+
+/// `0.5rem`, `12px` or `0.025em`.
+priv fn is_length(value: str) -> bool {
+    for unit in ["px", "rem", "em"] { if value.ends_with(unit) && (try std.num.parse_f64(value[0..value.len() - unit.len()].clone())) is .Ok(_) { return true } }
+    false
+}
+
+/// A design counts in pixels, and `rem` is 16 of them.
+pub fn tidy_length(value: str) -> str {
+    let v = squeezed(value)
+    if !v.contains("rem") { return v }
+    let out: str = ""
+    let from: u64 = 0
+    let at: u64 = 0
+    while at < v.len() {
+        let c = v.byte(at)
+        let starts = (c >= '0' && c <= '9') || (c == '.' && at + 1 < v.len() && v.byte(at + 1) >= '0' && v.byte(at + 1) <= '9')
+        if !starts || (at > 0 && (is_name_byte(v.byte(at - 1)) || v.byte(at - 1) == '#')) {
+            at += 1
+            continue
+        }
+        let end = at
+        while end < v.len() && ((v.byte(end) >= '0' && v.byte(end) <= '9') || v.byte(end) == '.') { end += 1 }
+        if v[end..].starts_with("rem") {
+            out.push(v[from..at])
+            out.push("${engine.number((std.num.parse_f64(v[at..end].clone()) ?? 0.0) * 16.0)}px")
+            end += 3
+            from = end
+        }
+        at = end
+    }
+    out.push(v[from..])
+    out
+}
+
+/// Without line ends and more than one space.
+priv fn squeezed(text: str) -> str {
+    let parts: Vec<str> = []
+    for w in text.replace("\n", " ").replace("\t", " ").replace("\r", " ").split(" ") { if w != "" { parts.push(w.clone()) } }
+    std.text.join(parts, " ")
+}
+
+priv fn without_notes(css: str) -> str {
+    let out: str = ""
+    let at: u64 = 0
+    loop {
+        let open = css.find_from("/*", at) ?? break
+        out.push(css[at..open])
+        at = (css.find_from("*/", open + 2) ?? css.len() - 2) + 2
+        if at >= css.len() { return out }
+    }
+    out.push(css[at..])
+    out
+}
+
+/// The blocks of a style sheet, without going into them.
+priv fn blocks(css: str) -> Vec<Block> {
+    let out: Vec<Block> = []
+    let b: [u8] = css
+    let from: u64 = 0
+    let at: u64 = 0
+    while at < b.len() {
+        if b[at] == ';' { from = at + 1 }
+        if b[at] == '"' || b[at] == '\'' {
+            let end = at + 1
+            while end < b.len() && b[end] != b[at] && b[end] != '\n' { end += 1 }
+            at = end
+        } else if b[at] == '{' {
+            let head = squeezed(css[from..at].clone())
+            let open: u64 = 0
+            let end = at
+            while end < b.len() {
+                if b[end] == '{' { open += 1 }
+                if b[end] == '}' {
+                    open -= 1
+                    if open == 0 { break }
+                }
+                end += 1
+            }
+            out.push(Block { head, body: css[std.num.min(at + 1, css.len())..std.num.min(end, css.len())].clone() })
+            at = end
+            from = std.num.min(end + 1, css.len())
+        }
+        at += 1
+    }
+    out
+}
+
+/// The declarations of a block, without those of the blocks in it.
+priv fn declared(css: str) -> Vec<(str, str)> {
+    let flat = css.clone()
+    for inner in blocks(css) { flat = flat.replace("{${inner.body}}", ";") }
+    let out: Vec<(str, str)> = []
+    for one in flat.split(";") {
+        let cut = one.find(":") ?? {
+            if one.trim().starts_with("@apply ") { out.push(("@apply", squeezed(one.trim()[7..].clone()))) }
+            continue
+        }
+        if one.trim().starts_with("@apply ") { out.push(("@apply", squeezed(one.trim()[7..].clone()))) } else { out.push((one[0..cut].trim().clone(), squeezed(one[cut + 1..].clone()))) }
+    }
+    out
+}
+
+/// The values with names of their own.
+priv fn custom(css: str) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for (name, value) in declared(css) { if name.starts_with("--") && value != "" { out.push((name[2..].clone(), value.clone())) } }
+    out
+}
+
+priv fn Theme.read(mut t: Theme, sheet: str, dark: bool, mut day: Map<str, str>, mut night: Map<str, str>, mut named: Map<str, str>) {
+    for b in blocks(without_notes(sheet)) {
+        let head = b.head.clone()
+        if head.starts_with("@theme") {
+            for (name, value) in custom(b.body) {
+                if name.ends_with("*") { t.forget(name) } else { named.insert(name.clone(), value.clone()) }
+            }
+        } else if head.starts_with("@layer") || head.starts_with("@supports") { t.read(b.body, dark, mut day, mut night, mut named) } else if head.starts_with("@media") {
+            if head.contains("prefers-color-scheme") && head.contains("dark") { t.read(b.body, true, mut day, mut night, mut named) }
+        } else if head.starts_with("@utility ") { t.classes.insert(head[9..].trim().clone(), b.body.clone()) } else if !head.starts_with("@") {
+            for one in head.split(",") {
+                let s = one.trim().clone()
+                let is_dark = dark || s == ".dark" || s == ":root.dark" || s == "html.dark" || s == ":root[data-theme=\"dark\"]" || s == "[data-theme=\"dark\"]" || s == "[data-theme=dark]" || s == ":root[data-theme=dark]"
+                if is_dark || s == ":root" || s == "html" || s == ":host" || s == "body" {
+                    for (name, value) in custom(b.body) { if is_dark { night.insert(name.clone(), value.clone()) } else { day.insert(name.clone(), value.clone()) } }
+                }
+                if (s == "body" || s == "html") && !is_dark {
+                    for (name, value) in declared(b.body) {
+                        if name == "@apply" { for c in value.split(" ") { t.letters.insert(".$c", "") } } else if name == "color" || name == "font-family" || name == "letter-spacing" || name == "background-color" || name == "background" { t.letters.insert(name.clone(), value.clone()) }
+                    }
+                }
+                if s == "*" {
+                    for (name, value) in declared(b.body) {
+                        if name == "border-color" { t.border = value.clone() }
+                        if name == "@apply" { for c in value.split(" ") { if c.starts_with("border-") { t.border = ".$c" } } }
+                    }
+                }
+                if s.starts_with(".") && engine.is_id(s[1..]) && s != ".dark" { t.classes.insert(s[1..].clone(), "${t.classes.get_cloned(s[1..]) ?? ""};${b.body}") }
+            }
+        }
+    }
+}
+
+/// `--color-*: initial` takes away all colours of Tailwind.
+priv fn Theme.forget(mut t: Theme, name: str) {
+    let start = name[0..name.len() - 1].clone()
+    for k in t.values.keys() { if k.starts_with(start) { let _ = t.values.remove(k) } }
+}
+
+/// A value with names only where the design knows them.
+pub fn Theme.known(t: Theme, value: str) -> str {
+    let out = value.clone()
+    let from: u64 = 0
+    for _ in 0..40 {
+        let at = out.find_from("var(--", from) ?? break
+        let end = at + 6
+        while end < out.len() && (is_name_byte(out.byte(end)) || out.byte(end) == '-') { end += 1 }
+        let name = out[at + 6..end].clone()
+        let close = end
+        let open: u64 = 1
+        while close < out.len() {
+            if out.byte(close) == '(' { open += 1 }
+            if out.byte(close) == ')' {
+                open -= 1
+                if open == 0 { break }
+            }
+            close += 1
+        }
+        if close >= out.len() { break }
+        if t.own.any({ o => o.name == name }) {
+            from = close + 1
+            continue
+        }
+        let other = if end < close { out[end + 1..close].trim().clone() } else { "" }
+        let value = t.values.get_cloned(name) ?? other
+        out = "${out[0..at]}$value${out[close + 1..]}"
+        from = at
+    }
+    out
+}
+
+/// Whether a value waits for something that only the running app knows.
+pub fn is_unknown(value: str) -> bool { value == "" || value.contains("var(--radix") || value.contains("var(--anchor") || value.contains("var(--available") || value.contains("var(--transform-origin") || value.contains("()") }
+
+test "a theme has the values of a project by day and by night" {
+    let t = theme_of(["@import \"tailwindcss\";\n@theme inline { --color-primary: var(--primary); --radius-md: calc(var(--radius) - 2px); }\n:root { --radius: 0.5rem; /* a; note */ --primary: oklch(0.5 0.2 264); --safe: env(safe-area-inset-top, 0px) }\n.dark { --primary: #fff }\n* { border-color: var(--line) }\n@layer base { body { @apply bg-white text-black; } }\n.panel { padding: 4px }\n.panel:hover { padding: 8px }"])
+    std.test.assert_eq("own", std.text.join(t.own.map({ o => "${o.name}=${o.value}|${o.dark} ${o.kind}" }), "; "), "radius=8px| size; primary=oklch(0.5 0.2 264)|#fff color")
+    std.test.assert_eq("known", t.known("var(--radius-md) var(--color-primary) var(--gone, 2px)"), "calc(var(--radius) - 2px) var(--primary) 2px")
+    std.test.assert_eq("border", t.border, "var(--line)")
+    std.test.assert_eq("class", (t.classes.get_cloned("panel") ?? "").trim(), "; padding: 4px")
+    assert t.letters.contains(".text-black")
+}
+
+test "rem becomes pixels, and nothing else changes" {
+    for (from, to) in [("0.5rem", "8px"), ("calc(1rem - 2px)", "calc(16px - 2px)"), ("0 .125rem 1rem #a1rem", "0 2px 16px #a1rem"), ("12px", "12px")] { std.test.assert_eq(from, tidy_length(from), to) }
+}

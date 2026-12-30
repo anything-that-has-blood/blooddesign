@@ -1,0 +1,57 @@
+/// How whole components are read, with the ways to write them that differ between projects.
+namespace code
+
+const SHEET: str = """
+@import "tailwindcss";
+:root { --primary: #1d52e9; --card: #ffffff; --line: #dcdce2; }
+@theme inline { --color-primary: var(--primary); --color-card: var(--card); --color-line: var(--line); }
+"""
+
+priv fn one_file(text: str) -> Reading { read("sample", "sample", [Source { path: "src/ui/part.tsx", text: text.clone() }], [SHEET]) }
+
+/// The components that were read, each with how well and what it has.
+priv fn found_in(r: Reading) -> str { std.text.join(r.items.map({ i => "${i.name} ${i.state} ${i.about}" }), "; ") }
+
+const BUTTON: str = r#"
+const looks = cva('inline-flex h-9 rounded-md px-4', {
+  variants: { variant: { default: 'bg-primary text-white', outline: 'border border-line bg-card' } },
+  defaultVariants: { variant: 'default' },
+})
+
+function Button({ className, variant, asChild = false, ...props }: Props & { asChild?: boolean }) {
+  const Comp = asChild ? Slot : 'button' // what it is
+  return <Comp className={cn(looks({ variant, className }))} {...props} />
+}
+"#
+
+test "a component is read with and without semicolons" {
+    std.test.assert_eq(found_in(one_file(BUTTON)), found_in(one_file(BUTTON)), "Button whole 2 variants")
+    let ended = BUTTON.replace("})\n\n", "});\n\n").replace("'button' //", "'button'; //").replace("/>\n", "/>;\n")
+    std.test.assert_eq(found_in(one_file(ended)), found_in(one_file(ended)), "Button whole 2 variants")
+}
+
+test "classes that several components share are found by their name" {
+    let r = one_file("const field = 'h-9 rounded-md border border-line bg-card'\n\nexport function Field() {\n  return <input className={cn(field, 'px-3')} />\n}\n")
+    let drawn = std.json.encode(r)
+    assert drawn.contains("36px") && drawn.contains("12px")
+}
+
+test "a file with an error names its line, and the others are still read" {
+    let r = one_file("export function Tide() {\n  return (\n    <div className=\"p-4\">\n      <span>Tide</div>\n  )\n}\n\nexport function Badge() {\n  return <span className=\"rounded-full bg-primary px-2\">New</span>\n}\n")
+    let tide = r.items.filter({ i => i.name == "Tide" })
+    assert tide.len() == 1 && tide[0].state == "none" && tide[0].why.contains("Line 4")
+    assert r.items.any({ i => i.name == "Badge" && i.state == "whole" })
+}
+
+test "a list is shown once, and the reading says so" {
+    let r = one_file("export function Berths({ berths }) {\n  return <ul className=\"rounded-lg border p-4\">{berths.map((b) => <li key={b.id}>{b.name}</li>)}</ul>\n}\n")
+    assert r.items.len() == 1 && r.items[0].state == "part" && r.items[0].why.contains("list")
+    assert std.json.encode(r).contains(">Name<") || std.json.encode(r).contains("\"Name\"")
+}
+
+test "a card shows its title and its content" {
+    let r = one_file("function Card(p) {\n  return <div className=\"border p-4\" {...p} />\n}\n\nfunction CardTitle(p) {\n  return <div className=\"font-medium\" {...p} />\n}\n\nfunction CardContent(p) {\n  return <div className=\"text-sm\" {...p} />\n}\n")
+    assert r.items.len() == 1 && r.items[0].about == "3 parts"
+    // Once in the card, and once each alone.
+    std.test.assert_eq("contents", std.json.encode(r).split("\"text\":\"Content\"").len(), 3)
+}

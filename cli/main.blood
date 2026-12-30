@@ -39,6 +39,10 @@ Both take --port, --data FOLDER and --env FILE with settings, and have these:
                                     --godot a scene for Godot 4, which -o FOLDER saves with its pictures
   blooddesign skills [KIND]           List the library: move, piece, look or rule
   blooddesign skill NAME              Show a skill; -o FOLDER saves it as FOLDER/NAME/SKILL.md for coding agents
+  blooddesign from-code [FOLDER]      Make a design system from the theme and the components of a project with
+                                    React and Tailwind CSS 4. It only reads files. You choose in the page;
+                                    --yes takes everything, --list only shows what there is and needs no
+                                    server. Run again, it shows what changed in the code
   blooddesign link DESIGN FOLDER      Keep a design in a folder of text files, for Git
   blooddesign link FOLDER             Make a design from such a folder, as after a clone
   blooddesign check [FOLDER]          Say what is wrong with the design in a folder: files that cannot be read, screens,
@@ -133,6 +137,7 @@ priv fn run(args: Vec<str>) needs { Shell } fails { Trouble } {
         "check" if !flags.contains("help") => return run_check(first)?
         "compare" if !flags.contains("help") => return run_compare(words, flags.get_cloned("out") ?? "")?
         "merge-file" if !flags.contains("help") => return merge_for_git(words)?
+        "from-code" if !flags.contains("help") => return run_from_code(first, flags)?
         "link" | "sync" if !flags.contains("help") => return keep_in_step(words, flags)?
         "serve" if !flags.contains("help") => {
             if flags.contains("local") { fail Trouble { why: "Either blooddesign local, or blooddesign serve." } }
@@ -236,6 +241,7 @@ priv fn options_of(command: str) -> Vec<str> {
         "read" => ["html"]
         "look" | "skill" | "compare" => ["out"]
         "code" => ["react", "godot", "out"]
+        "from-code" => ["list", "yes", "out"]
         "link" | "sync" => ["take", "yes", "watch", "fonts"]
         "backup" => ["local", "env", "data", "port", "with-secret"]
         "restore" => ["local", "env", "data", "port"]

@@ -1,0 +1,170 @@
+/// `blooddesign from-code`: finds the theme and the components of a project, reads them without running anything, and sends what
+/// they look like to blooddesign, where people choose. No file of the project is changed, and none of its code is sent.
+namespace cli
+
+const MOST_LOOKED_AT: u64 = 40_000
+const MOST_SOURCES: u64 = 400
+const MOST_BYTES: u64 = 6_000_000
+const DEEPEST: u64 = 12
+const TOOK_MS: u64 = 1500
+/// Folders that hold what others made, or what a build made.
+const NOT_OWN: Vec<str> = ["node_modules", "dist", "build", "out", "target", "coverage", "vendor", "public", "Pods", "ios", "android"]
+
+@derive(std.Json) priv struct Named { name: str = "" }
+/// The answer to a reading: where people choose, and later what came of it.
+@derive(std.Json) priv struct FarReading { id: str, path: str = "", state: str = "", name: str = "", file: str = "", changes: u64 = 0 }
+
+/// What there is to look at in a folder.
+priv struct Search { folders: Vec<str> = [], sheets: Vec<str> = [], apps: Vec<str> = [], seen: u64 = 0 }
+
+/// A file name that has components in it, and no tests or examples.
+priv fn is_component_file(name: str) -> bool {
+    (name.ends_with(".tsx") || name.ends_with(".jsx")) && !name.contains(".test.") && !name.contains(".spec.") && !name.contains(".stories.")
+}
+
+/// Goes through the folders. It follows no link, so it stays in the project.
+priv fn Search.look(mut f: Search, folder: str, deep: u64) needs { std.sys.Fs } {
+    if deep > DEEPEST || f.seen > MOST_LOOKED_AT { return }
+    let all = std.sys.Fs.list(folder) ?? return
+    all.sort_by({ a, b => a.name.cmp(b.name) })
+    let has_components = false
+    for e in all {
+        f.seen += 1
+        let path = "$folder/${e.name}"
+        if e.kind is .Dir { if !e.name.starts_with(".") && !NOT_OWN.contains(e.name) { f.look(path, deep + 1) } } else if e.kind is .File {
+            if e.name == "package.json" { f.apps.push(folder.clone()) }
+            if e.name.ends_with(".css") && !e.name.ends_with(".module.css") { f.sheets.push(path.clone()) }
+            if is_component_file(e.name) { has_components = true }
+        }
+    }
+    if has_components && (last_step(folder) == "ui" || last_step(folder) == "components") { f.folders.push(folder.clone()) }
+}
+
+/// The components in a folder and in the folders in it.
+priv fn sources_in(folder: str, root: str, deep: u64, mut out: Vec<code.Source>) needs { std.sys.Fs } {
+    let all = std.sys.Fs.list(folder) ?? return
+    all.sort_by({ a, b => a.name.cmp(b.name) })
+    for e in all {
+        if out.len() >= MOST_SOURCES { return }
+        let path = "$folder/${e.name}"
+        if e.kind is .Dir { if deep < 4 && !e.name.starts_with(".") && !NOT_OWN.contains(e.name) { sources_in(path, root, deep + 1, mut out) } } else if e.kind is .File && is_component_file(e.name) {
+            let text = std.sys.Fs.read_text(path) ?? continue
+            if text.len() < 400_000 { out.push(code.Source { path: path[root.len() + 1..].clone(), text }) }
+        }
+    }
+}
+
+/// The folder of the app that something belongs to: the closest one with a `package.json`.
+priv fn Search.app_of(f: Search, path: str, start: str) -> str {
+    let best = start.clone()
+    for a in f.apps { if path.starts_with("$a/") && a.len() > best.len() { best = a.clone() } }
+    best
+}
+
+/// The style sheets that count for an app: its own and those of other packages that these name. An app without any gets those that
+/// belong to no other app.
+priv fn Search.sheets_of(f: Search, app: str, start: str) -> Vec<str> needs { std.sys.Fs } {
+    let own = f.sheets.filter({ p => p.starts_with("$app/") })
+    if own.len() == 0 { return f.sheets.filter({ p => f.app_of(p, start) == start }) }
+    let named: str = ""
+    for p in own { for line in (std.sys.Fs.read_text(p) ?? "").split("\n") { if line.trim().starts_with("@import") { named.push("$line\n") } } }
+    let out: Vec<str> = []
+    for p in f.sheets { if !p.starts_with("$app/") && named.contains("/${last_step(p)}") { out.push(p.clone()) } }
+    for p in own { out.push(p.clone()) }
+    out
+}
+
+priv struct Gathered { reading: code.Reading, app: str, others: Vec<str> }
+
+/// Reads the project in a folder.
+priv fn gather(folder: str) -> Gathered needs { std.sys.Fs } fails { Trouble } {
+    let f = Search {}
+    f.look(folder, 0)
+    // The folder may be the one with the components.
+    let start = folder.clone()
+    let up = folder.clone()
+    for _ in 0..DEEPEST {
+        if f.apps.len() > 0 && f.sheets.len() > 0 { break }
+        up = up[0..up.rfind("/") ?? 0].clone()
+        if up == "" { break }
+        if is_there("$up/package.json") {
+            f = Search {}
+            f.look(up, 0)
+            start = up.clone()
+            break
+        }
+    }
+    // Folders called `ui` have the components that others are made of. The one with the most files counts.
+    let of_ui = f.folders.filter({ p => last_step(p) == "ui" && (folder == start || p.starts_with(folder)) })
+    let chosen = if of_ui.len() > 0 { of_ui.clone() } else { f.folders.clone() }
+    let root = if repo_of(start) is .Some(r) { r.root.clone() } else { start.clone() }
+    let sources: Vec<code.Source> = []
+    let home = ""
+    for one in chosen {
+        let some: Vec<code.Source> = []
+        sources_in(one, root, 0, mut some)
+        if some.len() > sources.len() {
+            sources = some
+            home = one.clone()
+        }
+    }
+    if sources.len() == 0 { fail Trouble { why: "There are no components in $folder. blooddesign looks for .tsx and .jsx files in folders called “ui” or “components”. Name another folder: blooddesign from-code FOLDER" } }
+    let app = f.app_of(home, start)
+    let sheets: Vec<str> = []
+    let bytes: u64 = 0
+    let is_four = false
+    for path in f.sheets_of(app, start) {
+        let text = std.sys.Fs.read_text(path) ?? continue
+        bytes += text.len()
+        if bytes > MOST_BYTES { break }
+        is_four = is_four || text.contains("@theme") || text.contains("@import \"tailwindcss") || text.contains("@import 'tailwindcss")
+        sheets.push(text)
+    }
+    if !is_four { fail Trouble { why: "$app does not use Tailwind CSS 4: none of its style sheets has @theme or imports tailwindcss. blooddesign reads only projects with it so far." } }
+    let name = (std.json.decode<Named>(std.sys.Fs.read_text("$app/package.json") ?? "{}") ?? Named {}).name
+    let others: Vec<str> = []
+    for one in chosen { if one != home && f.app_of(one, start) != app { others.push(one.clone()) } }
+    Gathered { reading: code.read(name_of_folder(app, repo_of(app)), if name == "" { last_step(app) } else { last_step(name) }, sources, sheets), app, others }
+}
+
+/// What was found, as lines for a terminal.
+priv fn told(r: code.Reading) -> str {
+    let out = "${r.name}: ${r.doc.tokens.len()} values\n"
+    for (state, title) in [("whole", "Components"), ("part", "Read in part"), ("none", "Not read")] {
+        let some = r.items.filter({ i => i.state == state })
+        if some.len() == 0 { continue }
+        out.push("\n$title (${some.len()})\n")
+        for i in some { out.push("  ${i.name}, ${if i.about == "" { "" } else { "${i.about}, " }}${i.file}${if i.why == "" { "" } else { "\n      ${i.why}" }}\n") }
+    }
+    out.trim().clone()
+}
+
+/// `--list` only shows what there is. Otherwise people choose in the page, or `--yes` takes everything.
+priv fn run_from_code(folder: str, flags: Map<str, str>) needs { Shell } fails { Trouble } {
+    let start = full_path(if folder == "" { "." } else { folder })?
+    let g = gather(start)?
+    if flags.get_cloned("out") is .Some(out) { save(if out.contains("/") { out } else { "./$out" }, bytes_of(std.json.encode(g.reading)))? }
+    if flags.contains("list") { return say(told(g.reading)) }
+    let who = saved()?
+    let address = who.address.clone()
+    provide { Far.Web(who) } { hand_over(g, address, flags.contains("yes"))? }
+}
+
+priv fn hand_over(g: Gathered, address: str, all: bool) needs { Side } fails { Trouble } {
+    let some = g.reading.items.filter({ i => i.state != "none" }).len()
+    say("${g.reading.name}: ${g.reading.doc.tokens.len()} values and $some components in ${g.app}")
+    for o in g.others { say("Not read: $o. Name its folder to read it instead.") }
+    let r = read_as<FarReading>(far("POST", if all { "/code?all=1" } else { "/code" }, std.json.encode(g.reading))?)?
+    if r.state == "same" { return say("Nothing changed since the last time: $address/d/${r.file}") }
+    if r.state == "done" { return say("${r.name} is ready: $address/d/${r.file}") }
+    say("${if r.changes > 0 { "${r.changes} changes in your code. Choose what to take over" } else { "Choose what to bring in" }}: $address${r.path}")
+    // An agent hands the address on, and does not wait.
+    if !std.sys.Stdio.is_tty(0) { return }
+    say("Waiting until you have chosen. Ctrl-C ends the waiting, and you can still choose.")
+    loop {
+        pause(TOOK_MS)
+        let now = read_as<FarReading>(far("GET", "/code/${r.id}", "") catch { e => if e.ends { fail e } else { continue } })?
+        if now.state == "done" { return say("${now.name} is ready: $address/d/${now.file}") }
+        if now.state == "left" { return say("Nothing was changed.") }
+    }
+}

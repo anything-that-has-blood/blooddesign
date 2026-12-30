@@ -1068,3 +1068,16 @@ meter {
   font-size: 20px;
   line-height: 1.4;
 }
+
+/* The first step of a way, before what is there for other projects. */
+.way-on {
+  justify-self: start;
+  align-self: flex-start;
+}
+
+@media (width < 760px) {
+  .way-on {
+    justify-self: stretch;
+    align-self: stretch;
+  }
+}

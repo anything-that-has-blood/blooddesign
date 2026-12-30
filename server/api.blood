@@ -12,6 +12,7 @@ priv enum Route {
     Chat, Ask, Stop, ClearChat
     Export, ExportDesigns, ImportDesigns, Pictures, KeepPicture, DeletePicture, Fonts, KeepFont
     Systems, KeepSystem, DeleteSystem, FollowedSystem, UseSystem, Guard, NewSystem, Parts, Publish
+    WaitingCode, CodeRead, TakeCode, LeaveCode
     Library, Skills, KeepSkill, DeleteSkill, UseRules
     Models, AddModel, DeleteModel, Keys, NewKey, DeleteKey
     Buy, Portal, Client, Approve, Shared, SharedDoc, SharedVote
@@ -44,6 +45,7 @@ priv const ROUTES: bl.Router<Route> = bl.Router.new<Route>()
     .get("/api/workspaces/{w}/fonts", .Fonts).post("/api/workspaces/{w}/fonts", .KeepFont).delete("/api/workspaces/{w}/fonts/{id}", .DeletePicture)
     .get("/api/workspaces/{w}/systems", .Systems).post("/api/workspaces/{w}/systems", .KeepSystem).delete("/api/workspaces/{w}/systems/{id}", .DeleteSystem)
     .post("/api/workspaces/{w}/new-system", .NewSystem).get("/api/workspaces/{w}/systems/{id}/parts", .Parts).post("/api/files/{f}/publish", .Publish)
+    .get("/api/workspaces/{w}/code", .WaitingCode).get("/api/workspaces/{w}/code/{id}", .CodeRead).post("/api/workspaces/{w}/code/{id}", .TakeCode).delete("/api/workspaces/{w}/code/{id}", .LeaveCode)
     .get("/api/skills", .Library).get("/api/workspaces/{w}/skills", .Skills).post("/api/workspaces/{w}/skills", .KeepSkill).delete("/api/workspaces/{w}/skills/{id}", .DeleteSkill).post("/api/files/{f}/rules", .UseRules)
     .get("/api/workspaces/{w}/models", .Models).post("/api/workspaces/{w}/models", .AddModel).delete("/api/workspaces/{w}/models/{id}", .DeleteModel)
     .get("/api/workspaces/{w}/keys", .Keys).post("/api/workspaces/{w}/keys", .NewKey).delete("/api/workspaces/{w}/keys/{id}", .DeleteKey)
@@ -383,6 +385,16 @@ priv fn in_workspace(route: Route, req: bl.Req, m: Member) -> bl.Resp needs { Sh
             bl.Resp.json(201, begin_system(m, b.name, b.look, b.from, b.guide)?)
         }
         .Parts => bl.Resp.json(200, parts_of(m, id)?)
+        .WaitingCode => bl.Resp.json(200, IdAnswer { id: waiting_reading(m)? })
+        .CodeRead => bl.Resp.json(200, view_reading(m, reading_of(m, id)?)?)
+        .TakeCode => {
+            need_calm("code-take", m.user(), 20, 10)?
+            bl.Resp.json(200, view_reading(m, decide_reading(m, id, req.json<ReadChoice>()?)?)?)
+        }
+        .LeaveCode => {
+            leave_reading(m, id)?
+            ok()
+        }
         .DeleteSystem => {
             delete_system(m, id)?
             ok()

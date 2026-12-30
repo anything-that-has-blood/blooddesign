@@ -39,6 +39,7 @@ says only that you found something, and we answer there with a private way.
 | HTML with scripts in a design | `engine/import.blood` keeps only what it knows, and the page allows no scripts but its own |
 | Live frames, which are code | They run in a closed frame of another origin, without the account, without other designs, and without requests except for pictures, fonts and the known libraries |
 | Damaged or huge files: Figma, `.blooddesign`, pictures, fonts | Everything has a largest size, also unpacked. Figma files are read in the browser of the person, and for agents in the server. A file that cannot be read fails with words |
+| What `blooddesign from-code` sends | It takes a key for the whole workspace, has a largest size, and goes through the same checks as a drawing. Pictures of components are pages without scripts in a closed frame. The command runs nothing of the project and sends no source code |
 | Too much work for the server | Limits on layers, sizes, open connections, and requests of each visitor. One process does all work, so **a heavy design still slows others for a moment**, see [How large a computer](HOSTING.md#how-large-a-computer) |
 | Guests of `/try` who write to the server | Off without `GUESTS`. A guest key opens one small design for 24 hours |
 | Uploaded pictures are seen by others | An address of a picture has a long random name, but **asks for no login**, so that pictures work in shared designs and exports. Who has the address sees the picture |

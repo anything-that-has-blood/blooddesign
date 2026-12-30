@@ -32,6 +32,7 @@ what needs one, and links and files of the start page and the editor go through 
 | Give designs to somebody else as a file | `SERVER=http://localhost:5180 node tools/try/share.mjs` |
 | Comment on a design, on a desktop and a phone | `SERVER=http://localhost:5180 node tools/try/talk.mjs` |
 | Compare versions, bring a part of an old one back, and decide a conflict of `sync` | `node tools/try/compare.mjs` (takes `bin/` and `web/dist`) |
+| Make a design system from the code of a sample project, and take over later changes | `node tools/try/fromcode.mjs` (takes `bin/` and `web/dist`) |
 | Measure how much a server can take | `sh tools/build.sh`, then `node tools/try/load.mjs` (its first lines say how to measure only a part) |
 | Try the looks of words in a text | `SERVER=http://localhost:5180 node tools/try/words.mjs` |
 
@@ -48,6 +49,10 @@ what needs one, and links and files of the start page and the editor go through 
 - `engine/codelink.blood`: `stands_for` of a component says which code it is, and the variants of a family share it (`code_of`). `export.blood` then
   writes that component in place of the layers, with the rest in a comment. Links come from strangers and become code: each field goes through
   `checked`, and `code_tests.blood` has the attacks. `CodeLink.tsx` sets it, agents use `edit_nodes`, and `compare.blood` names files that stayed behind.
+- `code/` reads a project with React and Tailwind: texts in, a design out, and it runs nothing. `theme.blood` has the values, `tsx.blood` reads the code,
+  `parts.blood` finds components and variants, `tailwind.blood` turns classes into styles, `draw.blood` draws, and `reading.blood` puts all together. What it cannot
+  read it has to say in `why`, and never leave out in silence. `cli/fromcode.blood` finds the files, `server/fromcode.blood` keeps a reading until a person has chosen,
+  and `web/src/pages/fromcode.tsx` shows it. The ids come from paths and names, so that the next reading finds the same components.
 - Figma files: `figopen.blood` opens a `.fig` or what Figma copies, `kiwi.blood` and `figfile.blood` read its records,
   `figma.blood` turns instances into layers, and `figlook.blood` and `fignet.blood` give them styles and drawings.
   `figlink.blood` then compares each copy with its component: one that has the same layers becomes an instance with its

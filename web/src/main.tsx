@@ -30,6 +30,9 @@ const unloaded = () => ({
 const Editor = lazy(() => within(CODE_MS, editor()).then((m) => ({ default: m.Editor }), unloaded))
 const Try = lazy(() => within(CODE_MS, trial()).then((m) => ({ default: m.Try }), unloaded))
 const Shared = lazy(() => within(CODE_MS, import('./pages/shared')).then((m) => ({ default: m.Shared }), unloaded))
+const FromCode = lazy(() =>
+  within(CODE_MS, import('./pages/fromcode')).then((m) => ({ default: m.FromCode }), unloaded),
+)
 loadsLater('d', editor)
 loadsLater('try', trial)
 
@@ -119,6 +122,9 @@ function App() {
             </Match>
             <Match when={first() === 'authorize' && me()?.user}>
               <Consent />
+            </Match>
+            <Match when={first() === 'w' && at()[2] === 'from-code' && me()?.user}>
+              <FromCode workspace={second()} id={at()[3] ?? ''} />
             </Match>
             <Match when={first() === 'w' && me()?.user}>
               <Desk workspace={second()} tab={at()[2] ?? 'files'} file={at()[3] ?? ''} />

@@ -138,7 +138,7 @@ const ways: { id: Begin; text: string; about: string; icon: typeof Palette }[] =
     icon: LayoutTemplate,
   },
   { id: 'words', text: 'Describe it', about: 'Tell the AI agent about the brand, and it draws', icon: MessagesSquare },
-  { id: 'code', text: 'From code', about: 'Your coding agent reads your app or website', icon: Code },
+  { id: 'code', text: 'From code', about: 'The colours and components of your app, linked to it', icon: Code },
 ]
 
 const wordsFor = (name: string, about: string) =>
@@ -175,7 +175,7 @@ function NewSystem(props: { home: Home; close: () => void }) {
     const form = new FormData(e.currentTarget)
     const field = (key: string) => String(form.get(key) ?? '')
     if (way() === 'code') {
-      copyText(codeTask(name()), 'Paste it into your coding agent, in the folder of your project.')
+      copyText(codeTask(name() || 'House style'), 'Paste it into your coding agent, in the folder of your project.')
       return
     }
     makes.run(async () => {
@@ -202,12 +202,19 @@ function NewSystem(props: { home: Home; close: () => void }) {
             )}
           </For>
         </fieldset>
+        <Show when={way() === 'code'}>
+          <p class="hint">
+            With React and Tailwind CSS 4, one command reads your project, and you choose what to bring in.
+          </p>
+          <Way class="btn main way-on" to={`/w/${props.home.id}/from-code`} text="Start from your code" />
+          <p class="hint">For any other project, your coding agent can draw the design system.</p>
+        </Show>
         <label class="label">
           Name
           <input
             class="input"
             name="name"
-            required
+            required={way() !== 'code'}
             maxlength="80"
             placeholder="For example: House style"
             value={name()}
@@ -267,6 +274,7 @@ function NewSystem(props: { home: Home; close: () => void }) {
             </p>
           </Match>
           <Match when={way() === 'code'}>
+            <p class="hint">This is the task for the agent:</p>
             <textarea
               class="input build-task"
               readonly
@@ -284,7 +292,7 @@ function NewSystem(props: { home: Home; close: () => void }) {
           <Trouble of={makes} />
           <Act
             of={makes}
-            class="btn main push"
+            class={way() === 'code' ? 'btn push' : 'btn main push'}
             icon={way() === 'code' ? Copy : undefined}
             text={way() === 'code' ? 'Copy the task' : 'Create'}
             now="Creating"

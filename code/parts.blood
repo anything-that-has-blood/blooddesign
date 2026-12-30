@@ -1,0 +1,219 @@
+/// Finds the components in the files of a project, with their variants.
+namespace code
+
+/// A file with its path from the root of the repository.
+@derive(std.Json)
+pub struct Source { path: str, text: str }
+
+/// A component: what it takes and what it gives back.
+pub struct Part { name: str, path: str, make: Ex }
+
+/// What `cva` or a list such as `const sizes = {..}` has: a base, and classes for each value of a property.
+pub struct Kinds { base: Vec<str> = [], axes: Vec<Axis> = [], usual: Map<str, str>, both: Vec<Both> = [] }
+pub struct Axis { name: str, options: Vec<(str, Vec<str>)> }
+/// Classes that need several values at once.
+pub struct Both { when: Vec<(str, Vec<str>)>, classes: Vec<str> }
+
+pub struct Files {
+    parts: Vec<Part> = []
+    /// By name alone, and by the path and the name.
+    kinds: Map<str, Kinds>
+    values: Map<str, Ex>
+    /// The package from which a name comes, by the path and the name.
+    from: Map<str, str>
+    /// Names that only pass on something without a look of its own.
+    empty: Set<str>
+    /// What could not be read: the path, the name, and the line.
+    lost: Vec<(str, str, u64)> = []
+}
+
+pub fn files_of(sources: Vec<Source>) -> Files {
+    let f = Files { kinds: Map.new<str, Kinds>(), values: Map.new<str, Ex>(), from: Map.new<str, str>(), empty: Set.new<str>() }
+    for s in sources { f.read(s) }
+    f
+}
+
+/// Statements at the top of a file begin at the beginning of a line. When one cannot be read, the next one still can.
+priv fn statements(text: str) -> Vec<(str, u64)> {
+    let out: Vec<(str, u64)> = []
+    let line: u64 = 0
+    let start: u64 = 0
+    let now: str = ""
+    let in_note = false
+    for l in text.split("\n") {
+        line += 1
+        let c: u8 = if l.len() > 0 { l.byte(0) } else { ' ' }
+        let begins = !in_note && ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '"' || c == '\'')
+        if begins {
+            if now != "" { out.push((now.clone(), start)) }
+            now = ""
+            start = line
+        }
+        if l.starts_with("/*") { in_note = true }
+        if l.contains("*/") { in_note = false }
+        if start > 0 {
+            now.push(l)
+            now.push("\n")
+        }
+    }
+    if now != "" { out.push((now, start)) }
+    out
+}
+
+priv fn Files.read(mut f: Files, source: Source) {
+    for (text, line) in statements(source.text) {
+        let s = Scan { text: text.clone() }
+        if s.take_word("import") {
+            f.import(source.path, text)
+            continue
+        }
+        let _ = s.take_word("export")
+        let _ = s.take_word("default")
+        let _ = s.take_word("async")
+        let is_const = s.take_word("const") || s.take_word("let") || s.take_word("var")
+        let name = ""
+        if is_const {
+            name = s.name()
+            if s.take(":") { s.over_type() }
+            if name == "" || !s.take("=") { continue }
+        } else if s.sees_word("function") {
+            let ahead = Scan { text: text.clone(), at: s.at }
+            let _ = ahead.take_word("function")
+            name = ahead.name()
+        } else { continue }
+        match (try s.expression()) {
+            .Ok(value) => f.keep(source.path, name, value)
+            .Err(e) => if is_title(name) || text.contains("cva(") { f.lost.push((source.path.clone(), name.clone(), line + lines_in(text, e.at))) }
+        }
+    }
+}
+
+priv fn lines_in(text: str, end: u64) -> u64 {
+    let n: u64 = 0
+    for i in 0..std.num.min(end, text.len()) { if text.byte(i) == '\n' { n += 1 } }
+    n
+}
+
+/// Whether a name is that of a component: a large letter first, and a small one somewhere.
+priv fn is_title(name: str) -> bool { name.len() > 1 && name.byte(0) >= 'A' && name.byte(0) <= 'Z' && std.text.lower(name)[1..] != name[0..0] && name != upper(name) }
+priv fn upper(name: str) -> str {
+    let out: str = ""
+    let b: [u8] = name
+    for c in b { std.text.push_byte(mut out, if c >= 'a' && c <= 'z' { c - 32 } else { c }) }
+    out
+}
+
+priv fn Files.import(mut f: Files, path: str, text: str) {
+    let flat = squeezed(text)
+    let cut = flat.find(" from ") ?? return
+    let place = flat[cut + 6..].clone().replace("\"", "").replace("'", "").replace(";", "").trim().clone()
+    let names = flat[7..std.num.max(cut, 7)].clone().replace("{", ",").replace("}", ",")
+    for one in names.split(",") {
+        let words = one.trim().split(" ")
+        let name = words[words.len() - 1].clone()
+        if name != "" && words[0] != "type" { f.from.insert("$path $name", place.clone()) }
+    }
+}
+
+priv fn Files.keep(mut f: Files, path: str, name: str, value: Ex) {
+    let bare = value.clone()
+    // `forwardRef(..)`, `memo(..)` and the like.
+    for _ in 0..3 { if bare.kind == "call" && (bare.text.ends_with("forwardRef") || bare.text.ends_with("memo") || bare.text.ends_with("observer")) && bare.kids.len() > 0 { bare = bare.kids[0].clone() } }
+    if bare.kind == "fn" {
+        if is_title(name) && bare.has_elements() { f.parts.push(Part { name: name.clone(), path: path.clone(), make: bare }) }
+        return
+    }
+    if bare.kind == "call" && (bare.text == "cva" || bare.text == "tv") {
+        let k = kinds_in(f.filled(path, bare, 0))
+        f.kinds.insert("$path $name", k.clone())
+        f.kinds.insert(name.clone(), k)
+        return
+    }
+    if is_title(name) && (bare.kind == "member" || bare.kind == "name") {
+        let _ = f.empty.insert(name.clone())
+        return
+    }
+    f.values.insert("$path $name", bare)
+}
+
+/// The same with the texts that a name stands for, such as classes that several components share.
+priv fn Files.filled(f: Files, path: str, e: Ex, deep: u64) -> Ex {
+    if deep > 12 { return e.clone() }
+    if e.kind == "name" { if f.values.get_cloned("$path ${e.text}") is .Some(own) { return own }; return e.clone() }
+    Ex { kids: e.kids.map({ k => f.filled(path, k, deep + 1) }), ..e.clone() }
+}
+
+pub fn Ex.has_elements(e: Ex) -> bool { e.kind == "el" || e.kids.any({ k => k.has_elements() }) || e.body.any({ k => k.has_elements() }) }
+
+/// All texts in it, for what is asked about its classes.
+pub fn Ex.push_texts(e: Ex, mut out: Vec<str>) {
+    if e.kind == "text" { out.push(e.text.clone()) }
+    for k in e.kids { k.push_texts(mut out) }
+    for k in e.body { k.push_texts(mut out) }
+}
+
+pub fn Ex.push_calls(e: Ex, mut out: Vec<Ex>) {
+    if e.kind == "call" || e.kind == "index" { out.push(e.clone()) }
+    for k in e.kids { k.push_calls(mut out) }
+    for k in e.body { k.push_calls(mut out) }
+    for l in e.locals { l.value.push_calls(mut out) }
+}
+
+pub fn Ex.get(e: Ex, name: str) -> Option<Ex> {
+    for i in 0..e.names.len() { if e.names[i] == name { return e.kids.get_cloned(i) } }
+    .None
+}
+
+/// Classes as they are written down: a text, or several in a list.
+pub fn classes_in(e: Ex) -> Vec<str> {
+    let texts: Vec<str> = []
+    e.push_texts(mut texts)
+    let out: Vec<str> = []
+    for t in texts { for c in squeezed(t).split(" ") { if c != "" { out.push(c.clone()) } } }
+    out
+}
+
+priv fn kinds_in(call: Ex) -> Kinds {
+    let k = Kinds { usual: Map.new<str, str>() }
+    // `tv({base, variants})` has all in one.
+    let rest = if call.kids.len() > 1 { call.kids[1].clone() } else if call.kids.len() == 1 && call.kids[0].kind == "object" { call.kids[0].clone() } else { plain("nothing", "") }
+    if call.kids.len() > 0 && call.kids[0].kind != "object" { k.base = classes_in(call.kids[0]) } else if rest.get("base") is .Some(base) { k.base = classes_in(base) }
+    if rest.get("variants") is .Some(all) { for i in 0..all.names.len() { k.axes.push(Axis { name: all.names[i].clone(), options: options_in(all.kids[i]) }) } }
+    if rest.get("defaultVariants") is .Some(all) { for i in 0..all.names.len() { k.usual.insert(all.names[i].clone(), word_of(all.kids[i])) } }
+    if rest.get("compoundVariants") is .Some(all) {
+        for one in all.kids {
+            let both = Both { when: [], classes: [] }
+            for i in 0..one.names.len() {
+                let name = one.names[i].clone()
+                if name == "class" || name == "className" { both.classes = classes_in(one.kids[i]) } else { both.when.push((name, if one.kids[i].kind == "list" { one.kids[i].kids.map({ v => word_of(v) }) } else { [word_of(one.kids[i])] })) }
+            }
+            k.both.push(both)
+        }
+    }
+    k
+}
+
+priv fn options_in(e: Ex) -> Vec<(str, Vec<str>)> {
+    let out: Vec<(str, Vec<str>)> = []
+    for i in 0..e.names.len() { if e.names[i] != "..." { out.push((e.names[i].clone(), classes_in(e.kids[i]))) } }
+    out
+}
+
+priv fn word_of(e: Ex) -> str { match e.kind { "yes" => "true", "no" => "false", _ => e.text.clone() } }
+
+/// A list such as `const sizes = { sm: "h-8", lg: "h-10" }`, which stands for the property that picks from it.
+pub fn Ex.is_list_of_classes(e: Ex) -> bool { e.kind == "object" && e.names.len() > 1 && e.kids.all({ k => k.kind == "text" }) }
+
+test "a file gives its components, variants and packages" {
+    let text = "\"use client\";\nimport * as React from \"react\";\nimport { Check, type Icon as I } from \"lucide-react\";\nconst buttonVariants = cva(\"flex p-2\", { variants: { tone: { main: \"bg-red-500\", quiet: [\"p-1\", \"m-1\"] }, size: { sm: \"h-8\" } }, defaultVariants: { tone: \"main\" }, compoundVariants: [{ tone: \"main\", size: \"sm\", class: \"px-1\" }] });\nconst Tabs = TabsPrimitive.Root;\nconst Button = React.forwardRef<\n  HTMLButtonElement,\n  React.ComponentProps<\"button\"> & { a?: () => void }\n>(({ className, tone = \"main\", ...props }, ref) => (\n  <button ref={ref} className={cn(buttonVariants({ tone, className }))} {...props} />\n));\nButton.displayName = \"Button\";\nfunction Broken() {\n  return <div className={>oops</div>\n}\nexport function Card({ title }: { title?: string }): JSX.Element {\n  const [open, setOpen] = useState<string | null>(null);\n  if (!title) return null;\n  // Don't stop here\n  return (\n    <div className=\"p-4\">\n      Don't {title ?? \"stop\"} {open && <b>x</b>}\n    </div>\n  );\n}\n"
+    let f = files_of([Source { path: "ui/a.tsx", text }])
+    let names = std.text.join(f.parts.map({ p => p.name.clone() }), " ")
+    let lost = std.text.join(f.lost.map({ l => "${l.1} ${l.2}" }), " ")
+    std.test.assert_eq("parts: $names, lost: $lost", names, "Button Card")
+    assert f.empty.contains("Tabs") && f.from.get_cloned("ui/a.tsx Check") == .Some("lucide-react")
+    std.test.assert_eq("lost: $lost", lost, "Broken 14")
+    let k = f.kinds.get_cloned("buttonVariants") ?? Kinds { usual: Map.new<str, str>() }
+    assert k.axes.len() == 2 && k.axes[0].options[1].1.len() == 2 && k.usual.get_cloned("tone") == .Some("main") && k.both.len() == 1
+    let card = f.parts[1].make.clone()
+    assert card.body.len() == 1 && card.body[0].kind == "el" && card.body[0].body.len() == 3
+}

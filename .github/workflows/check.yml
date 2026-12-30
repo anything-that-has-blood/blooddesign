@@ -85,6 +85,7 @@ jobs:
           SERVER=http://localhost:8080 node tools/try/share.mjs
           SERVER=http://localhost:8080 node tools/try/talk.mjs
           node tools/try/compare.mjs
+          node tools/try/fromcode.mjs
 
       - name: Build the demo and try it
         run: |

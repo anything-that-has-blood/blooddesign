@@ -1,0 +1,462 @@
+/// Works out how a component looks with given properties, from what it gives back. Nothing of it runs: a condition counts only when
+/// its side can be told, and whatever cannot is noted as a reason.
+namespace code
+
+pub enum Value { Unset, No, Yes, Text(str), Unknown }
+
+/// A layer before it is one.
+pub struct Piece { tag: str, look: Look, words: str = "", svg: str = "", name: str = "", hint: str = "", kids: Vec<Piece> = [] }
+
+/// What a component gets: its properties, its constants, and what somebody put in it.
+pub struct Room { path: str, props: Map<str, Value>, locals: Vec<Local>, kids: Vec<Piece>, state: str = "", icon: str = "", deep: u64 = 0 }
+
+/// Everything about a project.
+pub struct Project { files: Files, theme: Theme }
+
+const MOST_INSIDE: u64 = 8
+
+priv fn words_piece(text: str) -> Piece { Piece { tag: "", look: Look.new(), words: text.clone() } }
+
+/// They put classes together.
+const JOINERS: Vec<str> = ["cn", "clsx", "cx", "twMerge", "classNames", "twJoin", "classnames"]
+/// Properties that are words, and show their name when nobody gives them.
+const SPOKEN: Vec<str> = ["title", "label", "description", "text", "name", "value", "heading", "message", "subtitle"]
+/// Numbers in a style that are no pixels.
+const BARE: Vec<str> = ["opacity", "zIndex", "fontWeight", "lineHeight", "flex", "order"]
+/// Properties that nobody has to know to draw something.
+const USUAL: Vec<str> = ["className", "class", "asChild", "children", "disabled", "ref", "id", "key", "style", "type", "dir", "forceMount"]
+
+pub fn Project.value(p: Project, e: Ex, room: Room, deep: u64, mut why: Vec<str>) -> Value {
+    if deep > 20 { return .Unknown }
+    match e.kind {
+        "text" | "number" => if e.text == "" { .No } else { .Text(e.text.clone()) }
+        "yes" => .Yes
+        "no" | "nothing" => .No
+        "template" => {
+            let out: str = ""
+            for k in e.kids { if p.value(k, room, deep + 1, mut why) is .Text(t) { out.push(t) } }
+            .Text(out)
+        }
+        "name" => {
+            if room.props.get_cloned(e.text) is .Some(v) { return v }
+            if e.text == "children" { return if room.kids.len() > 0 { .Yes } else { .Unset } }
+            for l in room.locals { if l.name == e.text { return p.value(l.value, Room { locals: room.locals.filter({ o => o.name != e.text }), ..room.clone() }, deep + 1, mut why) } }
+            if p.files.values.get_cloned("${room.path} ${e.text}") is .Some(own) { return p.value(own, room, deep + 1, mut why) }
+            .Unknown
+        }
+        "member" => if e.text.starts_with("props.") { room.props.get_cloned(e.text[6..].clone()) ?? .Unset } else { .Unknown }
+        "if" => match p.holds(e.kids[0], room, deep, mut why) {
+            .Some(true) => p.value(e.kids[1], room, deep + 1, mut why)
+            _ => p.value(e.kids[2], room, deep + 1, mut why)
+        }
+        "op" => match e.text {
+            "&&" => if p.holds(e.kids[0], room, deep, mut why) == .Some(true) { p.value(e.kids[1], room, deep + 1, mut why) } else { .No }
+            "||" | "??" => {
+                let left = p.value(e.kids[0], room, deep + 1, mut why)
+                match left { .Unset | .No | .Unknown => p.value(e.kids[1], room, deep + 1, mut why), _ => left }
+            }
+            "+" => match (p.value(e.kids[0], room, deep + 1, mut why), p.value(e.kids[1], room, deep + 1, mut why)) {
+                (.Text(a), .Text(b)) => .Text("$a$b")
+                _ => .Unknown
+            }
+            "!" | "===" | "==" | "!==" | "!=" => match p.holds(e, room, deep, mut why) { .Some(true) => .Yes, .Some(false) => .No, .None => .Unknown }
+            _ => .Unknown
+        }
+        "index" => {
+            let list = p.list_of(e.kids[0], room) ?? return .Unknown
+            if p.value(e.kids[1], room, deep + 1, mut why) is .Text(key) { if list.get(key) is .Some(one) { return p.value(one, room, deep + 1, mut why) } }
+            .Unknown
+        }
+        _ => .Unknown
+    }
+}
+
+/// A list of the file by its name.
+priv fn Project.list_of(p: Project, e: Ex, room: Room) -> Option<Ex> {
+    if e.kind == "object" { return .Some(e.clone()) }
+    if e.kind != "name" { return .None }
+    for l in room.locals { if l.name == e.text && l.value.kind == "object" { return .Some(l.value.clone()) } }
+    p.files.values.get_cloned("${room.path} ${e.text}")
+}
+
+/// Whether a condition holds. When only the running app knows, the reason says on what it depends, and it counts as not.
+pub fn Project.holds(p: Project, e: Ex, room: Room, deep: u64, mut why: Vec<str>) -> Option<bool> {
+    if e.kind == "op" {
+        match e.text {
+            "!" => return p.holds(e.kids[0], room, deep + 1, mut why).map({ move b => !b })
+            "&&" => {
+                let a = p.holds(e.kids[0], room, deep + 1, mut why)
+                if a != .Some(true) { return a }
+                return p.holds(e.kids[1], room, deep + 1, mut why)
+            }
+            "||" => {
+                let a = p.holds(e.kids[0], room, deep + 1, mut why)
+                if a == .Some(true) { return a }
+                return p.holds(e.kids[1], room, deep + 1, mut why)
+            }
+            "===" | "==" | "!==" | "!=" => {
+                let same = match (p.value(e.kids[0], room, deep + 1, mut why), p.value(e.kids[1], room, deep + 1, mut why)) {
+                    (.Text(a), .Text(b)) => a == b
+                    (.Yes, .Yes) | (.No, .No) | (.Unset, .No) | (.No, .Unset) => true
+                    (.Unknown, _) | (_, .Unknown) => {
+                        note_need(mut why, e.kids[0])
+                        return .None
+                    }
+                    (.Unset, _) => {
+                        note_need(mut why, e.kids[0])
+                        false
+                    }
+                    _ => false
+                }
+                return .Some(same == !e.text.starts_with("!"))
+            }
+            _ => {}
+        }
+    }
+    match p.value(e, room, deep + 1, mut why) {
+        .Yes | .Text(_) => .Some(true)
+        .No => .Some(false)
+        .Unset => {
+            note_need(mut why, e)
+            .Some(false)
+        }
+        .Unknown => {
+            note_need(mut why, e)
+            .None
+        }
+    }
+}
+
+/// Notes the name on which something depends, once.
+priv fn note_need(mut why: Vec<str>, e: Ex) {
+    let steps = e.text.split(".")
+    let name = if e.kind == "name" || e.kind == "member" { steps[steps.len() - 1].clone() } else { "" }
+    if USUAL.contains(name) { return }
+    let text = if name == "" { "something that only the running app knows" } else { name }
+    if !why.contains(text) { why.push(text) }
+}
+
+/// The classes that an expression comes to.
+pub fn Project.classes(p: Project, e: Ex, room: Room, mut out: Vec<str>, mut why: Vec<str>) {
+    match e.kind {
+        "text" => push_words(mut out, e.text)
+        "call" => {
+            let kinds = p.files.kinds.get_cloned("${room.path} ${e.text}")
+            if kinds is .None && !JOINERS.contains(e.text) { kinds = p.files.kinds.get_cloned(e.text) }
+            if kinds is .Some(k) { return p.classes_of(k, e, room, mut out, mut why) }
+            if JOINERS.contains(e.text) {
+                for one in e.kids { p.classes(one, room, mut out, mut why) }
+            } else { note_need(mut why, Ex { kind: "other" }) }
+        }
+        "list" => for one in e.kids { p.classes(one, room, mut out, mut why) }
+        "object" => for i in 0..e.names.len() { if e.names[i] != "..." && p.holds(e.kids[i], room, 0, mut why) == .Some(true) { push_words(mut out, e.names[i]) } }
+        "if" => p.classes(if p.holds(e.kids[0], room, 0, mut why) == .Some(true) { e.kids[1] } else { e.kids[2] }, room, mut out, mut why)
+        "op" => if e.text == "&&" { if p.holds(e.kids[0], room, 0, mut why) == .Some(true) { p.classes(e.kids[1], room, mut out, mut why) } } else if e.text == "||" || e.text == "??" {
+            let had = out.len()
+            p.classes(e.kids[0], room, mut out, mut why)
+            if out.len() == had { p.classes(e.kids[1], room, mut out, mut why) }
+        } else if e.text == "+" { for one in e.kids { p.classes(one, room, mut out, mut why) } }
+        "template" => {
+            let all: str = ""
+            for k in e.kids {
+                if k.kind == "text" { all.push(k.text) } else {
+                    let some: Vec<str> = []
+                    p.classes(k, room, mut some, mut why)
+                    all.push(std.text.join(some, " "))
+                }
+            }
+            push_words(mut out, all)
+        }
+        "name" | "member" | "index" => match p.value(e, room, 0, mut why) {
+            .Text(t) => push_words(mut out, t)
+            .Unknown => note_need(mut why, e)
+            _ => {}
+        }
+        _ => {}
+    }
+}
+
+priv fn push_words(mut v: Vec<str>, text: str) { for c in squeezed(text).split(" ") { if c != "" { v.push(c.clone()) } } }
+
+/// The classes of `buttonVariants({ variant, size })`.
+priv fn Project.classes_of(p: Project, k: Kinds, call: Ex, room: Room, mut out: Vec<str>, mut why: Vec<str>) {
+    for c in k.base { out.push(c.clone()) }
+    let asked = if call.kids.len() > 0 { call.kids[0].clone() } else { Ex { kind: "object" } }
+    let now = Map.new<str, str>()
+    for a in k.axes {
+        let v = if asked.get(a.name) is .Some(e) { p.value(e, room, 0, mut why) } else { Value.Unset }
+        let word = match v { .Text(t) => t, .Yes => "true", .No => "false", _ => k.usual.get_cloned(a.name) ?? "" }
+        now.insert(a.name.clone(), word.clone())
+        for (name, classes) in a.options { if name == word { for c in classes { out.push(c.clone()) } } }
+    }
+    for b in k.both { if b.when.all({ w => w.1.contains(now.get_cloned(w.0) ?? "") }) { for c in b.classes { out.push(c.clone()) } } }
+    for name in ["class", "className"] { if asked.get(name) is .Some(e) { p.classes(e, room, mut out, mut why) } }
+}
+
+const ICON_HEAD: str = "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\""
+const VOID: str = " input textarea img hr br "
+
+/// The layers that an expression in JSX comes to.
+pub fn Project.pieces(p: Project, e: Ex, room: Room, mut why: Vec<str>) -> Vec<Piece> {
+    if room.deep > MOST_INSIDE { return [] }
+    match e.kind {
+        "words" => [words_piece(squeezed(e.text))]
+        "text" | "number" | "template" => if p.value(e, room, 0, mut why) is .Text(t) { if t.trim() == "" { [] } else { [words_piece(squeezed(t))] } } else { [] }
+        "el" => p.element(e, room, mut why)
+        "if" => p.pieces(if p.holds(e.kids[0], room, 0, mut why) == .Some(true) { e.kids[1] } else { e.kids[2] }, room, mut why)
+        "op" => match e.text {
+            "&&" => if p.holds(e.kids[0], room, 0, mut why) == .Some(true) { p.pieces(e.kids[1], room, mut why) } else { [] }
+            "||" | "??" => {
+                let left = p.pieces(e.kids[0], room, mut why)
+                if left.len() > 0 { left } else { p.pieces(e.kids[1], room, mut why) }
+            }
+            _ => []
+        }
+        "list" => {
+            let out: Vec<Piece> = []
+            for one in e.kids { for x in p.pieces(one, room, mut why) { out.push(x.clone()) } }
+            out
+        }
+        "name" | "member" => {
+            if e.text == "children" || e.text == "props.children" { return room.kids.clone() }
+            for l in room.locals { if l.name == e.text && l.value.has_elements() { return p.pieces(l.value, Room { deep: room.deep + 1, ..room.clone() }, mut why) } }
+            match p.value(e, room, 0, mut why) {
+                .Text(t) => [words_piece(t)]
+                .Unset => {
+                    // Words that somebody gives it show their name.
+                    let name = e.text.replace("props.", "")
+                    if SPOKEN.contains(name) { [words_piece(spoken(name))] } else {
+                        note_need(mut why, e)
+                        []
+                    }
+                }
+                // `berth.name` of an entry in a list.
+                .Unknown => {
+                    let steps = e.text.split(".")
+                    let name = steps[steps.len() - 1].clone()
+                    if steps.len() > 1 && SPOKEN.contains(name) { [words_piece(spoken(name))] } else { [] }
+                }
+                _ => []
+            }
+        }
+        "call" => {
+            if e.text.ends_with("createPortal") && e.kids.len() > 0 { return p.pieces(e.kids[0], room, mut why) }
+            if e.text.ends_with(".map") || (e.text == "" && e.kids.len() > 0 && e.kids[0].kind == "fn") {
+                if !why.contains("a list") { why.push("a list") }
+                if e.kids.len() > 0 && e.kids[0].kind == "fn" && e.kids[0].body.len() > 0 { return p.pieces(e.kids[0].body[0], Room { deep: room.deep + 1, ..room.clone() }, mut why) }
+            }
+            []
+        }
+        _ => []
+    }
+}
+
+/// `CardTitle` as `Card title`.
+pub fn spoken(name: str) -> str {
+    let out: str = ""
+    let b: [u8] = name
+    for i in 0..b.len() {
+        let c = b[i]
+        let large = c >= 'A' && c <= 'Z'
+        if i > 0 && large && !(b[i - 1] >= 'A' && b[i - 1] <= 'Z') {
+            out.push(" ")
+            out.push(std.text.lower(name[i..i + 1]))
+        } else if i == 0 { out.push(upper(name[0..1].clone())) } else { out.push(name[i..i + 1]) }
+    }
+    out
+}
+
+/// What the parts of the usual packages are in HTML. Nothing: only what is in it shows.
+priv fn tag_for(name: str, from: str) -> Option<str> {
+    let steps = name.split(".")
+    let last = steps[steps.len() - 1].clone()
+    if name == "Fragment" || last == "Portal" || last == "Provider" || last == "Icon" || last == "ItemText" || last == "Group" || last == "Positioner" || last == "ScrollUpArrow" || last == "ScrollDownArrow" { return .None }
+    let low = std.text.lower("$name $from")
+    .Some(match last {
+        "Trigger" | "Close" | "Tab" | "Action" | "Cancel" | "Toggle" => "button"
+        "Root" if low.contains("checkbox") || low.contains("switch") || low.contains("toggle") => "button"
+        "Label" => "label"
+        "Input" | "Field" => "input"
+        "Title" => "h2"
+        "Description" => "p"
+        _ => if low.contains("/button") { "button" } else if low.contains("/input") { "input" } else if low.contains("/label") || low.contains("react-label") { "label" } else { "div" }
+    })
+}
+
+priv fn Project.element(p: Project, e: Ex, room: Room, mut why: Vec<str>) -> Vec<Piece> {
+    let tag = e.text.clone()
+    let within = Room { deep: room.deep + 1, ..room.clone() }
+    let from = p.files.from.get_cloned("${room.path} ${tag.split(".")[0]}") ?? ""
+    // A name such as `Comp` for one of several elements.
+    for l in room.locals { if l.name == tag { if p.value(l.value, room, 0, mut why) is .Text(t) { tag = t } else { tag = if p.first_text(l.value) == "" { "div" } else { p.first_text(l.value) } } } }
+    if tag == "" || tag.ends_with("Fragment") { return p.inside(e, within, mut why) }
+    let is_large = tag.byte(0) >= 'A' && tag.byte(0) <= 'Z'
+    if is_large && !tag.contains(".") {
+        for part in p.files.parts { if part.name == tag && (part.path == room.path || from != "") { return p.inlined(part, e, within, mut why) } }
+    }
+    // Base UI takes the element that it should be: that one, with what is in this one.
+    if e.get("render") is .Some(own) {
+        if own.kind == "el" {
+            let it = own.clone()
+            if it.body.len() == 0 { it.body = e.body.clone() }
+            for name in ["...", "className"] { if e.get(name) is .Some(v) { if !it.names.contains(name) {
+                it.names.push(name.clone())
+                it.kids.push(v)
+            } } }
+            return p.element(it, within, mut why)
+        }
+    }
+    let classes: Vec<str> = []
+    for name in ["className", "class"] { if e.get(name) is .Some(c) { p.classes(c, room, mut classes, mut why) } }
+    let look = p.theme.look(classes, room.state)
+    if look.gone { return [] }
+    if is_large && (from.contains("lucide") || from.contains("icon")) {
+        let (inner, known) = icon_named(tag)
+        if !known && !why.contains("the icon $tag") { why.push("the icon $tag") }
+        let size = if room.icon != "" { room.icon.clone() } else { "24px" }
+        for side in ["width", "height"] { if !look.base.contains(side) { look.put("base", side, size) } }
+        return [Piece { tag: "svg", look, svg: ICON_HEAD.clone(), hint: inner }]
+    }
+    if is_large {
+        // Marks that only show when something is on.
+        if tag.ends_with("Indicator") && room.state == "" && (std.text.lower("$tag $from").contains("check") || std.text.lower(tag).contains("item") || std.text.lower("$tag $from").contains("radio")) { return [] }
+        tag = tag_for(tag, from) ?? return p.inside(e, within, mut why)
+    }
+    if e.get("style") is .Some(own) {
+        for i in 0..own.names.len() {
+            let v = match p.value(own.kids[i], room, 0, mut why) { .Text(t) => t, _ => "" }
+            if v != "" && !own.names[i].starts_with("--") { look.put("base", dashed(own.names[i]), if is_number(v) && !BARE.contains(own.names[i]) { "${v}px" } else { p.theme.known(tidy_length(v)) }) }
+        }
+    }
+    if tag == "svg" {
+        let inner = p.svg_inside(e, room, mut why)
+        let head = "<svg"
+        for i in 0..e.names.len() {
+            let name = e.names[i].clone()
+            if name == "..." || name == "className" || name == "style" || name == "width" || name == "height" || name.starts_with("on") || name.starts_with("aria") { continue }
+            if p.value(e.kids[i], room, 0, mut why) is .Text(t) { head.push(" ${svg_name(name)}=\"${engine.escape_attr(t)}\"") }
+        }
+        for side in ["width", "height"] {
+            if look.base.contains(side) { continue }
+            let v = if e.get(side) is .Some(own) { match p.value(own, room, 0, mut why) { .Text(t) => t, _ => "" } } else { "" }
+            look.put("base", side, if is_number(v) { "${v}px" } else if room.icon != "" { room.icon.clone() } else { "24px" })
+        }
+        return [Piece { tag: "svg", look, svg: head, hint: inner }]
+    }
+    let hint = if e.get("placeholder") is .Some(own) { match p.value(own, room, 0, mut why) { .Text(t) => t, _ => "" } } else { "" }
+    if look.icon == "" { look.icon = room.icon.clone() }
+    let out = Piece { tag: std.text.lower(tag), look, hint }
+    if !VOID.contains(" ${out.tag} ") { out.kids = p.inside(e, Room { icon: out.look.icon.clone(), ..within.clone() }, mut why) }
+    for c in out.look.strange { if !why.contains("the class $c") { why.push("the class $c") } }
+    if out.look.night && !why.contains("dark") { why.push("dark") }
+    [out]
+}
+
+/// What is in an element: its own children, or those that its properties bring.
+priv fn Project.inside(p: Project, e: Ex, room: Room, mut why: Vec<str>) -> Vec<Piece> {
+    let out: Vec<Piece> = []
+    for one in e.body { for x in p.pieces(one, room, mut why) { out.push(x.clone()) } }
+    if e.body.len() == 0 && e.names.contains("...") { return room.kids.clone() }
+    if e.body.len() == 0 && e.get("children") is .Some(own) { return p.pieces(own, room, mut why) }
+    out
+}
+
+/// Another component of the project, in the place where it is used.
+priv fn Project.inlined(p: Project, part: Part, e: Ex, room: Room, mut why: Vec<str>) -> Vec<Piece> {
+    let props = Map.new<str, Value>()
+    for i in 0..e.names.len() {
+        if e.names[i] == "..." { continue }
+        if e.names[i] == "className" {
+            let some: Vec<str> = []
+            p.classes(e.kids[i], room, mut some, mut why)
+            props.insert("className", .Text(std.text.join(some, " ")))
+        } else { props.insert(e.names[i].clone(), p.value(e.kids[i], room, 0, mut why)) }
+    }
+    let is_child = props.get_cloned("asChild") is .Some(.Yes)
+    let out = p.drawn(part, props, p.inside(e, room, mut why), room.state, room.icon, room.deep, mut why)
+    // With `asChild`, what is in it becomes the element, with the looks of both.
+    if is_child && out.len() == 1 && out[0].kids.len() == 1 && out[0].kids[0].tag != "" {
+        let one = out[0].clone()
+        let inner = one.kids[0].clone()
+        for name in inner.look.base.keys() { one.look.base.insert(name.clone(), inner.look.base.get_cloned(name) ?? "") }
+        one.kids = inner.kids.clone()
+        return [one]
+    }
+    out
+}
+
+/// A component with its properties.
+pub fn Project.drawn(p: Project, part: Part, given: Map<str, Value>, kids: Vec<Piece>, state: str, icon: str, deep: u64, mut why: Vec<str>) -> Vec<Piece> {
+    let room = Room { path: part.path.clone(), props: Map.new<str, Value>(), locals: part.make.locals.clone(), kids: kids.clone(), state: state.clone(), icon: icon.clone(), deep: deep + 1 }
+    for i in 0..part.make.names.len() {
+        let name = part.make.names[i].clone()
+        if name == "..." || name == "children" { continue }
+        room.props.insert(name.clone(), given.get_cloned(name) ?? if part.make.kids[i].kind == "nothing" { .Unset } else { p.value(part.make.kids[i], Room { props: Map.new<str, Value>(), ..room.clone() }, 0, mut why) })
+    }
+    for name in given.keys() { if !room.props.contains(name) { room.props.insert(name.clone(), given.get_cloned(name) ?? .Unset) } }
+    if part.make.text == "branches" && !why.contains("branches") { why.push("branches") }
+    if part.make.body.len() == 0 { return [] }
+    p.pieces(part.make.body[0], room, mut why)
+}
+
+priv fn Project.first_text(p: Project, e: Ex) -> str {
+    let all: Vec<str> = []
+    e.push_texts(mut all)
+    all.get_cloned(all.len() - std.num.min(all.len(), 1)) ?? ""
+}
+
+/// `strokeWidth` as `stroke-width`.
+priv fn dashed(name: str) -> str {
+    let out: str = ""
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        if c >= 'A' && c <= 'Z' { out.push("-") }
+        out.push(std.text.lower(name[i..i + 1]))
+    }
+    out
+}
+
+/// Attributes of drawings keep their large letters where SVG has them.
+priv fn svg_name(name: str) -> str { if name == "viewBox" || name == "preserveAspectRatio" || name == "gradientUnits" || name == "gradientTransform" || name == "pathLength" { name.clone() } else { dashed(name) } }
+
+priv fn Project.svg_inside(p: Project, e: Ex, room: Room, mut why: Vec<str>) -> str {
+    let out: str = ""
+    for one in e.body {
+        if one.kind != "el" { continue }
+        out.push("<${one.text}")
+        for i in 0..one.names.len() { if one.names[i] != "..." && one.names[i] != "className" && one.names[i] != "key" { if p.value(one.kids[i], room, 0, mut why) is .Text(t) { out.push(" ${svg_name(one.names[i])}=\"${engine.escape_attr(t)}\"") } } }
+        out.push(">${p.svg_inside(one, room, mut why)}</${one.text}>")
+    }
+    out
+}
+
+/// The HTML that the engine reads. `between` is what the layer around it says about the space before this one.
+pub fn Piece.push_html(x: Piece, extra: str, between: (str, str), mut out: str) {
+    if x.tag == "" {
+        out.push(if between.0 == "" && between.1 == "" { engine.escape(x.words) } else { "<span>${engine.escape(x.words)}</span>" })
+        return
+    }
+    let style = x.look.base.clone()
+    if between.0 != "" && !style.contains("margin-left") { style.insert("margin-left", between.0.clone()) }
+    if between.1 != "" && !style.contains("margin-top") { style.insert("margin-top", between.1.clone()) }
+    let looks = " style=\"${engine.escape_attr(engine.css_text(style))}\""
+    if x.look.hover.len() > 0 { looks.push(" data-hover=\"${engine.escape_attr(engine.css_text(x.look.hover))}\"") }
+    if x.look.press.len() > 0 { looks.push(" data-press=\"${engine.escape_attr(engine.css_text(x.look.press))}\"") }
+    if x.tag == "svg" {
+        out.push("${x.svg}$looks$extra>${x.hint}</svg>")
+        return
+    }
+    out.push("<${x.tag}$looks$extra")
+    if x.tag == "input" || x.tag == "textarea" { out.push(" placeholder=\"${engine.escape_attr(x.hint)}\"") }
+    if VOID.contains(" ${x.tag} ") && x.tag != "textarea" {
+        out.push(">")
+        return
+    }
+    out.push(">")
+    let first = true
+    for k in x.kids {
+        k.push_html("", if first { ("", "") } else { (x.look.gap_x.clone(), x.look.gap_y.clone()) }, mut out)
+        first = false
+    }
+    out.push("</${x.tag}>")
+}

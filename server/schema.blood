@@ -122,5 +122,10 @@ CREATE TABLE agent_steps (file TEXT NOT NULL REFERENCES files(id) ON DELETE CASC
 ALTER TABLE files ADD COLUMN pictured INTEGER NOT NULL DEFAULT -1;
 ALTER TABLE files ADD COLUMN wanted INTEGER NOT NULL DEFAULT 0;
 "# }
+        // What `blooddesign from-code` read in projects. The last one that is done says what a design system got, to find what is new.
+        sql.Migration { version: 24, name: "readings of code", up: r#"
+CREATE TABLE readings (id TEXT PRIMARY KEY, workspace TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE, user TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, project TEXT NOT NULL, state TEXT NOT NULL, file TEXT NOT NULL DEFAULT '', body TEXT NOT NULL, at INTEGER NOT NULL, was INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX readings_project ON readings(workspace, project, state, at);
+"# }
     ]
 }

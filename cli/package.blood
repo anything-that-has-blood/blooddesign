@@ -3,6 +3,7 @@ Package {
     name: "cli"
     entry: "cli.main"
     deps: [
+        Dep { name: "code", source: .Path { path: "../code" } }
         Dep { name: "engine", source: .Path { path: "../engine" } }
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "tar", source: .Blood }

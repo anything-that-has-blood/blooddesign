@@ -1,0 +1,633 @@
+/// The part of TypeScript and JSX in which components say how they look. Nothing is run: what is read becomes a tree, and what this
+/// does not know fails with its line.
+namespace code
+
+/// An expression. `kind` says what it is, and with it what the rest means:
+/// `text`, `number`, `name`, `yes`, `no`, `nothing`: `text` is the value.
+/// `object`: a value in `kids` for each of `names`, where `...` is what is spread. `list`: `kids`.
+/// `call`: `text` is the function as it is written, and `kids` what it gets. `index`: `kids` are the thing and the key.
+/// `member`: `text` is the whole path. `if`: `kids` are the condition and both sides. `op`: `text` is the sign, and `kids` both sides.
+/// `fn`: `names` and `kids` are its properties with their defaults, and `body` is what it gives back.
+/// `el`: `text` is the tag, `names` and `kids` its attributes, and `body` what is in it. `words`: the words in an element.
+/// `other`: something that cannot say how anything looks.
+pub struct Ex { kind: str, text: str = "", names: Vec<str> = [], kids: Vec<Ex> = [], body: Vec<Ex> = [], locals: Vec<Local> = [] }
+
+/// A constant inside of a component.
+pub struct Local { name: str, value: Ex }
+
+/// Where the text could not be read.
+pub struct Unread { at: u64 }
+
+const DEEPEST: u64 = 200
+
+pub struct Scan { text: str, at: u64 = 0, deep: u64 = 0 }
+
+priv fn plain(kind: str, text: str) -> Ex { Ex { kind: kind.clone(), text: text.clone() } }
+priv fn is_name_byte(c: u8) -> bool { (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '$' || c >= 128 }
+priv fn is_blank(c: u8) -> bool { c == ' ' || c == '\n' || c == '\t' || c == '\r' }
+
+pub fn Scan.byte(s: Scan, on: u64) -> u8 { if s.at + on < s.text.len() { s.text.byte(s.at + on) } else { 0 } }
+pub fn Scan.sees(s: Scan, sign: str) -> bool { s.at + sign.len() <= s.text.len() && s.text[s.at..].starts_with(sign) }
+pub fn Scan.lost(s: Scan) -> Unread { Unread { at: s.at } }
+
+/// Goes over spaces and comments.
+pub fn Scan.space(mut s: Scan) {
+    while s.at < s.text.len() {
+        if is_blank(s.byte(0)) { s.at += 1 } else if s.sees("//") {
+            while s.at < s.text.len() && s.byte(0) != '\n' { s.at += 1 }
+        } else if s.sees("/*") { s.at = (s.text.find_from("*/", s.at + 2) ?? s.text.len() - 2) + 2 } else { return }
+    }
+}
+
+pub fn Scan.take(mut s: Scan, sign: str) -> bool {
+    s.space()
+    if !s.sees(sign) { return false }
+    s.at += sign.len()
+    true
+}
+
+pub fn Scan.need(mut s: Scan, sign: str) fails { Unread } { if !s.take(sign) { fail s.lost() } }
+
+/// Takes a word such as `return`, and not the beginning of a longer one.
+pub fn Scan.take_word(mut s: Scan, word: str) -> bool {
+    s.space()
+    if !s.sees(word) || is_name_byte(s.byte(word.len())) { return false }
+    s.at += word.len()
+    true
+}
+
+pub fn Scan.name(mut s: Scan) -> str {
+    s.space()
+    let from = s.at
+    while is_name_byte(s.byte(0)) { s.at += 1 }
+    s.text[from..s.at].clone()
+}
+
+/// The text of a quote that begins here. A line end closes one that nobody closed.
+pub fn Scan.quoted(mut s: Scan) -> str fails { Unread } {
+    let end = s.byte(0)
+    s.at += 1
+    let out: str = ""
+    let from = s.at
+    while s.at < s.text.len() {
+        let c = s.byte(0)
+        if c == end {
+            out.push(s.text[from..s.at])
+            s.at += 1
+            return out
+        }
+        if c == '\n' { fail s.lost() }
+        if c == '\\' && s.at + 1 < s.text.len() {
+            out.push(s.text[from..s.at])
+            let next = s.byte(1)
+            s.at += 2
+            if next == 'n' || next == 't' || next == '\n' {
+                out.push(" ")
+                from = s.at
+            } else { from = s.at - 1 }
+            continue
+        }
+        s.at += 1
+    }
+    fail s.lost()
+}
+
+/// Goes over everything up to the bracket that closes the one here.
+pub fn Scan.over(mut s: Scan) fails { Unread } {
+    let open: u64 = 0
+    while s.at < s.text.len() {
+        s.space()
+        let c = s.byte(0)
+        if c == '"' || c == '\'' {
+            if (try s.quoted()) is .Err(_) { continue }
+            continue
+        }
+        if c == '`' {
+            let _ = s.template()?
+            continue
+        }
+        if c == '(' || c == '[' || c == '{' { open += 1 }
+        s.at += 1
+        if c == ')' || c == ']' || c == '}' {
+            open -= 1
+            if open == 0 { return }
+        }
+    }
+    fail s.lost()
+}
+
+/// Goes over the types between `<` and `>`, and says whether there were any.
+pub fn Scan.over_types(mut s: Scan) -> bool {
+    let from = s.at
+    let open: u64 = 0
+    while s.at < s.text.len() {
+        s.space()
+        let c = s.byte(0)
+        if s.sees("=>") {
+            s.at += 2
+            continue
+        }
+        if c == '(' || c == '[' || c == '{' {
+            if (try s.over()) is .Err(_) { break }
+            continue
+        }
+        if c == '"' || c == '\'' {
+            if (try s.quoted()) is .Err(_) { break }
+            continue
+        }
+        if c == '<' { open += 1 }
+        if c == ')' || c == ']' || c == '}' || c == ';' || c == 0 { break }
+        s.at += 1
+        if c == '>' {
+            open -= 1
+            if open == 0 { return true }
+        }
+    }
+    s.at = from
+    false
+}
+
+/// A text between backticks. `kids` has its parts.
+pub fn Scan.template(mut s: Scan) -> Ex fails { Unread } {
+    s.at += 1
+    let out = plain("template", "")
+    let from = s.at
+    while s.at < s.text.len() {
+        if s.byte(0) == '\\' { s.at += 2 } else if s.byte(0) == '`' {
+            out.kids.push(plain("text", s.text[from..s.at].clone()))
+            s.at += 1
+            return out
+        } else if s.sees("$${") {
+            out.kids.push(plain("text", s.text[from..s.at].clone()))
+            s.at += 2
+            out.kids.push(s.expression()?)
+            s.need("}")?
+            from = s.at
+        } else { s.at += 1 }
+    }
+    fail s.lost()
+}
+
+/// An expression with everything that belongs to it.
+pub fn Scan.expression(mut s: Scan) -> Ex fails { Unread } {
+    s.deep += 1
+    if s.deep > DEEPEST { fail s.lost() }
+    let cond = s.sides(0)?
+    let out = if !s.sees_question() { cond } else {
+        s.at += 1
+        let yes = s.expression()?
+        s.need(":")?
+        let no = s.expression()?
+        Ex { kind: "if", kids: [cond, yes, no] }
+    }
+    s.deep -= 1
+    out
+}
+
+pub fn Scan.sees_question(mut s: Scan) -> bool {
+    s.space()
+    s.sees("?") && !s.sees("??") && !s.sees("?.")
+}
+
+/// The signs between two sides, from the weakest.
+const SIGNS: Vec<Vec<str>> = [["||", "??"], ["&&"], ["===", "!==", "==", "!="], ["<=", ">=", "<", ">"], ["+", "-", "*", "/", "%", "|", "&"]]
+
+pub fn Scan.sign(mut s: Scan, level: u64) -> str {
+    s.space()
+    // `=>` ends an expression, and `>` alone may end a tag.
+    for one in SIGNS[level] { if s.sees(one) && !(one == "&" && s.sees("&&")) && !(one == "|" && s.sees("||")) { return one.clone() } }
+    ""
+}
+
+pub fn Scan.sides(mut s: Scan, level: u64) -> Ex fails { Unread } {
+    if level >= SIGNS.len() { return s.single()? }
+    let left = s.sides(level + 1)?
+    loop {
+        let sign = s.sign(level)
+        if sign == "" { return left }
+        s.at += sign.len()
+        let right = s.sides(level + 1)?
+        left = Ex { kind: "op", text: sign, kids: [left, right] }
+    }
+}
+
+pub fn Scan.single(mut s: Scan) -> Ex fails { Unread } {
+    s.space()
+    if s.sees("!") && !s.sees("!=") {
+        s.at += 1
+        return Ex { kind: "op", text: "!", kids: [s.single()?] }
+    }
+    if s.byte(0) == '-' || s.byte(0) == '+' {
+        let minus = s.byte(0) == '-'
+        s.at += 1
+        let one = s.single()?
+        return if minus && one.kind == "number" { plain("number", "-${one.text}") } else { one }
+    }
+    for word in ["typeof", "await", "void", "delete"] {
+        if s.take_word(word) {
+            let _ = s.single()?
+            return plain("other", word)
+        }
+    }
+    let out = s.first()?
+    s.after(out)?
+}
+
+/// What may follow a value: a member, a key, a call, or its type.
+pub fn Scan.after(mut s: Scan, start: Ex) -> Ex fails { Unread } {
+    let out = start.clone()
+    loop {
+        s.space()
+        if s.sees("?.") || (s.sees(".") && !s.sees("...")) {
+            s.at += if s.sees("?.") { 2 } else { 1 }
+            if s.byte(0) == '(' || s.byte(0) == '[' { continue }
+            let name = s.name()
+            if name == "" { fail s.lost() }
+            out = plain(if out.kind == "name" || out.kind == "member" { "member" } else { "other" }, "${out.text}.$name")
+        } else if s.sees("[") {
+            s.at += 1
+            let key = s.expression()?
+            s.need("]")?
+            out = Ex { kind: "index", kids: [out, key] }
+        } else if s.sees("(") {
+            s.at += 1
+            let all = s.until(")")?
+            out = Ex { kind: "call", text: if out.kind == "name" || out.kind == "member" { out.text.clone() } else { "" }, kids: all }
+        } else if s.sees("<") && (out.kind == "name" || out.kind == "member") {
+            let from = s.at
+            if !s.over_types() { return out }
+            s.space()
+            if !s.sees("(") {
+                s.at = from
+                return out
+            }
+        } else if s.sees("!") && !s.sees("!=") { s.at += 1 } else if s.take_word("as") || s.take_word("satisfies") { s.over_type() } else { return out }
+    }
+}
+
+/// Goes over a type after `as` or `:`. The `{` after a whole type begins the body of a function, and a name on
+/// the next line begins another statement.
+pub fn Scan.over_type(mut s: Scan) {
+    let whole = false
+    while s.at < s.text.len() {
+        let from = s.at
+        s.space()
+        let c = s.byte(0)
+        if s.sees("=>") { return }
+        if whole && (c == '{' || (is_name_byte(c) && s.text[from..s.at].contains("\n"))) { return }
+        if c == '(' || c == '[' || c == '{' {
+            if (try s.over()) is .Err(_) { return }
+            whole = true
+        } else if c == '<' {
+            if !s.over_types() { return }
+            whole = true
+        } else if c == '"' || c == '\'' {
+            if (try s.quoted()) is .Err(_) { return }
+            whole = true
+        } else if is_name_byte(c) {
+            while is_name_byte(s.byte(0)) { s.at += 1 }
+            whole = true
+        } else if c == '.' || c == '|' || c == '&' {
+            s.at += 1
+            whole = false
+        } else { return }
+    }
+}
+
+/// The values up to a closing bracket, with commas between them.
+pub fn Scan.until(mut s: Scan, end: str) -> Vec<Ex> fails { Unread } {
+    let out: Vec<Ex> = []
+    loop {
+        if s.take(end) { return out }
+        if s.take(",") { continue }
+        let spread = s.take("...")
+        let one = s.expression()?
+        out.push(if spread { Ex { kind: "other", text: "..." } } else { one })
+        s.space()
+        if !s.sees(",") && !s.sees(end) { fail s.lost() }
+    }
+}
+
+pub fn Scan.first(mut s: Scan) -> Ex fails { Unread } {
+    s.space()
+    let c = s.byte(0)
+    if c == '"' || c == '\'' { return plain("text", s.quoted()?) }
+    if c == '`' { return s.template()? }
+    if c == '<' { return s.element()? }
+    if c == '{' { return s.object()? }
+    if c == '[' {
+        s.at += 1
+        return Ex { kind: "list", kids: s.until("]")? }
+    }
+    if c == '(' {
+        if s.is_arrow() { return s.function()? }
+        s.at += 1
+        let one = s.expression()?
+        // Of several with commas between them, the last one counts.
+        while s.take(",") { one = s.expression()? }
+        s.need(")")?
+        return one
+    }
+    if c == '/' {
+        // A pattern to look for in texts.
+        s.at += 1
+        while s.at < s.text.len() && s.byte(0) != '/' && s.byte(0) != '\n' { s.at += if s.byte(0) == '\\' { 2 } else { 1 } }
+        s.at += 1
+        while is_name_byte(s.byte(0)) { s.at += 1 }
+        return plain("other", "pattern")
+    }
+    if (c >= '0' && c <= '9') || (c == '.' && s.byte(1) >= '0' && s.byte(1) <= '9') {
+        let from = s.at
+        while is_name_byte(s.byte(0)) || s.byte(0) == '.' { s.at += 1 }
+        return plain("number", s.text[from..s.at].clone())
+    }
+    let _ = s.take_word("async")
+    if s.sees_word("function") { return s.function()? }
+    if s.byte(0) == '(' && s.is_arrow() { return s.function()? }
+    if s.take_word("new") {
+        let _ = s.single()?
+        return plain("other", "new")
+    }
+    let from = s.at
+    let name = s.name()
+    if name == "" { fail s.lost() }
+    s.space()
+    if s.sees("=>") {
+        s.at = from
+        return s.function()?
+    }
+    match name {
+        "true" => plain("yes", "")
+        "false" => plain("no", "")
+        "null" | "undefined" => plain("nothing", "")
+        _ => plain("name", name)
+    }
+}
+
+pub fn Scan.sees_word(mut s: Scan, word: str) -> bool {
+    s.space()
+    s.sees(word) && !is_name_byte(s.byte(word.len()))
+}
+
+/// Whether the brackets here hold the properties of a function: `=>` follows them, perhaps after a type.
+pub fn Scan.is_arrow(s: Scan) -> bool {
+    let ahead = Scan { text: s.text.clone(), at: s.at }
+    if (try ahead.over()) is .Err(_) { return false }
+    ahead.space()
+    if ahead.sees("=>") { return true }
+    if !ahead.sees(":") { return false }
+    ahead.at += 1
+    ahead.over_type()
+    ahead.space()
+    ahead.sees("=>")
+}
+
+pub fn Scan.object(mut s: Scan) -> Ex fails { Unread } {
+    s.at += 1
+    let out = Ex { kind: "object" }
+    loop {
+        if s.take("}") { return out }
+        if s.take(",") { continue }
+        if s.take("...") {
+            out.names.push("...")
+            out.kids.push(s.expression()?)
+            continue
+        }
+        s.space()
+        let c = s.byte(0)
+        let quoted = c == '"' || c == '\''
+        let name = if quoted { s.quoted()? } else if c == '[' {
+            s.over()?
+            "[]"
+        } else if c == '`' {
+            let t = s.template()?
+            std.text.join(t.kids.map({ k => k.text.clone() }), "")
+        } else { s.name() }
+        if name == "" && !quoted { fail s.lost() }
+        s.space()
+        if s.sees("(") {
+            // A method.
+            s.over()?
+            if s.take(":") { s.over_type() }
+            s.space()
+            s.over()?
+            out.names.push(name)
+            out.kids.push(plain("other", "method"))
+        } else if s.take(":") {
+            out.names.push(name)
+            out.kids.push(s.expression()?)
+        } else {
+            out.names.push(name.clone())
+            out.kids.push(plain("name", name))
+        }
+        s.space()
+        if !s.sees(",") && !s.sees("}") { fail s.lost() }
+    }
+}
+
+/// A function with the properties that it takes apart, and what it gives back.
+pub fn Scan.function(mut s: Scan) -> Ex fails { Unread } {
+    let out = Ex { kind: "fn" }
+    let named = s.take_word("function")
+    if named {
+        let _ = s.name()
+        s.space()
+        if s.sees("<") { let _ = s.over_types() }
+    }
+    s.space()
+    if s.sees("(") { s.properties(mut out)? } else { let _ = s.name() }
+    if s.take(":") { s.over_type() }
+    if !named { s.need("=>")? }
+    s.space()
+    if s.sees("{") { s.block(mut out)? } else { out.body.push(s.expression()?) }
+    out
+}
+
+pub fn Scan.properties(mut s: Scan, mut out: Ex) fails { Unread } {
+    let from = s.at
+    s.over()?
+    let end = s.at
+    s.at = from + 1
+    s.space()
+    if s.sees("{") {
+        s.at += 1
+        loop {
+            if s.take("}") { break }
+            if s.take(",") { continue }
+            if s.take("...") {
+                out.names.push("...")
+                out.kids.push(plain("name", s.name()))
+                continue
+            }
+            s.space()
+            let c = s.byte(0)
+            let name = if c == '"' || c == '\'' { s.quoted()? } else { s.name() }
+            if name == "" { fail s.lost() }
+            // Under another name, or taken apart further.
+            if s.take(":") {
+                s.space()
+                if s.sees("{") || s.sees("[") { s.over()? } else {
+                    let other = s.name()
+                    if other != name { out.locals.push(Local { name: other, value: plain("name", name) }) }
+                }
+            }
+            out.names.push(name)
+            out.kids.push(if s.take("=") { s.expression()? } else { plain("nothing", "") })
+        }
+    }
+    s.at = end
+}
+
+/// The statements of a function. What it gives back at its end counts, and `text` says that it may give back something else.
+pub fn Scan.block(mut s: Scan, mut out: Ex) fails { Unread } {
+    let from = s.at
+    // Without its closing bracket, reading on finds the line where it goes wrong.
+    let closed = (try s.over()) is .Ok(_)
+    let end = s.at
+    s.at = from + 1
+    loop {
+        s.space()
+        if s.at + 1 >= end { break }
+        let start = s.at
+        if s.take_word("return") {
+            s.space()
+            if s.sees(";") || s.sees("}") { continue }
+            let one = s.expression()?
+            out.body.clear()
+            out.body.push(one)
+        } else if s.take_word("const") || s.take_word("let") {
+            s.space()
+            if s.sees("{") || s.sees("[") { s.over()? } else {
+                let name = s.name()
+                if s.take(":") { s.over_type() }
+                if s.take("=") {
+                    if (try s.expression()) is .Ok(value) {
+                        out.locals.push(Local { name, value })
+                        // Looking for what follows the value already went to the next statement, which no semicolon divides from it.
+                        if s.is_line_begin() { continue }
+                    }
+                }
+            }
+            s.over_rest(end)
+        } else if s.take_word("if") {
+            s.space()
+            s.over()?
+            s.space()
+            let early = s.at
+            if s.sees("{") { s.over()? } else { s.over_rest(end) }
+            if s.text[early..s.at].contains("<") && s.text[early..s.at].contains("return") { out.text = "branches" }
+        } else { s.over_rest(end) }
+        if s.at <= start { s.at = start + 1 }
+    }
+    s.at = end
+    if !closed { fail s.lost() }
+}
+
+/// Whether a name comes next, as the first thing on its line.
+priv fn Scan.is_line_begin(s: Scan) -> bool {
+    let at = s.at
+    while at > 0 && (s.text.byte(at - 1) == ' ' || s.text.byte(at - 1) == '\t') { at -= 1 }
+    at > 0 && s.text.byte(at - 1) == '\n' && is_name_byte(s.byte(0))
+}
+
+/// Goes to the end of a statement: a semicolon, or a line end after which another one begins.
+pub fn Scan.over_rest(mut s: Scan, end: u64) {
+    while s.at + 1 < end {
+        let c = s.byte(0)
+        if c == ';' {
+            s.at += 1
+            return
+        }
+        if c == '\n' {
+            s.space()
+            let next = s.byte(0)
+            if is_name_byte(next) || next == '}' { return }
+            continue
+        }
+        if c == '(' || c == '[' || c == '{' { if (try s.over()) is .Err(_) { s.at += 1 } } else if c == '"' || c == '\'' { if (try s.quoted()) is .Err(_) { s.at += 1 } } else if c == '`' { if (try s.template()) is .Err(_) { s.at += 1 } } else if s.sees("//") || s.sees("/*") { s.space() } else { s.at += 1 }
+    }
+}
+
+/// An element with what is in it, or several between `<>` and `</>`.
+pub fn Scan.element(mut s: Scan) -> Ex fails { Unread } {
+    s.deep += 1
+    if s.deep > DEEPEST { fail s.lost() }
+    s.need("<")?
+    let out = Ex { kind: "el", text: s.tag() }
+    s.space()
+    if out.text != "" && s.sees("<") { let _ = s.over_types() }
+    loop {
+        s.space()
+        if s.take("/>") {
+            s.deep -= 1
+            return out
+        }
+        if s.take(">") { break }
+        if s.sees("{") {
+            s.at += 1
+            s.need("...")?
+            out.names.push("...")
+            out.kids.push(s.expression()?)
+            s.need("}")?
+            continue
+        }
+        let name = s.tag()
+        if name == "" { fail s.lost() }
+        out.names.push(name)
+        if !s.take("=") {
+            out.kids.push(plain("yes", ""))
+            continue
+        }
+        s.space()
+        out.kids.push(if s.sees("{") { s.braced()? } else if s.sees("<") { s.element()? } else { plain("text", s.long_quote()?) })
+    }
+    loop {
+        let from = s.at
+        while s.at < s.text.len() && s.byte(0) != '<' && s.byte(0) != '{' { s.at += 1 }
+        if s.at >= s.text.len() { fail s.lost() }
+        let words = s.text[from..s.at].trim().clone()
+        if words != "" { out.body.push(plain("words", words)) }
+        if s.sees("{") {
+            let one = s.braced()?
+            if one.kind != "nothing" { out.body.push(one) }
+            continue
+        }
+        if s.sees("</") {
+            s.at += 2
+            s.space()
+            let end = s.tag()
+            if end != out.text { fail s.lost() }
+            s.need(">")?
+            s.deep -= 1
+            return out
+        }
+        out.body.push(s.element()?)
+    }
+}
+
+/// A quote in an attribute, which may go over several lines.
+pub fn Scan.long_quote(mut s: Scan) -> str fails { Unread } {
+    let c = s.byte(0)
+    if c != '"' && c != '\'' { fail s.lost() }
+    let end = s.text.find_from(if c == '"' { "\"" } else { "'" }, s.at + 1) catch { _ => fail s.lost() }
+    let out = s.text[s.at + 1..end].clone()
+    s.at = end + 1
+    out
+}
+
+/// `{value}`, where nothing or a comment is `nothing`.
+pub fn Scan.braced(mut s: Scan) -> Ex fails { Unread } {
+    s.at += 1
+    if s.take("}") { return plain("nothing", "") }
+    let _ = s.take("...")
+    let one = s.expression()?
+    s.need("}")?
+    one
+}
+
+/// The name of an element or an attribute, such as `Dialog.Title`, `data-slot` or `xlink:href`.
+pub fn Scan.tag(mut s: Scan) -> str {
+    let from = s.at
+    while is_name_byte(s.byte(0)) || s.byte(0) == '.' || s.byte(0) == '-' || s.byte(0) == ':' { s.at += 1 }
+    s.text[from..s.at].clone()
+}

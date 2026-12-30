@@ -70,7 +70,7 @@ priv fn logged(req: bl.Req, next: bl.Req -> bl.Resp from { next }) -> bl.Resp ne
 priv fn route_of(req: bl.Req) -> str {
     if req.path.starts_with("/api/") { return ROUTES.pattern(req) }
     let first = "/${req.path.split("/")[1]}"
-    match first { "/mcp" | "/health" | "/figma" | "/bundle" | "/folder" | "/oauth" | "/hooks" | "/assets" | "/built" | "/fonts" | "/s" => first, _ => "/" }
+    match first { "/mcp" | "/health" | "/figma" | "/bundle" | "/folder" | "/code" | "/oauth" | "/hooks" | "/assets" | "/built" | "/fonts" | "/s" => first, _ => "/" }
 }
 
 /// The first two parts of the path, which are never a secret.
@@ -88,6 +88,7 @@ priv fn answer(req: bl.Req, page: str) -> bl.Resp needs { Shop, bl.Sessions } fa
     if path == "/mcp" { return answer_agent(req)? }
     if path == "/figma" && req.method == "POST" { return take_figma(req, page)? }
     if path == "/bundle" && (req.method == "GET" || req.method == "POST") { return bundle_for_agent(req)? }
+    if path == "/code" || path.starts_with("/code/") { return answer_code(req)? }
     if path == "/folder" || path.starts_with("/folder/") { return answer_folder(req)? }
     if path == "/oauth/register" || path == "/oauth/token" {
         if req.method == "OPTIONS" { return open_to_all(bl.Resp.empty(204)) }

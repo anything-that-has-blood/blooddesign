@@ -103,6 +103,16 @@ blooddesign look DESIGN -o page.png
 
 `blooddesign help` lists all commands.
 
+### From the components you have
+
+In the folder of a project with React and Tailwind CSS 4, this makes a design system from its theme and its components:
+
+```sh
+blooddesign from-code
+```
+
+You choose in the page what to bring in. Run it again later, and it shows what changed in the code. [docs/from-code.md](docs/from-code.md) says what it can read.
+
 ### Beside your code, in Git
 
 A design can lie in your repository as a folder of text files, one for each screen. It works with any Git, and blooddesign needs no account there:

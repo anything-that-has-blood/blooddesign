@@ -1,0 +1,567 @@
+/// What the classes of Tailwind CSS 4 mean, as the styles of a design. Later classes count more, as they do after `twMerge`.
+namespace code
+
+pub struct Look {
+    base: Map<str, str>
+    hover: Map<str, str>
+    press: Map<str, str>
+    /// Between the children, where a class such as `space-y-2` says it.
+    gap_x: str = ""
+    gap_y: str = ""
+    /// The size of drawings in it that say none.
+    icon: str = ""
+    /// Only for screen readers, or not shown.
+    gone: bool = false
+    /// Parts of values that several classes make together.
+    parts: Map<str, str>
+    /// Classes that nobody here knows.
+    strange: Vec<str> = []
+    /// Whether it has colours of its own by night, which a design has only as values.
+    night: bool = false
+}
+
+pub fn Look.new() -> Look { Look { base: Map.new<str, str>(), hover: Map.new<str, str>(), press: Map.new<str, str>(), parts: Map.new<str, str>() } }
+
+/// The states in which a component is drawn, such as `checked`.
+pub fn Theme.look(t: Theme, classes: Vec<str>, state: str) -> Look {
+    let l = Look.new()
+    for c in classes { t.add(mut l, c, state, 0) }
+    t.finish(mut l)
+    l
+}
+
+/// Classes that only say how something moves, is touched or is read aloud.
+const SILENT: Vec<str> = [
+    "transition", "duration-", "ease-", "delay-", "animate-", "select-", "pointer-events-", "will-change", "touch-", "appearance-", "peer", "group", "fade-", "zoom-", "slide-", "scroll-", "snap-"
+    "outline", "-outline", "resize", "caret-", "accent-", "antialiased", "subpixel-antialiased", "underline-offset-", "decoration-", "ring-offset", "origin-", "caption-", "bg-clip-", "not-sr-only", "field-sizing", "overscroll-", "content-"
+    "hyphens-", "break-", "backface", "@container", "border-collapse", "border-spacing", "table-", "list-", "forced-", "scheme-", "contain-", "in", "out", "lucide", "destructive", "toaster", "box-", "isolate", "columns-", "clear-", "float-", "perspective", "starting", "sr-only-focusable", "running", "paused", "spin-in", "inset-ring", "wrap-", "collapse"
+]
+
+/// Values that Radix and Base UI work out while the page runs.
+const MEASURED: Vec<str> = ["(--radix-", "(--anchor-", "(--available-", "(--transform-origin"]
+
+/// Whether a class changes nothing in a picture that stands still.
+priv fn is_silent(c: str) -> bool {
+    if c.contains("scrollbar") || MEASURED.any({ m => c.contains(m) }) { return true }
+    SILENT.any({ s => c == s || (s.ends_with("-") && c.starts_with(s)) || c.starts_with("$s-") || c.starts_with("$s/") })
+}
+
+/// The part before the last colon that is not inside of brackets, and the class itself.
+priv fn conditions(class: str) -> (Vec<str>, str) {
+    let out: Vec<str> = []
+    let b: [u8] = class
+    let open: u64 = 0
+    let from: u64 = 0
+    for i in 0..b.len() {
+        if b[i] == '[' || b[i] == '(' { open += 1 }
+        if (b[i] == ']' || b[i] == ')') && open > 0 { open -= 1 }
+        if b[i] == ':' && open == 0 {
+            out.push(class[from..i].clone())
+            from = i + 1
+        }
+    }
+    (out, class[from..].clone())
+}
+
+/// Where a class with a condition goes: `base`, `hover`, `press`, or nowhere.
+priv fn place_of(c: str, state: str) -> str {
+    if c == "hover" { return "hover" }
+    if c == "active" { return "press" }
+    // A design shows a screen of a computer.
+    if c == "sm" || c == "md" || c == "lg" || c == "xl" || c == "motion-safe" || c == "ltr" { return "base" }
+    if state != "" && (c == "data-[state=$state]" || c == "data-$state" || c == "aria-$state" || c == "data-[$state]" || (state == "active" && c == "aria-selected") || (state == "checked" && c == "data-[checked]")) { return "base" }
+    if state == "" && (c == "data-[state=inactive]" || c == "data-[state=unchecked]" || c == "data-unchecked") { return "base" }
+    if c == "data-[orientation=horizontal]" || c == "data-horizontal" || c == "group-data-[orientation=horizontal]/tabs" || c == "group-data-horizontal/tabs" || c == "data-[size=default]" || c == "data-[variant=default]" { return "base" }
+    ""
+}
+
+priv fn Theme.add(t: Theme, mut l: Look, class: str, state: str, deep: u64) {
+    let (when, name) = conditions(class)
+    let c = name.clone()
+    if c.ends_with("!") { c = c[0..c.len() - 1].clone() }
+    if c.starts_with("!") { c = c[1..].clone() }
+    if c == "" { return }
+    let place = "base"
+    for w in when {
+        if w == "dark" {
+            if when.len() == 1 { l.night = true }
+            return
+        }
+        if w.starts_with("[&") && w.contains("svg") && !w.contains(">") && place == "base" {
+            if c.starts_with("size-") && when.len() == 1 { l.icon = t.size(c[5..].clone()) }
+            return
+        }
+        let to = place_of(w, state)
+        if to == "" { return }
+        if to != "base" { place = to }
+    }
+    if t.classes.get_cloned(c) is .Some(body) {
+        if deep < 6 {
+            for (name, value) in declared(body) {
+                if name == "@apply" { for one in value.split(" ") { t.add(mut l, one, state, deep + 1) } } else if !name.starts_with("--") {
+                    let v = t.known(tidy_length(value))
+                    if !is_unknown(v) { l.put(place, name, v) }
+                }
+            }
+        }
+        return
+    }
+    if is_silent(c) { return }
+    if c == "sr-only" || c == "hidden" || c == "invisible" {
+        if place == "base" { l.gone = c != "invisible" }
+        return
+    }
+    let all = t.means(mut l, c, place)
+    if all.len() == 0 {
+        if !l.strange.contains(c) { l.strange.push(c) }
+        return
+    }
+    if place == "base" && l.gone && all[0].0 == "display" { l.gone = false }
+    for (name, value) in all { if name != "" && !is_unknown(value) { l.put(place, name, value) } }
+}
+
+pub fn Look.put(mut l: Look, place: str, name: str, value: str) {
+    match place {
+        "hover" => engine.push_rule(mut l.hover, name, value)
+        "press" => engine.push_rule(mut l.press, name, value)
+        _ => engine.push_rule(mut l.base, name, value)
+    }
+}
+
+/// `4` as 16 pixels, `1/2` as a half, `[44px]` and `(--name)` as they are, or nothing.
+priv fn Theme.size(t: Theme, v: str) -> str {
+    if given(v) is .Some(own) { return t.known(tidy_length(own)) }
+    match v {
+        "full" => return "100%"
+        "px" => return "1px"
+        "auto" => return "auto"
+        "min" => return "min-content"
+        "max" => return "max-content"
+        "fit" => return "fit-content"
+        "none" => return "none"
+        _ => {}
+    }
+    if (try std.text.split_once(v, "/")) is .Ok(p) {
+        let (a, b) = (std.num.parse_f64(p.before.clone()) ?? -1.0, std.num.parse_f64(p.after.clone()) ?? 0.0)
+        if a >= 0.0 && b > 0.0 { return "${engine.number(a * 100.0 / b)}%" }
+        return ""
+    }
+    let n = std.num.parse_f64(v.clone()) catch { _ => return "" }
+    let step = engine.px(tidy_length(t.values.get_cloned("spacing") ?? "4px"), 4.0)
+    "${engine.number(n * step)}px"
+}
+
+/// What stands in `[..]` or `(..)`, with spaces for `_`.
+priv fn given(v: str) -> Option<str> {
+    if v.len() < 3 { return .None }
+    let inner = v[1..v.len() - 1].clone().replace("\\_", "\u{1}").replace("_", " ").replace("\u{1}", "_")
+    if v.starts_with("(") && v.ends_with(")") {
+        let name = if (try inner.find(":")) is .Ok(cut) { inner[cut + 1..].clone() } else { inner.clone() }
+        return .Some(if name.starts_with("--") { "var($name)" } else { name })
+    }
+    if !v.starts_with("[") || !v.ends_with("]") { return .None }
+    for hint in ["length:", "color:", "percentage:", "number:", "family-name:", "image:", "position:"] { if inner.starts_with(hint) { return .Some(inner[hint.len()..].clone()) } }
+    if inner.starts_with("--") { return .Some("var($inner)") }
+    .Some(inner)
+}
+
+/// A colour such as `primary`, `red-500/20` or `[#fff]`, or nothing when it is none.
+priv fn Theme.color(t: Theme, v: str) -> str {
+    let name = v.clone()
+    let part = ""
+    let open: u64 = 0
+    for i in 0..v.len() {
+        if v.byte(i) == '[' || v.byte(i) == '(' { open += 1 }
+        if v.byte(i) == ']' || v.byte(i) == ')' { open -= 1 }
+        if v.byte(i) == '/' && open == 0 {
+            name = v[0..i].clone()
+            part = v[i + 1..].clone()
+            break
+        }
+    }
+    let color = match name {
+        "transparent" => "transparent"
+        "current" => "currentcolor"
+        "inherit" => "inherit"
+        _ => {
+            if given(name) is .Some(own) { if is_color(own) || own.starts_with("var(") { t.known(own) } else { "" } } else if t.values.contains("color-$name") { t.known("var(--color-$name)") } else { "" }
+        }
+    }
+    if color == "" || part == "" { return color }
+    let share = if given(part) is .Some(own) { if own.ends_with("%") { own } else { "${engine.number((std.num.parse_f64(own.clone()) ?? 1.0) * 100.0)}%" } } else { "$part%" }
+    "color-mix(in oklab, $color $share, transparent)"
+}
+
+priv fn is_color(v: str) -> bool { engine.color_of(v).is_some() || ["color-mix(", "oklch(", "oklab(", "hsl(", "rgb(", "light-dark("].any({ s => v.starts_with(s) }) }
+
+const SIDES: Vec<(str, Vec<str>)> = [("x-", ["left", "right"]), ("y-", ["top", "bottom"]), ("t-", ["top"]), ("r-", ["right"]), ("b-", ["bottom"]), ("l-", ["left"]), ("s-", ["left"]), ("e-", ["right"])]
+const WORDS: Vec<(str, str, str)> = [
+    ("block", "display", "block"), ("inline-block", "display", "inline-block"), ("inline", "display", "inline"), ("flex", "display", "flex"), ("inline-flex", "display", "inline-flex"), ("grid", "display", "grid"), ("inline-grid", "display", "grid"), ("contents", "display", "contents"), ("table", "display", "table")
+    ("relative", "position", "relative"), ("absolute", "position", "absolute"), ("fixed", "position", "fixed"), ("sticky", "position", "sticky"), ("static", "position", "static"), ("visible", "", "x")
+    ("flex-row", "flex-direction", "row"), ("flex-col", "flex-direction", "column"), ("flex-row-reverse", "flex-direction", "row-reverse"), ("flex-col-reverse", "flex-direction", "column-reverse"), ("flex-wrap", "flex-wrap", "wrap"), ("flex-nowrap", "flex-wrap", "nowrap")
+    ("flex-1", "flex", "1 1 0%"), ("flex-auto", "flex", "1 1 auto"), ("flex-none", "flex", "none"), ("flex-initial", "flex", "0 1 auto"), ("grow", "flex-grow", "1"), ("grow-0", "flex-grow", "0"), ("shrink", "flex-shrink", "1"), ("shrink-0", "flex-shrink", "0"), ("flex-grow", "flex-grow", "1"), ("flex-shrink-0", "flex-shrink", "0")
+    ("items-start", "align-items", "flex-start"), ("items-end", "align-items", "flex-end"), ("items-center", "align-items", "center"), ("items-baseline", "align-items", "baseline"), ("items-stretch", "align-items", "stretch")
+    ("justify-start", "justify-content", "flex-start"), ("justify-end", "justify-content", "flex-end"), ("justify-center", "justify-content", "center"), ("justify-between", "justify-content", "space-between"), ("justify-around", "justify-content", "space-around"), ("justify-evenly", "justify-content", "space-evenly"), ("justify-items-start", "justify-items", "start"), ("justify-items-center", "justify-items", "center"), ("place-items-center", "place-items", "center")
+    ("self-start", "align-self", "flex-start"), ("self-end", "align-self", "flex-end"), ("self-center", "align-self", "center"), ("self-stretch", "align-self", "stretch"), ("self-auto", "align-self", "auto"), ("justify-self-end", "justify-self", "end"), ("justify-self-start", "justify-self", "start"), ("justify-self-center", "justify-self", "center")
+    ("text-left", "text-align", "left"), ("text-center", "text-align", "center"), ("text-right", "text-align", "right"), ("text-justify", "text-align", "justify"), ("text-start", "text-align", "left"), ("text-end", "text-align", "right"), ("text-balance", "text-wrap", "balance"), ("text-pretty", "text-wrap", "pretty"), ("text-nowrap", "text-wrap", "nowrap"), ("text-ellipsis", "text-overflow", "ellipsis")
+    ("uppercase", "text-transform", "uppercase"), ("lowercase", "text-transform", "lowercase"), ("capitalize", "text-transform", "capitalize"), ("normal-case", "text-transform", "none"), ("italic", "font-style", "italic"), ("not-italic", "font-style", "normal"), ("underline", "text-decoration", "underline"), ("line-through", "text-decoration", "line-through"), ("no-underline", "text-decoration", "none")
+    ("tabular-nums", "font-variant-numeric", "tabular-nums"), ("whitespace-nowrap", "white-space", "nowrap"), ("whitespace-normal", "white-space", "normal"), ("whitespace-pre", "white-space", "pre"), ("whitespace-pre-wrap", "white-space", "pre-wrap"), ("whitespace-pre-line", "white-space", "pre-line")
+    ("overflow-hidden", "overflow", "hidden"), ("overflow-clip", "overflow", "clip"), ("overflow-visible", "overflow", "visible"), ("overflow-auto", "overflow", "auto"), ("overflow-scroll", "overflow", "auto"), ("overflow-x-auto", "overflow-x", "auto"), ("overflow-y-auto", "overflow-y", "auto"), ("overflow-x-hidden", "overflow-x", "hidden"), ("overflow-y-hidden", "overflow-y", "hidden"), ("overflow-x-scroll", "overflow-x", "auto"), ("overflow-y-scroll", "overflow-y", "auto")
+    ("object-cover", "object-fit", "cover"), ("object-contain", "object-fit", "contain"), ("object-fill", "object-fit", "fill"), ("border-solid", "border-style", "solid"), ("border-dashed", "border-style", "dashed"), ("border-dotted", "border-style", "dotted"), ("aspect-square", "aspect-ratio", "1"), ("aspect-video", "aspect-ratio", "16 / 9")
+    ("align-middle", "vertical-align", "middle"), ("align-top", "vertical-align", "top"), ("align-bottom", "vertical-align", "bottom"), ("align-baseline", "vertical-align", "baseline"), ("fill-current", "fill", "currentcolor"), ("stroke-current", "stroke", "currentcolor"), ("leading-none", "line-height", "1")
+]
+
+/// The declarations of one class. None at all means that nobody here knows it. A pair without a name is known and says nothing here.
+priv fn Theme.means(t: Theme, mut l: Look, c: str, place: str) -> Vec<(str, str)> {
+    let known: Vec<(str, str)> = [("", "")]
+    for (word, name, value) in WORDS { if word == c { return [(name.clone(), value.clone())] } }
+    if c == "truncate" { return [("overflow", "hidden"), ("text-overflow", "ellipsis"), ("white-space", "nowrap")] }
+    // `[mask-type:luminance]`
+    if c.starts_with("[") && c.ends_with("]") {
+        let inner = given(c) ?? ""
+        let cut = inner.find(":") ?? return []
+        let value = t.known(tidy_length(inner[cut + 1..].clone()))
+        return if inner.starts_with("--") { known } else { [(inner[0..cut].clone(), value)] }
+    }
+    let minus = c.starts_with("-")
+    let word = if minus { c[1..].clone() } else { c.clone() }
+    let dash = word.find("-") ?? word.len()
+    let head = word[0..dash].clone()
+    let rest = if dash < word.len() { word[dash + 1..].clone() } else { "" }
+    match head {
+        "p" | "m" => return one(if head == "p" { "padding" } else { "margin" }, signed(minus, t.size(rest)))
+        "px" | "py" | "pt" | "pr" | "pb" | "pl" | "ps" | "pe" | "mx" | "my" | "mt" | "mr" | "mb" | "ml" | "ms" | "me" => {
+            let v = signed(minus, t.size(rest))
+            if v == "" { return [] }
+            let name = if head.starts_with("p") { "padding" } else { "margin" }
+            let out: Vec<(str, str)> = []
+            for (key, sides) in SIDES { if key == "${head[1..]}-" { for s in sides { out.push(("$name-$s", v.clone())) } } }
+            return out
+        }
+        "w" | "h" => return one(if head == "w" { "width" } else { "height" }, t.wide(rest, head))
+        "size" => {
+            let v = t.size(rest)
+            return if v == "" { [] } else { [("width", v.clone()), ("height", v)] }
+        }
+        "min" | "max" => {
+            if rest.starts_with("w-") { return one("$head-width", t.wide(rest[2..].clone(), "w")) }
+            if rest.starts_with("h-") { return one("$head-height", t.wide(rest[2..].clone(), "h")) }
+            return []
+        }
+        "gap" => {
+            if rest.starts_with("x-") { return one("column-gap", t.size(rest[2..].clone())) }
+            if rest.starts_with("y-") { return one("row-gap", t.size(rest[2..].clone())) }
+            return one("gap", t.size(rest))
+        }
+        "space" => {
+            let v = signed(minus, t.size(if rest.len() > 2 { rest[2..].clone() } else { "" }))
+            if rest.ends_with("-reverse") { return known }
+            if v == "" { return [] }
+            if place == "base" { if rest.starts_with("x-") { l.gap_x = v } else { l.gap_y = v } }
+            return known
+        }
+        "divide" => return known
+        "inset" => {
+            if rest.starts_with("x-") {
+                let v = signed(minus, t.size(rest[2..].clone()))
+                return if v == "" { [] } else { [("left", v.clone()), ("right", v)] }
+            }
+            if rest.starts_with("y-") {
+                let v = signed(minus, t.size(rest[2..].clone()))
+                return if v == "" { [] } else { [("top", v.clone()), ("bottom", v)] }
+            }
+            return one("inset", signed(minus, t.size(rest)))
+        }
+        "top" | "right" | "bottom" | "left" => return one(head, signed(minus, t.size(rest)))
+        "start" | "end" => return one(if head == "start" { "left" } else { "right" }, signed(minus, t.size(rest)))
+        "order" if rest == "first" => return one("order", "-9999")
+        "order" if rest == "last" => return one("order", "9999")
+        "z" | "order" => return one(if head == "z" { "z-index" } else { "order" }, signed(minus, given(rest) ?? if rest == "auto" || is_number(rest) { rest } else { "" }))
+        "opacity" => return one("opacity", if given(rest) is .Some(own) { own } else if is_number(rest) { engine.number((std.num.parse_f64(rest) ?? 100.0) / 100.0) } else { "" })
+        "basis" => return one("flex-basis", t.wide(rest, "w"))
+        "grow" | "shrink" => return one("flex-$head", given(rest) ?? rest)
+        "flex" => return one("flex", given(rest) ?? if is_number(rest) { rest } else { "" })
+        "aspect" => return one("aspect-ratio", given(rest) ?? rest.replace("/", " / "))
+        "leading" => return one("line-height", t.leading(rest))
+        "tracking" => return one("letter-spacing", signed(minus, if given(rest) is .Some(own) { tidy_length(own) } else { tidy_length(t.values.get_cloned("tracking-$rest") ?? "") }))
+        "font" => {
+            if given(rest) is .Some(own) { return if is_number(own) { [("font-weight", own)] } else { [("font-family", t.known(own))] } }
+            if t.values.contains("font-weight-$rest") { return [("font-weight", t.known("var(--font-weight-$rest)"))] }
+            return if t.values.contains("font-$rest") { [("font-family", t.known("var(--font-$rest)"))] } else { [] }
+        }
+        "text" => return t.text(rest)
+        "bg" => return t.ground(mut l, rest, place)
+        "from" | "via" | "to" => {
+            let v = t.color(rest)
+            if v == "" { return if rest.ends_with("%") { known } else { [] } }
+            if place == "base" { l.parts.insert(head, v) }
+            return known
+        }
+        "rounded" => return t.round(rest)
+        "border" => return t.edge(mut l, rest, place)
+        "shadow" => {
+            if rest == "none" { return [("box-shadow", "none")] }
+            let v = if given(rest) is .Some(own) { t.known(own) } else { t.known(t.values.get_cloned(if rest == "" { "shadow" } else { "shadow-$rest" }) ?? if rest == "" { "var(--shadow-sm)" } else { "" }) }
+            if v == "" { return if t.color(rest) != "" { known } else { [] } }
+            if place != "base" { return [("box-shadow", v)] }
+            l.parts.insert("shadow", v)
+            return known
+        }
+        "ring" => {
+            if place != "base" { return known }
+            let color = t.color(rest)
+            if color != "" { l.parts.insert("ring-color", color) } else if rest != "inset" { l.parts.insert("ring", if rest == "" { "1px" } else { given(rest) ?? "${rest}px" }) }
+            return known
+        }
+        "translate" | "scale" | "rotate" | "skew" => {
+            if place != "base" && head == "translate" { return [("translate", if rest.starts_with("y-") { "0px ${signed(minus, t.size(rest[2..].clone()))}" } else if rest.starts_with("x-") { "${signed(minus, t.size(rest[2..].clone()))} 0px" } else { "" })] }
+            if head == "translate" {
+                let v = signed(minus, t.size(if rest.len() > 2 { rest[2..].clone() } else { "" }))
+                if v == "" { return [] }
+                l.parts.insert(if rest.starts_with("x-") { "x" } else { "y" }, v)
+                return known
+            }
+            if head == "scale" { return one("scale", if given(rest) is .Some(own) { own } else if is_number(rest) { engine.number((std.num.parse_f64(rest) ?? 100.0) / 100.0) } else { "" }) }
+            return if head == "rotate" { one("rotate", signed(minus, if given(rest) is .Some(own) { own } else if is_number(rest) { "${rest}deg" } else { "" })) } else { known }
+        }
+        "blur" | "backdrop" | "brightness" | "drop" | "grayscale" => {
+            let back = head == "backdrop"
+            let kind = if back { rest.clone() } else { word.clone() }
+            let v = if kind == "blur" { "blur(8px)" } else if kind.starts_with("blur-") { "blur(${tidy_length(t.values.get_cloned(kind) ?? given(kind[5..].clone()) ?? "0px")})" } else if kind.starts_with("brightness-") && is_number(kind[11..].clone()) { "brightness(${kind[11..]}%)" } else if kind == "grayscale" { "grayscale(100%)" } else { "" }
+            return if v == "" { known } else { [(if back { "backdrop-filter" } else { "filter" }, v)] }
+        }
+        "cursor" => return one("cursor", rest)
+        "line" => return if rest.starts_with("clamp-") { [("display", "-webkit-box"), ("-webkit-line-clamp", given(rest[6..].clone()) ?? rest[6..].clone()), ("-webkit-box-orient", "vertical"), ("overflow", "hidden")] } else { [] }
+        "grid" => {
+            for (key, name) in [("cols-", "grid-template-columns"), ("rows-", "grid-template-rows")] {
+                if rest.starts_with(key) {
+                    let v = rest[key.len()..].clone()
+                    return one(name, if given(v) is .Some(own) { tidy_length(own) } else if is_number(v) { "repeat($v, minmax(0, 1fr))" } else { "" })
+                }
+            }
+            return if rest.starts_with("flow-") { one("grid-auto-flow", rest[5..].clone().replace("col", "column").replace("-", " ")) } else { [] }
+        }
+        "col" | "row" => {
+            let name = if head == "col" { "grid-column" } else { "grid-row" }
+            if rest == "span-full" { return [(name, "1 / -1")] }
+            if rest.starts_with("span-") { return [(name, "span ${rest[5..]} / span ${rest[5..]}")] }
+            return one(name, if rest.starts_with("start-") { rest[6..].clone() } else { given(rest) ?? "" })
+        }
+        "auto" => return if rest == "rows-min" { [("grid-auto-rows", "min-content")] } else if rest == "cols-max" { [("grid-auto-columns", "max-content")] } else { [] }
+        "fill" => return one("fill", t.color(rest))
+        "stroke" => return if is_number(rest) { [("stroke-width", rest)] } else { one("stroke", t.color(rest)) }
+        "whitespace" | "object" | "mask" | "mix" | "transform" | "filter" | "rtl" => return known
+        _ => []
+    }
+}
+
+priv fn one(name: str, value: str) -> Vec<(str, str)> { if value == "" { [] } else { [(name.clone(), value.clone())] } }
+priv fn is_number(v: str) -> bool { v != "" && (try std.num.parse_f64(v.clone())) is .Ok(_) }
+
+/// A width or a height, which may have a name such as `lg`.
+priv fn Theme.wide(t: Theme, v: str, side: str) -> str {
+    if v == "screen" || v == "dvh" || v == "svh" || v == "lvh" || v == "dvw" { return if side == "w" && v != "dvh" && v != "svh" { "100vw" } else { "100vh" } }
+    let own = t.size(v)
+    if own != "" || side != "w" { return own }
+    t.known(tidy_length(t.values.get_cloned("container-$v") ?? ""))
+}
+
+priv fn Theme.leading(t: Theme, v: str) -> str {
+    if v == "none" { return "1" }
+    if given(v) is .Some(own) { return t.known(tidy_length(own)) }
+    if t.values.contains("leading-$v") { return t.known("var(--leading-$v)") }
+    t.size(v)
+}
+
+/// `text-sm`, `text-sm/6`, `text-[13px]` or a colour.
+priv fn Theme.text(t: Theme, v: str) -> Vec<(str, str)> {
+    let name = v.clone()
+    let line = ""
+    if !v.starts_with("[") && (try std.text.split_once(v, "/")) is .Ok(p) {
+        name = p.before.clone()
+        line = p.after.clone()
+    }
+    if v.starts_with("[") && (try v.find("]/")) is .Ok(cut) {
+        name = v[0..cut + 1].clone()
+        line = v[cut + 2..].clone()
+    }
+    let size = if t.values.contains("text-$name") && !name.starts_with("shadow") { tidy_length(t.known("var(--text-$name)")) } else if given(name) is .Some(own) { if is_length(own) || own.starts_with("calc(") || own.starts_with("clamp(") || own.ends_with("%") { tidy_length(own) } else { "" } } else { "" }
+    if size == "" { return if v.starts_with("shadow") { [("", "")] } else { one("color", t.color(v)) } }
+    let out: Vec<(str, str)> = [("font-size", size)]
+    let high = if line != "" { t.leading(line) } else { ratio(t.values.get_cloned("text-$name--line-height") ?? "") }
+    if high != "" { out.push(("line-height", high)) }
+    if t.values.get_cloned("text-$name--letter-spacing") is .Some(space) { out.push(("letter-spacing", tidy_length(space))) }
+    if t.values.get_cloned("text-$name--font-weight") is .Some(weight) { out.push(("font-weight", weight)) }
+    out
+}
+
+/// `calc(1.25 / 0.875)` as a number, which panels can show.
+priv fn ratio(v: str) -> str {
+    if !v.starts_with("calc(") { return tidy_length(v) }
+    let p = std.text.split_once(v[5..v.len() - 1], "/") catch { _ => return v.clone() }
+    let (a, b) = (std.num.parse_f64(p.before.trim().clone()) ?? 0.0, std.num.parse_f64(p.after.trim().clone()) ?? 0.0)
+    if a <= 0.0 || b <= 0.0 { return v.clone() }
+    let n = std.f64.round(a / b * 10000.0).to_i64()
+    let rest = "${n % 10000 + 10000}"[1..].clone()
+    while rest.ends_with("0") { rest = rest[0..rest.len() - 1].clone() }
+    if rest == "" { "${n / 10000}" } else { "${n / 10000}.$rest" }
+}
+
+priv fn Theme.ground(t: Theme, mut l: Look, v: str, place: str) -> Vec<(str, str)> {
+    if v == "none" { return [("background-image", "none")] }
+    for start in ["gradient-to-", "linear-to-"] {
+        if v.starts_with(start) {
+            let to = match v[start.len()..].clone().split("/")[0].clone() { "t" => "to top", "b" => "to bottom", "l" => "to left", "r" => "to right", "tr" => "to top right", "tl" => "to top left", "br" => "to bottom right", _ => "to bottom left" }
+            if place == "base" { l.parts.insert("gradient", to) }
+            return [("", "")]
+        }
+    }
+    for word in ["cover", "contain", "center", "no-repeat", "repeat", "fixed", "local", "blend-", "origin-", "radial", "conic"] { if v.starts_with(word) { return match word { "cover" | "contain" => [("background-size", word.clone())], "center" => [("background-position", "center")], "no-repeat" => [("background-repeat", "no-repeat")], _ => [("", "")] } } }
+    let color = t.color(v)
+    if color != "" { return [("background-color", color)] }
+    let own = given(v) ?? return []
+    if own.contains("gradient(") { [("background-image", t.known(own))] } else { [("", "")] }
+}
+
+priv fn Theme.round(t: Theme, v: str) -> Vec<(str, str)> {
+    let corners: Vec<(str, Vec<str>)> = [("t", ["top-left", "top-right"]), ("b", ["bottom-left", "bottom-right"]), ("l", ["top-left", "bottom-left"]), ("r", ["top-right", "bottom-right"]), ("tl", ["top-left"]), ("tr", ["top-right"]), ("bl", ["bottom-left"]), ("br", ["bottom-right"])]
+    for (key, places) in corners {
+        if v == key || v.starts_with("$key-") {
+            let size = tidy_length(t.corner(if v == key { "" } else { v[key.len() + 1..].clone() }))
+            if size != "" { return places.map({ p => ("border-$p-radius", size.clone()) }) }
+        }
+    }
+    one("border-radius", tidy_length(t.corner(v)))
+}
+
+/// Widths of sides wait in `parts`, because their colour may come from another class.
+priv fn Theme.edge(t: Theme, mut l: Look, v: str, place: str) -> Vec<(str, str)> {
+    let known: Vec<(str, str)> = [("", "")]
+    if edge_width(v) != "" {
+        if place == "base" {
+            for side in ["top", "right", "bottom", "left"] { let _ = l.parts.remove(side) }
+            l.parts.insert("border", edge_width(v))
+        }
+        return known
+    }
+    for (key, sides) in SIDES {
+        let short = key[0..1].clone()
+        if v != short && !v.starts_with(key) { continue }
+        let rest = if v == short { "" } else { v[2..].clone() }
+        if edge_width(rest) != "" {
+            if place == "base" { for s in sides { l.parts.insert(s.clone(), edge_width(rest)) } }
+            return known
+        }
+        let color = t.color(rest)
+        if color != "" {
+            if place == "base" { for s in sides { l.parts.insert("$s-color", color.clone()) } }
+            return known
+        }
+    }
+    let color = t.color(v)
+    if color == "" { return if v == "none" { [("border-style", "none")] } else { [] } }
+    if place != "base" { return [("border-color", color)] }
+    l.parts.insert("border-color", color)
+    known
+}
+
+/// Puts together what several classes say.
+priv fn Theme.finish(t: Theme, mut l: Look) {
+    let plain_border = if t.border.starts_with(".border-") { t.color(t.border[8..].clone()) } else { t.known(t.border) }
+    let color = if l.part("border-color") != "" { l.part("border-color") } else { plain_border }
+    let all = l.part("border")
+    let style = l.base.get_cloned("border-style") ?? "solid"
+    let sides: Vec<(str, str, str)> = []
+    for s in ["top", "right", "bottom", "left"] {
+        let w = if l.part(s) != "" { l.part(s) } else { all.clone() }
+        if l.part(s) != "" || l.part("$s-color") != "" { sides.push((s.clone(), w, if l.part("$s-color") != "" { l.part("$s-color") } else { color.clone() })) }
+    }
+    if all != "" && all != "0px" {
+        l.put("base", "border-width", all)
+        l.put("base", "border-style", style)
+        l.put("base", "border-color", color)
+    }
+    for (s, w, c) in sides { if w == "0px" || w == "" { if all != "" && all != "0px" { l.put("base", "border-$s", "none") } } else { l.put("base", "border-$s", "$w $style $c") } }
+    if l.part("ring") != "" && l.part("ring") != "0px" {
+        let ring = "0 0 0 ${l.part("ring")} ${if l.part("ring-color") != "" { l.part("ring-color") } else { "currentcolor" }}"
+        l.put("base", "box-shadow", if l.part("shadow") != "" { "$ring, ${l.part("shadow")}" } else { ring })
+    } else if l.part("shadow") != "" { l.put("base", "box-shadow", l.part("shadow")) }
+    if l.part("x") != "" || l.part("y") != "" { l.put("base", "translate", "${if l.part("x") == "" { "0px" } else { l.part("x") }} ${if l.part("y") == "" { "0px" } else { l.part("y") }}") }
+    if l.part("gradient") != "" && (l.part("from") != "" || l.part("to") != "") {
+        let stops: Vec<str> = [if l.part("from") == "" { "transparent" } else { l.part("from") }]
+        if l.part("via") != "" { stops.push(l.part("via")) }
+        stops.push(if l.part("to") == "" { "transparent" } else { l.part("to") })
+        l.put("base", "background-image", "linear-gradient(${l.part("gradient")}, ${std.text.join(stops, ", ")})")
+    }
+}
+
+priv fn Look.part(l: Look, name: str) -> str { l.parts.get_cloned(name) ?? "" }
+
+/// The value of a class that begins with a minus.
+priv fn signed(minus: bool, v: str) -> str {
+    if !minus || v == "" || v == "0px" { return v.clone() }
+    if v.starts_with("var(") || v.starts_with("calc(") { return "calc($v * -1)" }
+    if v.starts_with("-") { v[1..].clone() } else { "-$v" }
+}
+
+/// How round a corner is, by the name of the size.
+priv fn Theme.corner(t: Theme, size: str) -> str {
+    if given(size) is .Some(own) { return t.known(tidy_length(own)) }
+    match size {
+        "" => t.known(tidy_length(t.values.get_cloned("radius") ?? "4px"))
+        "none" => "0px"
+        "full" => "9999px"
+        _ => if t.values.contains("radius-$size") { t.known("var(--radius-$size)") } else { "" }
+    }
+}
+
+/// The width of a border, or nothing when the word is no width.
+priv fn edge_width(w: str) -> str {
+    if w == "" { return "1px" }
+    if is_number(w) { return "${w}px" }
+    let own = given(w) ?? return ""
+    if is_length(own) { tidy_length(own) } else { "" }
+}
+
+priv fn shown(classes: str) -> str {
+    let t = theme_of([":root{--primary:#1d52e9;--radius:0.5rem;--line:#ddd} *{border-color:var(--line)} @theme inline{--color-primary:var(--primary);--radius-md:calc(var(--radius) - 2px)}"])
+    let l = t.look(classes.split(" "), "")
+    let names = l.base.keys()
+    names.sort()
+    let out = std.text.join(names.map({ k => "$k:${l.base.get_cloned(k) ?? ""}" }), "; ")
+    if l.strange.len() > 0 { "$out ?${std.text.join(l.strange, " ")}" } else { out }
+}
+
+test "classes become styles" {
+    for (from, to) in [
+        ("h-9 px-4 py-2", "height:36px; padding-bottom:8px; padding-left:16px; padding-right:16px; padding-top:8px")
+        ("text-sm font-medium", "font-size:14px; font-weight:500; line-height:1.4286")
+        ("text-sm/6 text-[13px]", "font-size:13px; line-height:24px")
+        ("bg-primary/90 text-white", "background-color:color-mix(in oklab, var(--primary) 90%, transparent); color:#fff")
+        ("rounded-md rounded-full", "border-radius:9999px")
+        ("rounded-md", "border-radius:calc(var(--radius) - 2px)")
+        ("border", "border-color:var(--line); border-style:solid; border-width:1px")
+        ("border border-transparent", "border-color:transparent; border-style:solid; border-width:1px")
+        ("border-b", "border-bottom:1px solid var(--line)")
+        ("border border-b-0", "border-bottom:none; border-color:var(--line); border-style:solid; border-width:1px")
+        ("min-w-[8rem] max-w-lg w-1/2 -mx-1", "margin-left:-4px; margin-right:-4px; max-width:512px; min-width:128px; width:50%")
+        ("ring-2 ring-primary shadow-xs", "box-shadow:0 0 0 2px var(--primary), 0 1px 2px 0 rgb(0 0 0 / 0.05)")
+        ("translate-x-[-50%] translate-y-2", "translate:-50% 8px")
+        ("bg-gradient-to-r from-primary to-white", "background-image:linear-gradient(to right, var(--primary), #fff)")
+        ("text-base md:text-sm focus:bg-white hover:bg-white", "font-size:14px; line-height:1.4286")
+        ("h-[var(--radix-x)] transition-colors focus-visible:ring-1", "")
+        ("grid grid-cols-2 gap-4 tracking-tight leading-none", "display:grid; gap:16px; grid-template-columns:repeat(2, minmax(0, 1fr)); letter-spacing:-0.025em; line-height:1")
+        ("flex my-own-class", "display:flex ?my-own-class")
+    ] {
+        let got = shown(from)
+        std.test.assert_eq("$from gives $got", got, to)
+    }
+}
+
+test "a class can wait for a state" {
+    let t = theme_of([])
+    let classes = "bg-white data-[state=checked]:bg-black hover:bg-black dark:bg-black sr-only".split(" ")
+    let l = t.look(classes, "")
+    assert l.base.get_cloned("background-color") == .Some("#fff") && l.hover.get_cloned("background-color") == .Some("#000") && l.night && l.gone
+    assert t.look(classes, "checked").base.get_cloned("background-color") == .Some("#000")
+}
