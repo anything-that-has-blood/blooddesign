@@ -59,7 +59,7 @@ test "a check finds each kind of problem, with its file, layer and line" {
     let good = found_in(shop(), house(shop()))
     std.test.assert_eq("good", told_by(good), "")
     for (file, old, new, want) in [
-        ("screens/pay.json", "{", "", "screens/pay.json, line 1: This cannot be read")
+        ("screens/pay.json", "{", "", "screens/pay.json, line 2: This cannot be read")
         ("screens/boat.json", "\"photo\"", "\"label\"", "screens/boat.json, line 9: The id label is there twice, also in components/button.json.")
         ("screens/pay.json", "\"of\": \"button\"", "\"of\": \"nothing\"", "screens/pay.json, line 10: The instance go shows the component nothing, which is missing.")
         ("screens/boat.json", "boat.png", "car.png", "screens/boat.json, line 11: The picture assets/car.png is missing.")

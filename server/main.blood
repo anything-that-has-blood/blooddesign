@@ -226,7 +226,7 @@ pub fn main() -> u8 {
         process.with_parent(true, { =>
             try {
                 if local { std.sys.Stdio.eprintln("${site.name} runs for you alone on ${site.origin}, without a login.") }
-                provide { std.tasks.PoolTasks } { listen(address ?? [127, 0, 0, 1], port.to_u16(), site, setting("PAGE", "web/dist"))? }
+                provide { std.tasks.PoolTasks, tls.Unaudited } { listen(address ?? [127, 0, 0, 1], port.to_u16(), site, setting("PAGE", "web/dist"))? }
                 0
             } catch {
                 Unfit { why } => {
@@ -247,7 +247,7 @@ priv fn number(name: str) -> i64 needs { std.sys.Env } { (std.num.parse_u64(sett
 priv fn setting(name: str, other: str) -> str needs { std.sys.Env } { std.sys.Env.var(name) ?? other.clone() }
 
 /// Listens until the process is told to stop.
-priv fn listen(address: [u8; 4], port: u16, site: Site, page: str) needs { std.sys.Host, std.tasks.Tasks } fails { std.os.Errno, std.sys.IoError, http.RouteConflict, sql.Error, otel.Error, metrics.Error, Unfit } {
+priv fn listen(address: [u8; 4], port: u16, site: Site, page: str) needs { std.sys.Host, std.tasks.Tasks, tls.Tls } fails { std.os.Errno, std.sys.IoError, http.RouteConflict, sql.Error, otel.Error, metrics.Error, Unfit } {
     std.sys.Fs.make_dir_all("${site.data}/assets")?
     std.sys.Fs.make_dir_all("${site.data}/copies")?
     std.sys.Fs.make_dir_all("${site.data}/covers")?

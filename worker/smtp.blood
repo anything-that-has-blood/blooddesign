@@ -39,12 +39,12 @@ priv struct Talk { way: Option<Way>, heard: std.bytes.Bytes, until: u64, host: s
 const BROKEN: str = "The mail server closed the connection."
 const SLOW: str = "The mail server took too long."
 
-pub fn Talk.close(move t: Talk) needs { std.sys.Net } {
+pub fn Talk.close(move t: Talk) needs { std.sys.Net, tls.Tls } {
     let Talk { way, .. } = move t
     end_way(move way)
 }
 
-priv fn end_way(move way: Option<Way>) needs { std.sys.Net } {
+priv fn end_way(move way: Option<Way>) needs { std.sys.Net, tls.Tls } {
     match move way {
         .Some(.Open { wire }) => tls.io.Wire.close(move wire)
         .Some(.Safe { stream }) => tls.io.Stream.close(move stream)
@@ -52,7 +52,7 @@ priv fn end_way(move way: Option<Way>) needs { std.sys.Net } {
     }
 }
 
-priv fn keep_way(mut t: Talk, move way: Way) needs { std.sys.Net } {
+priv fn keep_way(mut t: Talk, move way: Way) needs { std.sys.Net, tls.Tls } {
     let old: Option<Way> = std.mem.replace(mut t.way, .Some(move way))
     end_way(move old)
 }
@@ -71,7 +71,7 @@ priv fn wait_for(fd: std.os.BorrowedFd, writes: bool, until: u64) needs { std.sy
     if r is .None { fail Trouble { why: BROKEN } }
 }
 
-pub fn Talk.send(mut t: Talk, text: str) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Trouble } {
+pub fn Talk.send(mut t: Talk, text: str) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, tls.Tls } fails { Trouble } {
     let bytes = std.bytes.of_str(text)
     let taken: Option<Way> = std.mem.replace(mut t.way, .None)
     match move taken {
@@ -108,7 +108,7 @@ pub fn Talk.send(mut t: Talk, text: str) needs { std.sys.Net, std.sys.Poll, std.
 }
 
 /// Takes in what the server says next.
-priv fn Talk.listen(mut t: Talk) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Trouble } {
+priv fn Talk.listen(mut t: Talk) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, tls.Tls } fails { Trouble } {
     let taken: Option<Way> = std.mem.replace(mut t.way, .None)
     match move taken {
         .Some(.Open { wire }) => {
@@ -135,7 +135,7 @@ priv fn Talk.listen(mut t: Talk) needs { std.sys.Net, std.sys.Poll, std.sys.Cloc
 }
 
 /// The next answer: its number, and all its lines. Each line but the last has a - behind the number.
-pub fn Talk.answer(mut t: Talk) -> (u64, str) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Trouble } {
+pub fn Talk.answer(mut t: Talk) -> (u64, str) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, tls.Tls } fails { Trouble } {
     loop {
         let text = std.text.from_utf8_lossy(std.slice.to_vec(t.heard.view_of()))
         let from: u64 = 0
@@ -155,7 +155,7 @@ pub fn Talk.answer(mut t: Talk) -> (u64, str) needs { std.sys.Net, std.sys.Poll,
 }
 
 /// Says something and wants an answer that begins with one of these digits. Neither what was said nor a password is in a failure.
-pub fn Talk.ask(mut t: Talk, text: str, good: u64, what: str) -> str needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Trouble } {
+pub fn Talk.ask(mut t: Talk, text: str, good: u64, what: str) -> str needs { std.sys.Net, std.sys.Poll, std.sys.Clock, tls.Tls } fails { Trouble } {
     t.send("$text\r\n")?
     let (code, said) = t.answer()?
     if code / 100 != good { fail Trouble { why: "The mail server did not take $what: ${one_line(said)}" } }
@@ -169,7 +169,7 @@ priv fn one_line(text: str) -> str {
 }
 
 /// Encrypts the connection. `roots` are the certificates that are trusted.
-pub fn Talk.protect(mut t: Talk, move roots: tls.TrustStore) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { Trouble } {
+pub fn Talk.protect(mut t: Talk, move roots: tls.TrustStore) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } fails { Trouble } {
     let refused = "The mail server showed no certificate that can be trusted for ${t.host}, or it does not know TLS 1.3."
     let seed: [u8; 32] = [0; 32]
     let chance = std.sys.Random.bytes(32) catch { _ => fail Trouble { why: "This computer gives no random numbers." } }
@@ -184,7 +184,7 @@ pub fn Talk.protect(mut t: Talk, move roots: tls.TrustStore) needs { std.sys.Net
         }
         .None => fail Trouble { why: BROKEN }
     }
-    let hands = tls.io.Handshake.client(tls.ClientConfig { server_name: name, roots: move roots }, move fd, seed, std.sys.Clock.wall(), std.sys.Clock.now() / 1_000_000, MAIL_TIME_MS)
+    let hands = tls.io.Handshake.client(tls.ClientConfig { server_name: name, roots: move roots }, move fd, seed, std.sys.Clock.wall(), std.sys.Clock.now() / 1_000_000, MAIL_TIME_MS) catch { _ => fail Trouble { why: refused } }
     loop {
         match (tls.io.Handshake.drive(move hands, std.sys.Clock.now() / 1_000_000) catch { _ => fail Trouble { why: refused } }) {
             .Waiting { hs } => {
@@ -271,7 +271,7 @@ priv fn letter(from: str, m: Mail, id: str, at: std.time.Timestamp) -> str {
     out
 }
 
-pub bundle Post = { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Fs, http.HostLookup }
+pub bundle Post = { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Fs, http.HostLookup, tls.Tls }
 
 /// Connects to the first address that answers.
 priv fn reach(server: MailServer) -> std.os.Fd needs { std.sys.Net, http.HostLookup } fails { Trouble } {

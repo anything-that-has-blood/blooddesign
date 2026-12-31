@@ -44,7 +44,7 @@ priv fn found(r: http.ClientResponse) -> Found {
 /// Without `conn` it goes over the pipes of `Browser`, which all pages share, so that each message names its `session`.
 priv linear struct Line { conn: Option<http.WsConn> = .None, session: str = "", id: u64 = 0, until: u64, server: str, waiting: Vec<Asked> = [], fence: u64 = 0, closed: bool = false }
 
-pub bundle Web = { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, http.HostLookup, Outside, Browser }
+pub bundle Web = { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, http.HostLookup, Outside, Browser, tls.Tls }
 
 priv fn Line.open(url: str, until: u64, server: str) -> Line needs { Web } fails { Trouble } {
     let config = http.WsDialConfig { allow_insecure: true, allow_private_ips: true, client: http.WsClientConfig { max_frame_bytes: 128 * MB, max_message_bytes: 128 * MB } }
@@ -67,12 +67,12 @@ priv fn Line.piped(until: u64, server: str) -> Line needs { Web } fails { Troubl
     }
 }
 
-priv fn Line.close(move l: Line) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+priv fn Line.close(move l: Line) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, tls.Tls } {
     let Line { conn, .. } = move l
     if move conn is .Some(c) { c.abort() }
 }
 
-priv fn Line.keep(mut l: Line, move conn: http.WsConn) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+priv fn Line.keep(mut l: Line, move conn: http.WsConn) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, tls.Tls } {
     let old: Option<http.WsConn> = std.mem.replace(mut l.conn, .Some(move conn))
     if move old is .Some(c) { c.abort() }
 }
@@ -309,7 +309,7 @@ test "a picture for a guest loads fonts and the photos of the sample" {
 }
 
 test "a name that leads into the network is not fetched" {
-    provide { std.sys.Host, std.tasks.PoolTasks, Inside } {
+    provide { std.sys.Host, std.tasks.PoolTasks, tls.Disabled, Inside } {
         provide { http.Client.Reactor(http.ClientReactorConfig {}) } {
             let refused = try http.Client.execute(http.ClientRequest.get("https://pictures.example.com/a.png"))
             match refused {

@@ -65,7 +65,7 @@ pub layer Home.At(move address: str, move worker_key: str, move chrome: str): Ho
 pub struct Trouble { pub why: str }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.sys.Threads.Live, std.sys.ProcSys, std.tasks.PoolTasks, http.DnsLookup } {
+    provide { std.sys.Host, std.sys.Threads.Live, std.sys.ProcSys, std.tasks.PoolTasks, tls.Unaudited, http.DnsLookup } {
         let mode = std.os.args().get_cloned(0) ?? ""
         if mode == process.PIPED { return process.run_piped(std.os.args().get_cloned(1) ?? "", std.os.args().slice(2, std.os.args().len())) }
         if mode == "mail" { return try_mail(std.os.args().get_cloned(1) ?? "") }
@@ -161,7 +161,7 @@ priv fn try_chrome() -> u8 needs { std.sys.Host } {
     }
 }
 
-priv fn try_mail(to: str) -> u8 needs { std.sys.Host, std.tasks.Tasks, http.HostLookup } {
+priv fn try_mail(to: str) -> u8 needs { std.sys.Host, std.tasks.Tasks, http.HostLookup, tls.Tls } {
     provide { http.Client.Reactor(http.ClientReactorConfig { allow_http: true, allow_private_ips: true }) } {
         let mail = Mail { to: to.clone(), subject: "Mail works", text: "This mail comes from your blooddesign${if setting("ORIGIN") == "" { "" } else { " at ${setting("ORIGIN")}" }}. Links to log in will reach people in the same way." }
         match (try send_mail(std.json.encode(mail))) {

@@ -89,7 +89,7 @@ priv struct Got { words: str = "", picture: str = "" }
 priv bundle Shell = { http.Client, Machine, std.sys.Tty }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, process.Limits } {
+    provide { std.sys.Host, std.tasks.PoolTasks, tls.Unaudited, http.DnsLookup, process.Limits } {
         // The server and the workers get it from here.
         process.larger_stack()
         let config = http.ClientReactorConfig { allow_http: true, allow_private_ips: true, idle_pool_timeout_ms: 2000 }

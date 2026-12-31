@@ -3,5 +3,5 @@
 Package {
     name: "blooddesign.command"
     entry: "cli.main"
-    deps: [Dep { name: "cli", source: .Path { path: "cli" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }]
+    deps: [Dep { name: "cli", source: .Path { path: "cli" }, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }]
 }
