@@ -208,10 +208,17 @@ priv fn use_tool(caller: Caller, name: str, args: str) -> Got needs { Shop } fai
     work(caller, name, a, args) catch { e => fail wrong(e) }
 }
 
-priv fn work(caller: Caller, name: str, a: Args, args: str) -> Got needs { Shop } fails { bl.Fail } {
+/// The same caller in the workspace of a design, when it may go there.
+pub fn Caller.at(caller: Caller, file: str) -> Caller needs { sql.Db } fails { bl.Fail } {
+    if !caller.roams || file == "" { return caller.clone() }
+    Caller { member: open_place(caller.member.user(), file)?.member(), ..caller.clone() }
+}
+
+priv fn work(from: Caller, name: str, a: Args, args: str) -> Got needs { Shop } fails { bl.Fail } {
+    let caller = from.at(if a.design != "" { a.design } else if a.from != "" { a.from } else if name == "export_designs" { a.ids.get_cloned(0) ?? "" } else { "" })?
     let m = caller.member
     match name {
-        "list_designs" => .Words(listed(m)?)
+        "list_designs" => .Words(if caller.roams { listed_all(m)? } else { listed(m)? })
         "create_design" => {
             let p = new_file(m, a.name, a.system, "")?
             .Words("{\"design\":\"${p.file()}\",\"page\":\"page1\",\"address\":\"${Settings.site().origin}/d/${p.file()}\"}")
@@ -268,6 +275,15 @@ priv fn listed(m: Member) -> str needs { sql.Db } fails { bl.Fail } {
     let out: Vec<str> = []
     for c in cards_in(m, false)? { out.push("${c.id}  ${c.name}  (changed ${day_of(c.updated)})") }
     if out.len() == 0 { "There are no designs yet. Call create_design." } else { std.text.join(out, "\n") }
+}
+
+/// The designs of every workspace, under its name when there is more than one.
+priv fn listed_all(m: Member) -> str needs { sql.Db } fails { bl.Fail } {
+    let homes = workspaces_of(m.user())?
+    if homes.len() < 2 { return listed(m)? }
+    let out: Vec<str> = []
+    for w in homes { out.push("${w.name}:\n${listed(enter(m.user(), w.id)?)?}") }
+    std.text.join(out, "\n\n")
 }
 
 priv fn day_of(ms: i64) -> str {

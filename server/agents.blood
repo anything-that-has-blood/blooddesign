@@ -61,7 +61,8 @@ pub struct Key { pub id: str, pub kind: str, pub name: str, pub created: i64, pu
 
 /// Somebody or something that showed a key: always for one user in one workspace, and for a job in one design only.
 /// `visit` tells agents apart for whoever has the design open.
-pub struct Caller { pub member: Member, pub file: str, pub name: str, pub kind: str, pub visit: str }
+/// With `roams` it may work in every workspace of its user. A key is for one workspace only.
+pub struct Caller { pub member: Member, pub file: str, pub name: str, pub kind: str, pub visit: str, pub roams: bool = false }
 
 /// The agent in the page is always the same one, so that the page knows whose work has ended.
 priv fn visit_of(kind: str, name: str) -> str { if kind == "job" { "job" } else { "agent $name" } }

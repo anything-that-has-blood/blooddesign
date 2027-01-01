@@ -58,14 +58,14 @@ priv fn local_session() -> bl.Session needs { sql.Db, Settings, std.sys.Random, 
     bl.Session { id: hash_of("local ${Settings.site().secret}"), data: local_user()?.id }
 }
 
-/// An agent that shows no key. It works in the first workspace, under the name that `local_visit` gave it.
+/// An agent that shows no key. What it makes goes into the first workspace, and it reaches the designs of all of them. Its name is what `local_visit` gave it.
 priv fn local_caller(req: bl.Req) -> Caller needs { sql.Db, std.sys.Random, std.sys.Clock } fails { bl.Fail } {
     let user = local_user()?
     let home = workspaces_of(user.id)?.get_cloned(0) ?? fail .NotFound
     let visit = req.header("mcp-session-id") ?? ""
     let said = if visit.len() <= 60 && visit.contains("~") { tidy_name(visit.split("~")[0].replace("_", " ")) } else { "" }
     let name = if said == "" { "Your agent" } else { said }
-    Caller { member: enter(user.id, home.id)?, file: "", name: name.clone(), kind: "api", visit: if said == "" { visit_of("api", name) } else { "agent $visit" } }
+    Caller { member: enter(user.id, home.id)?, file: "", name: name.clone(), kind: "api", visit: if said == "" { visit_of("api", name) } else { "agent $visit" }, roams: true }
 }
 
 @derive(std.Json) priv struct Hello { method: str = "", params: HelloParams = HelloParams {} }

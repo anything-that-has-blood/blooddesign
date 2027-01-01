@@ -1066,6 +1066,22 @@ test "on one's own computer nobody logs in, and nobody else comes in" {
         assert from("POST", "/folder/${part(made.body, "id")}/here", "{}", here, "https://evil.test", token).status == 403
         assert from("GET", "/folder/${part(made.body, "id")}", "", "evil.test", "", "").status == 403
 
+        // It reaches the designs of every workspace. A key stays in its own.
+        let second = std.json.decode<Vec<Workspace>>(raw_of(from("GET", "/api/me", "", here, "", "").body, "workspaces"))?.filter({ w => w.name == "Second" })[0].id.clone()
+        let far = part(from("POST", "/api/workspaces/$second/files", r#"{"name":"Far"}"#, here, "http://localhost:8080", token).body, "id")
+        let read = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"read_design\",\"arguments\":{\"design\":\"$far\"}}}"
+        let export = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"export_designs\",\"arguments\":{\"ids\":[\"$far\"]}}}"
+        let all = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_designs","arguments":{}}}"#
+        let seen = words_of(from("POST", "/mcp", all, here, "", ""))
+        assert seen.contains(far) && seen.contains("Second:") && seen.contains(part(made.body, "id"))
+        assert words_of(from("POST", "/mcp", read, here, "", "")).contains("page1")
+        assert words_of(from("POST", "/mcp", export, here, "", "")).contains("/bundle")
+        assert from("GET", "/folder/$far", "", here, "", "").status == 200
+        let key = new_key(enter(local_user()?.id, homes[0].id)?, "api", "Key", "", "", 0)?
+        let with_key = bl.Web.respond(bl.Req.post("/mcp", read.clone()).with_header("host", here).with_header("content-type", "application/json").with_header("authorization", "Bearer $key"))
+        assert words_of(with_key).contains("no such thing in this workspace")
+        assert bl.Web.respond(bl.Req.get("/folder/$far").with_header("host", here).with_header("authorization", "Bearer $key")).status == 404
+
         // An agent needs no key and sees the same designs. A key that is wrong stays wrong.
         let list = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_designs","arguments":{}}}"#
         assert words_of(from("POST", "/mcp", list, here, "", "")).contains(part(made.body, "id"))

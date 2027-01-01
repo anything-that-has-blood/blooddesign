@@ -53,7 +53,7 @@ priv fn folder_request(req: bl.Req, caller: Caller) -> bl.Resp needs { Shop } fa
     }
     let p = open_place(m.user(), steps[2])?
     // A key is for one workspace, whatever else its user may see.
-    if p.member().workspace() != m.workspace() { fail .NotFound }
+    if p.member().workspace() != m.workspace() && !caller.roams { fail .NotFound }
     match (req.method.clone(), steps.get_cloned(3) ?? "") {
         ("GET", "") => {
             let about = about_folder(p)?
