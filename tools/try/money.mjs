@@ -23,7 +23,7 @@ const answers = {
 const stand = createServer(async (req, res) => {
   const text = Buffer.concat(await Array.fromAsync(req)).toString()
   const { url, headers } = req
-  asked.push({ url, key: headers.authorization, body: headers['content-type']?.includes('json') ? JSON.parse(text) : Object.fromEntries(new URLSearchParams(text)) })
+  asked.push({ url, key: headers.authorization, once: headers['idempotency-key'], body: headers['content-type']?.includes('json') ? JSON.parse(text) : Object.fromEntries(new URLSearchParams(text)) })
   res.writeHead(broken ? 500 : 200, { 'content-type': 'application/json' })
   if (answers[url]) return res.end(JSON.stringify(answers[url]()))
   res.end(broken ? '{"error":{}}' : JSON.stringify({ id: `${url.includes('checkout') ? 'cs' : 'x'}_${asked.length}`, url: `https://pay.test${url}` }))
@@ -112,6 +112,7 @@ try {
   const shop = await call('POST', `/api/workspaces/${w}/buy`, { id: 'pro' })
   assert.equal(shop.body.url, 'https://pay.test/v1/checkout/sessions')
   const sent = asked.at(-1)
+  assert.ok(sent.once, 'a payment page that is asked for again must not be a second one')
   assert.equal(sent.key, 'Bearer sk_test')
   assert.equal(sent.body['line_items[0][price]'], 'price_pro')
   assert.equal(sent.body['subscription_data[metadata][workspace]'], w)

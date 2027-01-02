@@ -137,7 +137,7 @@ priv fn do_job(job: Job, mut done: Done) -> str needs { Tools } fails { Trouble 
         "look" => take_picture(job.input, mut done)?
         "shrink" => shrink(job.input)?
         "mail" => send_mail(job.input)?
-        "stripe" => ask_stripe(job.input)?
+        "stripe" => ask_stripe(job.id, job.input)?
         "social" => ask_social(job.input)?
         "github" => ask_github(job.input)?
         _ => ""
@@ -196,9 +196,10 @@ priv fn send_mail(input: str) -> str needs { http.Client, std.sys.Env, std.sys.S
 @derive(std.Json) priv struct Entry { k: str, v: str }
 @derive(std.Json) priv struct Page { id: str, url: Option<str> }
 
-priv fn ask_stripe(input: str) -> str needs { http.Client, std.sys.Env } fails { Trouble } {
+/// A job can run again when the server starts again. Its id tells Stripe that it is the same call, so that it does not act twice.
+priv fn ask_stripe(id: str, input: str) -> str needs { http.Client, std.sys.Env } fails { Trouble } {
     let c = std.json.decode<StripeCall>(input) catch { _ => fail Trouble { why: "This is not a payment." } }
-    let req = http.ClientRequest.post("${address_of("STRIPE_API", "https://api.stripe.com")}${c.path}").with_text_body(as_form(c.form)).with_header("content-type", "application/x-www-form-urlencoded") catch { _ => fail Trouble { why: "The payment page did not open." } }
+    let req = http.ClientRequest.post("${address_of("STRIPE_API", "https://api.stripe.com")}${c.path}").with_text_body(as_form(c.form)).with_header("content-type", "application/x-www-form-urlencoded").with_header("idempotency-key", id) catch { _ => fail Trouble { why: "The payment page did not open." } }
     let r = send(req, setting("STRIPE_KEY"))?
     let page = r.json<Page>() catch { _ => fail Trouble { why: "The payment page did not open (${r.status})." } }
     std.json.encode(page)

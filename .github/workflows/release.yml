@@ -19,15 +19,15 @@ jobs:
         include:
           - runner: ubuntu-24.04
             name: linux-x86_64
-            archive: 6722f48ec0407017595c0539682077132385607710f1657e3766884a6483365b
+            archive: 634709a5df3dcea0b6922ad6d48c426cfe92987f1457c4a13e678ab4915cf1ab
           - runner: ubuntu-24.04-arm
             name: linux-arm64
-            archive: 657610f36a2c0b04148a651f2f1308f58ef304e11f2991a4b7e0ad2207db1bce
+            archive: db755c912a1de54152ba1cb7bebcc0cf7266356416df4f29e650df3bae96a387
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     env:
-      BLOOD_VERSION: 0.0.28
-      INSTALLER_SHA256: 29e42b571c5a519500dd65a94a285d20ade25f9a953f78c935f139309b526251
+      BLOOD_VERSION: 0.0.30
+      INSTALLER_SHA256: aa370ee4ec5204e7c76273840e27af55ca55a72f8171f29de323aae0ad6a2a6e
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -85,9 +85,9 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 60
     env:
-      BLOOD_VERSION: 0.0.28
-      INSTALLER_SHA256: 29e42b571c5a519500dd65a94a285d20ade25f9a953f78c935f139309b526251
-      ARCHIVE_SHA256: 67037f4b13d6e8eacfd9f320dac2a02f9f6fe393263bed06d02ba281db2d9ee1
+      BLOOD_VERSION: 0.0.30
+      INSTALLER_SHA256: aa370ee4ec5204e7c76273840e27af55ca55a72f8171f29de323aae0ad6a2a6e
+      ARCHIVE_SHA256: 302e8fa1c7cdf15822870f8c4577eb7fd1f4796f06beedba6f545f2ac55007ed
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
